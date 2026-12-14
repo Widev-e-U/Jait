@@ -74248,18 +74248,41 @@
     "id": "internal.sourcereview.reusedQuestions-0",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionLifecycle",
         "module": "reusedQuestions",
-        "source": "packages/gateway/src/services/user-questions.ts",
-        "source_test": "packages/gateway/src/services/user-questions.test.ts",
-        "fixture": "gateway-src-services-user-questions-test-b94303d5",
-        "test": "tailstatic_packages_gateway_src_services_user_questions_test_ts_9_3"
+        "mode": "submit"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "hidden": 0,
+            "foreignSubmit": "forbidden",
+            "foreignCancel": "forbidden",
+            "pending": 1,
+            "expiresAt": null,
+            "outcome": "submitted",
+            "result": {
+              "answers": {
+                "target": {
+                  "selected": [
+                    "local"
+                  ],
+                  "freeText": null,
+                  "skipped": false
+                }
+              }
+            },
+            "remaining": 0,
+            "events": [
+              "Target",
+              "submitted"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -74267,18 +74290,31 @@
     "id": "internal.sourcereview.reusedQuestions-1",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionLifecycle",
         "module": "reusedQuestions",
-        "source": "packages/gateway/src/services/user-questions.ts",
-        "source_test": "packages/gateway/src/services/user-questions.test.ts",
-        "fixture": "gateway-src-services-user-questions-test-b94303d5",
-        "test": "tailstatic_packages_gateway_src_services_user_questions_test_ts_56_3"
+        "mode": "cancel"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "hidden": 0,
+            "foreignSubmit": "forbidden",
+            "foreignCancel": "forbidden",
+            "pending": 1,
+            "expiresAt": null,
+            "outcome": "submitted",
+            "result": null,
+            "remaining": 0,
+            "events": [
+              "Target",
+              "cancelled"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -74286,18 +74322,48 @@
     "id": "internal.sourcereview.reusedQuestions-2",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionLifecycle",
         "module": "reusedQuestions",
-        "source": "packages/gateway/src/services/user-questions.ts",
-        "source_test": "packages/gateway/src/services/user-questions.test.ts",
-        "fixture": "gateway-src-services-user-questions-test-b94303d5",
-        "test": "tailstatic_packages_gateway_src_services_user_questions_test_ts_80_3"
+        "mode": "resume"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "foreign": {
+              "status": "missing"
+            },
+            "yielded": {
+              "status": "pending"
+            },
+            "pending": 1,
+            "submitted": "submitted",
+            "first": {
+              "status": "answered",
+              "result": {
+                "answers": {
+                  "target": {
+                    "selected": [
+                      "local"
+                    ],
+                    "freeText": null,
+                    "skipped": false
+                  }
+                }
+              }
+            },
+            "repeat": {
+              "status": "missing"
+            },
+            "events": [
+              "Target",
+              "submitted"
+            ]
+          }
+        ]
       }
     ]
   },
@@ -74305,18 +74371,47 @@
     "id": "internal.sourcereview.reusedQuestions-3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestions",
-        "source": "packages/gateway/src/services/user-questions.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_88_3"
+        "mode": "detach"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "pending": {
+              "status": "pending",
+              "same": true
+            },
+            "again": "pending",
+            "same": true,
+            "before": 1,
+            "submitted": "submitted",
+            "result": {
+              "ok": true,
+              "message": "User answered the question request.",
+              "data": {
+                "answers": {
+                  "target": {
+                    "selected": [
+                      "local"
+                    ],
+                    "freeText": "green",
+                    "skipped": false
+                  }
+                }
+              }
+            },
+            "repeat": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -74324,18 +74419,37 @@
     "id": "internal.sourcereview.reusedQuestions-4",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestions",
-        "source": "packages/gateway/src/services/user-questions.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_113_3"
+        "mode": "scope"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "pending": {
+              "status": "pending",
+              "same": true
+            },
+            "foreign": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "wrongSession": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "cancelled": "submitted",
+            "result": {
+              "ok": false,
+              "message": "The user cancelled the question request."
+            },
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -74343,18 +74457,22 @@
     "id": "internal.sourcereview.reusedQuestionTool-0",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestionTool",
-        "source": "packages/gateway/src/tools/user-question-tools.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_19_3"
+        "mode": "metadata"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "tier": "core",
+            "timeout": false,
+            "clients": true
+          }
+        ]
       }
     ]
   },
@@ -74362,18 +74480,38 @@
     "id": "internal.sourcereview.reusedQuestionTool-1",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestionTool",
-        "source": "packages/gateway/src/tools/user-question-tools.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_28_3"
+        "mode": "ask"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "title": "Deployment choice",
+            "attention": "urgent",
+            "submitted": "submitted",
+            "result": {
+              "ok": true,
+              "message": "User answered the question request.",
+              "data": {
+                "answers": {
+                  "target": {
+                    "selected": [
+                      "local"
+                    ],
+                    "freeText": "green",
+                    "skipped": false
+                  }
+                }
+              }
+            },
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -74381,18 +74519,24 @@
     "id": "internal.sourcereview.reusedQuestionTool-2",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestionTool",
-        "source": "packages/gateway/src/tools/user-question-tools.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_68_3"
+        "mode": "duplicate"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "result": {
+              "ok": false,
+              "message": "Duplicate question id(s): target"
+            },
+            "pending": 0
+          }
+        ]
       }
     ]
   },
@@ -74400,18 +74544,47 @@
     "id": "internal.sourcereview.reusedQuestionTool-3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestionTool",
-        "source": "packages/gateway/src/tools/user-question-tools.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_88_3"
+        "mode": "detach"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "pending": {
+              "status": "pending",
+              "same": true
+            },
+            "again": "pending",
+            "same": true,
+            "before": 1,
+            "submitted": "submitted",
+            "result": {
+              "ok": true,
+              "message": "User answered the question request.",
+              "data": {
+                "answers": {
+                  "target": {
+                    "selected": [
+                      "local"
+                    ],
+                    "freeText": "green",
+                    "skipped": false
+                  }
+                }
+              }
+            },
+            "repeat": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -74419,18 +74592,37 @@
     "id": "internal.sourcereview.reusedQuestionTool-4",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.questionTool",
         "module": "reusedQuestionTool",
-        "source": "packages/gateway/src/tools/user-question-tools.ts",
-        "source_test": "packages/gateway/src/tools/user-question-tools.test.ts",
-        "fixture": "gateway-src-tools-user-question-tools-test-4f58fe12",
-        "test": "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_113_3"
+        "mode": "scope"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "pending": {
+              "status": "pending",
+              "same": true
+            },
+            "foreign": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "wrongSession": {
+              "ok": false,
+              "message": "Question request not found for this user and session."
+            },
+            "cancelled": "submitted",
+            "result": {
+              "ok": false,
+              "message": "The user cancelled the question request."
+            },
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -79002,18 +79194,33 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_16_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_16_3"
+        "mode": "ollama",
+        "inputs": [
+          {
+            "limits": {
+              "session": {
+                "usage": 0.42,
+                "models": []
+              }
+            },
+            "totals": {
+              "request_count": 50
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            true
+          ]
+        ]
       }
     ]
   },
@@ -79021,18 +79228,43 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_19_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_19_3"
+        "mode": "ollama",
+        "inputs": [
+          {
+            "limits": {
+              "session": {
+                "usage": 0.42,
+                "models": []
+              },
+              "weekly": {
+                "usage": 0.42,
+                "models": []
+              }
+            }
+          },
+          {
+            "limits": {
+              "monthly": {
+                "usage": 0.42,
+                "models": []
+              }
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            true,
+            true
+          ]
+        ]
       }
     ]
   },
@@ -79040,18 +79272,156 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_35_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_35_3"
+        "mode": "usage",
+        "input": {
+          "baseUrl": "https://quota.invalid/",
+          "apiKey": "fixture"
+        },
+        "body": {
+          "range": "7d",
+          "scope": "self",
+          "granularity": "day",
+          "from": "2026-09-30T00:00:00Z",
+          "until": "2026-10-01T00:00:00Z",
+          "totals": {
+            "request_count": 81
+          },
+          "buckets": [
+            {
+              "from": "2026-09-30T00:00:00Z",
+              "until": "2026-10-01T00:00:00Z",
+              "request_count": 81
+            }
+          ]
+        },
+        "status": 200,
+        "invalid": [
+          {
+            "range": "7d",
+            "scope": "self",
+            "granularity": "day",
+            "from": "2026-09-30T00:00:00Z",
+            "until": "2026-10-01T00:00:00Z",
+            "totals": {
+              "request_count": -1
+            },
+            "buckets": [
+              {
+                "from": "2026-09-30T00:00:00Z",
+                "until": "2026-10-01T00:00:00Z",
+                "request_count": 81
+              }
+            ]
+          },
+          {
+            "range": "7d",
+            "scope": "self",
+            "granularity": "day",
+            "from": "2026-09-30T00:00:00Z",
+            "until": "2026-10-01T00:00:00Z",
+            "totals": {
+              "request_count": "81"
+            },
+            "buckets": [
+              {
+                "from": "2026-09-30T00:00:00Z",
+                "until": "2026-10-01T00:00:00Z",
+                "request_count": 81
+              }
+            ]
+          },
+          {
+            "range": "7d",
+            "scope": "self",
+            "granularity": "day",
+            "from": "2026-09-30T00:00:00Z",
+            "until": "2026-10-01T00:00:00Z",
+            "totals": {
+              "request_count": null
+            },
+            "buckets": [
+              {
+                "from": "2026-09-30T00:00:00Z",
+                "until": "2026-10-01T00:00:00Z",
+                "request_count": 81
+              }
+            ]
+          },
+          {
+            "range": "7d",
+            "scope": "self",
+            "granularity": "day",
+            "from": "invalid",
+            "until": "2026-10-01T00:00:00Z",
+            "totals": {
+              "request_count": 81
+            },
+            "buckets": [
+              {
+                "from": "2026-09-30T00:00:00Z",
+                "until": "2026-10-01T00:00:00Z",
+                "request_count": 81
+              }
+            ]
+          },
+          {
+            "range": "7d",
+            "scope": "self",
+            "granularity": "day",
+            "from": "2026-09-30T00:00:00Z",
+            "until": "2026-10-01T00:00:00Z",
+            "totals": {
+              "request_count": 81
+            },
+            "buckets": [
+              {}
+            ]
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/usage",
+                "authorization": "Bearer fixture"
+              }
+            ],
+            "result": {
+              "range": "7d",
+              "scope": "self",
+              "granularity": "day",
+              "from": "2026-09-30T00:00:00Z",
+              "until": "2026-10-01T00:00:00Z",
+              "totals": {
+                "request_count": 81
+              },
+              "buckets": [
+                {
+                  "from": "2026-09-30T00:00:00Z",
+                  "until": "2026-10-01T00:00:00Z",
+                  "request_count": 81
+                }
+              ]
+            },
+            "valid": [
+              true,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ]
+          }
+        ]
       }
     ]
   },
@@ -79059,18 +79429,34 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_52_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_52_3"
+        "mode": "ollama",
+        "inputs": [
+          {
+            "limits": {}
+          },
+          {
+            "limits": {
+              "monthly": {
+                "usage": "60%",
+                "models": []
+              }
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            false,
+            false
+          ]
+        ]
       }
     ]
   },
@@ -79078,18 +79464,43 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_61_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_61_3"
+        "mode": "probe",
+        "input": {
+          "baseUrl": "https://quota.invalid/",
+          "apiKey": "fixture"
+        },
+        "body": {
+          "email": "me@example.com",
+          "name": "Me",
+          "plan": "pro"
+        },
+        "status": 200
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/me",
+                "authorization": "Bearer fixture"
+              }
+            ],
+            "result": {
+              "reachable": true,
+              "account": {
+                "email": "me@example.com",
+                "name": "Me",
+                "plan": "pro"
+              }
+            }
+          }
+        ]
       }
     ]
   },
@@ -79097,18 +79508,42 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_80_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_80_3"
+        "mode": "probe",
+        "input": {
+          "baseUrl": "https://quota.invalid/"
+        },
+        "body": {
+          "Email": "me@example.com",
+          "Name": "Me",
+          "Plan": "pro"
+        },
+        "status": 200
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/me",
+                "authorization": null
+              }
+            ],
+            "result": {
+              "reachable": true,
+              "account": {
+                "email": "me@example.com",
+                "name": "Me",
+                "plan": "pro"
+              }
+            }
+          }
+        ]
       }
     ]
   },
@@ -79116,18 +79551,35 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_90_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_90_3"
+        "mode": "probe",
+        "input": {
+          "baseUrl": "https://quota.invalid/",
+          "apiKey": "fixture"
+        },
+        "body": null,
+        "status": 401
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/me",
+                "authorization": "Bearer fixture"
+              }
+            ],
+            "result": {
+              "reachable": true,
+              "account": null
+            }
+          }
+        ]
       }
     ]
   },
@@ -79135,18 +79587,35 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_97_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_97_3"
+        "mode": "probe",
+        "input": {
+          "baseUrl": "https://quota.invalid/"
+        },
+        "body": null,
+        "status": 200,
+        "offline": true
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/me",
+                "authorization": null
+              }
+            ],
+            "result": {
+              "reachable": false,
+              "account": null
+            }
+          }
+        ]
       }
     ]
   },
@@ -79154,18 +79623,55 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_109_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_109_3"
+        "mode": "usage",
+        "input": {
+          "baseUrl": "https://quota.invalid/"
+        },
+        "body": {
+          "limits": {
+            "weekly": {
+              "usage": 0.3,
+              "models": [
+                {
+                  "name": "llama3",
+                  "requestCount": 2
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/usage",
+                "authorization": null
+              }
+            ],
+            "result": {
+              "limits": {
+                "weekly": {
+                  "usage": 0.3,
+                  "models": [
+                    {
+                      "name": "llama3",
+                      "requestCount": 2
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     ]
   },
@@ -79173,18 +79679,32 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_123_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_123_3"
+        "mode": "usage",
+        "input": {
+          "baseUrl": "https://quota.invalid/",
+          "apiKey": "fixture"
+        },
+        "body": null,
+        "status": 401
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "requests": [
+              {
+                "url": "https://quota.invalid/api/usage",
+                "authorization": "Bearer fixture"
+              }
+            ],
+            "status": 401
+          }
+        ]
       }
     ]
   },
@@ -79192,18 +79712,26 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_133_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_133_3"
+        "mode": "gap",
+        "input": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "cloud": false,
+          "probe": {
+            "reachable": false,
+            "account": null
+          }
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          "Ollama at http://127.0.0.1:11434 did not respond. Subscription usage needs a running server."
+        ]
       }
     ]
   },
@@ -79211,18 +79739,26 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_144_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_144_3"
+        "mode": "gap",
+        "input": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "cloud": true,
+          "probe": {
+            "reachable": true,
+            "account": null
+          }
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          "Add an Ollama Cloud API key to this Jait backend to load subscription usage."
+        ]
       }
     ]
   },
@@ -79230,18 +79766,26 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_153_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_153_3"
+        "mode": "gap",
+        "input": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "cloud": false,
+          "probe": {
+            "reachable": true,
+            "account": null
+          }
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          "This Ollama instance is not signed in to Ollama Cloud, so there is no subscription usage to report."
+        ]
       }
     ]
   },
@@ -79249,18 +79793,30 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_164_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_164_3"
+        "mode": "gap",
+        "input": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "cloud": false,
+          "probe": {
+            "reachable": true,
+            "account": {
+              "email": "me@example.com",
+              "name": "Me",
+              "plan": "pro"
+            }
+          }
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          "Signed in to Ollama Cloud as me@example.com (pro), but this Ollama server does not report subscription usage. Add an Ollama Cloud API key to see quota."
+        ]
       }
     ]
   },
@@ -79268,18 +79824,30 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_179_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_179_3"
+        "mode": "gap",
+        "input": {
+          "baseUrl": "http://127.0.0.1:11434",
+          "cloud": false,
+          "probe": {
+            "reachable": true,
+            "account": {
+              "name": "Me",
+              "email": null,
+              "plan": null
+            }
+          }
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          "Signed in to Ollama Cloud as Me, but this Ollama server does not report subscription usage. Add an Ollama Cloud API key to see quota."
+        ]
       }
     ]
   },
@@ -79287,18 +79855,43 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_193_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_193_3"
+        "mode": "codex",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": null,
+              "secondary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              }
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            true,
+            true
+          ]
+        ]
       }
     ]
   },
@@ -79306,18 +79899,65 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_198_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_198_3"
+        "mode": "codex",
+        "inputs": [
+          null,
+          "x",
+          {},
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": "50"
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": "soon"
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": "300",
+                "resetsAt": 1770000000
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "secondary": {}
+            }
+          },
+          {
+            "rateLimits": "none"
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
       }
     ]
   },
@@ -79325,18 +79965,86 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_209_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_209_3"
+        "mode": "codex",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "availableCount": 2,
+              "credits": [
+                {
+                  "id": "one",
+                  "grantedAt": 1770000000,
+                  "expiresAt": 1772000000
+                },
+                {
+                  "id": "two",
+                  "grantedAt": null,
+                  "expiresAt": null
+                }
+              ]
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {}
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "availableCount": 0,
+              "credits": []
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": null
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            true,
+            true,
+            true,
+            true
+          ]
+        ]
       }
     ]
   },
@@ -79344,18 +80052,95 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_226_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_226_3"
+        "mode": "codex",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "availableCount": "2"
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "credits": "many"
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "credits": [
+                {
+                  "grantedAt": "yesterday"
+                }
+              ]
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": {
+              "credits": [
+                null
+              ]
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitResetCredits": 7
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            false,
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
       }
     ]
   },
@@ -79363,18 +80148,128 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_235_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_235_3"
+        "mode": "codex",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "ordinaryUsageAllowed": false
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "codex": {
+                "primary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              },
+              "extra": {
+                "secondary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {}
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "ordinaryUsageAllowed": "false"
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "codex": {
+                "primary": {
+                  "usedPercent": "?"
+                }
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": 3
+          },
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "codex": null
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            true,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
       }
     ]
   },
@@ -79382,18 +80277,51 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_250_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_250_3"
+        "mode": "normalize",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": {
+                "usedPercent": 42.5,
+                "windowDurationMins": 300,
+                "resetsAt": 1770000000
+              },
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "codex": {
+                "primary": {
+                  "usedPercent": 1,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              }
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            {
+              "unchanged": true,
+              "limits": {
+                "primary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                },
+                "secondary": null
+              }
+            }
+          ]
+        ]
       }
     ]
   },
@@ -79401,18 +80329,68 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_258_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_258_3"
+        "mode": "normalize",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": null,
+              "secondary": null,
+              "planType": "team"
+            },
+            "rateLimitsByLimitId": {
+              "other": {
+                "secondary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              },
+              "codex": {
+                "primary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                },
+                "secondary": null,
+                "planType": "codex-plan",
+                "credits": {
+                  "balance": "5"
+                },
+                "rateLimitReachedType": "primary",
+                "spendControlReached": true
+              }
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            {
+              "unchanged": false,
+              "limits": {
+                "primary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                },
+                "secondary": null,
+                "planType": "team",
+                "credits": {
+                  "balance": "5"
+                },
+                "rateLimitReachedType": "primary",
+                "spendControlReached": true
+              }
+            }
+          ]
+        ]
       }
     ]
   },
@@ -79420,18 +80398,79 @@
     "id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_276_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.providerQuota",
         "module": "reusedQuotaFetchers",
-        "source": "packages/gateway/src/services/provider-quota-fetchers.ts",
-        "source_test": "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "fixture": "gateway-src-services-provider-quota-fetchers-test-94bdc7be",
-        "test": "tailstatic_packages_gateway_src_services_provider_quota_fetchers_test_ts_276_3"
+        "mode": "normalize",
+        "inputs": [
+          {
+            "rateLimits": {
+              "primary": null,
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "first": {
+                "secondary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": null,
+              "secondary": null
+            },
+            "rateLimitsByLimitId": {
+              "first": {
+                "primary": null,
+                "secondary": null
+              }
+            }
+          },
+          {
+            "rateLimits": {
+              "primary": null,
+              "secondary": null
+            }
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            {
+              "unchanged": false,
+              "limits": {
+                "primary": null,
+                "secondary": {
+                  "usedPercent": 42.5,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1770000000
+                }
+              }
+            },
+            {
+              "unchanged": true,
+              "limits": {
+                "primary": null,
+                "secondary": null
+              }
+            },
+            {
+              "unchanged": true,
+              "limits": {
+                "primary": null,
+                "secondary": null
+              }
+            }
+          ]
+        ]
       }
     ]
   },
@@ -84653,18 +85692,30 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_53_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_53_3"
+        "mode": "account",
+        "provider": "claude-code"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "available": true,
+            "requests": [
+              {
+                "node": "node-1",
+                "op": "list-models",
+                "timeout": 90000,
+                "providerId": "managed",
+                "providerType": "claude-code"
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -84672,18 +85723,59 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_67_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_67_3"
+        "mode": "models",
+        "provider": "codex",
+        "models": {
+          "data": [
+            {
+              "id": "fixture",
+              "description": "Test model",
+              "isDefault": true,
+              "supportedReasoningEfforts": [
+                {
+                  "reasoningEffort": "low",
+                  "description": "Fast"
+                },
+                {
+                  "reasoningEffort": "medium",
+                  "description": "Balanced"
+                }
+              ],
+              "displayName": "Fixture",
+              "hidden": false
+            }
+          ],
+          "nextCursor": null
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          [
+            {
+              "id": "fixture",
+              "description": "Test model",
+              "isDefault": true,
+              "supportedReasoningEfforts": [
+                {
+                  "reasoningEffort": "low",
+                  "description": "Fast"
+                },
+                {
+                  "reasoningEffort": "medium",
+                  "description": "Balanced"
+                }
+              ],
+              "name": "Fixture",
+              "reasoningEffortSupported": true
+            }
+          ]
+        ]
       }
     ]
   },
@@ -84691,18 +85783,22 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_103_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_103_3"
+        "mode": "models",
+        "provider": "codex",
+        "error": "provider stderr: invalid config"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "error": "provider stderr: invalid config"
+          }
+        ]
       }
     ]
   },
@@ -84710,18 +85806,22 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_112_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_112_3"
+        "mode": "shared",
+        "provider": "claude-code"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "before": 0,
+            "installs": 1
+          }
+        ]
       }
     ]
   },
@@ -84729,18 +85829,56 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_133_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_133_3"
+        "mode": "direct",
+        "provider": "claude-code",
+        "servers": [
+          {
+            "name": "jait",
+            "transport": "http",
+            "url": "http://gateway.test/mcp"
+          }
+        ],
+        "events": [
+          {
+            "type": "turn.completed"
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "events": [
+              {
+                "type": "session.started",
+                "matches": true
+              },
+              {
+                "type": "turn.completed",
+                "matches": true
+              }
+            ],
+            "requests": [
+              {
+                "node": "node-1",
+                "op": "start-session",
+                "timeout": 90000,
+                "servers": [
+                  {
+                    "name": "jait",
+                    "transport": "http",
+                    "url": "http://gateway.test/mcp"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -84748,18 +85886,44 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_167_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_167_3"
+        "mode": "runner",
+        "provider": "codex",
+        "events": [
+          {
+            "type": "provider.line",
+            "line": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Hello\"}}"
+          },
+          {
+            "type": "provider.turn-completed"
+          }
+        ]
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "events": [
+              {
+                "type": "session.started",
+                "matches": true
+              },
+              {
+                "type": "token",
+                "matches": true,
+                "content": "Hello"
+              },
+              {
+                "type": "turn.completed",
+                "matches": true
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -84767,18 +85931,21 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_231_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_231_3"
+        "mode": "missing",
+        "provider": "claude-code"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "error": "Remote session missing-session is no longer tracked on device node-1"
+          }
+        ]
       }
     ]
   },
@@ -84786,18 +85953,30 @@
     "id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_240_3",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteCli",
         "module": "reusedRemoteCliProvider",
-        "source": "packages/gateway/src/providers/remote-cli-provider.ts",
-        "source_test": "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "fixture": "gateway-src-providers-remote-cli-provider-test-5eeb2fd1",
-        "test": "tailstatic_packages_gateway_src_providers_remote_cli_provider_test_ts_240_3"
+        "mode": "fallback",
+        "provider": "claude-code"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "events": [
+              {
+                "type": "session.started",
+                "matches": true
+              },
+              {
+                "type": "turn.completed",
+                "matches": true
+              }
+            ]
+          }
+        ]
       }
     ]
   },

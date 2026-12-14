@@ -67,6 +67,7 @@ pub struct LoopExecutionWait {
     pub terminal_id: Utf16Text,
     pub execution_id: Utf16Text,
 }
+// Session broadcasts include the serialized metadata. Keep field order in sync with ChatLoopSchema.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatLoop {
@@ -76,9 +77,9 @@ pub struct ChatLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<Utf16Text>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed_milestones: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub measurement: Option<LoopMeasurement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_milestones: Option<usize>,
     pub status: String,
     pub iteration: f64,
     pub revision: f64,
@@ -95,12 +96,6 @@ pub struct ChatLoop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_start_iteration: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_turns: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub steering: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub continuation: Option<LoopContinuation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub stalled_checks: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchecked_turns: Option<f64>,
@@ -108,6 +103,12 @@ pub struct ChatLoop {
     pub last_turn_duration_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_turn_summary: Option<Utf16Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<LoopContinuation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steering: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<LoopMonitor>,
     pub updated_at: Utf16Text,

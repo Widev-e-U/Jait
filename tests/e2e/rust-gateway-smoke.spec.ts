@@ -438,6 +438,20 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
     const approval = page.getByRole('region', { name: 'Tool approval' })
     await expect(approval).toBeVisible({ timeout: 15_000 })
     await expect.poll(() => events).toEqual(['terminal.run', command])
+    if (action === 'reject') {
+      // Neither a notification batch nor a session grant may run this command.
+      // Leave the grant enabled to exercise the next two turns as well.
+      const requestId = pending
+      expect(requestId).toBeTruthy()
+      for (const path of [`${requestId}/approve-all`, `pending/${id}/approve-all`]) {
+        const batch = await request.post(`${API_URL}/api/consent/${path}`, { headers, data: {} })
+        expect(batch.ok()).toBeTruthy()
+        expect(await batch.json()).toMatchObject({ approvedCount: 0, requestIds: [] })
+        const current = await request.get(`${API_URL}/api/consent/${requestId}`, { headers })
+        expect(current.ok()).toBeTruthy()
+        expect(await current.json()).toMatchObject({ id: requestId, status: 'pending' })
+      }
+    }
     await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     await approval.getByRole('button', { name: approve ? 'Approve once' : 'Reject', exact: true }).click()
     const reply = `Fixture terminal ${cancel ? 'ending turn' : approve ? 'approved' : 'rejected'}`

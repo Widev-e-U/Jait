@@ -28,7 +28,10 @@ describe('compact chat progress', () => {
   })
 
   it('preserves the exact fill and never rounds an unfinished batch to 100%', () => {
-    const html = render(false, { ...loop, measurement })
+    const html = render(false, { ...loop, measurement, milestones: ['First', 'Batch', 'Last'], completedMilestones: 1 })
+    expect(html).toContain('<span class="loop-fill"></span><span class="loop-track"><span class="loop-fill"')
+    expect(html).toContain('<span class="loop-track"></span>')
+    expect(html).not.toContain('data-live=')
     expect(html).toContain('18/32 tests run · 56%')
     expect(html).toContain('flex-basis:56.25%')
     expect(loopProgress({ ...loop, measurement: { ...measurement, total: 1000, completed: 999 } }).percent).toBe(99)

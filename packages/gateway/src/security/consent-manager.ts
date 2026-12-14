@@ -7,9 +7,9 @@
  */
 
 import type { JaitDB } from "../db/connection.js";
-import { consentLog, consentSessionApprovals } from "../db/schema.js";
+import { consentLog, consentSessionApprovals, consentToolApprovals } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import type { ConsentLevel, PolicySource } from "./tool-permissions.js";
 
@@ -37,6 +37,7 @@ export interface ConsentRequest {
   createdAt: string;
   expiresAt: string;
   status: ConsentStatus;
+  canApproveForever?: boolean;
 }
 
 export interface ConsentDecision {
@@ -45,6 +46,7 @@ export interface ConsentDecision {
   approved: boolean;
   decidedAt: string;
   decidedVia: "click" | "voice" | "auto" | "timeout";
+  approvalScope?: "once" | "forever";
   reason?: string;
 }
 
@@ -63,6 +65,7 @@ export interface ConsentManagerOptions {
 
 interface PendingEntry {
   request: ConsentRequest;
+  approvalUserId?: string;
   resolve: (decision: ConsentDecision) => void;
   timer: ReturnType<typeof setTimeout>;
   /** Removes the abort listener registered by requestConsent, if any. */
@@ -100,6 +103,9 @@ export class ConsentManager {
     policy: ConsentRequestPolicy;
     sessionId: string;
     timeoutMs?: number;
+    /** Set by the executor when this action can use an account-wide tool approval. */
+    approvalUserId?: string;
+    onPending?: () => void;
     /**
      * When the waiting action is stopped first, the request is denied at once and
      * its prompt disappears. Without a signal the request waits for a decision or timeout.
@@ -110,6 +116,7 @@ export class ConsentManager {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + timeout);
 
+    const approvalUserId = this.db ? params.approvalUserId : undefined;
     const request: ConsentRequest = {
       id: uuidv7(),
       actionId: params.actionId,
@@ -122,6 +129,7 @@ export class ConsentManager {
       createdAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
       status: "pending",
+      ...(approvalUserId ? { canApproveForever: true } : {}),
     };
 
     return new Promise<ConsentDecision>((resolve) => {
@@ -129,7 +137,7 @@ export class ConsentManager {
         this.handleTimeout(request.id);
       }, timeout);
 
-      const entry: PendingEntry = { request, resolve, timer };
+      const entry: PendingEntry = { request, approvalUserId, resolve, timer };
       this.pending.set(request.id, entry);
       const signal = params.signal;
       if (signal) {
@@ -144,6 +152,8 @@ export class ConsentManager {
       this.onRequest?.(request);
       if (signal?.aborted) {
         this.decide(request.id, false, "auto", "cancelled: the action was stopped before a decision");
+      } else if (this.pending.has(request.id)) {
+        params.onPending?.();
       }
     });
   }
@@ -151,8 +161,47 @@ export class ConsentManager {
   /**
    * Approve a pending request. Returns false if the request doesn't exist.
    */
-  approve(requestId: string, via: ConsentDecision["decidedVia"] = "click", reason?: string): boolean {
-    return this.decide(requestId, true, via, reason);
+  approve(requestId: string, via: ConsentDecision["decidedVia"] = "click", reason?: string, scope?: "once"): boolean {
+    return this.decide(requestId, true, via, reason, scope);
+  }
+
+  approveForever(requestId: string, userId: string, reason?: string): "approved" | "missing" | "unavailable" {
+    const entry = this.pending.get(requestId);
+    if (!entry) return "missing";
+    if (entry.approvalUserId !== userId || !this.saveToolApproval(userId, entry.request.toolName)) {
+      return "unavailable";
+    }
+    this.decide(requestId, true, "click", reason, "forever");
+    return "approved";
+  }
+
+  listToolApprovals(userId: string) {
+    return this.db?.select({
+      toolName: consentToolApprovals.toolName,
+      approvedAt: consentToolApprovals.approvedAt,
+    }).from(consentToolApprovals).where(eq(consentToolApprovals.userId, userId))
+      .orderBy(consentToolApprovals.toolName).all() ?? [];
+  }
+
+  hasToolApproval(userId: string, toolName: string): boolean {
+    return Boolean(this.db?.select({ toolName: consentToolApprovals.toolName })
+      .from(consentToolApprovals).where(and(eq(consentToolApprovals.userId, userId), eq(consentToolApprovals.toolName, toolName))).get());
+  }
+
+  saveToolApproval(userId: string, toolName: string): boolean {
+    if (!this.db) return false;
+    this.db.insert(consentToolApprovals).values({ userId, toolName, approvedAt: new Date().toISOString() })
+      .onConflictDoNothing().run();
+    return true;
+  }
+
+  removeToolApproval(userId: string, toolName: string): void {
+    this.db?.delete(consentToolApprovals)
+      .where(and(eq(consentToolApprovals.userId, userId), eq(consentToolApprovals.toolName, toolName))).run();
+  }
+
+  clearToolApprovals(userId: string): void {
+    this.db?.delete(consentToolApprovals).where(eq(consentToolApprovals.userId, userId)).run();
   }
 
   /**
@@ -225,6 +274,7 @@ export class ConsentManager {
     approved: boolean,
     via: ConsentDecision["decidedVia"],
     reason?: string,
+    approvalScope?: ConsentDecision["approvalScope"],
   ): boolean {
     const entry = this.pending.get(requestId);
     if (!entry) return false;
@@ -238,6 +288,7 @@ export class ConsentManager {
       approved,
       decidedAt: new Date().toISOString(),
       decidedVia: via,
+      ...(approvalScope ? { approvalScope } : {}),
       reason,
     };
 

@@ -10,10 +10,10 @@
     "This inventory does not enumerate route/tool/schema/event contracts or prove gateway behavior."
   ],
   "summary": {
-    "test_files": 477,
-    "test_declarations": 4097,
-    "runtime_source_files": 507,
-    "source_files_without_direct_test_import": 152,
+    "test_files": 479,
+    "test_declarations": 4117,
+    "runtime_source_files": 512,
+    "source_files_without_direct_test_import": 153,
     "rust_verified_declarations": 1110,
     "retained_test_files": 2,
     "retained_test_declarations": 2
@@ -14423,6 +14423,64 @@
       ]
     },
     {
+      "path": "packages/gateway/src/routes/browser-profiles.test.ts",
+      "fingerprint": "4b86d8737075147b",
+      "lane": "native-integrations",
+      "direct_source_imports": [
+        "packages/gateway/src/config.ts",
+        "packages/gateway/src/routes/browser-profiles.ts",
+        "packages/gateway/src/security/http-auth.ts",
+        "packages/gateway/src/security/profile-browser.ts",
+        "packages/gateway/src/security/sandbox-manager.ts",
+        "packages/gateway/src/services/browser-profiles.ts"
+      ],
+      "declaration_count": 3,
+      "cases": [
+        {
+          "id": "packages/gateway/src/routes/browser-profiles.test.ts:34:3",
+          "line": 34,
+          "column": 3,
+          "name": "scopes profile selection to the owner and persists it across restarts",
+          "suite": [
+            "browser profiles"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/browser-profiles.test.ts:47:3",
+          "line": 47,
+          "column": 3,
+          "name": "excludes agent and Teams sessions during setup and revokes the viewer on close",
+          "suite": [
+            "browser profiles"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/browser-profiles.test.ts:70:3",
+          "line": 70,
+          "column": 3,
+          "name": "releases failed starts and closes active setups on shutdown",
+          "suite": [
+            "browser profiles"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        }
+      ]
+    },
+    {
       "path": "packages/gateway/src/routes/channels.test.ts",
       "fingerprint": "ca79e07e746e578d",
       "lane": "native-integrations",
@@ -14941,7 +14999,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat-crash-recovery.test.ts",
-      "fingerprint": "cf31ec628c03c402",
+      "fingerprint": "db3922d67288698e",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -14949,17 +15007,33 @@
         "packages/gateway/src/db/schema.ts",
         "packages/gateway/src/providers/contracts.ts",
         "packages/gateway/src/providers/registry.ts",
+        "packages/gateway/src/security/http-auth.ts",
         "packages/gateway/src/server.ts",
+        "packages/gateway/src/services/execution-sessions.ts",
         "packages/gateway/src/services/session-state.ts",
         "packages/gateway/src/services/sessions.ts",
         "packages/gateway/src/services/threads.ts",
         "packages/gateway/src/services/users.ts"
       ],
-      "declaration_count": 6,
+      "declaration_count": 7,
       "cases": [
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:95:3",
-          "line": 95,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:101:3",
+          "line": 101,
+          "column": 3,
+          "name": "runs startup recovery after shutdown cancellation (explicit stop: %s)",
+          "suite": [
+            "gateway crash chat recovery"
+          ],
+          "declaration": "it.each([false, true])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:163:3",
+          "line": 163,
           "column": 3,
           "name": "recovers a chat and a thread through gateway startup",
           "suite": [
@@ -14972,8 +15046,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:153:3",
-          "line": 153,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:221:3",
+          "line": 221,
           "column": 3,
           "name": "points recovered CLI sessions at the gateway's configured MCP port",
           "suite": [
@@ -14986,8 +15060,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:213:3",
-          "line": 213,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:281:3",
+          "line": 281,
           "column": 3,
           "name": "stops and asks instead of choosing a provider when none was recorded",
           "suite": [
@@ -15000,8 +15074,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:292:3",
-          "line": 292,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:360:3",
+          "line": 360,
           "column": 3,
           "name": "continues a durably marked turn with the saved correction and tool outcomes",
           "suite": [
@@ -15014,8 +15088,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:418:3",
-          "line": 418,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:486:3",
+          "line": 486,
           "column": 3,
           "name": "stops an automatic crash loop after three failed recoveries",
           "suite": [
@@ -15028,8 +15102,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:464:3",
-          "line": 464,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:532:3",
+          "line": 532,
           "column": 3,
           "name": "explains an interruption instead of clearing it silently when the chat is no longer active",
           "suite": [
@@ -29683,12 +29757,12 @@
     },
     {
       "path": "packages/gateway/src/services/bridge-reauth.test.ts",
-      "fingerprint": "cfaa48fcb47997b2",
+      "fingerprint": "a98f06dc02869a95",
       "lane": "security-execution",
       "direct_source_imports": [
         "packages/gateway/src/services/bridge-reauth.ts"
       ],
-      "declaration_count": 12,
+      "declaration_count": 15,
       "cases": [
         {
           "id": "packages/gateway/src/services/bridge-reauth.test.ts:16:3",
@@ -29764,6 +29838,20 @@
           "id": "packages/gateway/src/services/bridge-reauth.test.ts:75:3",
           "line": 75,
           "column": 3,
+          "name": "opens calendar authorization after Teams connects and preserves chat (access=%s)",
+          "suite": [
+            "Teams sign-in browser startup"
+          ],
+          "declaration": "it.each([true, false])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:93:3",
+          "line": 93,
+          "column": 3,
           "name": "retries an unexpected DuckDuckGo page before showing the sign-in view",
           "suite": [
             "Teams sign-in browser startup"
@@ -29775,8 +29863,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:85:3",
-          "line": 85,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:103:3",
+          "line": 103,
           "column": 3,
           "name": "stops and reports an error if the search page persists",
           "suite": [
@@ -29789,8 +29877,36 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:94:3",
-          "line": 94,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:112:3",
+          "line": 112,
+          "column": 3,
+          "name": "opens the passkey chooser only in the current owner’s Microsoft login",
+          "suite": [
+            "Teams sign-in browser startup"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:135:3",
+          "line": 135,
+          "column": 3,
+          "name": "resolves only the signed-in user’s saved Microsoft email and keeps it out of the result",
+          "suite": [
+            "Teams sign-in browser startup"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:157:3",
+          "line": 157,
           "column": 3,
           "name": "fills the Microsoft email field once after a delayed redirect",
           "suite": [
@@ -29803,8 +29919,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:117:3",
-          "line": 117,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:180:3",
+          "line": 180,
           "column": 3,
           "name": "preserves a Microsoft email already present in the field",
           "suite": [
@@ -29817,8 +29933,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:129:3",
-          "line": 129,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:192:3",
+          "line": 192,
           "column": 3,
           "name": "allows external identity providers reached from Teams",
           "suite": [
@@ -29831,8 +29947,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:138:3",
-          "line": 138,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:201:3",
+          "line": 201,
           "column": 3,
           "name": "uses only a dedicated tenant importer",
           "suite": [
@@ -29845,8 +29961,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/bridge-reauth.test.ts:143:3",
-          "line": 143,
+          "id": "packages/gateway/src/services/bridge-reauth.test.ts:206:3",
+          "line": 206,
           "column": 3,
           "name": "rejects malformed tenant IDs without starting a browser",
           "suite": [
@@ -30842,7 +30958,7 @@
     },
     {
       "path": "packages/gateway/src/services/calendar/service.test.ts",
-      "fingerprint": "af5e8e61a527a7f1",
+      "fingerprint": "642df763e0c0bb08",
       "lane": "native-integrations",
       "direct_source_imports": [
         "packages/gateway/src/db/connection.ts",
@@ -30850,7 +30966,7 @@
         "packages/gateway/src/services/calendar/service.ts",
         "packages/gateway/src/services/user-secrets.ts"
       ],
-      "declaration_count": 8,
+      "declaration_count": 10,
       "cases": [
         {
           "id": "packages/gateway/src/services/calendar/service.test.ts:30:3",
@@ -31015,12 +31131,40 @@
           ],
           "boundary": "public-behavior-or-isolated-protocol-fixture",
           "parity_review": "Reviewed all current original mailbox/calendar declarations. Every prior Rust matcher is unchanged (19 declarations; merge-expiry-selected.py and expiry-drift-id-map.json). Four new declarations retain fake-Date inputs, explicit expiry/boundary/replay outcomes and zero/single fetch assertions. All network access is stubbed and SQLite is in-memory. Fresh source-bound TypeScript reference evidence passes; runtime source reviews and native implementation acceptance remain separate."
+        },
+        {
+          "id": "packages/gateway/src/services/calendar/service.test.ts:193:3",
+          "line": 193,
+          "column": 3,
+          "name": "discards denied and cancelled authorizations",
+          "suite": [
+            "Teams calendar"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/calendar/service.test.ts:203:3",
+          "line": 203,
+          "column": 3,
+          "name": "links once per user, refreshes access and reads updated occurrences",
+          "suite": [
+            "Teams calendar"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         }
       ]
     },
     {
       "path": "packages/gateway/src/services/chat-loops.test.ts",
-      "fingerprint": "8e9f2844cfd082cb",
+      "fingerprint": "48139fca3d951cbb",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -31031,7 +31175,7 @@
         "packages/gateway/src/services/system-one.ts",
         "packages/gateway/src/tools/loop-tools.ts"
       ],
-      "declaration_count": 41,
+      "declaration_count": 42,
       "cases": [
         {
           "id": "packages/gateway/src/services/chat-loops.test.ts:27:3",
@@ -31598,6 +31742,20 @@
           "line": 546,
           "column": 3,
           "name": "requires a separate supported verdict for every acceptance criterion",
+          "suite": [
+            "persistent chat goal loops"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/chat-loops.test.ts:554:3",
+          "line": 554,
+          "column": 3,
+          "name": "reports measured checkpoints without treating a full count as verification",
           "suite": [
             "persistent chat goal loops"
           ],
@@ -41373,6 +41531,83 @@
       ]
     },
     {
+      "path": "packages/gateway/src/services/persona-self-check.test.ts",
+      "fingerprint": "ed70bcd30034b0c0",
+      "lane": "http-tools-config",
+      "direct_source_imports": [
+        "packages/gateway/src/config.ts",
+        "packages/gateway/src/db/index.ts",
+        "packages/gateway/src/providers/registry.ts",
+        "packages/gateway/src/services/agent-control.ts",
+        "packages/gateway/src/services/jait-llm.ts",
+        "packages/gateway/src/services/persona-self-check.ts",
+        "packages/gateway/src/services/sessions.ts",
+        "packages/gateway/src/services/system-one.ts",
+        "packages/gateway/src/services/team-chat.ts",
+        "packages/gateway/src/services/threads.ts",
+        "packages/gateway/src/services/users.ts"
+      ],
+      "declaration_count": 4,
+      "cases": [
+        {
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:61:3",
+          "line": 61,
+          "column": 3,
+          "name": "checks on startup and every 30 minutes and keeps idle decisions silent",
+          "suite": [
+            "saved-agent self-checks"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:76:3",
+          "line": 76,
+          "column": 3,
+          "name": "uses the assigned provider model without System One and opens a supervised, deduplicated update thread",
+          "suite": [
+            "saved-agent self-checks"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:93:3",
+          "line": 93,
+          "column": 3,
+          "name": "cancels a decision on global stop and discards a late result",
+          "suite": [
+            "saved-agent self-checks"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:107:3",
+          "line": 107,
+          "column": 3,
+          "name": "queues supervised team work for an owned open milestone",
+          "suite": [
+            "saved-agent self-checks"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        }
+      ]
+    },
+    {
       "path": "packages/gateway/src/services/preview-runner.test.ts",
       "fingerprint": "e246bca13b5dbae7",
       "lane": "native-integrations",
@@ -47293,7 +47528,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-chat.test.ts",
-      "fingerprint": "e439c637aaa880de",
+      "fingerprint": "235216b597d283fd",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -47308,7 +47543,7 @@
         "packages/gateway/src/tools/team-chat-tools.ts",
         "packages/gateway/src/tools/user-notify-tool.ts"
       ],
-      "declaration_count": 67,
+      "declaration_count": 68,
       "cases": [
         {
           "id": "packages/gateway/src/services/team-chat.test.ts:46:3",
@@ -47633,8 +47868,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:488:3",
-          "line": 488,
+          "id": "packages/gateway/src/services/team-chat.test.ts:489:3",
+          "line": 489,
           "column": 3,
           "name": "leaves plain-language rules to the general agent prompt, keeping only team addressing",
           "suite": [
@@ -47647,8 +47882,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:497:3",
-          "line": 497,
+          "id": "packages/gateway/src/services/team-chat.test.ts:499:3",
+          "line": 499,
           "column": 3,
           "name": "requires root coordinators and intermediate managers to verify completion",
           "suite": [
@@ -47661,8 +47896,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:509:3",
-          "line": 509,
+          "id": "packages/gateway/src/services/team-chat.test.ts:511:3",
+          "line": 511,
           "column": 3,
           "name": "derives leadership from current reporting lines rather than names or personas",
           "suite": [
@@ -47675,8 +47910,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:518:3",
-          "line": 518,
+          "id": "packages/gateway/src/services/team-chat.test.ts:520:3",
+          "line": 520,
           "column": 3,
           "name": "queues one completion review for a worker outcome and reuses the manager thread",
           "suite": [
@@ -47689,8 +47924,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:537:3",
-          "line": 537,
+          "id": "packages/gateway/src/services/team-chat.test.ts:539:3",
+          "line": 539,
           "column": 3,
           "name": "checks deep outcomes once per delivery without bypassing ordinary handoff limits",
           "suite": [
@@ -47703,8 +47938,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:561:3",
-          "line": 561,
+          "id": "packages/gateway/src/services/team-chat.test.ts:563:3",
+          "line": 563,
           "column": 3,
           "name": "reconciles an outcome committed before its completion event after restart",
           "suite": [
@@ -47717,8 +47952,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:581:3",
-          "line": 581,
+          "id": "packages/gateway/src/services/team-chat.test.ts:583:3",
+          "line": 583,
           "column": 3,
           "name": "recovers a deep failed delivery once after restart without replaying the worker",
           "suite": [
@@ -47731,8 +47966,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:603:3",
-          "line": 603,
+          "id": "packages/gateway/src/services/team-chat.test.ts:605:3",
+          "line": 605,
           "column": 3,
           "name": "does not ask the same backend to recover a harness failure: %s",
           "suite": [
@@ -47745,8 +47980,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:629:3",
-          "line": 629,
+          "id": "packages/gateway/src/services/team-chat.test.ts:631:3",
+          "line": 631,
           "column": 3,
           "name": "fails a delivery whose room row vanishes instead of leaking its running slot",
           "suite": [
@@ -47759,8 +47994,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:642:3",
-          "line": 642,
+          "id": "packages/gateway/src/services/team-chat.test.ts:644:3",
+          "line": 644,
           "column": 3,
           "name": "classifies stale-session faults as retryable dispatches",
           "suite": [
@@ -47773,8 +48008,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:654:3",
-          "line": 654,
+          "id": "packages/gateway/src/services/team-chat.test.ts:656:3",
+          "line": 656,
           "column": 3,
           "name": "does not associate an older outcome with a later turn in a reused thread",
           "suite": [
@@ -47787,8 +48022,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:674:3",
-          "line": 674,
+          "id": "packages/gateway/src/services/team-chat.test.ts:676:3",
+          "line": 676,
           "column": 3,
           "name": "does not overwrite a stopped delivery after late %s",
           "suite": [
@@ -47801,8 +48036,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:693:3",
-          "line": 693,
+          "id": "packages/gateway/src/services/team-chat.test.ts:695:3",
+          "line": 695,
           "column": 3,
           "name": "routes outcome verification to an intermediate manager before the root coordinator",
           "suite": [
@@ -47815,8 +48050,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:704:3",
-          "line": 704,
+          "id": "packages/gateway/src/services/team-chat.test.ts:706:3",
+          "line": 706,
           "column": 3,
           "name": "checks final dispatcher results even when the worker does not explicitly post",
           "suite": [
@@ -47829,8 +48064,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:716:3",
-          "line": 716,
+          "id": "packages/gateway/src/services/team-chat.test.ts:718:3",
+          "line": 718,
           "column": 3,
           "name": "does not route outcome checks outside selected room membership",
           "suite": [
@@ -47843,8 +48078,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:728:3",
-          "line": 728,
+          "id": "packages/gateway/src/services/team-chat.test.ts:730:3",
+          "line": 730,
           "column": 3,
           "name": "does not wake leaders for untracked claims or paused managers, but reopens a completed goal",
           "suite": [
@@ -47857,8 +48092,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:751:3",
-          "line": 751,
+          "id": "packages/gateway/src/services/team-chat.test.ts:753:3",
+          "line": 753,
           "column": 3,
           "name": "runs assignments in persona threads without creating ordinary chats",
           "suite": [
@@ -47871,8 +48106,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:761:3",
-          "line": 761,
+          "id": "packages/gateway/src/services/team-chat.test.ts:763:3",
+          "line": 763,
           "column": 3,
           "name": "keeps addressed agent status updates passive",
           "suite": [
@@ -47885,8 +48120,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:768:3",
-          "line": 768,
+          "id": "packages/gateway/src/services/team-chat.test.ts:770:3",
+          "line": 770,
           "column": 3,
           "name": "ranks expertise and explicit names, excluding paused members",
           "suite": [
@@ -47899,8 +48134,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:776:3",
-          "line": 776,
+          "id": "packages/gateway/src/services/team-chat.test.ts:778:3",
+          "line": 778,
           "column": 3,
           "name": "routes user messages, persists the chosen recipient and deduplicates retries",
           "suite": [
@@ -47913,8 +48148,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:794:3",
-          "line": 794,
+          "id": "packages/gateway/src/services/team-chat.test.ts:796:3",
+          "line": 796,
           "column": 3,
           "name": "uses configured System One and falls back on failure or invalid recipients",
           "suite": [
@@ -47927,8 +48162,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:819:3",
-          "line": 819,
+          "id": "packages/gateway/src/services/team-chat.test.ts:821:3",
+          "line": 821,
           "column": 3,
           "name": "does not write to a closed database when an in-flight delivery finishes",
           "suite": [
@@ -47941,8 +48176,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:831:3",
-          "line": 831,
+          "id": "packages/gateway/src/services/team-chat.test.ts:833:3",
+          "line": 833,
           "column": 3,
           "name": "reuses one room for the connected hierarchy and follows membership changes",
           "suite": [
@@ -47955,8 +48190,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:841:3",
-          "line": 841,
+          "id": "packages/gateway/src/services/team-chat.test.ts:843:3",
+          "line": 843,
           "column": 3,
           "name": "persists the neutral source-chat persona and deduplicates retry handoffs",
           "suite": [
@@ -47969,8 +48204,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:858:3",
-          "line": 858,
+          "id": "packages/gateway/src/services/team-chat.test.ts:860:3",
+          "line": 860,
           "column": 3,
           "name": "keeps the visible relay verbatim and labels the receiving model context",
           "suite": [
@@ -47983,8 +48218,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:876:3",
-          "line": 876,
+          "id": "packages/gateway/src/services/team-chat.test.ts:878:3",
+          "line": 878,
           "column": 3,
           "name": "caps new handoffs and refuses to steer a full-access target from a supervised source",
           "suite": [
@@ -47997,8 +48232,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:901:3",
-          "line": 901,
+          "id": "packages/gateway/src/services/team-chat.test.ts:903:3",
+          "line": 903,
           "column": 3,
           "name": "returns an attributed reply to the inviting chat from the existing work thread",
           "suite": [
@@ -48011,8 +48246,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:932:3",
-          "line": 932,
+          "id": "packages/gateway/src/services/team-chat.test.ts:934:3",
+          "line": 934,
           "column": 3,
           "name": "runs independent threads for the same agent without duplicate execution",
           "suite": [
@@ -48025,8 +48260,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:948:3",
-          "line": 948,
+          "id": "packages/gateway/src/services/team-chat.test.ts:950:3",
+          "line": 950,
           "column": 3,
           "name": "targets existing work without impersonating another agent or crossing rooms",
           "suite": [
@@ -48039,8 +48274,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:958:3",
-          "line": 958,
+          "id": "packages/gateway/src/services/team-chat.test.ts:960:3",
+          "line": 960,
           "column": 3,
           "name": "requires independent verification for the current goal and evidence for all criteria",
           "suite": [
@@ -48053,8 +48288,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:975:3",
-          "line": 975,
+          "id": "packages/gateway/src/services/team-chat.test.ts:977:3",
+          "line": 977,
           "column": 3,
           "name": "resumes the coordinator once when they finish a turn with an unstaffed review",
           "suite": [
@@ -48067,8 +48302,22 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:993:3",
-          "line": 993,
+          "id": "packages/gateway/src/services/team-chat.test.ts:995:3",
+          "line": 995,
+          "column": 3,
+          "name": "follows up once after a completed coordinator review reports a blocker",
+          "suite": [
+            "persistent team coordination"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/team-chat.test.ts:1018:3",
+          "line": 1018,
           "column": 3,
           "name": "does not wake the coordinator while a reviewer is already running",
           "suite": [
@@ -48081,8 +48330,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1017:3",
-          "line": 1017,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1042:3",
+          "line": 1042,
           "column": 3,
           "name": "recovers queued work and surfaces interrupted work without replaying it",
           "suite": [
@@ -48095,8 +48344,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1029:3",
-          "line": 1029,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1054:3",
+          "line": 1054,
           "column": 3,
           "name": "treats explicit blockers as failed and asks the manager to recover once",
           "suite": [
@@ -48109,8 +48358,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1049:3",
-          "line": 1049,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1074:3",
+          "line": 1074,
           "column": 3,
           "name": "escalates provider failures once and stops when the coordinator also fails",
           "suite": [
@@ -48123,8 +48372,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1060:3",
-          "line": 1060,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1085:3",
+          "line": 1085,
           "column": 3,
           "name": "does not wake paused managers or recover a closed goal",
           "suite": [
@@ -48137,8 +48386,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1075:3",
-          "line": 1075,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1100:3",
+          "line": 1100,
           "column": 3,
           "name": "uses persisted order for same-millisecond outcomes: $status",
           "suite": [
@@ -48151,8 +48400,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1100:3",
-          "line": 1100,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1125:3",
+          "line": 1125,
           "column": 3,
           "name": "reads back room history in post order for messages created in the same millisecond",
           "suite": [
@@ -48165,8 +48414,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1109:3",
-          "line": 1109,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1134:3",
+          "line": 1134,
           "column": 3,
           "name": "settles a same-turn blocker resolved by verification as completed on repeated turns",
           "suite": [
@@ -48179,8 +48428,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1127:3",
-          "line": 1127,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1152:3",
+          "line": 1152,
           "column": 3,
           "name": "bounds handoff loops and makes paused-recipient failures visible",
           "suite": [
@@ -48193,8 +48442,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1135:3",
-          "line": 1135,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1160:3",
+          "line": 1160,
           "column": 3,
           "name": "#271 postNoRouting creates a passive question message with no deliveries",
           "suite": [
@@ -48207,8 +48456,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1149:3",
-          "line": 1149,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1174:3",
+          "line": 1174,
           "column": 3,
           "name": "blocks self-assignment without targetSessionId to prevent duplicate self-cloning",
           "suite": [
@@ -48221,8 +48470,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1159:3",
-          "line": 1159,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1184:3",
+          "line": 1184,
           "column": 3,
           "name": "reuses the manager's active running thread for recovery escalations and milestone wakeups",
           "suite": [
@@ -48235,8 +48484,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/team-chat.test.ts:1184:3",
-          "line": 1184,
+          "id": "packages/gateway/src/services/team-chat.test.ts:1209:3",
+          "line": 1209,
           "column": 3,
           "name": "hands running deliveries with pending restart recovery over instead of interrupting them",
           "suite": [
@@ -53826,16 +54075,30 @@
     },
     {
       "path": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts",
-      "fingerprint": "e2deb5a67471cb53",
+      "fingerprint": "aa4ecdedacaa0f05",
       "lane": "native-integrations",
       "direct_source_imports": [
         "packages/gateway/src/surfaces/browser-cursor.cjs"
       ],
-      "declaration_count": 4,
+      "declaration_count": 5,
       "cases": [
         {
           "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:6:3",
           "line": 6,
+          "column": 3,
+          "name": "can click controls when Chromium requires Trusted Types",
+          "suite": [
+            "agent browser cursor"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:17:3",
+          "line": 17,
           "column": 3,
           "name": "ignores user pointer movement during and after an agent click",
           "suite": [
@@ -53848,8 +54111,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:31:3",
-          "line": 31,
+          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:42:3",
+          "line": 42,
           "column": 3,
           "name": "clicks only the unique unchanged control on the original document",
           "suite": [
@@ -53862,8 +54125,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:50:3",
-          "line": 50,
+          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:61:3",
+          "line": 61,
           "column": 3,
           "name": "rechecks the reviewed form destination and fields before clicking",
           "suite": [
@@ -53876,8 +54139,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:71:3",
-          "line": 71,
+          "id": "packages/gateway/src/surfaces/browser-cursor.integration.test.ts:82:3",
+          "line": 82,
           "column": 3,
           "name": "stops before the click if the control changes or the action is cancelled while moving",
           "suite": [
@@ -59179,9 +59442,10 @@
     },
     {
       "path": "packages/gateway/src/tools/browser-chat.test.ts",
-      "fingerprint": "b59c7c23e82c4af7",
+      "fingerprint": "f1a27ad942d5a1be",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
+        "packages/gateway/src/services/browser-profiles.ts",
         "packages/gateway/src/services/preview.ts",
         "packages/gateway/src/services/user-questions.ts",
         "packages/gateway/src/tools/browser-handoff.ts",
@@ -59189,11 +59453,11 @@
         "packages/gateway/src/tools/preview-tools.ts",
         "packages/gateway/src/tools/surface-tools.ts"
       ],
-      "declaration_count": 17,
+      "declaration_count": 20,
       "cases": [
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:36:3",
-          "line": 36,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:40:3",
+          "line": 40,
           "column": 3,
           "name": "blocks browser actions throughout handoff and resumes only after Done",
           "suite": [
@@ -59206,8 +59470,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:54:3",
-          "line": 54,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:58:3",
+          "line": 58,
           "column": 3,
           "name": "opens a usable agent preview and preserves takeover across reuse and replacement",
           "suite": [
@@ -59220,8 +59484,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:75:3",
-          "line": 75,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:79:3",
+          "line": 79,
           "column": 3,
           "name": "exposes a live browser for each chat without starting a project server",
           "suite": [
@@ -59234,8 +59498,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:83:3",
-          "line": 83,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:87:3",
+          "line": 87,
           "column": 3,
           "name": "blocks browser tools during user takeover and permits explicit resumption",
           "suite": [
@@ -59248,8 +59512,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:94:3",
-          "line": 94,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:98:3",
+          "line": 98,
           "column": 3,
           "name": "rejects a browser owned by another chat",
           "suite": [
@@ -59262,8 +59526,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:99:3",
-          "line": 99,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:103:3",
+          "line": 103,
           "column": 3,
           "name": "shows surfaces.start browsers in the chat and reuses the same browser",
           "suite": [
@@ -59276,8 +59540,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:112:3",
-          "line": 112,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:116:3",
+          "line": 116,
           "column": 3,
           "name": "does not create a blank browser when an inspection runs before navigation",
           "suite": [
@@ -59290,8 +59554,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:118:3",
-          "line": 118,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:122:3",
+          "line": 122,
           "column": 3,
           "name": "opens a live browser without a URL, then inspects without losing the current page",
           "suite": [
@@ -59304,8 +59568,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:134:3",
-          "line": 134,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:138:3",
+          "line": 138,
           "column": 3,
           "name": "does not start a browser for cancelled or sessionless inspection",
           "suite": [
@@ -59318,8 +59582,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:141:3",
-          "line": 141,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:145:3",
+          "line": 145,
           "column": 3,
           "name": "suppresses unified inspection for secret-safe sessions",
           "suite": [
@@ -59332,8 +59596,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:152:3",
-          "line": 152,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:156:3",
+          "line": 156,
           "column": 3,
           "name": "deduplicates simultaneous browser starts",
           "suite": [
@@ -59346,8 +59610,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:161:3",
-          "line": 161,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:165:3",
+          "line": 165,
           "column": 3,
           "name": "recovers an idle browser with its page and takeover state",
           "suite": [
@@ -59360,8 +59624,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:175:3",
-          "line": 175,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:179:3",
+          "line": 179,
           "column": 3,
           "name": "opens the next URL after idle suspension without a separate restart call",
           "suite": [
@@ -59374,8 +59638,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:187:3",
-          "line": 187,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:191:3",
+          "line": 191,
           "column": 3,
           "name": "reopens a stopped blank browser and navigates to the requested URL",
           "suite": [
@@ -59388,8 +59652,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:199:3",
-          "line": 199,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:203:3",
+          "line": 203,
           "column": 3,
           "name": "reopens a stopped blank browser for inspection and respects takeover",
           "suite": [
@@ -59402,8 +59666,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:214:3",
-          "line": 214,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:218:3",
+          "line": 218,
           "column": 3,
           "name": "preserves user takeover when opening a suspended browser",
           "suite": [
@@ -59416,12 +59680,54 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/browser-chat.test.ts:224:3",
-          "line": 224,
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:228:3",
+          "line": 228,
           "column": 3,
           "name": "restarts an agent browser without creating a project server or dropping takeover",
           "suite": [
             "chat agent browser"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:254:3",
+          "line": 254,
+          "column": 3,
+          "name": "only changes defaults with interactive approval for an owned profile",
+          "suite": [
+            "agent profile setup"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:269:3",
+          "line": 269,
+          "column": 3,
+          "name": "cannot attach to or close private setup or open arbitrary internal URLs",
+          "suite": [
+            "agent profile setup"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/browser-chat.test.ts:281:3",
+          "line": 281,
+          "column": 3,
+          "name": "opens the approved profile once, preserves defaults and respects takeover",
+          "suite": [
+            "agent profile setup"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -65053,9 +65359,10 @@
     },
     {
       "path": "packages/gateway/src/tools/preview-tools.test.ts",
-      "fingerprint": "6cc30b210f7c4642",
+      "fingerprint": "a86c0359ea35ea7f",
       "lane": "native-integrations",
       "direct_source_imports": [
+        "packages/gateway/src/services/browser-profiles.ts",
         "packages/gateway/src/surfaces/registry.ts",
         "packages/gateway/src/tools/agent-loop.ts",
         "packages/gateway/src/tools/contracts.ts",
@@ -65065,8 +65372,8 @@
       "declaration_count": 10,
       "cases": [
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:9:3",
-          "line": 9,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:10:3",
+          "line": 10,
           "column": 3,
           "name": "exposes browser tools while retaining legacy execution without duplicate schemas",
           "suite": [
@@ -65079,8 +65386,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:36:3",
-          "line": 36,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:37:3",
+          "line": 37,
           "column": 3,
           "name": "validates supplied URLs before starting the canonical browser tool",
           "suite": [
@@ -65093,8 +65400,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:54:3",
-          "line": 54,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:58:3",
+          "line": 58,
           "column": 3,
           "name": "starts a managed preview and broadcasts panel state",
           "suite": [
@@ -65107,8 +65414,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:125:3",
-          "line": 125,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:129:3",
+          "line": 129,
           "column": 3,
           "name": "uses the MCP session when starting previews from MCP calls",
           "suite": [
@@ -65121,8 +65428,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:181:3",
-          "line": 181,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:185:3",
+          "line": 185,
           "column": 3,
           "name": "syncs the browser collaboration record when opening a preview",
           "suite": [
@@ -65135,8 +65442,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:213:3",
-          "line": 213,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:217:3",
+          "line": 217,
           "column": 3,
           "name": "does not open the preview panel when preview start fails",
           "suite": [
@@ -65149,8 +65456,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:275:3",
-          "line": 275,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:279:3",
+          "line": 279,
           "column": 3,
           "name": "does not open the preview panel when preview start fails",
           "suite": [
@@ -65163,8 +65470,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:342:3",
-          "line": 342,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:346:3",
+          "line": 346,
           "column": 3,
           "name": "omits screenshots by default and reports browser error counts",
           "suite": [
@@ -65177,8 +65484,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:381:3",
-          "line": 381,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:385:3",
+          "line": 385,
           "column": 3,
           "name": "keeps screenshots when explicitly requested",
           "suite": [
@@ -65191,8 +65498,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/preview-tools.test.ts:413:3",
-          "line": 413,
+          "id": "packages/gateway/src/tools/preview-tools.test.ts:417:3",
+          "line": 417,
           "column": 3,
           "name": "restarts the preview session",
           "suite": [
@@ -71473,16 +71780,28 @@
     },
     {
       "path": "packages/gateway/src/tools/user-notify-tool.test.ts",
-      "fingerprint": "3d98d1ff5a9df5b0",
+      "fingerprint": "f120f3d0a6433b3d",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/tools/user-notify-tool.ts"
       ],
-      "declaration_count": 5,
+      "declaration_count": 6,
       "cases": [
         {
           "id": "packages/gateway/src/tools/user-notify-tool.test.ts:6:1",
           "line": 6,
+          "column": 1,
+          "name": "tells agents when to stay quiet and how to write for someone who has not followed the work",
+          "suite": [],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:19:1",
+          "line": 19,
           "column": 1,
           "name": "requires an owned saved-agent chat or thread",
           "suite": [],
@@ -71493,8 +71812,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:20:1",
-          "line": 20,
+          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:33:1",
+          "line": 33,
           "column": 1,
           "name": "posts saved-agent updates and notifies the owner with a direct chat link",
           "suite": [],
@@ -71505,8 +71824,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:42:1",
-          "line": 42,
+          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:55:1",
+          "line": 55,
           "column": 1,
           "name": "lets the usual reply handle notification from within the direct chat",
           "suite": [],
@@ -71517,8 +71836,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:57:1",
-          "line": 57,
+          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:70:1",
+          "line": 70,
           "column": 1,
           "name": "uses the automatic completion ID for an authored result without a title",
           "suite": [],
@@ -71529,8 +71848,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:75:1",
-          "line": 75,
+          "id": "packages/gateway/src/tools/user-notify-tool.test.ts:88:1",
+          "line": 88,
           "column": 1,
           "name": "queues no notification when the direct message could not be saved",
           "suite": [],
@@ -74752,19 +75071,12 @@
     },
     {
       "path": "packages/gateway/scripts/package-desktop.mjs",
-      "fingerprint": "88a3a82678efbe1a",
+      "fingerprint": "7752d883796e164c",
       "lane": "http-tools-config",
       "direct_test_references": [],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.desktop-package-graph-and-failures",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        }
-      ],
-      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage.",
-      "parity_review": "Execute the production packager with Node in an isolated synthetic dependency tree: workspace file allowlist, external .git/node_modules exclusions, ancestor-cycle termination, two shared dependency versions with nested placement, optional/peer-optional skips, required dependency and missing build errors, manifest and executable runtime mode, old output replacement. No installs or host project packages are staged. Linux only; target-OS execution remains separate. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
     },
     {
       "path": "packages/gateway/scripts/security-smoke.ts",
@@ -74777,7 +75089,7 @@
     },
     {
       "path": "packages/gateway/scripts/smoke-desktop.mjs",
-      "fingerprint": "0be6b2dd2b4954cf",
+      "fingerprint": "d3a0ed92944e8068",
       "lane": "http-tools-config",
       "direct_test_references": [],
       "status": "pending",
@@ -75435,6 +75747,7 @@
         "packages/gateway/src/routes/auth-refresh.test.ts",
         "packages/gateway/src/routes/auth-settings.test.ts",
         "packages/gateway/src/routes/browser-devtools.test.ts",
+        "packages/gateway/src/routes/browser-profiles.test.ts",
         "packages/gateway/src/routes/channels.test.ts",
         "packages/gateway/src/routes/chat-auth.test.ts",
         "packages/gateway/src/routes/chat-crash-recovery.test.ts",
@@ -75515,6 +75828,7 @@
         "packages/gateway/src/services/jait-models.test.ts",
         "packages/gateway/src/services/orchestration/in-process-agent.test.ts",
         "packages/gateway/src/services/orchestration/in-process-worker.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/sprint12.test.ts",
         "packages/gateway/src/sprint2.test.ts",
         "packages/gateway/src/sprint3.test.ts",
@@ -75720,6 +76034,7 @@
         "packages/gateway/src/services/loop-checks.test.ts",
         "packages/gateway/src/services/mobile-push.test.ts",
         "packages/gateway/src/services/node-permissions.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/project-repositories.test.ts",
         "packages/gateway/src/services/projects.test.ts",
         "packages/gateway/src/services/provider-accounts.test.ts",
@@ -76026,7 +76341,7 @@
     },
     {
       "path": "packages/gateway/src/index.ts",
-      "fingerprint": "419b97b6d58d045e",
+      "fingerprint": "826151f500efd409",
       "lane": "http-tools-config",
       "direct_test_references": [],
       "status": "pending",
@@ -77406,6 +77721,7 @@
         "packages/gateway/src/routes/threads-diff-stats.test.ts",
         "packages/gateway/src/routes/threads.test.ts",
         "packages/gateway/src/services/orchestration/acp-worker.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/provider-accounts.test.ts",
         "packages/gateway/src/threads.test.ts",
         "packages/gateway/src/tools/agent-acp-runner.test.ts",
@@ -77828,6 +78144,17 @@
       "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
+      "path": "packages/gateway/src/routes/browser-profiles.ts",
+      "fingerprint": "348edb903b09b2b5",
+      "lane": "native-integrations",
+      "direct_test_references": [
+        "packages/gateway/src/routes/browser-profiles.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
       "path": "packages/gateway/src/routes/calendar.ts",
       "fingerprint": "ff196a738fb274bb",
       "lane": "native-integrations",
@@ -77908,7 +78235,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.ts",
-      "fingerprint": "ecd408357ac9da2e",
+      "fingerprint": "50770259cdee9b0c",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-runtime.test.ts",
@@ -78206,7 +78533,7 @@
     },
     {
       "path": "packages/gateway/src/routes/email.ts",
-      "fingerprint": "5a6ac1fe2d9cb556",
+      "fingerprint": "785468112a6bdd2f",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/routes/email.test.ts"
@@ -78454,7 +78781,7 @@
     },
     {
       "path": "packages/gateway/src/routes/messenger.ts",
-      "fingerprint": "3bcabee9f1874d35",
+      "fingerprint": "319a05a1c63376a5",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/messenger-notification-image.test.ts"
@@ -79293,8 +79620,10 @@
         "packages/gateway/src/routes/auth-refresh.test.ts",
         "packages/gateway/src/routes/auth-settings.test.ts",
         "packages/gateway/src/routes/browser-devtools.test.ts",
+        "packages/gateway/src/routes/browser-profiles.test.ts",
         "packages/gateway/src/routes/channels.test.ts",
         "packages/gateway/src/routes/chat-auth.test.ts",
+        "packages/gateway/src/routes/chat-crash-recovery.test.ts",
         "packages/gateway/src/routes/chat-fork.test.ts",
         "packages/gateway/src/routes/chat-image.test.ts",
         "packages/gateway/src/routes/chat-loops.test.ts",
@@ -79458,6 +79787,17 @@
       "parity_review": "HS256 signer emits preview purpose/resource/subject and 3600s lifetime; verifier checks resource/purpose/string subject. Signed invalid claims, expired/not-yet-valid JWT, unsupported algorithm, wrong key and malformed token all reject. No real credentials or remote services. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
     },
     {
+      "path": "packages/gateway/src/security/profile-browser.ts",
+      "fingerprint": "65982bac3757fd58",
+      "lane": "security-execution",
+      "direct_test_references": [
+        "packages/gateway/src/routes/browser-profiles.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
       "path": "packages/gateway/src/security/request-origin.ts",
       "fingerprint": "ca99029f305a2103",
       "lane": "security-execution",
@@ -79484,10 +79824,11 @@
     },
     {
       "path": "packages/gateway/src/security/sandbox-manager.ts",
-      "fingerprint": "802ab1a9119981ad",
+      "fingerprint": "ad916196bd61595a",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/os-control/resolver.test.ts",
+        "packages/gateway/src/routes/browser-profiles.test.ts",
         "packages/gateway/src/security/agent-sandbox-lifecycle.integration.test.ts",
         "packages/gateway/src/security/agent-sandbox-lifecycle.test.ts",
         "packages/gateway/src/security/sandbox-manager.test.ts",
@@ -79670,7 +80011,7 @@
     },
     {
       "path": "packages/gateway/src/server.ts",
-      "fingerprint": "e51b284809589688",
+      "fingerprint": "114625decdf03a6b",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/parallel-sessions.test.ts",
@@ -79733,7 +80074,8 @@
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/services/agent-control.test.ts",
-        "packages/gateway/src/services/orchestration/orchestrator-recovery.test.ts"
+        "packages/gateway/src/services/orchestration/orchestrator-recovery.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts"
       ],
       "status": "verified",
       "rust_cases": [
@@ -79953,7 +80295,7 @@
     },
     {
       "path": "packages/gateway/src/services/bridge-reauth.ts",
-      "fingerprint": "48eddc32bcdd6164",
+      "fingerprint": "f6a7bdf80c77bc0b",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/services/bridge-reauth.test.ts"
@@ -79989,6 +80331,19 @@
       "direct_test_references": [
         "packages/gateway/src/services/browser-intelligence.test.ts",
         "packages/gateway/src/tools/browser-stagehand.integration.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
+      "path": "packages/gateway/src/services/browser-profiles.ts",
+      "fingerprint": "2736a711d7fa3bdc",
+      "lane": "native-integrations",
+      "direct_test_references": [
+        "packages/gateway/src/routes/browser-profiles.test.ts",
+        "packages/gateway/src/tools/browser-chat.test.ts",
+        "packages/gateway/src/tools/preview-tools.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -80083,6 +80438,15 @@
       "parity_review": "Re-export-only module: exact runtime export names and identity with each independently imported target; no statements beyond export declarations. Type exports erase; namespace/star exports included. Transitive implementations and any dependency initialization behavior remain their own source requirements. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
     },
     {
+      "path": "packages/gateway/src/services/calendar/microsoft.ts",
+      "fingerprint": "59dd57a77628939c",
+      "lane": "native-integrations",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
       "path": "packages/gateway/src/services/calendar/oauth.ts",
       "fingerprint": "94499601710fdf27",
       "lane": "security-execution",
@@ -80135,76 +80499,27 @@
     },
     {
       "path": "packages/gateway/src/services/calendar/service.ts",
-      "fingerprint": "3a7a7250bd99af39",
+      "fingerprint": "81aa9ff9180016b3",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/services/calendar/service.test.ts"
       ],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_30_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_36_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_54_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_65_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_69_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_90_3",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_135_1",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.reusedCalendarService-packages_gateway_src_services_calendar_service_test_ts_156_1",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        }
-      ],
-      "gap": "Existing direct imports do not establish Rust behavioral parity.",
-      "parity_review": "Reuses all eight independently reviewed Rust-owned original calendar-service declarations: configuration and saved Gmail credential fallback, read-only scopes and PKCE, unknown state, owner-scoped account/token deletion, device snapshot calendar/event persistence and filtering, direct callback expiry before token exchange, exact ten-minute cutoff and single-use state after rejection/failure. SQLite, snapshots and credentials are synthetic; fetch is stubbed for callback checks. Successful OAuth/profile persistence, token refresh, remote aggregation, additional device bounds and failure/concurrency paths retain their separate native differential review and wider gaps; this registry entry adds no duplicate inventory source or native component credit. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
       "path": "packages/gateway/src/services/calendar/types.ts",
-      "fingerprint": "41623844356c55c1",
+      "fingerprint": "434037882e133619",
       "lane": "native-integrations",
       "direct_test_references": [],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.erased-calendartypes",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        }
-      ],
-      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage.",
-      "parity_review": "Only type/interface declarations and erased type imports/exports; compiler output is exactly empty ESM and runtime namespace is empty. No runtime branch to reconstruct. This closes source runtime review only; type/schema/API acceptance remains separate. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
     },
     {
       "path": "packages/gateway/src/services/chat-loops.ts",
-      "fingerprint": "88ea98edac76755d",
+      "fingerprint": "aa03027ac7125ab0",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-loops.test.ts",
@@ -80791,6 +81106,7 @@
       "fingerprint": "9e0226266e921718",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
+        "packages/gateway/src/routes/chat-crash-recovery.test.ts",
         "packages/gateway/src/services/execution-sessions.test.ts"
       ],
       "status": "pending",
@@ -80924,7 +81240,8 @@
         "packages/gateway/src/services/chat-notification.test.ts",
         "packages/gateway/src/services/jait-llm.test.ts",
         "packages/gateway/src/services/opencode-go-fetch.test.ts",
-        "packages/gateway/src/services/opencode-go-headers.test.ts"
+        "packages/gateway/src/services/opencode-go-headers.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -80943,7 +81260,7 @@
     },
     {
       "path": "packages/gateway/src/services/live-view-manager.ts",
-      "fingerprint": "438169c5613bab09",
+      "fingerprint": "1950a6df74f52075",
       "lane": "http-tools-config",
       "direct_test_references": [],
       "status": "pending",
@@ -81775,6 +82092,17 @@
         "packages/gateway/src/services/orchestration/orchestrator-workspace.test.ts",
         "packages/gateway/src/services/orchestration/workspace-apply.test.ts",
         "packages/gateway/src/services/orchestration/workspace.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
+      "path": "packages/gateway/src/services/persona-self-check.ts",
+      "fingerprint": "a810c449df26c28c",
+      "lane": "http-tools-config",
+      "direct_test_references": [
+        "packages/gateway/src/services/persona-self-check.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -82764,6 +83092,7 @@
         "packages/gateway/src/services/chat-loops.test.ts",
         "packages/gateway/src/services/chat-notifications.test.ts",
         "packages/gateway/src/services/loop-checks.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/projects.test.ts",
         "packages/gateway/src/services/session-search.test.ts",
         "packages/gateway/src/services/sessions.test.ts",
@@ -82857,6 +83186,7 @@
         "packages/gateway/src/services/browser-task.test.ts",
         "packages/gateway/src/services/chat-loops.test.ts",
         "packages/gateway/src/services/loop-checks.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/system-one-vision.test.ts",
         "packages/gateway/src/services/system-one.test.ts",
         "packages/gateway/src/services/team-chat.test.ts",
@@ -82869,7 +83199,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-chat.ts",
-      "fingerprint": "6d6d03e9e8e2fea2",
+      "fingerprint": "400c893cf5f344ea",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-openrouter.test.ts",
@@ -82877,6 +83207,7 @@
         "packages/gateway/src/routes/mcp-server.test.ts",
         "packages/gateway/src/routes/team-chat-snapshot.test.ts",
         "packages/gateway/src/routes/team-chat.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/team-chat-stopped-thread.test.ts",
         "packages/gateway/src/services/team-chat.test.ts",
         "packages/gateway/src/tools/team-chat-tools.test.ts",
@@ -82888,7 +83219,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-handoff-authority.ts",
-      "fingerprint": "1bd6e1f5777b8991",
+      "fingerprint": "d02a0ee11ca3a85d",
       "lane": "security-execution",
       "direct_test_references": [],
       "status": "pending",
@@ -83003,7 +83334,7 @@
     },
     {
       "path": "packages/gateway/src/services/threads.ts",
-      "fingerprint": "21f16749bb1e0ab7",
+      "fingerprint": "92cb2157ff65b4e0",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/pr-state.test.ts",
@@ -83025,6 +83356,7 @@
         "packages/gateway/src/routes/threads.test.ts",
         "packages/gateway/src/services/database-retention.test.ts",
         "packages/gateway/src/services/disk-janitor.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/session-search.test.ts",
         "packages/gateway/src/services/team-chat-stopped-thread.test.ts",
         "packages/gateway/src/services/team-chat.test.ts",
@@ -83196,6 +83528,7 @@
         "packages/gateway/src/services/background-command-continuation.test.ts",
         "packages/gateway/src/services/orchestration/in-process-agent.test.ts",
         "packages/gateway/src/services/orchestration/in-process-worker.test.ts",
+        "packages/gateway/src/services/persona-self-check.test.ts",
         "packages/gateway/src/services/projects.test.ts",
         "packages/gateway/src/services/sessions.test.ts",
         "packages/gateway/src/services/thread-defaults.test.ts",
@@ -83344,7 +83677,7 @@
     },
     {
       "path": "packages/gateway/src/surfaces/browser-cursor.cjs",
-      "fingerprint": "91075ef61aa035b8",
+      "fingerprint": "18a14181da3c3048",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/surfaces/browser-cursor.integration.test.ts",
@@ -83356,7 +83689,7 @@
     },
     {
       "path": "packages/gateway/src/surfaces/browser.ts",
-      "fingerprint": "d85f32b66398ba97",
+      "fingerprint": "16413d52d4634df1",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/sprint5.test.ts",
@@ -83857,7 +84190,7 @@
     },
     {
       "path": "packages/gateway/src/tools/browser-tools.ts",
-      "fingerprint": "629144a14d5725d0",
+      "fingerprint": "890d0cad580aa4f1",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/sprint13.test.ts",
@@ -83892,41 +84225,14 @@
     },
     {
       "path": "packages/gateway/src/tools/calendar-tools.ts",
-      "fingerprint": "c33bfbdf1ef5bc0d",
+      "fingerprint": "7fca76d1767a895e",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/tools/calendar-tools.test.ts"
       ],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "tool_metadata_parameters_risk_category_and_order_match",
-          "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
-        },
-        {
-          "id": "calendar_lines_empty_primary_selection_and_twenty_item_preview",
-          "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
-        },
-        {
-          "id": "events_format_times_all_day_locations_limits_and_scope_forwarding",
-          "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
-        },
-        {
-          "id": "service_errors_and_non_error_rejections_match",
-          "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
-        },
-        {
-          "id": "actual_calendar_service_connector_scopes_device_accounts",
-          "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
-          "report": ".jait/artifacts/contracts/native-review-e10df68d-801e-4174-9754-990edffba8d1/report.json"
-        }
-      ],
-      "gap": "Existing direct imports do not establish Rust behavioral parity.",
-      "parity_review": "Native calendar list/events tools with exact metadata, context-owned identity, argument forwarding, previews, account projection, service errors, real native service integration and restored ownership/preview mutations. Reconciled with current reviewed differential source evidence; bounded scope only. See tests/contract/reviews/native-source-reconciliation.json. Native implementation progress and production acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
       "path": "packages/gateway/src/tools/catalog-tools.ts",
@@ -83979,7 +84285,7 @@
     },
     {
       "path": "packages/gateway/src/tools/chat-modes.ts",
-      "fingerprint": "e409ef3da315f268",
+      "fingerprint": "fecf3c5ec79be9ea",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/chat-control-tool.test.ts",
@@ -84661,7 +84967,7 @@
     },
     {
       "path": "packages/gateway/src/tools/index.ts",
-      "fingerprint": "63d4922cc044f1ca",
+      "fingerprint": "7fe8542a5ec83ac5",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-swarm-live-prose.test.ts",
@@ -84722,7 +85028,7 @@
     },
     {
       "path": "packages/gateway/src/tools/loop-tools.ts",
-      "fingerprint": "d621fd7086d9628e",
+      "fingerprint": "88d037cf30617dd9",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/chat-loops.test.ts",
@@ -85658,7 +85964,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "4b864e7bfd74635e",
+      "fingerprint": "3d0c023181df12ab",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",
@@ -86348,7 +86654,7 @@
     },
     {
       "path": "packages/gateway/src/tools/tool-names.ts",
-      "fingerprint": "b9637fc829be93b4",
+      "fingerprint": "bcd2bdfd85f38f5a",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/channels/assistant.test.ts",
@@ -86372,7 +86678,7 @@
     },
     {
       "path": "packages/gateway/src/tools/user-notify-tool.ts",
-      "fingerprint": "27cbb548f4a3e431",
+      "fingerprint": "543379b7428c7f6e",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/team-chat.test.ts",

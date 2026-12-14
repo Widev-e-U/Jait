@@ -416,7 +416,7 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        let mut consent = self.consent.request_consent(RequestConsent {
+        let request = RequestConsent {
             action_id: context.action_id.clone(),
             tool_name: name.into(),
             summary: irreversible
@@ -442,7 +442,12 @@ impl ConsentAwareExecutor {
             },
             session_id: consent_session_id.clone(),
             timeout_ms: options.consent_timeout_ms,
-        })?;
+        };
+        let mut consent = if per_command {
+            self.consent.request_individual_consent(request)?
+        } else {
+            self.consent.request_consent(request)?
+        };
         // Hold admission until a dropped wait has removed its pending approval too.
         let mut pending = PendingConsent {
             manager: self.consent.clone(),
@@ -846,6 +851,9 @@ mod tests {
                     .await
                     .expect("a host terminal effect must request consent")
                     .unwrap();
+                if context.origin == ExecutionOrigin::AcpTerminal {
+                    assert!(consent.batch_candidates(&context.session_id).is_empty());
+                }
                 allowed.store(admitted, Ordering::SeqCst);
                 assert!(consent.approve(&request, None, None).unwrap());
             };
