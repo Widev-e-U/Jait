@@ -65,7 +65,6 @@ const GIT_DIFF_INDICATOR_LEFT_INSET_PX = 8
 
 interface DeveloperChatWorkspaceProps {
   readOnly?: boolean
-  teamActivity?: ReactNode
   newChatContext?: ReactNode
   chatAgent?: ComposerAgent
   /** Whether the addressed agent's right-side details panel is currently open. */
@@ -212,7 +211,6 @@ interface DeveloperChatWorkspaceProps {
 
 export function DeveloperChatWorkspace({
   readOnly = false,
-  teamActivity,
   newChatContext,
   chatAgent,
   agentPanelOpen = false,
@@ -886,8 +884,7 @@ export function DeveloperChatWorkspace({
   const hasLoopControls = !showDebugPanel && !readOnly && Boolean(loop && activeSessionId)
   const goalGutter = hasGoalGutter(chatPanelWidth, isMobile)
   const sideRail = hasLoopControls && !isMobile && !goalGutter
-  const activityHeaderHeight = teamActivity ? 40 : 0
-  const indicatorTop = activityHeaderHeight + 8
+  const indicatorTop = 8
   const controlRowGap = 4
   const mobileHeaderHeight = isMobile ? 48 : 0
   const hasControlRows = !isMobile && (hasLoopControls || gitDiffIndicatorVisible)
@@ -910,11 +907,6 @@ export function DeveloperChatWorkspace({
       {panelHideButton}
       {!chatCollapsed && (
         <>
-          {teamActivity && (
-            <header aria-label="Chat activity" className="flex shrink-0 items-center border-b border-border/60 px-3" style={{ height: activityHeaderHeight }}>
-              {teamActivity}
-            </header>
-          )}
           {(hasGitDiffIndicator || (!isMobile && hasLoopControls)) && (
             <div ref={setChatControlStack} className="pointer-events-none absolute left-2 z-10 flex flex-col items-start"
               style={{ top: indicatorTop, rowGap: controlRowGap, paddingTop: mobileHeaderHeight }}>
@@ -938,8 +930,7 @@ export function DeveloperChatWorkspace({
           {!showDebugPanel && (hasLoopControls || agentThreadsCard) && (
             // Goal card and agent threads share the left gutter between the
             // panel edge and the transcript column, stacked when both exist.
-            <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
-              headerHeight={activityHeaderHeight}>
+            <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}>
               <div className="flex min-h-0 max-h-full flex-col gap-2">
                 {hasLoopControls && loop && activeSessionId && (
                   <div className={isMobile ? 'flex min-w-0 items-center gap-1' : 'contents'}>

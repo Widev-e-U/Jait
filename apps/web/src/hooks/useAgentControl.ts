@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { agentsApi } from '@/lib/agents-api'
 import { isAgentLiveState, type AgentLiveState } from '@/lib/agent-live-state'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
-import type { TeamActivityMember } from '@/lib/team-activity'
 import { agentControlApi, type AgentControlState, type AgentHaltResult } from '@/lib/agent-control-api'
 import { subscribeGatewayEvents } from '@/lib/gateway-events'
 
-type AgentControlMember = TeamActivityMember & { chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
+type AgentControlMember = { id: string; name: string; avatar: string; chatSessionId?: string; reportsToId?: string | null; providerId?: string; model?: string | null; liveState?: AgentLiveState | null }
 
 /**
  * Sidebar members from persona profiles. Keeps the gateway-computed

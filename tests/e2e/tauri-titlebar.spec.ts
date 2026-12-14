@@ -112,8 +112,7 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   await expect(titlebar).toBeVisible({ timeout: 40_000 })
   await expectReady(workspace.getByText('What should we review before shipping the desktop update?')).toBeVisible()
   await titlebar.getByRole('button', { name: 'Minimize', exact: true }).click({ trial: true })
-  const teamActivity = titlebar.getByRole('button', { name: 'Team activity, 2 working', exact: true })
-  await expectReady(teamActivity).toBeVisible()
+  await expect(titlebar.getByRole('button', { name: /^Team activity/ })).toHaveCount(0)
   await expect(workspace.getByLabel('Chat activity', { exact: true })).toHaveCount(0)
   const barBounds = (await titlebar.boundingBox())!
   expect(barBounds).toMatchObject({ y: 0, height: 52 })
@@ -138,12 +137,6 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   expect(await windowCalls()).toEqual([])
   await expect(titlebar).toHaveCSS('background-image', /linear-gradient/)
   await expect(titlebar).toHaveCSS('border-bottom-width', '0px')
-  await teamActivity.click()
-  const activityPanel = page.getByRole('dialog', { name: 'Team activity' })
-  await expect(activityPanel.getByRole('link', { name: 'Review release notes' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(activityPanel).toBeHidden()
-  await expect(teamActivity).toBeFocused()
   expect(await windowCalls()).toEqual([])
   const bell = titlebar.getByRole('button', { name: /^Notifications/ })
   await bell.click()
@@ -182,7 +175,7 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   expect((await projectsPanel.boundingBox())?.y).toBe(0)
   await projectSearch.click()
   await expect(projectSearch).toBeFocused()
-  await expect(teamActivity).toBeVisible()
+  await expect(titlebar.getByRole('button', { name: /^Team activity/ })).toHaveCount(0)
   for (const control of [bell, titlebar.getByRole('button', { name: 'Close', exact: true })]) {
     await control.click({ trial: true })
   }
