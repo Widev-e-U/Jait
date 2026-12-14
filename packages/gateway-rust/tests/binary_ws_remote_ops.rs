@@ -1845,10 +1845,14 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
     let db = rusqlite::Connection::open(&gw.db_path).unwrap();
     db.execute("INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status) VALUES ('paired-project',?1,'Paired','/remote/work','remote-node-1','old','old','active')",[&owner]).unwrap();
     db.execute("INSERT INTO sessions (id,user_id,project_id,project_path,created_at,last_active_at,status) VALUES ('paired-chat',?1,'paired-project','/remote/work','old','old','active')",[&owner]).unwrap();
-    for (action, status) in [("start", "idle"), ("resume", "interrupted")] {
-        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at) VALUES (?1,?2,'paired-chat','Work','claude','remote-node-1','/remote/work',?3,'old','old')",rusqlite::params![action,owner,status]).unwrap();
+    for (thread, action, status) in [
+        ("start", "start", "idle"),
+        ("resume", "resume", "interrupted"),
+        ("reclaimed", "resume", "interrupted"),
+    ] {
+        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at) VALUES (?1,?2,'paired-chat','Work','claude','remote-node-1','/remote/work',?3,'old','old')",rusqlite::params![thread,owner,status]).unwrap();
         let mut pending = tokio::spawn(
-            http.post(format!("{}/api/threads/{action}/{action}", gw.base))
+            http.post(format!("{}/api/threads/{thread}/{action}", gw.base))
                 .bearer_auth(&token)
                 .header("x-forwarded-host", "untrusted.example")
                 .json(&json!({"message":"run","mcpServers":[{"url":"https://untrusted.example"}]}))
@@ -1880,7 +1884,7 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
         let session: String = db
             .query_row(
                 "SELECT provider_session_id FROM agent_threads WHERE id=?1 AND status='running'",
-                [action],
+                [thread],
                 |row| row.get(0),
             )
             .unwrap();
@@ -1907,21 +1911,36 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
         if action == "resume" {
             db.execute(
                 "UPDATE agent_threads SET provider_session_id='replacement' WHERE id=?1",
-                [action],
+                [thread],
+            )
+            .unwrap();
+        }
+        if thread == "reclaimed" {
+            db.execute(
+                "UPDATE agent_threads SET provider_session_id=?1 WHERE id='start'",
+                [&session],
             )
             .unwrap();
         }
         ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":payload["requestId"],"result":{"providerThreadId":"provider-conversation"}}})).await;
-        if action == "resume" {
+        if thread == "reclaimed" {
             tokio::select! {
                 biased;
                 frame=ws_wait_type(&mut device,"provider.op-request")=>panic!("unexpected operation {}",frame["payload"]["op"]),
                 result=pending=>assert_eq!(result.unwrap().unwrap().status(),503),
             }
+            assert_eq!(initialize().send().await.unwrap().status(), 401);
+        } else if action == "resume" {
+            let stop = ws_wait_type(&mut device, "provider.op-request").await;
+            assert_eq!(stop["payload"]["op"], "stop-session");
+            assert_eq!(stop["payload"]["sessionId"], session);
+            assert_eq!(initialize().send().await.unwrap().status(), 401);
+            ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":stop["payload"]["requestId"],"result":{"stopped":true}}})).await;
+            assert_eq!(pending.await.unwrap().unwrap().status(), 503);
             let current: String = db
                 .query_row(
                     "SELECT provider_session_id FROM agent_threads WHERE id=?1",
-                    [action],
+                    [thread],
                     |row| row.get(0),
                 )
                 .unwrap();
@@ -1930,7 +1949,7 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
             // Restoring the old row must not resurrect a cancelled startup lease.
             db.execute(
                 "UPDATE agent_threads SET provider_session_id=?1 WHERE id=?2",
-                rusqlite::params![session, action],
+                rusqlite::params![session, thread],
             )
             .unwrap();
             assert_eq!(initialize().send().await.unwrap().status(), 401);

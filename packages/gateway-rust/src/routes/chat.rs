@@ -2753,6 +2753,24 @@ impl RemoteThreadBinding {
         .map(Option::flatten)
     }
 
+    fn may_clean_up_start(
+        &self,
+        db: &rusqlite::Connection,
+        started_at: &str,
+        activity_id: &str,
+    ) -> rusqlite::Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
+        // Never stop a handle reclaimed by another turn, thread or recovery record.
+        let (bound, recovering): (i64, bool) = tx.query_row(
+            "SELECT (SELECT COUNT(*) FROM agent_threads WHERE execution_node_id=?1 AND provider_session_id=?2),
+                    EXISTS(SELECT 1 FROM thread_recovery AS recovery JOIN agent_threads AS thread ON thread.id=recovery.thread_id
+                           WHERE thread.execution_node_id=?1 AND recovery.stale_provider_session_id=?2)",
+            rusqlite::params![self.node,self.provider_session], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        Ok(!recovering
+            && (bound == 0
+                || (bound == 1 && self.turn_is_current(&tx, started_at, activity_id)?)))
+    }
+
     fn turn_is_current(
         &self,
         db: &rusqlite::Connection,
@@ -3022,21 +3040,58 @@ async fn send_bound_remote_thread(
                 })
             });
             // Never forward a device's startup error containing echoed credentials.
-            hub.request_bound_provider_start(
-                &binding.owner,
-                &binding.node,
-                &binding.provider_session,
-                options,
-                authorized.clone(),
-            )
-            .await
-            .map_err(|e| match e {
-                FilesystemRequestError::Remote(_) => {
-                    FilesystemRequestError::Remote("Provider startup failed".into())
+            let socket = hub
+                .request_bound_provider_start(
+                    &binding.owner,
+                    &binding.node,
+                    &binding.provider_session,
+                    options,
+                    authorized.clone(),
+                )
+                .await
+                .map_err(|e| match e {
+                    FilesystemRequestError::Remote(_) => {
+                        FilesystemRequestError::Remote("Provider startup failed".into())
+                    }
+                    other => other,
+                })?;
+            dispatch_check = crate::ws::WsHub::check_provider_socket(authorized, socket.clone());
+            if !dispatch_check().await {
+                drop(pending);
+                let cleanup: crate::ws::ProviderDispatchCheck = Arc::new({
+                    let (auth, binding, at, id) = (
+                        state.auth.clone(),
+                        binding.clone(),
+                        started_at.clone(),
+                        activity_id.clone(),
+                    );
+                    move || {
+                        let (auth, binding, at, id) =
+                            (auth.clone(), binding.clone(), at.clone(), id.clone());
+                        Box::pin(async move {
+                            auth.with_database(move |db| {
+                                Ok(binding.may_clean_up_start(db, &at, &id)?)
+                            })
+                            .await
+                            .unwrap_or(false)
+                        })
+                    }
+                });
+                let check = crate::ws::WsHub::check_provider_socket(cleanup, socket);
+                if hub
+                    .request_bound_provider_stop(
+                        &binding.owner,
+                        &binding.node,
+                        &binding.provider_session,
+                        check,
+                    )
+                    .await
+                    .is_err()
+                {
+                    eprintln!("Could not clean up late paired provider startup");
                 }
-                other => other,
-            })?;
-            dispatch_check = authorized;
+                return Err(FilesystemRequestError::Unavailable);
+            }
             lease = Some(pending);
         }
         let result = hub
