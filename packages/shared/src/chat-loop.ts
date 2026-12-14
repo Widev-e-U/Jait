@@ -36,6 +36,17 @@ export const LoopCheckResultsSchema = z.object({
 });
 export type LoopCheckResults = z.infer<typeof LoopCheckResultsSchema>;
 
+/** Measured work is informational. Only the existing verification gates can finish a loop. */
+export const LoopMeasurementSchema = z.object({
+  workId: z.string().trim().min(1).max(64),
+  unit: z.string().trim().min(1).max(32),
+  completed: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  total: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  // Omit for whole-loop work, otherwise the zero-based current milestone.
+  milestone: z.number().int().nonnegative().max(19).optional(),
+}).refine(value => value.completed <= value.total, { message: "Completed work exceeds the total" });
+export type LoopMeasurement = z.infer<typeof LoopMeasurementSchema>;
+
 /** A loop belongs to one chat and never grants additional tool permissions. */
 export const ChatLoopSchema = z.object({
   id: z.string().min(1),
@@ -43,6 +54,7 @@ export const ChatLoopSchema = z.object({
   criteria: z.array(z.string().trim().min(1).max(2000)).min(1).max(20),
   // Older goals use their acceptance criteria as milestones until saved again.
   milestones: z.array(z.string().trim().min(1).max(2000)).min(1).max(20).optional(),
+  measurement: LoopMeasurementSchema.optional(),
   completedMilestones: z.number().int().nonnegative().max(20).optional(),
   status: z.enum(["running", "paused", "waiting", "completed", "error", "stopped"]),
   iteration: z.number().int().nonnegative(),

@@ -1,0 +1,33 @@
+import type { ChatLoop } from '@jait/shared'
+
+// The gateway reviews revision N and saves its verdict on N + 1. Never attach a
+// previous review to a newer checkpoint, or treat a count as a passing check.
+export function loopProgress(loop: ChatLoop, approval = false) {
+  const steps = loop.milestones ?? loop.criteria
+  const done = loop.status === 'completed' ? steps.length : loop.completedMilestones ?? 0
+  const finished = done === steps.length
+  const running = loop.status === 'running'
+  const waiting = running && (loop.waitForExecution || (loop.continuation?.waitUntil ?? 0) > Date.now())
+  const status = !running ? loop.status : approval ? 'Needs approval' : waiting ? 'Waiting'
+    : finished ? 'Goal met' : (loop.stalledChecks ?? 0) >= 2 ? 'Stalled' : 'Running'
+  const active = status === 'Running'
+  const observed = loop.measurement
+  const measured = observed?.milestone === undefined || observed.milestone === done ? observed : undefined
+  const ratio = measured ? measured.completed / measured.total : undefined
+  const percent = ratio === undefined ? undefined : ratio === 1 ? 100 : Math.min(99, Math.round(100 * ratio))
+  const reading = measured && `${measured.completed}/${measured.total} ${measured.unit} · ${percent}%`
+  const review = loop.monitor?.reviewedRevision === loop.revision - 1 ? loop.monitor : undefined
+  const gate = loop.checkResults?.revision === loop.revision - 1 ? loop.checkResults : undefined
+  const conditions = loop.criteria.map((title, index) => {
+    const results = gate?.results.filter(item => item.criterion === index) ?? []
+    const hidden = results.some(item => item.hidden) || loop.checks?.some(item => item.hidden && item.criterion === index)
+    const execution = loop.executionEvidence?.find(item => item.criterion === index)
+    const checked = results.length ? results.every(item => item.passed) && gate?.guard.passed : undefined
+    const verdict = checked ?? review?.criteriaPassed[index] ?? (finished ? true : undefined)
+    const evidence = hidden ? undefined : results.map(item => item.detail).filter(Boolean).join('\n')
+      || (loop.evidence.length === loop.criteria.length ? loop.evidence[index] : undefined)
+    return { title, verdict, evidence, execution: hidden ? undefined : execution }
+  })
+  const verified = conditions.filter(item => item.verdict).length
+  return { steps, done, status, active, finished, measured, reading, ratio, percent, conditions, verified, gate, review }
+}
