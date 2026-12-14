@@ -1,12 +1,12 @@
 {
   "summary": {
     "httpTotal": 537,
-    "native-tested": 535,
-    "mounted-incomplete": 2,
-    "nativeRouteReferencePct": 99.6,
-    "nativeTested": 732,
+    "native-tested": 536,
+    "mounted-incomplete": 1,
+    "nativeRouteReferencePct": 99.8,
+    "nativeTested": 735,
     "nativeTestedDenominator": 736,
-    "nativeTestedPct": 99.46,
+    "nativeTestedPct": 99.86,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
@@ -21,9 +21,9 @@
     "backgroundServices": 38,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 535,
+      "native-tested": 536,
       "native-untested": 0,
-      "missing": 2
+      "missing": 1
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -31,8 +31,8 @@
       "missing": 0
     },
     "serviceRustStatus": {
-      "native-tested": 36,
-      "native-untested": 2,
+      "native-tested": 38,
+      "native-untested": 0,
       "missing": 0
     }
   },
@@ -6078,11 +6078,16 @@
       "nodeFiles": [
         "routes/git.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/git.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -11798,14 +11803,19 @@
       "name": "personaSelfCheck",
       "kind": "service",
       "nodeSites": [
-        "server.ts:529 personaSelfCheck?.start",
-        "services/persona-self-check.ts:56 setInterval"
+        "server.ts:537 personaSelfCheck?.start",
+        "services/persona-self-check.ts:68 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "persona_self_check_persists_one_supervised_thread_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "teamsCalendarAuthorization",
@@ -11815,9 +11825,14 @@
       ],
       "rustKeywordHint": true,
       "rustFile": "services/calendar/service.rs",
-      "status": "native-untested",
-      "binaryTests": [],
-      "rustStatus": "native-untested"
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "teams_calendar_denial_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "name": "teamChatRecovery",

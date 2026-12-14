@@ -1627,6 +1627,62 @@ pub(crate) fn parse_inventory(root: &str, refs: &str, listing: &str) -> Value {
     json!({"branches": branches, "worktrees": worktrees})
 }
 
+/// Parse the verbose branch and worktree output produced by legacy paired
+/// devices. This mirrors `packages/gateway/src/services/git-inventory.ts`.
+pub(crate) fn parse_legacy_inventory(
+    root: &str,
+    local: &str,
+    remote: &str,
+    listing: &str,
+) -> Value {
+    fn parse_branches(output: &str, remote: bool) -> Vec<Value> {
+        output
+            .lines()
+            .filter_map(|line| {
+                // Verbose branch output uses two status columns before the name.
+                let tail = line.get(2..)?;
+                let mut fields = tail.split_whitespace();
+                let name = fields.next()?;
+                let head = fields.next()?;
+                if !(7..=64).contains(&head.len())
+                    || !head.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return None;
+                }
+                Some(json!({"name": name, "remote": remote, "head": head}))
+            })
+            .collect()
+    }
+
+    let worktrees: Vec<_> = listing
+        .split("\0\0")
+        .filter_map(|record| {
+            let fields: Vec<&str> = record.split('\0').collect();
+            let path = fields.first()?.strip_prefix("worktree ")?;
+            Some(json!({
+                "path": path,
+                "head": fields
+                    .iter()
+                    .find_map(|field| field.strip_prefix("HEAD ")),
+                "branch": fields
+                    .iter()
+                    .find_map(|field| field.strip_prefix("branch refs/heads/")),
+                "current": path == root,
+                "bare": fields.contains(&"bare"),
+                "locked": fields
+                    .iter()
+                    .any(|field| *field == "locked" || field.starts_with("locked ")),
+                "prunable": fields
+                    .iter()
+                    .any(|field| *field == "prunable" || field.starts_with("prunable ")),
+            }))
+        })
+        .collect();
+    let mut branches = parse_branches(local, false);
+    branches.extend(parse_branches(remote, true));
+    json!({"branches": branches, "worktrees": worktrees})
+}
+
 /// `POST /api/git/fetch` (git.ts:321)
 async fn fetch(State(state): State<GitRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();

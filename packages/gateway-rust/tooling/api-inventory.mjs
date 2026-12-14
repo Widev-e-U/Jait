@@ -308,7 +308,6 @@ const FAIL_CLOSED_ROUTES = new Set([]);
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
 const INCOMPLETE_ROUTES = new Set([
   'POST /api/browser-profiles', // Routes, lease, viewer proxy and relay revocation are mounted and tested through the env-command launcher; the production sandbox launcher (BrowserStartupAuthority) is not implemented, so setup fails closed without JAIT_BROWSER_PROFILE_SETUP_CMD.
-  'POST /api/git/inventory', // Local and Rust-paired projects are mounted and tested; legacy paired devices lack scoped inventory and a shell-backed fallback is deliberately refused (see the denial case in binary_node_credentials.rs).
 ]);
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();

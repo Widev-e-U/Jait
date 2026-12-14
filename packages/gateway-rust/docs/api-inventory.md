@@ -7,12 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 537,
-  "native-tested": 535,
-  "mounted-incomplete": 2,
-  "nativeRouteReferencePct": 99.6,
-  "nativeTested": 732,
+  "native-tested": 536,
+  "mounted-incomplete": 1,
+  "nativeRouteReferencePct": 99.8,
+  "nativeTested": 735,
   "nativeTestedDenominator": 736,
-  "nativeTestedPct": 99.46,
+  "nativeTestedPct": 99.86,
   "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 48,
@@ -27,9 +27,9 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 38,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 535,
+    "native-tested": 536,
     "native-untested": 0,
-    "missing": 2
+    "missing": 1
   },
   "wsRustStatus": {
     "native-tested": 161,
@@ -37,8 +37,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
     "missing": 0
   },
   "serviceRustStatus": {
-    "native-tested": 36,
-    "native-untested": 2,
+    "native-tested": 38,
+    "native-untested": 0,
     "missing": 0
   }
 }
@@ -392,7 +392,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/git/gh-status` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/identity` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
 | POST | `/api/git/init` | native-tested | native-tested | `tests/binary_git_routes.rs::git_routes_operate_on_owned_repositories_through_the_binary` | routes/git.ts |
-| POST | `/api/git/inventory` | missing | mounted-incomplete |  | routes/git.ts |
+| POST | `/api/git/inventory` | native-tested | native-tested | `tests/binary_node_credentials.rs::credential_issuance_and_revocation_are_owner_scoped` | routes/git.ts |
 | POST | `/api/git/pr-checks` | native-tested | native-tested | `tests/binary_git_routes.rs::github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/pull` | native-tested | native-tested | `tests/binary_git_routes.rs::git_fetch_and_pull_require_destination_consent_through_the_binary` | routes/git.ts |
 | POST | `/api/git/remove-worktree` | native-tested | native-tested | `tests/binary_git_routes.rs::git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary` | routes/git.ts |
@@ -596,8 +596,8 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1109 scheduler.start, scheduler/service.ts:305 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:471 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
-- `personaSelfCheck` (service) — native-untested; Rust keyword hint present; Node: server.ts:529 personaSelfCheck?.start, services/persona-self-check.ts:56 setInterval; Rust: runtime/application.rs
-- `teamsCalendarAuthorization` (service) — native-untested; Rust keyword hint present; Node: server.ts:328 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs
+- `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:537 personaSelfCheck?.start, services/persona-self-check.ts:68 setInterval; Rust: runtime/application.rs; tests: tests/binary_profiles_and_services.rs::persona_self_check_persists_one_supervised_thread_through_the_binary
+- `teamsCalendarAuthorization` (service) — native-tested; Rust keyword hint present; Node: server.ts:328 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs; tests: tests/binary_profiles_and_services.rs::teams_calendar_denial_through_the_binary
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/team-chat.ts:273 service.recover; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3190 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1110 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
