@@ -39,7 +39,7 @@ for (const personal of [false, true]) {
     await page.goto('/src/e2e-fixtures/goal-recovery.html')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
     await expect.poll(() => sessionReads).toBeGreaterThan(0)
-    const trigger = page.getByRole('button', { name: 'Expand goal card' })
+    const trigger = page.getByRole('button', { name: /Review milestones/ })
     await expect(trigger).toHaveCount(0)
     session.metadata = JSON.stringify({ loop: {
       id: 'recovered-loop', goal: 'Finish the saved migration', criteria: ['Verify parity'],
@@ -51,8 +51,8 @@ for (const personal of [false, true]) {
     await expect(trigger).toBeVisible()
     await trigger.click()
     const card = page.getByRole('region', { name: 'Chat loop goal' })
-    await expect(card).toContainText('Finish the saved migration')
-    await expect(card.getByRole('status')).toHaveText('running')
+    await expect(page.getByRole('dialog')).toContainText('Finish the saved migration')
+    await expect(card.getByRole('status')).toHaveText('Running')
     session.metadata = session.metadata.replace('"running"', '"paused"')
     // Returning from a mobile app background also refreshes the saved status.
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -61,50 +61,28 @@ for (const personal of [false, true]) {
   })
 }
 
-test('the collapsed count updates and the expanded milestones follow the active step', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 850 })
-  await page.goto('/src/e2e-fixtures/chat-loop.html')
-  const viewport = page.getByRole('region', { name: 'Goal milestones' })
-  const current = viewport.locator('[aria-current="step"]')
-  const horizontalOverflow = () => viewport.evaluate(el => el.scrollWidth - el.clientWidth)
-  const activeStepIsInView = () => current.evaluate(el => {
-    const item = el.getBoundingClientRect()
-    const viewport = el.closest('[aria-label="Goal milestones"]')!.getBoundingClientRect()
-    return item.left >= viewport.left - 1 && item.right <= viewport.right + 1
-  })
-  const expand = page.getByRole('button', { name: 'Expand goal card' })
-  await expect(expand).toHaveText('Milestones1/4')
-  await expect(viewport).toBeHidden()
-  await expand.click()
-  await expect(current).toContainText('Fix the inventory check')
-  await expect.poll(activeStepIsInView).toBe(true)
-  await page.getByRole('button', { name: 'Pause goal loop' }).click()
-  await expect(page.getByRole('button', { name: 'Resume goal loop' })).toBeVisible()
-  expect(await horizontalOverflow()).toBe(0)
 
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Collapse goal card' }).click()
-  await page.getByRole('button', { name: 'Advance milestone' }).click()
-  await expect(expand).toHaveText('Milestones2/4')
-  await expect(viewport).toBeHidden()
-  await expand.click()
-  await expect(current).toContainText('Run the regression suite')
-  await expect.poll(activeStepIsInView).toBe(true)
-  await page.getByRole('button', { name: 'Resume goal loop' }).click()
-  await expect(page.getByRole('button', { name: 'Pause goal loop' })).toBeVisible()
-  await page.getByTestId('loop-goal-card').screenshot({ path: path.resolve(__dirname, '../../.jait/shots/goal-milestones.png') })
-})
-
-for (const width of [390, 1280]) {
-  test(`goal card controls, evidence and sidebar status at ${width}px`, async ({ page }) => {
+for (const width of [320, 390, 768, 1280]) {
+  test(`progress controls and live checkpoints at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
-    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/src/e2e-fixtures/chat-loop.html')
-    if (width < 768) {
-      await page.getByRole('button', { name: 'Expand goal card' }).click()
-    }
-    const card = page.getByRole('region', { name: 'Chat loop goal' })
-    await expect(card).toContainText('Fix the failing network inventory check')
+    const card = page.getByTestId('loop-goal-card')
+    const plan = card.getByRole('button', { name: /Review milestones/ })
+    const panel = page.getByRole('dialog')
+    await expect(plan).toContainText('Fix the inventory check')
+    await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+    const bounds = await card.boundingBox()
+    await plan.focus()
+    await page.keyboard.press('Enter')
+    await expect(panel).toContainText('Fix the failing network inventory check')
+    await expect(panel.getByRole('listitem')).toHaveCount(4)
+    await expect(panel.locator('[aria-current=step]')).toContainText('Fix the inventory check')
+    expect(await card.boundingBox()).toEqual(bounds)
+    await page.keyboard.press('Escape')
+    await expect(plan).toBeFocused()
+    await page.getByText('Advance milestone').click()
+    await expect(plan).toContainText('Run the regression suite')
+    await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
     const loopIndicator = page.getByTestId('session-row-loop')
     const chatTitle = page.getByText('Network inventory', { exact: true })
     await expect(page.getByRole('button', { name: 'Collapse subchats' })).toBeVisible()
@@ -112,41 +90,44 @@ for (const width of [390, 1280]) {
     const indicatorBounds = (await loopIndicator.boundingBox())!
     const titleBounds = (await chatTitle.boundingBox())!
     expect(indicatorBounds.x + indicatorBounds.width).toBeLessThan(titleBounds.x)
-    await card.getByRole('button', { name: 'Pause goal loop' }).click()
+    await plan.click()
+    await panel.getByRole('button', { name: 'Pause goal loop' }).click()
     await expect(card.getByRole('status')).toHaveText('paused')
-    await expect(page.getByTestId('session-row-loop')).toHaveCount(0)
-    await card.getByRole('button', { name: 'Resume goal loop' }).click()
-    await expect(page.getByTestId('session-row-loop')).toBeVisible()
-    await page.getByRole('button', { name: 'Toggle gateway failure' }).click()
-    await card.getByRole('button', { name: 'Pause goal loop' }).click()
-    await expect(card.getByRole('alert')).toContainText('Gateway unavailable')
-    await expect(card.getByRole('status')).toHaveText('running')
-    await page.getByRole('button', { name: 'Ask question', exact: true }).click()
+    await expect(card.locator('[data-live]')).toHaveCount(0)
+    await expect(loopIndicator).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Resume goal loop' }).click()
+    await expect(loopIndicator).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByText('Toggle gateway failure').click()
+    await plan.click()
+    await panel.getByRole('button', { name: 'Pause goal loop' }).click()
+    await expect(panel.getByRole('alert')).toContainText('Gateway unavailable')
+    await expect(card.getByRole('status')).toHaveText('Running')
+    await page.keyboard.press('Escape')
+    await page.getByText('Ask question', { exact: true }).click()
     await expect(page.getByLabel('Loop waiting for your answer')).toBeVisible()
-    await page.getByRole('button', { name: 'Complete goal', exact: true }).click()
+    await page.getByText('Complete goal', { exact: true }).click()
     await expect(card.getByRole('status')).toHaveText('completed')
-    await expect(card.getByRole('button', { name: /goal loop/ })).toHaveCount(0)
-    await card.locator('summary').click()
-    await expect(card).toContainText('Regression check exited 0')
-    await expect(card).toContainText('Scope boundary tests exited 0')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/', `chat-loop-${width}.png`) })
+    await card.getByRole('button', { name: /Finish conditions/ }).click()
+    await expect(panel.getByRole('button', { name: /goal loop/ })).toHaveCount(0)
+    await expect(panel).toContainText('Regression check exited 0')
+    await expect(panel).toContainText('Scope boundary tests exited 0')
+    await expect(panel).toContainText('2 of 2 verified')
   })
 }
-
 
 for (const width of [1280, 390, 320]) test(`loop confirmation and history at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 })
   await page.goto('/src/e2e-fixtures/chat-loop.html?width=240px')
-  if (width < 768) await page.getByRole('button', { name: 'Expand goal card' }).click()
-  const card = page.getByRole('region', { name: 'Chat loop goal' })
+  const triggerButton = page.getByRole('button', { name: /Review milestones/ })
+  await triggerButton.click()
+  const card = page.getByRole('dialog', { name: 'Milestones', exact: true })
   await card.getByRole('button', { name: 'Pause goal loop' }).click()
   const resume = card.getByRole('button', { name: 'Resume goal loop' })
   const stop = card.getByRole('button', { name: 'Stop goal loop' })
   await expect(resume).toBeVisible()
   await expect(stop).toBeVisible()
-  const milestones = card.getByRole('region', { name: 'Goal milestones' })
-  expect((await resume.boundingBox())!.y).toBeLessThan((await milestones.boundingBox())!.y)
+  const milestones = card.getByRole('list')
   await stop.focus()
   await page.keyboard.press('Enter')
   const confirm = page.getByRole('dialog', { name: 'Are you sure you want to exit this loop?' })
@@ -168,14 +149,13 @@ for (const width of [1280, 390, 320]) test(`loop confirmation and history at ${w
   await expect(resume).toBeVisible()
   await stop.click()
   await confirm.getByRole('button', { name: 'Exit loop' }).click()
-  await expect(card.getByRole('status')).toHaveText('stopped')
+  await expect(page.getByTestId('loop-goal-card').getByRole('status')).toHaveText('stopped')
   await expect(card.getByRole('button', { name: /goal loop/ })).toHaveCount(0)
   await expect(milestones).toBeVisible()
   const historyTrigger = page.getByRole('button', { name: 'Loop history' })
   const historyBounds = await historyTrigger.boundingBox()
-  await card.getByRole('button', { name: 'Collapse goal card' }).click()
-  await expect(card.getByRole('button', { name: 'Expand goal card' })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Loop history' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(triggerButton).toBeVisible()
   expect(await historyTrigger.boundingBox()).toEqual(historyBounds)
   await historyTrigger.click()
   const history = page.getByRole('dialog', { name: 'Loop history' })
@@ -186,243 +166,64 @@ for (const width of [1280, 390, 320]) test(`loop confirmation and history at ${w
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await earlier.getByRole('button', { name: 'Resume loop' }).click()
   await expect(history).toBeHidden()
-  await card.getByRole('button', { name: 'Expand goal card' }).click()
-  await expect(card.getByRole('status')).toHaveText('running')
+  await expect(page.getByTestId('loop-goal-card').getByRole('status')).toHaveText('Running')
 })
 
-test('mobile goal keeps horizontal milestones compact while browsing details', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 850 })
-  await page.goto('/src/e2e-fixtures/chat-loop.html')
-
-  const trigger = page.getByRole('button', { name: 'Expand goal card' })
-  const card = page.getByRole('region', { name: 'Chat loop goal' })
-  const goal = page.getByText('Fix the failing network inventory check and verify the result', { exact: true })
-
-  await expect(trigger).toBeVisible()
-  const milestones = card.getByRole('region', { name: 'Goal milestones' })
-  await expect(trigger).toHaveText('Milestones1/4')
-  await expect(milestones).toBeHidden()
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeHidden()
-  await expect(goal).toBeHidden()
-  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-compact.png') })
-  await trigger.click()
-  await expect(milestones.getByRole('listitem')).toHaveCount(4)
-  await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
-
-  const compactSize = await milestones.evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight }))
-  expect(compactSize.scrollHeight).toBe(compactSize.height)
-
-  await milestones.getByRole('button', { name: 'Fix the inventory check' }).click()
-  await expect(goal).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Collapse goal card' })).toHaveAttribute('aria-expanded', 'true')
-  const detail = card.locator('[aria-live="polite"]').filter({ hasText: 'Milestone' })
-  await expect(detail).toHaveText('Milestone 2 of 4Fix the inventory check')
-  const next = milestones.getByRole('button', { name: 'Run the regression suite' })
-  await next.click()
-  await expect(next).toHaveAttribute('aria-pressed', 'true')
-  await expect(milestones.locator('[aria-current="step"]')).toContainText('Fix the inventory check')
-  await expect(detail).toHaveText('Milestone 3 of 4Run the regression suite')
-  expect(await milestones.evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight }))).toEqual(compactSize)
-  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-expanded.png') })
-
-  // Clicking anywhere outside the milestone list closes the opened milestone
-  // popup, but leaves the goal card itself expanded; clicking a milestone
-  // again reopens it.
-  await page.locator('body').click({ position: { x: 5, y: 5 } })
-  await expect(detail).toHaveCount(0)
-  await expect(card.getByRole('button', { name: 'Collapse goal card' })).toHaveAttribute('aria-expanded', 'true')
-  await next.click()
-  await expect(detail).toHaveText('Milestone 3 of 4Run the regression suite')
-
-  await card.getByRole('button', { name: 'Collapse goal card' }).click()
-  await expect(trigger).toBeVisible()
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-  await expect(milestones).toBeHidden()
-  await expect(goal).toBeHidden()
-})
-
-test('mobile goal fades its details while closing and respects reduced motion', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 850 })
-  await page.goto('/src/e2e-fixtures/chat-loop.html')
-  const frame = page.getByTestId('loop-goal-card')
-  const goal = page.getByText('Fix the failing network inventory check and verify the result', { exact: true })
-  await page.getByRole('button', { name: 'Expand goal card' }).click()
-  await expect(goal).toBeVisible()
-  await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(100)
-  const closing = await frame.evaluate(async el => {
-    const width = el.getBoundingClientRect().width
-    const radius = getComputedStyle(el).borderRadius
-    const button = el.querySelector<HTMLButtonElement>('button[aria-label="Expand goal card"], button[aria-label="Collapse goal card"]')!
-    button.click()
-    await new Promise(requestAnimationFrame)
-    const details = document.getElementById(button.getAttribute('aria-controls')!)!
-    return { hidden: details.hidden, inert: details.inert, expanded: button.getAttribute('aria-expanded'), widthHeld: Math.abs(el.getBoundingClientRect().width - width) < 1, radiusHeld: getComputedStyle(el).borderRadius === radius }
-  })
-  expect(closing).toEqual({ hidden: false, inert: true, expanded: 'false', widthHeld: true, radiusHeld: true })
-  await expect(goal).toBeHidden()
-
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Expand goal card' }).click()
-  await page.getByRole('button', { name: 'Collapse goal card' }).click()
-  await expect(goal).toBeHidden()
-})
-
-test('goal card remembers its collapsed state per chat across navigation and reloads', async ({ page }) => {
-  await page.goto('/src/e2e-fixtures/chat-loop.html')
-  const card = page.getByRole('region', { name: 'Chat loop goal' })
-  const goal = card.getByText('Fix the failing network inventory check and verify the result', { exact: true })
-  await expect(goal).toBeVisible()
-  const collapse = card.getByRole('button', { name: 'Collapse goal card' })
-  await expect(collapse).toHaveAttribute('aria-expanded', 'true')
-  await collapse.focus()
-  await collapse.press('Enter')
-  await expect(card.getByRole('button', { name: 'Expand goal card' })).toHaveAttribute('aria-expanded', 'false')
-  await expect(goal).toBeHidden()
-  await expect(card.getByRole('button', { name: 'Pause goal loop' })).toBeHidden()
-  await expect(card.getByRole('status')).toBeHidden()
-
-  await page.getByRole('button', { name: 'Open chat B' }).click()
-  await expect(goal).toBeVisible()
-  await card.getByRole('button', { name: 'Collapse goal card' }).click()
-  await page.getByRole('button', { name: 'Open chat A' }).click()
-  await expect(goal).toBeHidden()
-  await card.getByRole('button', { name: 'Expand goal card' }).click()
-  await expect(goal).toBeVisible()
-
-  await page.reload()
-  await expect(goal).toBeVisible()
-  await page.getByRole('button', { name: 'Open chat B' }).click()
-  await expect(goal).toBeHidden()
-  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-collapsed.png') })
-  await page.reload()
-  await page.getByRole('button', { name: 'Open chat B' }).click()
-  await expect(goal).toBeHidden()
-})
-
-for (const width of [390, 1280]) {
-  for (const reducedMotion of [false, true]) {
-    test(`goal frame grows and shrinks at ${width}px with reduced motion ${reducedMotion}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 850 })
-      await page.emulateMedia({ reducedMotion: reducedMotion ? 'reduce' : 'no-preference' })
-      await page.goto('/src/e2e-fixtures/chat-loop.html')
-      const frame = page.getByTestId('loop-goal-card')
-      await expect(frame.getByRole('button', { name: /goal card/ })).toHaveAttribute('aria-expanded', width < 768 ? 'false' : 'true')
-      if (reducedMotion) await expect(frame).toHaveCSS('transition-property', 'none')
-      else {
-        await expect(frame).toHaveCSS('transition-duration', '0.18s')
-        await expect(frame).toHaveCSS('transition-property', 'height')
-      }
-      for (let toggle = 0; toggle < 2; toggle++) {
-        const sizes = await frame.evaluate(async element => {
-          const before = element.getBoundingClientRect()
-          const samples: Array<{ width: number; height: number }> = []
-          element.querySelector<HTMLButtonElement>('button[aria-label="Expand goal card"], button[aria-label="Collapse goal card"]')!.click()
-          const started = performance.now()
-          do {
-            await new Promise(requestAnimationFrame)
-            const rect = element.getBoundingClientRect()
-            samples.push({ width: rect.width, height: rect.height })
-          } while (performance.now() - started < 400)
-          return { before: { width: before.width, height: before.height }, samples }
-        })
-        const after = sizes.samples.at(-1)!
-        expect(Math.abs(after.height - sizes.before.height)).toBeGreaterThan(30)
-        // Measure actual intermediate sizes, not just the transition class.
-        const intermediateHeight = sizes.samples.some(sample => sample.height > Math.min(after.height, sizes.before.height) + 1 && sample.height < Math.max(after.height, sizes.before.height) - 1)
-        expect(intermediateHeight).toBe(!reducedMotion)
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    })
-  }
-}
-
-for (const width of [390, 900, 1440]) {
-  test(`milestones stay clear of the transcript at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 850 })
-    if (width < 768) await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+for (const width of [320, 390, 768, 900, 1440]) {
+  test(`measured loop in the workspace at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 820 })
+    await page.emulateMedia({ reducedMotion: width === 320 ? 'reduce' : 'no-preference' })
     await page.route('**/api/**', route => route.fulfill({ json: { providers: [], models: [], skills: [], agents: [], projects: [], sessions: [] } }))
-    await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=1')
+    await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=measured')
     const scroll = page.locator('[data-conversation-viewport]')
     await expect(scroll).toBeVisible({ timeout: 15_000 })
-    const overlay = page.getByTestId('chat-goal-overlay')
+    await page.getByText('Toggle goal overlay').evaluate(el => el.remove())
     const card = page.getByTestId('loop-goal-card')
-    if (width < 768) {
-      const history = page.getByRole('button', { name: 'Loop history' })
-      const expand = card.getByRole('button', { name: 'Expand goal card' })
-      const historyBox = (await history.boundingBox())!
-      const collapsedBox = (await expand.boundingBox())!
-      expect(collapsedBox.x).toBeGreaterThan(historyBox.x + historyBox.width)
-      expect(Math.abs(collapsedBox.y + collapsedBox.height / 2 - (historyBox.y + historyBox.height / 2))).toBeLessThanOrEqual(2)
-      expect(collapsedBox.width).toBeLessThan(160)
-      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-milestones-mobile.png') })
-      await expand.click()
-      const expandedBox = (await card.boundingBox())!
-      expect(expandedBox.y).toBeGreaterThan(historyBox.y + historyBox.height)
+    const meter = page.getByRole('progressbar')
+    await expect(meter).toHaveAttribute('aria-valuetext', '18/32 tests run · 56%')
+    await expect(meter.locator('[data-live]')).toHaveCSS('animation-name', width === 320 ? 'none' : 'loop-activity')
+    if (width >= 768 && width < 1440) {
+      const rail = page.getByRole('button', { name: /Review loop progress/ })
+      await expect(rail).toBeVisible()
+      await rail.click()
+      await expect(page.getByRole('dialog')).toContainText('14 remaining')
+      await page.keyboard.press('Escape')
+      await expect(rail).toBeFocused()
+      expect((await rail.boundingBox())!.height).toBeGreaterThan(100)
     }
-    const milestones = card.getByRole('listitem')
-    await expect(milestones).toHaveCount(4)
-    const steps = card.getByRole('region', { name: 'Goal milestones' }).getByRole('button')
-    const arrows = milestones.locator('svg.lucide-arrow-right, svg.lucide-arrow-down')
-    await expect(arrows).toHaveCount(3)
-    await expect(arrows.first()).toHaveClass(width < 768 ? /lucide-arrow-right/ : /lucide-arrow-down/)
-    const first = (await steps.first().boundingBox())!
-    let previous = first
-    for (let index = 1; index < 4; index++) {
-      const step = (await steps.nth(index).boundingBox())!
-      const arrow = (await arrows.nth(index - 1).boundingBox())!
-      if (width < 768) {
-        expect(step.y).toBe(first.y)
-        expect(step.height).toBe(first.height)
-        expect(arrow.x).toBeGreaterThanOrEqual(previous.x + previous.width)
-        expect(arrow.x + arrow.width).toBeLessThanOrEqual(step.x)
-      } else {
-        // Vertical milestones share a width and have a centered arrow.
-        expect(step.x).toBe(first.x)
-        expect(step.width).toBe(first.width)
-        expect(Math.abs(arrow.x + arrow.width / 2 - (first.x + first.width / 2))).toBeLessThanOrEqual(2)
-        expect(arrow.y).toBeGreaterThanOrEqual(previous.y + previous.height)
-        expect(arrow.y + arrow.height).toBeLessThanOrEqual(step.y)
-      }
-      previous = step
-    }
+    const box = (await meter.boundingBox())!
+    const fill = (await meter.locator('span').boundingBox())!
+    const horizontal = width < 768
+    expect(box.width > box.height).toBe(horizontal)
+    expect(horizontal ? fill.width / box.width : fill.height / box.height).toBeCloseTo(18 / 32, 1)
     const bounds = (await card.boundingBox())!
-    const transcriptTop = (await scroll.boundingBox())!.y
     if (width === 1440) {
-      const composer = (await page.getByTestId('chat-composer').boundingBox())!
-      expect(bounds.x + bounds.width).toBeLessThanOrEqual(composer.x)
-      const goalText = await card.getByText('Improve the milestone layout in chat', { exact: true }).boundingBox()
-      expect(bounds.width).toBe(240)
-      expect(goalText!.width).toBe(bounds.width - 24)
-      expect(Math.abs(bounds.x + bounds.width / 2 - 136)).toBeLessThanOrEqual(2)
-      for (let index = 0; index < 4; index++) {
-        const step = (await steps.nth(index).boundingBox())!
-        expect(step.width).toBeLessThanOrEqual(128)
-        expect(step.width).toBeLessThan(goalText!.width)
-        expect(Math.abs(step.x + step.width / 2 - 136)).toBeLessThanOrEqual(2)
-      }
-      await expect.poll(async () => {
-        const cardBox = (await card.boundingBox())!
-        const overlayBox = (await overlay.boundingBox())!
-        return Math.abs(cardBox.y + cardBox.height / 2 - (overlayBox.y + overlayBox.height / 2))
-      }).toBeLessThanOrEqual(2)
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual((await page.getByTestId('chat-composer').boundingBox())!.x)
     } else {
-      expect(bounds.width).toBe(width - 16)
-      expect(bounds.y + bounds.height).toBeLessThanOrEqual(transcriptTop)
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual((await scroll.boundingBox())!.y)
+      if (horizontal) expect(bounds.y).toBeGreaterThanOrEqual(48)
     }
-    if (width === 390) {
-      const header = (await page.getByTestId('fixture-mobile-header').boundingBox())!
-      expect(bounds.y).toBeGreaterThanOrEqual(header.y + header.height)
-    }
-    await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/goal-overlay-${width}.png`), animations: 'disabled' })
-    await page.getByRole('button', { name: 'Toggle goal overlay' }).click()
-    await expect(overlay).toHaveCount(0)
-    const transcriptTopWithoutGoal = (await scroll.boundingBox())!.y
-    if (width === 1440) expect(transcriptTopWithoutGoal).toBe(transcriptTop)
-    else expect(transcriptTopWithoutGoal).toBeLessThan(transcriptTop)
+    await expect(card.getByText('18/32 tests run · 56%', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    const shot = (suffix: string) => page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/loop-live-${width}${suffix}.png`), animations: 'disabled' })
+    await shot('')
+    await card.getByRole('button', { name: /Finish conditions/ }).click()
+    const panel = page.getByRole('dialog')
+    await expect(panel).toContainText('All 32 regression tests pass.')
+    await expect(panel).toContainText('0 of 2 verified')
+    await shot('-flag')
+    await panel.getByRole('button', { name: /Milestones/ }).click()
+    await expect(panel.getByRole('listitem')).toHaveCount(5)
+    await expect(panel).toContainText('14 remaining')
+    await shot('-plan')
+    await panel.getByRole('button', { name: /Finish conditions/ }).click()
+    await panel.getByRole('button', { name: 'Close details' }).click()
+    await expect(panel).toBeHidden()
+    expect(await card.boundingBox()).toEqual(bounds)
   })
 }
 
-test('loop history stays below the file diff when milestones collapse', async ({ page }) => {
+test('loop history stays below the file diff while reviewing milestones', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 850 })
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await page.route('**/api/**', route => route.fulfill({ json: {} }))
@@ -440,20 +241,10 @@ test('loop history stays below the file diff when milestones collapse', async ({
   expect(historyBox.x).toBe(diffBox.x)
   const diffToHistoryGap = historyBox.y - (diffBox.y + diffBox.height)
   expect(diffToHistoryGap).toBeGreaterThan(0)
-  await card.getByRole('button', { name: 'Collapse goal card' }).click()
-  const collapsedRow = card.getByRole('button', { name: 'Expand goal card' })
-  await expect(collapsedRow).toHaveText('Milestones1/4')
-  await expect(collapsedRow).toHaveCSS('border-top-width', '1px')
-  await expect(card.getByRole('region', { name: 'Goal milestones' })).toBeHidden()
+  await card.getByRole('button', { name: /Review milestones/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('1 of 4 done')
+  await page.keyboard.press('Escape')
   expect(await history.boundingBox()).toEqual(historyBox)
-  const cardBox = (await card.boundingBox())!
-  const rowBox = (await collapsedRow.boundingBox())!
-  expect(rowBox.x).toBe(historyBox.x)
-  expect(rowBox.width).toBeLessThan(160)
-  const historyToMilestonesGap = rowBox.y - (historyBox.y + historyBox.height)
-  expect(historyToMilestonesGap).toBeCloseTo(diffToHistoryGap)
-  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-milestones-collapsed.png'),
-    clip: { x: 0, y: 0, width: Math.ceil(cardBox.x + cardBox.width + 8), height: Math.ceil(cardBox.y + cardBox.height + 16) } })
   await history.click()
   await expect(page.getByRole('dialog', { name: 'Loop history' })).toBeVisible()
 })
@@ -470,57 +261,18 @@ for (const width of [320, 390, 1440]) {
     // This fixture-only control sits in the lower corner used by the goal card.
     await page.getByRole('button', { name: 'Toggle goal overlay' }).evaluate(el => el.remove())
     const card = page.getByTestId('loop-goal-card')
-    if (width < 768) await card.getByRole('button', { name: 'Expand goal card' }).click()
-    const milestones = card.getByRole('region', { name: 'Goal milestones' })
-    const listSize = () => milestones.evaluate(el => ({
-      width: el.clientWidth, height: el.clientHeight, scrollWidth: el.scrollWidth, scrollHeight: el.scrollHeight,
-    }))
-    const compactSize = await listSize()
-    if (width < 768) {
-      expect(compactSize.scrollWidth).toBeGreaterThan(compactSize.width)
-      expect(compactSize.scrollHeight).toBe(compactSize.height)
-    } else {
-      expect(compactSize.scrollHeight).toBe(compactSize.height)
-      await expect(milestones).toHaveCSS('overflow-y', 'visible')
-      await expect(card).toHaveCSS('overflow-y', 'auto')
-      const workspace = (await page.locator('[data-browser-chat-scope]').boundingBox())!
-      const bounds = (await card.boundingBox())!
-      expect(workspace.y + workspace.height - (bounds.y + bounds.height)).toBeCloseTo(8, 0)
-      expect(bounds.height).toBeGreaterThan(500)
-      await expect(page.locator('[data-conversation-viewport]')).toBeVisible()
-      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-goal-full-height.png'), animations: 'disabled' })
-      await card.press('PageDown')
-      await expect.poll(() => card.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
-    }
-    const criteria = card.locator('details')
-    await criteria.locator('summary').click()
-    await expect(criteria).toHaveAttribute('open', '')
-    await expect.poll(() => card.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
-    await card.evaluate(el => { el.scrollTop = el.scrollHeight })
-    await expect.poll(() => card.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
-    await expect(criteria.getByText('Criterion 20:', { exact: false })).toBeInViewport()
-    const pause = card.getByRole('button', { name: 'Pause goal loop' })
+    await card.getByRole('button', { name: /Review milestones/ }).click()
+    const panel = page.getByRole('dialog')
+    await expect(panel.getByRole('listitem')).toHaveCount(20)
+    const last = panel.getByRole('listitem').last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+    const pause = panel.getByRole('button', { name: 'Pause goal loop' })
     await expect(pause).toBeInViewport()
-    const bounds = (await card.boundingBox())!
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(660)
-    const composerBounds = (await page.getByTestId('chat-composer').boundingBox())!
-    if (width < 768) {
-      expect(bounds.y + bounds.height).toBeLessThanOrEqual(composerBounds.y)
-    } else {
-      expect(bounds.width).toBeLessThanOrEqual(width / 2)
-    }
-    await pause.click({ timeout: 3000 })
+    await pause.click()
     await expect.poll(() => pauseRequests).toBe(1)
-    const secondMilestone = milestones.getByRole('button', { name: /^Criterion 2:/ })
-    await secondMilestone.click()
-    const fullMilestone = card.locator('[aria-live="polite"] p').filter({ hasText: /^Criterion 2:/ })
-    await expect(fullMilestone).toBeInViewport()
-    await expect(fullMilestone).toHaveText('Criterion 2: Verify the migration preserves authorization boundaries and records deterministic evidence.')
-    if (width === 390) await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-loop-mobile-milestone-detail.png'), animations: 'disabled' })
-    await card.getByRole('button', { name: 'Collapse goal card' }).click()
-    const composer = page.getByRole('textbox', { name: 'Message' })
-    await composer.click()
-    await expect(composer).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('chat-composer')).toBeVisible()
   })
 }
 

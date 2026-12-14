@@ -27,6 +27,17 @@
             "maxLength": 2000
           }
         },
+        "milestones": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
         "executionCriteria": {
           "type": "array",
           "maxItems": 20,
@@ -59,17 +70,6 @@
                 "description": "Seconds, 1 to 3600. Default 600."
               }
             }
-          }
-        },
-        "milestones": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 20,
-          "description": "Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
           }
         },
         "maxTurns": {
@@ -119,6 +119,26 @@
     "parameters": {
       "type": "object",
       "properties": {
+        "waitForExecution": {
+          "type": "object",
+          "description": "With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.",
+          "required": [
+            "terminalId",
+            "executionId"
+          ],
+          "properties": {
+            "terminalId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "executionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
         "executionRefs": {
           "type": "array",
           "maxItems": 20,
@@ -142,6 +162,43 @@
               }
             }
           }
+        },
+        "measurement": {
+          "description": "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "workId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "completed": {
+              "type": "integer",
+              "description": "Observed nonnegative count up to total"
+            },
+            "total": {
+              "type": "integer",
+              "description": "Known positive total"
+            },
+            "milestone": {
+              "type": "integer",
+              "description": "Current zero-based step index, omitted for whole-loop work"
+            }
+          },
+          "required": [
+            "workId",
+            "unit",
+            "completed",
+            "total"
+          ]
         },
         "completedMilestones": {
           "type": "integer",
@@ -175,26 +232,6 @@
             "minLength": 1,
             "maxLength": 2000
           }
-        },
-        "waitForExecution": {
-          "type": "object",
-          "description": "With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.",
-          "required": [
-            "terminalId",
-            "executionId"
-          ],
-          "properties": {
-            "terminalId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            "executionId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            }
-          }
         }
       },
       "required": [
@@ -217,7 +254,10 @@
     "parameters": {
       "type": "object",
       "properties": {
-        "loopId": { "type": "string", "description": "Saved loop ID from loop.status. Required for stopped, completed, or earlier loops." }
+        "loopId": {
+          "type": "string",
+          "description": "Saved loop ID from loop.status. Required for stopped, completed, or earlier loops."
+        }
       }
     }
   }

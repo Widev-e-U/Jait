@@ -3,7 +3,7 @@ import { RecordedChangeDialog } from '@/components/chat/recorded-change-dialog'
 import { getChatComposerDraftKey } from '@/lib/chat-composer-draft'
 import { latestUserTurnId } from '@/lib/conversation-turn'
 import { readChatLoop, readChatLoopHistory } from '@jait/shared'
-import { ChatLoopGoalPlacement, LoopGoalCard, updateChatLoop } from '@/components/chat/loop-goal-card'
+import { ChatLoopGoalPlacement, hasGoalGutter, LoopGoalCard, updateChatLoop } from '@/components/chat/loop-goal-card'
 import { ChatLoopHistory } from '@/components/chat/chat-loop-history'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -414,6 +414,7 @@ export function DeveloperChatWorkspace({
     observer.observe(el)
     return () => observer.disconnect()
   }, [gitDiffIndicatorElement])
+  const [railHost, setRailHost] = useState<HTMLDivElement | null>(null)
   const [chatControlStack, setChatControlStack] = useState<HTMLDivElement | null>(null)
   const [chatControlStackHeight, setChatControlStackHeight] = useState(0)
   useLayoutEffect(() => {
@@ -877,6 +878,8 @@ export function DeveloperChatWorkspace({
   const hasGitDiffIndicator = !showDebugPanel && isProjectChat && activeProjectHasRepo
   const gitDiffIndicatorVisible = hasGitDiffIndicator && showGitDiffIndicator
   const hasLoopControls = !showDebugPanel && !readOnly && Boolean(loop && activeSessionId)
+  const goalGutter = hasGoalGutter(chatPanelWidth, isMobile)
+  const sideRail = hasLoopControls && !isMobile && !goalGutter
   const activityHeaderHeight = teamActivity ? 40 : 0
   const indicatorTop = activityHeaderHeight + 8
   const controlRowGap = 4
@@ -933,9 +936,10 @@ export function DeveloperChatWorkspace({
               headerHeight={activityHeaderHeight}>
               <div className="flex min-h-0 max-h-full flex-col gap-2">
                 {hasLoopControls && loop && activeSessionId && (
-                  <div className={isMobile ? 'flex min-h-0 flex-col gap-1 has-[[data-goal-collapsed]]:flex-row has-[[data-goal-collapsed]]:items-center has-[[data-goal-collapsed]]:gap-1.5 [&>[data-goal-collapsed]]:w-fit' : 'contents'}>
+                  <div className={isMobile ? 'flex min-w-0 items-center gap-1' : 'contents'}>
                     {isMobile && loopHistory}
                     <LoopGoalCard key={activeSessionId} loop={loop} sessionId={activeSessionId} mobile={isMobile}
+                      gutter={goalGutter} railHost={railHost} approval={consent.queue.length > 0}
                       onControl={(action, loopId) => updateChatLoop(activeSessionId, token, action, loopId)} />
                   </div>
                 )}
@@ -959,6 +963,8 @@ export function DeveloperChatWorkspace({
               <TrajectoryPanel onClose={onCloseDebugPanel} sessionId={activeSessionId} token={token} />
             </ErrorBoundary>
           ) : (
+            <div className={sideRail ? 'flex min-h-0 min-w-0 flex-1' : 'contents'}>
+            {sideRail && <div ref={setRailHost} className="flex w-11 shrink-0 items-center justify-center" />}
             <ErrorBoundary name="Chat transcript" variant="section" className={getChatTranscriptBoundaryClassName()} resetKeys={[activeSessionId, messages.length, messageQueue.length, showDesktopProject]}>
               <Suspense fallback={<LoadingState label="Loading chat…" className={getChatTranscriptBoundaryClassName()} />}>
                 <DeveloperChatTranscript
@@ -1013,6 +1019,7 @@ export function DeveloperChatWorkspace({
                 </DeveloperChatTranscript>
               </Suspense>
             </ErrorBoundary>
+            </div>
           )}
 
           {readOnly && <p className="border-t px-4 py-3 text-center text-sm text-muted-foreground" role="status">Shared chat · Read-only. Only the owner can send messages or run tools.</p>}

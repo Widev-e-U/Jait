@@ -1,3 +1,4 @@
+import { loopProgress } from './loop-progress'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatLoop } from '@jait/shared'
@@ -15,27 +16,48 @@ const render = (mobile: boolean, goal = loop) => renderToStaticMarkup(createElem
   loop: goal, sessionId: 'goal-chat', mobile, onControl: async () => {},
 }))
 
-describe('stopped goal visibility', () => {
-  it('renders the mobile goal details hidden and inert on initial load', () => {
-    const html = render(true)
-    expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('hidden="" inert="" aria-hidden="true"')
-    expect(html).toContain('0/1')
+describe('compact chat progress', () => {
+  const measurement = { workId: 'batch', unit: 'tests run', completed: 18, total: 32 }
+  it('uses the top strip for phones and vertical segments for desktop', () => {
+    expect(render(true)).toContain('data-layout="phone"')
+    expect(render(false)).toContain('data-layout="side"')
+    expect(render(false)).toContain('Review milestones, 0/1 done')
+    expect(render(false)).toContain('Finish conditions, 0 of 1 verified')
+    expect(render(false)).not.toContain('data-live=')
+    expect(render(true, { ...loop, status: 'running' })).toContain('data-live=')
   })
-  it('shows the error and recovery action in the expanded goal', () => {
-    const html = render(false)
-    expect(html).toContain('role="alert"')
-    expect(html).toContain('Workspace is out of credits')
-    expect(html).toContain('Resolve the error, then resume the goal')
-    expect(html).toContain('Resume goal loop')
+
+  it('preserves the exact fill and never rounds an unfinished batch to 100%', () => {
+    const html = render(false, { ...loop, measurement })
+    expect(html).toContain('18/32 tests run · 56%')
+    expect(html).toContain('flex-basis:56.25%')
+    expect(loopProgress({ ...loop, measurement: { ...measurement, total: 1000, completed: 999 } }).percent).toBe(99)
+    expect(loopProgress({ ...loop, measurement: { ...measurement, completed: 0 } }).percent).toBe(0)
+    expect(loopProgress({ ...loop, measurement: { ...measurement, milestone: 1 } }).reading).toBeUndefined()
+    const full = loopProgress({ ...loop, status: 'running', measurement: { ...measurement, completed: 32 } })
+    expect(full.percent).toBe(100)
+    expect(full.verified).toBe(0)
+    expect(full.finished).toBe(false)
   })
-  it.each(['paused', 'waiting', 'completed'] as const)('shows %s when expanded', status => {
-    const html = render(false, { ...loop, status })
-    expect(html).toContain(status)
-    expect(html).not.toContain('Stopped · error')
+
+  it('separates mapped results, stale evidence, and hidden checks', () => {
+    const checked: ChatLoop = { ...loop, evidence: ['hidden evidence'], checkResults: {
+      revision: 12, at: '', attempt: 1, passed: true, turnsUsed: 1, guard: { passed: true, changed: [] },
+      results: [{ criterion: 0, id: 'secret', passed: true, hidden: true, exitCode: 0, detail: 'private', durationMs: 1 }],
+    } }
+    expect(loopProgress(checked).verified).toBe(1)
+    expect(loopProgress(checked).conditions[0].evidence).toBeUndefined()
+    expect(loopProgress({ ...checked, revision: 14 }).verified).toBe(0)
+  })
+
+  it('keeps waiting, approval, stalled and accepted goals distinct', () => {
+    const running = { ...loop, status: 'running' as const }
+    expect(loopProgress(running, true).status).toBe('Needs approval')
+    expect(loopProgress({ ...running, stalledChecks: 2 }).status).toBe('Stalled')
+    expect(loopProgress({ ...running, waitForExecution: { executionId: 'e', terminalId: 't' } }).active).toBe(false)
+    expect(loopProgress({ ...running, completedMilestones: 1 }).status).toBe('Goal met')
   })
 })
-
 
 describe('team goals', () => {
   const teamGoal = { description: 'Ship #264', criteria: ['Issue closed', 'Board updated', 'Merged'], status: 'active' as const, evidence: ['closed in abc'] }
@@ -91,7 +113,7 @@ describe('team goals', () => {
     expect(html).toContain('leading-none')
   })
   it('centers milestone numbers in the horizontal strip', () => {
-    const html = render(true)
+    const html = renderToStaticMarkup(createElement(TeamGoalCard, { roomId: 'room', goal: teamGoal, mobile: true }))
     expect(html).toContain('self-center')
     expect(html).toContain('items-center justify-center')
     expect(html).not.toContain('float-left')
@@ -119,7 +141,6 @@ describe('goal placement in the desktop gutter', () => {
   it('uses the goal panel width while limiting only the milestones', () => {
     const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
     expect(html).toContain('width:240px')
-    expect(html).toContain('[--chat-milestones-max-width:8rem]')
   })
 
   it('centers the whole stack vertically in the desktop gutter', () => {
@@ -137,21 +158,10 @@ describe('goal placement in the desktop gutter', () => {
     expect(narrow).toContain('--chat-goal-gutter-left:16px')
   })
 
-  it('shrinks to the gutter when the gutter is narrower than the cap', () => {
-    // 1200px panel: transcript column starts at 152px, so the gutter is 136px
-    // and the card fills it exactly, starting at the 8px panel inset.
+  it('moves to an in-flow rail when there is too little space beside the transcript', () => {
     const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0 })
-    expect(html).toContain('width:136px')
-    expect(html).toContain('--chat-goal-gutter-left:8px')
-    expect(html).toContain('bottom:8px')
-  })
-
-  it('keeps each vertical milestone text row at the full card width', () => {
-    const html = render(false)
-    expect(html).toContain('block w-full px-2.5 py-2 text-left')
-    expect(html).toContain('flex w-full flex-col"')
-    expect(html).not.toContain('w-fit max-w-full')
-    expect(html).not.toContain('flex w-full flex-col items-center')
+    expect(html).toContain('relative mx-2 mb-2 shrink-0')
+    expect(html).not.toContain('bottom:')
   })
 
   it('keeps the in-flow placement on mobile', () => {
@@ -160,17 +170,5 @@ describe('goal placement in the desktop gutter', () => {
     expect(html).not.toContain('justify-center')
     expect(html).not.toContain('bottom:')
     expect(html).toContain('max-height:40%')
-  })
-})
-
-describe('goal progress diagnostics', () => {
-  it('shows repeated checkpoint warnings and measured timings', () => {
-    const html = render(false, { ...loop, status: 'running', stalledChecks: 2, lastTurnDurationMs: 12500, monitor: { status: 'accepted', reviewedRevision: 12, reviewedAt: loop.updatedAt, durationMs: 750, criteriaPassed: [], progress: 'stalled', reason: '' } })
-    expect(html).toContain('2 consecutive checkpoints were flagged')
-    expect(html).toContain('Last turn: 12.5s')
-    expect(html).toContain('latest checkpoint review: 0.8s')
-  })
-  it('does not warn on a single flagged checkpoint', () => {
-    expect(render(false, { ...loop, status: 'running', stalledChecks: 1 })).not.toContain('consecutive checkpoints')
   })
 })

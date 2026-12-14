@@ -1,3 +1,4 @@
+import type { LoopMeasurement } from "@jait/shared";
 import type { ChatLoop } from "@jait/shared";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ChatLoopService } from "../services/chat-loops.js";
@@ -39,7 +40,7 @@ export function describeLoop(tool: string, loop: unknown): string {
 
 export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
   type LoopInput = { loopId?: string; checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
-    goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
+    goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; measurement?: LoopMeasurement | null; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
       if (!context.userId || (context.threadId && context.threadId !== context.sessionId)) throw new Error("Loop tools require an authenticated chat; thread workers cannot start chat loops");
@@ -87,6 +88,16 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
           terminalId: { type: "string", minLength: 1, maxLength: 200 }, executionId: { type: "string", minLength: 1, maxLength: 200 },
         } },
         executionRefs: { type: "array", maxItems: 20, description: "Optional tracked terminal executions supporting criteria; criterion is the zero-based criterion index. Completion rejects missing or unsuccessful executions. A successful exit does not establish relevance or workspace freshness.", items: { type: "object", required: ["criterion", "terminalId", "executionId"], properties: { criterion: { type: "number" }, terminalId: { type: "string" }, executionId: { type: "string" } } } },
+        measurement: {
+          description: "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+          type: ["object", "null"], properties: {
+            workId: { type: "string", minLength: 1, maxLength: 64 },
+            unit: { type: "string", minLength: 1, maxLength: 32 },
+            completed: { type: "integer", description: "Observed nonnegative count up to total" },
+            total: { type: "integer", description: "Known positive total" },
+            milestone: { type: "integer", description: "Current zero-based step index, omitted for whole-loop work" },
+          }, required: ["workId", "unit", "completed", "total"],
+        },
         completedMilestones: { type: "integer", description: "Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check." },
         revision: { type: "number" }, outcome: { type: "string", enum: ["continue", "complete", "waiting"] },
         summary: { type: "string", minLength: 1, maxLength: 8000 },

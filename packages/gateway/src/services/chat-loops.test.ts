@@ -551,4 +551,23 @@ describe("persistent chat goal loops", () => {
     expect(evaluate.mock.calls[0][2]).toHaveProperty("criterion_1");
   });
 
+  it("reports measured checkpoints without treating a full count as verification", async () => {
+    const goal = loops.goal(sessionId, "Run suite", ["Tests pass", "Review failures"]);
+    const measurement = { workId: "suite", unit: "tests run", completed: 18, total: 32 };
+    const check = { revision: goal.revision, outcome: "continue" as const, summary: "Running", nextMessage: "Review" };
+    for (const invalid of [{ total: 0 }, { completed: 33 }, { milestone: 1 }, { unit: " " }, { completed: 0.1 }, { total: 2 ** 53 }]) {
+      expect(() => loops.check(sessionId, { ...check, measurement: { ...measurement, ...invalid } })).toThrow(/measured counts/);
+    }
+    const first = await loops.checkMonitored(sessionId, { ...check, measurement });
+    expect(loops.get(sessionId)?.measurement).toEqual(measurement);
+    expect(() => loops.check(sessionId, { ...check, measurement: null })).toThrow(/changed/);
+    const kept = loops.check(sessionId, { ...check, revision: first.revision, completedMilestones: 1 });
+    expect(kept.measurement).toEqual(measurement);
+    const cleared = loops.check(sessionId, { ...check, revision: kept.revision, measurement: null });
+    expect(cleared.measurement).toBeUndefined();
+    const full = loops.check(sessionId, { ...check, revision: cleared.revision, measurement: { ...measurement, completed: 32, milestone: 1 } });
+    expect(full.completedMilestones).toBe(1);
+    expect(full.status).toBe("running");
+    expect(loops.check(sessionId, { ...check, revision: full.revision, completedMilestones: 0 }).measurement).toBeUndefined();
+  });
 });

@@ -1,9 +1,8 @@
-import { confirmationAnchor, ConfirmationPopover, type ConfirmationAnchor } from '@/components/ui/confirm-dialog'
+import { ChatLoopProgress } from './chat-loop-progress'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Ban, Check, ChevronDown, Infinity as InfinityIcon, Pause, Play, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, Ban, Check, ChevronDown, Infinity as InfinityIcon } from 'lucide-react'
 import type { ChatLoop, TeamGoalMilestoneStatus } from '@jait/shared'
 import { getChatTranscriptColumnLeft } from './floating-indicator-layout'
-import { Button } from '@/components/ui/button'
 import { getApiUrl } from '@/lib/gateway-url'
 
 // Keep expansion subtle and respect reduced-motion preferences.
@@ -11,7 +10,7 @@ const COLLAPSED_HEIGHT = 'h-9 [@media(pointer:coarse)]:h-11'
 const GOAL_TRANSITION = '[transition-duration:180ms] [transition-timing-function:cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statusLabel, showEvidence, milestoneStates, ariaLabel = 'Chat loop goal' }: {
+type GoalProps = {
   loop: ChatLoop
   /** Scopes the saved collapsed state. */
   sessionId: string
@@ -25,7 +24,18 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
   /** Per-milestone statuses for goals that can complete criteria out of order. */
   milestoneStates?: TeamGoalMilestoneStatus[]
   ariaLabel?: string
-}) {
+  gutter?: boolean
+  railHost?: HTMLDivElement | null
+  approval?: boolean
+}
+
+export function LoopGoalCard(props: GoalProps) {
+  // Team rooms have their own status vocabulary and can finish steps out of order.
+  if (props.milestoneStates) return <TeamMilestones {...props} />
+  return <ChatLoopProgress {...props} mobile={!!props.mobile} />
+}
+
+function TeamMilestones({ loop, sessionId, mobile = false, statusLabel, showEvidence, milestoneStates, ariaLabel }: GoalProps) {
   const contentId = useId()
   const milestoneDetailId = `${contentId}-milestone`
   const storageKey = `jait.chat.goal-collapsed.${sessionId}`
@@ -52,7 +62,6 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
     const next = !collapsed
     if (next) {
       setSelection(undefined)
-      setStopAnchor(null)
     }
     setClosing(next && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     setCollapsed(next)
@@ -60,24 +69,9 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
     try { localStorage.setItem(storageKey, String(next)) }
     catch { /* The card still toggles when browser storage is unavailable. */ }
   }
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const running = loop.status === 'running'
   const completed = loop.status === 'completed'
   const failed = loop.status === 'error'
-  const stopped = loop.status === 'stopped'
-  const [stopAnchor, setStopAnchor] = useState<ConfirmationAnchor | null>(null)
-  const control = async (action: ChatLoopAction) => {
-    if (!onControl) return
-    setPending(true)
-    setError(null)
-    try {
-      await onControl(action, loop.id)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update loop')
-    }
-    finally { setPending(false) }
-  }
   const cardRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const milestoneViewportRef = useRef<HTMLDivElement>(null)
@@ -197,25 +191,6 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
             <span id={`${contentId}-count`} aria-live="polite" className="shrink-0 tabular-nums">{completedMilestones}/{milestones.length}</span>
             <ChevronDown aria-hidden="true" className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
           </button>
-          {onControl && !collapsed && !completed && !stopped && <div className="flex items-center justify-between gap-1 px-2 pb-1">
-            <Button size="sm" variant="ghost" className="px-2 text-xs [@media(pointer:coarse)]:min-h-11" disabled={pending}
-              onClick={() => void control(running ? 'pause' : 'resume')} aria-label={running ? 'Pause goal loop' : 'Resume goal loop'}>
-              {running ? <Pause /> : <Play />}{running ? 'Pause' : 'Resume'}
-            </Button>
-            <Button size="icon" variant="ghost" className="size-8 text-muted-foreground hover:text-destructive [@media(pointer:coarse)]:size-11" disabled={pending} aria-label="Stop goal loop" aria-haspopup="dialog" aria-expanded={stopAnchor !== null} title="Stop goal loop" onClick={event => setStopAnchor(confirmationAnchor(event, event.currentTarget))}>
-              <X aria-hidden="true" />
-            </Button>
-            {stopAnchor && <ConfirmationPopover
-              anchor={stopAnchor}
-              title="Are you sure you want to exit this loop?"
-              description="Automatic continuation will stop. You can resume this loop from Loop history."
-              onDismiss={() => setStopAnchor(null)}
-              actions={<>
-                <Button size="sm" variant="outline" onClick={() => setStopAnchor(null)}>Cancel</Button>
-                <Button size="sm" variant="destructive" onClick={() => { setStopAnchor(null); void control('stop') }}>Exit loop</Button>
-              </>}
-            />}
-          </div>}
         </div>
         <div className="relative">
           <div id={contentId} hidden={collapsed && !closing} inert={collapsed} aria-hidden={collapsed || undefined}
@@ -266,8 +241,6 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
                   {loop.criteria.map((criterion, index) => <li key={index} className="break-words">{criterion}{(completed || showEvidence) && loop.evidence[index] && <p className={milestoneStates?.[index] === 'blocked' ? 'mt-1 text-amber-700 dark:text-amber-400' : 'mt-1 text-emerald-600 dark:text-emerald-400'}>{loop.evidence[index]}</p>}</li>)}
                 </ol>
               </details>
-              {onControl && <p className="mt-3 text-muted-foreground">{loop.iteration} turns</p>}
-              {error &&<p role="alert" className="mt-2 text-destructive">{error}</p>}
             </div>
           </div>
         </div>
@@ -282,6 +255,10 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
   )
 }
 
+export function hasGoalGutter(panelWidth: number, mobile: boolean) {
+  return !mobile && getChatTranscriptColumnLeft(panelWidth, false) >= 216
+}
+
 export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, headerHeight }: {
   children: ReactNode
   mobile: boolean
@@ -291,14 +268,12 @@ export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, heade
 }) {
   const columnLeft = getChatTranscriptColumnLeft(panelWidth, mobile)
   const gutterWidth = columnLeft - 16
-  const inGutter = !mobile && gutterWidth >= 136
+  const inGutter = hasGoalGutter(panelWidth, mobile)
   const panelContentWidth = Math.min(gutterWidth, 240)
   const gutterLeft = Math.max(8, (columnLeft - panelContentWidth) / 2)
   return <div data-testid="chat-goal-overlay"
-    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-[var(--chat-goal-gutter-left)] justify-center [--chat-milestones-max-width:8rem] has-[[data-goal-collapsed]]:left-2 has-[[data-goal-collapsed]]:justify-start' : 'relative mx-2 mb-2 shrink-0'}`}
+    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-[var(--chat-goal-gutter-left)] justify-center' : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
-      // Expanded cards center beside the transcript. Collapsed cards line up
-      // with the history button at the top of the gutter.
       ? { width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
       : { marginTop: top - headerHeight, maxHeight: '40%' }}>
     {children}
