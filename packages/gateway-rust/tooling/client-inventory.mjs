@@ -128,6 +128,8 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
 // Reviewed non-literal request calls: file|enclosing function, the number of such calls there, and where the path comes from.
 // Health probes (/health) are gateway routes outside /api. A Matrix homeserver URL is not a gateway route at all.
 export const CLIENT_REQUEST_SITES = [
+  { key: "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings", count: 1, reason: "GET uses approvalsUrl for /api/consent/tool-approvals" },
+  { key: "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings.changeApprovals", count: 1, reason: "POST and DELETE use /api/consent/tool-approvals, with an encoded tool name appended for individual deletion" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.closeProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; sent with DELETE" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.updateProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; POSTs keystrokes or cols/rows" },
   { key: "apps/web/src/components/debug/use-session-trajectory.ts|useSessionTrajectory", count: 1, reason: "loads history from /api/sessions/:id/trajectory with history=1" },

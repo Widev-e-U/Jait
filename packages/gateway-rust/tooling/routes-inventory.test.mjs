@@ -130,8 +130,12 @@ test('a plugin that registers itself with a prefix is a cycle and throws', () =>
 
 test('the reviewed tables cover every route and registration in the real gateway source', () => {
   const routes = gatewayRoutes(walkGatewaySource(gatewaySrc));
-  assert.equal(routes.length, 529);
+  assert.equal(routes.length, 533);
   for (const [method, path, file] of [
+    ['GET', '/api/consent/tool-approvals', 'routes/consent.ts'],
+    ['POST', '/api/consent/tool-approvals', 'routes/consent.ts'],
+    ['DELETE', '/api/consent/tool-approvals/:toolName', 'routes/consent.ts'],
+    ['DELETE', '/api/consent/tool-approvals', 'routes/consent.ts'],
     ['GET', '/api/browser-profiles', 'routes/browser-profiles.ts'],
     ['POST', '/api/browser-profiles', 'routes/browser-profiles.ts'],
     ['POST', '/api/messenger/bridge-reauth/teams/passkey', 'routes/messenger.ts'],

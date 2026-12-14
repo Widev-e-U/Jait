@@ -1,30 +1,30 @@
 {
   "summary": {
-    "httpTotal": 533,
+    "httpTotal": 537,
     "native-tested": 529,
-    "missing": 3,
+    "missing": 7,
     "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 99.2,
+    "nativeRouteReferencePct": 98.5,
     "nativeTested": 726,
-    "nativeTestedDenominator": 732,
-    "nativeTestedPct": 99.18,
+    "nativeTestedDenominator": 736,
+    "nativeTestedPct": 98.64,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 107,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 291,
+    "clientPathCandidates": 292,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 27,
-    "clientRequestCalls": 460,
-    "clientNonLiteralRequestCalls": 117,
-    "clientReviewedRequestSites": 86,
+    "clientRequestCalls": 462,
+    "clientNonLiteralRequestCalls": 119,
+    "clientReviewedRequestSites": 88,
     "backgroundServices": 38,
     "backgroundServicesMissing": 2,
     "httpRustStatus": {
       "native-tested": 529,
       "native-untested": 0,
-      "missing": 4
+      "missing": 8
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -232,6 +232,28 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals/:toolName",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "DELETE",
@@ -1380,6 +1402,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -5436,6 +5469,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -12520,6 +12564,7 @@
         "DELETE /api/assistants/profiles/:id",
         "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
+        "DELETE /api/consent/tool-approvals/:toolName",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
         "DELETE /api/meeting-recordings/speaker-profiles/:id",
@@ -12568,6 +12613,7 @@
         "DELETE /api/assistants/profiles/:id",
         "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
+        "DELETE /api/consent/tool-approvals/:toolName",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
         "DELETE /api/meeting-recordings/speaker-profiles/:id",
@@ -13051,6 +13097,7 @@
       ],
       "serverPathReference": true,
       "serverRoutes": [
+        "DELETE /api/consent/tool-approvals/:toolName",
         "GET /api/consent/pending/:sessionId",
         "POST /api/consent/:id/approve",
         "POST /api/consent/:id/approve-all",
@@ -13064,6 +13111,7 @@
       ],
       "serverPathReference": true,
       "serverRoutes": [
+        "DELETE /api/consent/tool-approvals/:toolName",
         "GET /api/consent/pending/:sessionId",
         "POST /api/consent/:id/approve-all"
       ]
@@ -13113,6 +13161,19 @@
       "serverRoutes": [
         "GET /api/consent/:id",
         "GET /api/consent/policy"
+      ]
+    },
+    {
+      "path": "/api/consent/tool-approvals",
+      "files": [
+        "apps/web/src/components/settings/ToolApprovalsSettings.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "DELETE /api/consent/tool-approvals",
+        "GET /api/consent/:id",
+        "GET /api/consent/tool-approvals",
+        "POST /api/consent/tool-approvals"
       ]
     },
     {
@@ -15733,6 +15794,16 @@
     }
   ],
   "clientRequestReviews": [
+    {
+      "key": "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings",
+      "count": 1,
+      "reason": "GET uses approvalsUrl for /api/consent/tool-approvals"
+    },
+    {
+      "key": "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings.changeApprovals",
+      "count": 1,
+      "reason": "POST and DELETE use /api/consent/tool-approvals, with an encoded tool name appended for individual deletion"
+    },
     {
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.closeProviderLoginTerminal",
       "count": 1,
