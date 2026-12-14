@@ -78,6 +78,7 @@ pub struct SettingsChatFactory {
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     email: Option<super::chat_tools::EmailToolMount>,
     notifications: Option<super::team_chat_mount::notify::Publisher>,
+    floorplan: Option<Arc<crate::tools::floorplan_tools::FloorplanTools>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -186,6 +187,7 @@ impl SettingsChatFactory {
             calendar: None,
             email: None,
             notifications: None,
+            floorplan: None,
             loops: None,
         }
     }
@@ -261,6 +263,14 @@ impl SettingsChatFactory {
         calendar: Arc<crate::tools::calendar::CalendarTools>,
     ) -> Self {
         self.calendar = Some(calendar);
+        self
+    }
+
+    pub(crate) fn with_floorplan(
+        mut self,
+        floorplan: Arc<crate::tools::floorplan_tools::FloorplanTools>,
+    ) -> Self {
+        self.floorplan = Some(floorplan);
         self
     }
 
@@ -343,6 +353,8 @@ impl SettingsChatFactory {
                     publisher.bind(selection.persona_binding.clone(), selection.handoff.clone())
                 }),
                 messenger: self.messenger.clone(),
+                floorplan: self.floorplan.clone(),
+                plan_db: Some(self.auth.worker()),
                 calendar: self.calendar.clone(),
                 email: self.email.clone(),
                 allowed_tools: None,
@@ -724,6 +736,8 @@ impl ChatFactory for SettingsChatFactory {
                         publisher.bind(selection.persona_binding.clone(), selection.handoff.clone())
                     }),
                     messenger: self.messenger.clone(),
+                    floorplan: self.floorplan.clone(),
+                    plan_db: Some(self.auth.worker()),
                     calendar: self.calendar.clone(),
                     email: self.email.clone(),
                     allowed_tools: allowed_tools.as_ref(),

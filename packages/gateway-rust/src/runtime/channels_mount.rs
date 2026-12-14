@@ -1806,6 +1806,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     proposal_db: Some(self.auth.worker()),
                     decision_db: Some(self.auth.worker()),
                     messenger: Some(self.messenger.clone()),
+                    plan_db: Some(self.auth.worker()),
                     calendar: Some(self.mail_and_calendar.calendar.clone()),
                     email: Some(email),
                     allowed_tools: allowed_tools.as_ref(),

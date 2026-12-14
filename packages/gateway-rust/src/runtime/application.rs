@@ -1418,6 +1418,24 @@ impl Application {
                     .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                     .with_model_fetchers(model_fetchers.clone())
                     .with_questions(questions.clone())
+                    .with_floorplan(Arc::new(
+                        crate::tools::floorplan_tools::FloorplanTools::new(Arc::new(
+                            crate::services::floorplan::FloorplanService::from_env(
+                                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                    .join("../gateway/skills/floorplan"),
+                            ),
+                        ))
+                        .with_ui_sink({
+                            let hub = ws_hub.clone();
+                            Arc::new(move |session_id, user_id, command| {
+                                if let (Some(user_id), Ok(guard)) = (user_id, hub.lock()) {
+                                    if let Some(hub) = guard.as_ref() {
+                                        hub.send_ui_command(user_id, Some(session_id), command);
+                                    }
+                                }
+                            })
+                        }),
+                    ))
                     .with_messenger(messenger_bridge.clone())
                     .with_calendar(calendar_tools.clone())
                     .with_email(email_tools.clone())
@@ -1585,6 +1603,7 @@ impl Application {
         let assessments =
             super::channels_mount::assessment_registry().map_err(std::io::Error::other)?;
         let preview_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
+        let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());

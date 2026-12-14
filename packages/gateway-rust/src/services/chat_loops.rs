@@ -735,13 +735,13 @@ fn build_agent_checks(
                     }
                     Some(n) => {
                         if n.fract() != 0.0 {
-                            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+                            issues.push(json!({"expected":"int","format":"safeint","code":"invalid_type","path":path,"message":"Invalid input: expected int, received number"}));
                         }
                         if n <= 0.0 {
-                            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+                            issues.push(json!({"origin":"number","code":"too_small","minimum":0,"inclusive":false,"path":path,"message":"Too small: expected number to be >0"}));
                         }
                         if n > 3600.0 {
-                            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+                            issues.push(json!({"origin":"number","code":"too_big","maximum":3600,"inclusive":true,"path":path,"message":"Too big: expected number to be <=3600"}));
                         }
                         Some(n)
                     }
@@ -789,13 +789,13 @@ fn normalize_user_check(
     if let Some(n) = timeout {
         let path = vec![json!("timeoutSeconds")];
         if n.fract() != 0.0 {
-            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+            issues.push(json!({"expected":"int","format":"safeint","code":"invalid_type","path":path,"message":"Invalid input: expected int, received number"}));
         }
         if n <= 0.0 {
-            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+            issues.push(json!({"origin":"number","code":"too_small","minimum":0,"inclusive":false,"path":path,"message":"Too small: expected number to be >0"}));
         }
         if n > 3600.0 {
-            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+            issues.push(json!({"origin":"number","code":"too_big","maximum":3600,"inclusive":true,"path":path,"message":"Too big: expected number to be <=3600"}));
         }
     }
     schema_result(issues)?;
@@ -832,24 +832,21 @@ fn type_name(value: Option<&Value>) -> &'static str {
 }
 fn type_issue(expected: &str, value: Option<&Value>, path: Vec<Value>) -> Value {
     let received = type_name(value);
-    json!({"code":"invalid_type","expected":expected,"received":received,"path":path,
-        "message":if received=="undefined"{"Required".to_owned()}else{format!("Expected {expected}, received {received}")}})
+    json!({"expected":expected,"code":"invalid_type","path":path,
+        "message":format!("Invalid input: expected {expected}, received {received}")})
 }
 fn size_issue(kind: &str, minimum: bool, bound: usize, path: Vec<Value>) -> Value {
-    let relation = if minimum { "at least" } else { "at most" };
-    let what = if kind == "string" {
-        format!("String must contain {relation} {bound} character(s)")
-    } else {
-        format!("Array must contain {relation} {bound} element(s)")
+    let message = match (kind, minimum) {
+        ("string", true) => format!("Too small: expected string to have >={bound} characters"),
+        ("string", false) => format!("Too big: expected string to have <={bound} characters"),
+        ("array", true) => format!("Too small: expected array to have >={bound} items"),
+        _ => format!("Too big: expected array to have <={bound} items"),
     };
-    let mut issue = json!({"code":if minimum{"too_small"}else{"too_big"}});
-    issue[if minimum { "minimum" } else { "maximum" }] = json!(bound);
-    issue["type"] = json!(kind);
-    issue["inclusive"] = json!(true);
-    issue["exact"] = json!(false);
-    issue["message"] = json!(what);
-    issue["path"] = json!(path);
-    issue
+    if minimum {
+        json!({"origin":kind,"code":"too_small","minimum":bound,"inclusive":true,"path":path,"message":message})
+    } else {
+        json!({"origin":kind,"code":"too_big","maximum":bound,"inclusive":true,"path":path,"message":message})
+    }
 }
 fn string_input(
     value: Option<&Value>,
@@ -865,10 +862,15 @@ fn string_input(
     };
     let units: Vec<u16> = value.encode_utf16().collect();
     let units = if trim { clean(&units) } else { units };
-    if units.len() < min {
+    // Zod v4 measures string length in Unicode code points, not UTF-16 units.
+    let codepoints = units
+        .iter()
+        .filter(|unit| !(0xDC00..=0xDFFF).contains(*unit))
+        .count();
+    if codepoints < min {
         issues.push(size_issue("string", true, min, path.clone()))
     }
-    if units.len() > max {
+    if codepoints > max {
         issues.push(size_issue("string", false, max, path))
     }
     Utf16Text(units)
@@ -1544,16 +1546,19 @@ impl<'a> ChatLoopService<'a> {
         let goal = string_input(goal, vec![json!("goal")], 1, 8000, true, &mut issues);
         let milestones_input = milestones.or(criteria);
         let criteria = array_input(criteria, "criteria", 1, 20, 1, 2000, true, &mut issues);
-        let milestones = array_input(
-            milestones_input,
-            "milestones",
-            1,
-            20,
-            1,
-            2000,
-            true,
-            &mut issues,
-        );
+        let milestones = match milestones_input {
+            Some(_) => array_input(
+                milestones_input,
+                "milestones",
+                1,
+                20,
+                1,
+                2000,
+                true,
+                &mut issues,
+            ),
+            None => criteria.clone(),
+        };
         if let Some(root) = workspace_root
             && root.encode_utf16().count() > 4000
         {

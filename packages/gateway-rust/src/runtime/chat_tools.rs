@@ -756,6 +756,8 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub notify: Option<super::team_chat_mount::notify::Bound>,
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
+    pub floorplan: Option<Arc<crate::tools::floorplan_tools::FloorplanTools>>,
+    pub plan_db: Option<crate::db::worker::DatabaseWorker>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub email: Option<EmailToolMount>,
     pub allowed_tools: Option<&'a HashSet<String>>,
@@ -804,6 +806,8 @@ pub(crate) fn project_tools_with_terminals(
         decision_db,
         notify,
         messenger,
+        floorplan,
+        plan_db,
         calendar,
         email,
         allowed_tools,
@@ -871,6 +875,24 @@ pub(crate) fn project_tools_with_terminals(
         turn_tools.push(turn_tool(
             &super::team_chat_mount::notify::definition(),
             "user.notify",
+        ));
+    }
+    if floorplan.is_some() {
+        if let Value::Array(definitions) = crate::tools::floorplan_tools::metadata() {
+            turn_tools.extend(
+                definitions
+                    .iter()
+                    .map(|definition| turn_tool(definition, "")),
+            );
+        }
+    }
+    if plan_db.is_some() {
+        turn_tools.push(turn_tool(
+            &crate::tools::plan_tools::metadata()
+                .as_array()
+                .and_then(|a| a.iter().find(|e| e["name"] == "plan.create").cloned())
+                .unwrap_or_else(|| json!({"name": "plan.create"})),
+            "plan.create",
         ));
     }
     let question_context = crate::tools::user_ask::AskContext {
@@ -1112,6 +1134,91 @@ pub(crate) fn project_tools_with_terminals(
                             }),
                         );
                     }
+                }
+                if let Some(floorplan_tools) = floorplan {
+                    if let Value::Array(definitions) =
+                        crate::tools::floorplan_tools::metadata()
+                    {
+                        for definition in definitions {
+                            let tools = floorplan_tools.clone();
+                            let name =
+                                definition["name"].as_str().unwrap_or_default().to_owned();
+                            registry.register(
+                                definition.clone(),
+                                Rc::new(move |_definition, input, ctx| {
+                                    let tools = tools.clone();
+                                    let name = name.clone();
+                                    let input = input.value();
+                                    let execution = ctx.capabilities.execution().clone();
+                                    Box::pin(async move {
+                                        let context =
+                                            crate::tools::floorplan_tools::FloorplanContext {
+                                                user_id: Some(execution.user_id.clone()),
+                                                session_id: Some(execution.session_id.clone()),
+                                                project_root: Some(
+                                                    execution
+                                                        .project_root
+                                                        .to_string_lossy()
+                                                        .into_owned(),
+                                                ),
+                                            };
+                                        Ok(rendered_result(
+                                            tools.execute(&name, &input, &context).await,
+                                        ))
+                                    })
+                                }),
+                            );
+                        }
+                    }
+                }
+                if let Some(db) = plan_db {
+                    let definition = crate::tools::plan_tools::metadata()
+                        .as_array()
+                        .and_then(|a| a.iter().find(|e| e["name"] == "plan.create").cloned())
+                        .unwrap_or_else(|| json!({"name": "plan.create"}));
+                    registry.register(
+                        definition,
+                        Rc::new(move |_definition, input, ctx| {
+                            let db = db.clone();
+                            let input = input.value();
+                            let execution = ctx.capabilities.execution().clone();
+                            Box::pin(async move {
+                                let project_root =
+                                    execution.project_root.to_string_lossy().into_owned();
+                                let user_id = Some(execution.user_id.clone());
+                                let out = db
+                                    .run::<Value>(move |connection| {
+                                        let context =
+                                            crate::tools::plan_tools::PlanToolContext {
+                                                user_id,
+                                                project_root,
+                                            };
+                                        match crate::tools::plan_tools::execute_plan_create(
+                                            connection,
+                                            &input,
+                                            &context,
+                                            None,
+                                        ) {
+                                            Ok(value) => Ok::<Value, crate::db::worker::OperationError>(
+                                                value,
+                                            ),
+                                            Err(message) => Ok(json!({
+                                                "ok": false,
+                                                "message": message,
+                                            })),
+                                        }
+                                    })
+                                    .await
+                                    .unwrap_or_else(|error| {
+                                        json!({
+                                            "ok": false,
+                                            "message": format!("Database operation failed: {error}"),
+                                        })
+                                    });
+                                Ok(rendered_result(out))
+                            })
+                        }),
+                    );
                 }
                 if let Some(questions) = questions {
                     registry.register(

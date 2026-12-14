@@ -14,7 +14,7 @@ use std::{
 const OPEN_INSTRUCTION: &str =
     "The map is shown in the project's Floor plan tab. Tell the user it is ready there.";
 
-pub type FloorplanUiSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
+pub type FloorplanUiSink = Arc<dyn Fn(&str, Option<&str>, Value) + Send + Sync>;
 pub type FloorplanRootGuard =
     Arc<dyn Fn(&Path, &FloorplanContext) -> Result<PathBuf, String> + Send + Sync>;
 
@@ -160,6 +160,7 @@ impl FloorplanTools {
         {
             sink(
                 session_id,
+                context.user_id.as_deref(),
                 json!({
                     "command": "floorplan.update",
                     "data": {
@@ -407,7 +408,7 @@ console.log("built");
         let events_sink = events.clone();
         let allowed_root = project_dir.clone();
         let tools = FloorplanTools::new(Arc::new(FloorplanService::new(&skill_dir)))
-            .with_ui_sink(Arc::new(move |session, cmd| {
+            .with_ui_sink(Arc::new(move |session, _user_id, cmd| {
                 events_sink.lock().unwrap().push((session.to_owned(), cmd));
             }))
             .with_root_guard(Arc::new(move |requested, _| {
