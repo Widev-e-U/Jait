@@ -36,7 +36,10 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 37);
+  assert.equal(services.length, 38);
+  const calendar = services.find((s) => s.name === 'teamsCalendarAuthorization');
+  assert.equal(calendar.nodeSites.length, 1);
+  assert.match(calendar.nodeSites[0], /^server\.ts:\d+ deps\.calendarService\?\.startTeamsCalendar$/);
   const selfCheck = services.find((s) => s.name === 'personaSelfCheck');
   assert.equal(selfCheck.nodeSites.length, 2);
   assert.match(selfCheck.nodeSites[0], /^server\.ts:\d+ personaSelfCheck\?\.start$/);
