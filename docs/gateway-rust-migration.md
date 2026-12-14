@@ -246,10 +246,12 @@ in `binary_ws_remote_ops` exercises credential scoping and a replacement
 binding during startup.
 
 Open work includes account-specific routing, repository-only device selection,
-subdirectories, selection changes, automatic recovery and cleanup of a worker
-that acknowledges startup after it loses authority. The TypeScript route
-explicitly stops a worker when its owner halts during startup. The Rust
-post-reply check alone cannot establish that the worker exited.
+subdirectories, selection changes and automatic recovery. When a worker
+acknowledges startup after authority changes, Rust revokes the credential
+before requesting a stop on the original connection. Cleanup checks the
+session against live threads and recovery records before dispatch. A reused
+session or replaced socket prevents cleanup. A failed stop cannot establish
+that the worker exited.
 
 The Outlook attachment test in `binary_email_refresh` exercises a direct
 paired-project tool request. A separate composed provider test must cover
