@@ -224,6 +224,28 @@ idle thread in `packages/gateway/src/routes/threads.ts`. A completed thread in
 that state needs a fresh provider session. Rust returns the same HTTP 503 as
 its paired start route until scoped paired startup is available.
 
+The remaining paired startup gap is in the composed gateway. The reference
+thread route builds MCP server references for the owner, thread, working
+directory and runtime mode before calling `RemoteCliProvider.startSession`.
+The provider sends `start-session` over the paired device connection and the
+thread route stops a newly opened session if the owner halted during startup.
+See `packages/gateway/src/routes/threads.ts`, `providers/registry.ts` and
+`providers/remote-cli-provider.ts` under the TypeScript gateway source.
+
+Rust has the startup request and timeout in `providers/remote_cli.rs`, the
+paired request transport in `ws/remote_ops.rs`, and a desktop handler in
+`apps/desktop/crates/jait-desktop-glue/src/lib.rs`. The composed thread route
+in `routes/chat.rs` currently uses a persisted binding for send and refuses
+fresh paired startup. Its `local_turn_session` check also refuses paired
+projects before provider chat dispatch. The existing grant in
+`runtime/acp_mcp.rs` points a local child at the gateway and admits only
+`user.ask`. It cannot supply the paired provider's project tool access.
+
+The Outlook attachment test in `binary_email_refresh` exercises a direct
+paired-project tool request. A separate composed provider test must cover
+startup, dispatch with the scoped tool grant, and stopping a session whose
+startup races with a halt or a change in project authority.
+
 TypeScript `/api/threads/:id/steer` also requires a live intervention resume
 handler. A handler queues steering until the current provider turn completes.
 Rust returns the reference HTTP 409 conflict for paired threads while that
