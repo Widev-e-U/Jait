@@ -669,15 +669,18 @@ mod voice_assistant_service {
         let effects = session
             .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
             .expect("transcription accepted");
-        assert_eq!(effects.len(), 2);
-        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
-            if message.role == TranscriptRole::User && message.content == "hey Jait"));
-        assert_eq!(
-            effects[1],
-            Effect::Client(
-                json!({"type":"transcript","role":"user","text":"hey Jait","final":true})
-            )
-        );
+        let [
+            Effect::SaveTranscript {
+                message,
+                publish: true,
+            },
+        ] = effects.as_slice()
+        else {
+            panic!("expected one transcript to save and publish: {effects:?}");
+        };
+        assert_eq!(message.role, TranscriptRole::User);
+        assert_eq!(message.content, "hey Jait");
+        assert!(message.identity.id.starts_with("voice-transcript-"));
         assert_eq!(
             session
                 .provider(&json!({"type":"response.audio.delta","delta":"AA=="}))
