@@ -595,7 +595,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1109 scheduler.start, scheduler/service.ts:305 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:471 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
-- `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:529 personaSelfCheck?.start, services/persona-self-check.ts:55 setInterval; Rust: runtime/application.rs; tests: tests/binary_thread_turns.rs::persona_self_check_starts_a_supervised_owned_turn_on_restart
+- `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:529 personaSelfCheck?.start, services/persona-self-check.ts:56 setInterval; Rust: runtime/application.rs; tests: tests/binary_thread_turns.rs::persona_self_check_starts_a_supervised_owned_turn_on_restart
 - `teamsCalendarAuthorization` (service) — native-tested; Rust keyword hint present; Node: server.ts:328 deps.calendarService?.startTeamsCalendar; Rust: runtime/application.rs; tests: tests/binary_parity_routes.rs::teams_passkey_and_calendar_authorization_work_through_the_binary
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint present; Node: routes/team-chat.ts:273 service.recover; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3190 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -686,7 +686,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/auth/settings` — GET /api/auth/settings, PATCH /api/auth/settings — apps/web/src/hooks/useAuth.ts
 - `/api/auth/settings/archive` — DELETE /api/auth/settings/archive — apps/web/src/hooks/useAuth.ts
 - `/api/auth/settings/env-status` — GET /api/auth/settings/env-status — apps/web/src/components/settings/SettingsPage.tsx
-- `/api/auth/settings/tools` — GET /api/auth/settings/tools, PATCH /api/auth/settings/tools — apps/web/src/components/manager/agents-page.tsx, apps/web/src/components/settings/ToolSettings.tsx
+- `/api/auth/settings/tools` — GET /api/auth/settings/tools, PATCH /api/auth/settings/tools — apps/web/src/components/manager/agent-details-panel.tsx, apps/web/src/components/settings/ToolSettings.tsx
 - `/api/browser-profiles` — GET /api/browser-profiles, POST /api/browser-profiles — apps/web/src/components/settings/BrowserSettings.tsx
 - `/api/browser/screenshot` — GET /api/browser/screenshot — apps/web/src/e2e-fixtures/browser-screenshot.tsx, apps/web/src/lib/chat-image-url.ts
 - `/api/calendar/accounts` — GET /api/calendar/accounts — apps/web/src/lib/calendar-api.ts

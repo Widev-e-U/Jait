@@ -11816,7 +11816,7 @@
       "kind": "service",
       "nodeSites": [
         "server.ts:529 personaSelfCheck?.start",
-        "services/persona-self-check.ts:55 setInterval"
+        "services/persona-self-check.ts:56 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12881,7 +12881,7 @@
     {
       "path": "/api/auth/settings/tools",
       "files": [
-        "apps/web/src/components/manager/agents-page.tsx",
+        "apps/web/src/components/manager/agent-details-panel.tsx",
         "apps/web/src/components/settings/ToolSettings.tsx"
       ],
       "serverPathReference": true,
