@@ -12,7 +12,6 @@ use crate::{
     surfaces::{
         filesystem::{FileOperation, FileReply, FileSystemSurface},
         registry::{SurfaceRef, SurfaceRegistry},
-        remote_filesystem::RemoteFileSystemSurface,
     },
     tools::email_body_format::{assert_email_body_formatting, email_body_guidance},
     tools::filesystem_resolver::{FileSystemContext, FileSystemResolver},
@@ -28,11 +27,17 @@ pub struct EmailToolContext {
     pub cancellation: ProcessCancellation,
     pub attachment_project: Option<EmailAttachmentProject>,
 }
-pub struct EmailAttachmentProject {
-    pub root: String,
-    pub execution_node_id: Option<String>,
-    pub resolver: FileSystemResolver,
-    pub registry: Arc<SurfaceRegistry>,
+pub enum EmailAttachmentProject {
+    Local {
+        root: String,
+        resolver: FileSystemResolver,
+        registry: Arc<SurfaceRegistry>,
+    },
+    Paired {
+        root: String,
+        node: String,
+        hub: Arc<crate::ws::WsHub>,
+    },
 }
 /// Must run the existing authenticated tool policy/consent path. No tool input
 /// can assert authority. Read calls also need identity and session authorization.
@@ -60,23 +65,28 @@ fn attachment_path(input: &Value) -> Result<&str, Error> {
         .ok_or_else(|| "Use a relative file path within the active project.".into())
 }
 async fn project_attachment_surface(context: &EmailToolContext) -> Result<SurfaceRef, Error> {
-    let project = context
-        .attachment_project
-        .as_ref()
-        .filter(|project| !project.root.is_empty())
-        .ok_or("Open a project before transferring Outlook attachments.")?;
-    let surface = project
-        .resolver
+    let Some(EmailAttachmentProject::Local {
+        root,
+        resolver,
+        registry,
+    }) = &context.attachment_project
+    else {
+        return Err("Open a project before transferring Outlook attachments.".into());
+    };
+    if root.is_empty() {
+        return Err("Open a project before transferring Outlook attachments.".into());
+    }
+    let surface = resolver
         .get_fs(
-            &project.registry,
+            registry,
             &FileSystemContext {
                 session_id: &context.session_id,
-                project_root: &project.root,
+                project_root: root,
             },
             None,
         )
         .await?;
-    let Some((registered, owner)) = project.registry.surface_with_owner(surface.id()) else {
+    let Some((registered, owner)) = registry.surface_with_owner(surface.id()) else {
         return Err("The filesystem surface is no longer available.".into());
     };
     if !Arc::ptr_eq(&registered, &surface)
@@ -92,55 +102,30 @@ async fn project_attachment_surface(context: &EmailToolContext) -> Result<Surfac
         || metadata
             .get("projectRoot")
             .and_then(Value::as_str)
-            .is_none_or(|root| {
-                root.replace('\\', "/").trim_end_matches('/')
-                    != project.root.replace('\\', "/").trim_end_matches('/')
+            .is_none_or(|registered_root| {
+                registered_root.replace('\\', "/").trim_end_matches('/')
+                    != root.replace('\\', "/").trim_end_matches('/')
             })
     {
         return Err("The filesystem surface must belong to the active project before transferring Outlook attachments.".into());
-    }
-    let remote = (surface.as_ref() as &dyn std::any::Any).is::<RemoteFileSystemSurface>();
-    if project.execution_node_id.as_deref().is_some_and(|node| {
-        if node == "gateway" {
-            remote
-        } else {
-            !remote
-                || owner.is_none()
-                || metadata.get("nodeId").and_then(Value::as_str) != Some(node)
-        }
-    }) {
-        return Err(
-            "Open the remote project on its device before transferring Outlook attachments.".into(),
-        );
     }
     Ok(surface)
 }
 async fn read_project_attachment(context: &EmailToolContext, path: &str) -> Result<Vec<u8>, Error> {
     use crate::services::email::transport::OUTLOOK_ATTACHMENT_LIMIT;
+    if let Some(EmailAttachmentProject::Paired { root, node, hub }) = &context.attachment_project {
+        let owner = context
+            .user_id
+            .as_deref()
+            .ok_or("Authentication required")?;
+        return hub
+            .read_project_attachment(owner, node, root, path, &context.cancellation)
+            .await
+            .map_err(|error| error.message(node).into());
+    }
     let surface = project_attachment_surface(context).await?;
     let surface = surface.as_ref() as &dyn std::any::Any;
     let invalid = || "Choose a project file up to 25 MiB.";
-    if let Some(remote) = surface.downcast_ref::<RemoteFileSystemSurface>() {
-        let info = remote
-            .stat_file(path)
-            .await
-            .map_err(|error| error.to_string())?;
-        if info["isDirectory"].as_bool() != Some(false)
-            || info["size"]
-                .as_u64()
-                .is_none_or(|size| size > OUTLOOK_ATTACHMENT_LIMIT as u64)
-        {
-            return Err(invalid().into());
-        }
-        let bytes = remote
-            .read_binary(path)
-            .await
-            .map_err(|error| error.to_string())?;
-        if bytes.len() > OUTLOOK_ATTACHMENT_LIMIT {
-            return Err(invalid().into());
-        }
-        return Ok(bytes);
-    }
     let fs = surface
         .downcast_ref::<FileSystemSurface>()
         .ok_or_else(invalid)?;
@@ -1149,22 +1134,19 @@ impl EmailTools {
                 let local = (surface.as_ref() as &dyn std::any::Any)
                     .downcast_ref::<FileSystemSurface>()
                     .ok_or("Saving Outlook attachments requires a gateway-local project.")?;
-                let project = context
-                    .attachment_project
-                    .as_ref()
-                    .ok_or("Open a project before transferring Outlook attachments.")?;
+                let Some(EmailAttachmentProject::Local { root, .. }) = &context.attachment_project
+                else {
+                    return Err(
+                        "Saving Outlook attachments requires a gateway-local project.".into(),
+                    );
+                };
                 let (account, metadata, bytes) = self
                     .email
                     .download_outlook_attachment(user, account, id, attachment)
                     .await?;
                 let size = bytes.len();
                 local
-                    .write_new_binary(
-                        Path::new(&project.root),
-                        path,
-                        bytes,
-                        context.cancellation.clone(),
-                    )
+                    .write_new_binary(Path::new(root), path, bytes, context.cancellation.clone())
                     .await
                     .map_err(|error| error.to_string())?;
                 let mut data =

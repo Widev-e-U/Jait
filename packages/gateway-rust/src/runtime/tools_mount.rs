@@ -11,11 +11,16 @@ use crate::{
     runtime::chat_tools,
     security::{
         consent_executor::{
-            ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext, ToolResult,
+            EffectAuthority, ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
+            ToolResult,
         },
         consent_manager::ConsentManager,
     },
-    services::{projects::local_execution_allowed, sessions::SessionService, users::UserService},
+    services::{
+        projects::{ProjectService, local_execution_allowed},
+        sessions::{SessionRecord, SessionService},
+        users::UserService,
+    },
 };
 use axum::{
     Router,
@@ -24,7 +29,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 struct ToolsState {
@@ -262,6 +267,100 @@ async fn list_tools(State(state): State<ToolsState>, request: Request) -> Respon
     auth::response(200, json!({ "tools": tools }))
 }
 
+const OUTLOOK_PROJECT_UPLOAD: &str = "email_draft_attachment_add";
+
+#[derive(Clone, PartialEq, Eq)]
+struct PairedAttachmentProject {
+    project: String,
+    root: String,
+    node: String,
+}
+
+/// The session path alone is caller-settable. Bind the read to the same
+/// persisted, active workspace and device before and during the consented effect.
+fn paired_attachment_project(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &SessionRecord,
+) -> rusqlite::Result<Option<PairedAttachmentProject>> {
+    let (Some(project), Some(root)) = (
+        session.project_id.as_deref(),
+        session.project_path.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    if root.is_empty() || root.chars().any(char::is_control) {
+        return Ok(None);
+    }
+    let projects = ProjectService::new(db);
+    let Some(workspace) = projects.get(project, Some(owner))? else {
+        return Ok(None);
+    };
+    let Some(node) = workspace
+        .node_id
+        .filter(|node| !node.is_empty() && node != "gateway")
+    else {
+        return Ok(None);
+    };
+    if workspace.status.as_deref() != Some("active") || workspace.root_path.as_deref() != Some(root)
+    {
+        return Ok(None);
+    }
+    let mut seen = HashSet::from([project.to_owned()]);
+    let mut parent = workspace.parent_id;
+    while let Some(id) = parent {
+        if seen.len() >= 64 || !seen.insert(id.clone()) {
+            return Ok(None);
+        }
+        let Some(ancestor) = projects.get(&id, Some(owner))? else {
+            return Ok(None);
+        };
+        if ancestor.status.as_deref() != Some("active")
+            || ancestor
+                .node_id
+                .as_deref()
+                .is_some_and(|id| id != "gateway" && id != node.as_str())
+        {
+            return Ok(None);
+        }
+        parent = ancestor.parent_id;
+    }
+    Ok(Some(PairedAttachmentProject {
+        project: project.to_owned(),
+        root: root.to_owned(),
+        node,
+    }))
+}
+
+fn enforce_paired_attachment_authority(
+    auth: AuthState,
+    expected: PairedAttachmentProject,
+) -> EffectAuthority {
+    Arc::new(move |context| {
+        let (auth, expected) = (auth.clone(), expected.clone());
+        let (owner, id) = (context.user_id.clone(), context.session_id.clone());
+        Box::pin(async move {
+            let current = auth
+                .with_database(move |db| {
+                    let session = SessionService::new(db)
+                        .get(&id, Some(&owner))?
+                        .filter(|session| session.status.as_deref() == Some("active"));
+                    match session {
+                        Some(session) => Ok(paired_attachment_project(db, &owner, &session)?),
+                        None => Ok(None),
+                    }
+                })
+                .await
+                .map_err(|_| "Could not verify project execution authority")?;
+            if current.as_ref() == Some(&expected) {
+                Ok(())
+            } else {
+                Err("Project execution authority is no longer available".into())
+            }
+        })
+    })
+}
+
 async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let user = match auth::require_user(&state.auth, &parts.headers).await {
@@ -356,7 +455,8 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         );
     }
     let (owner, lookup) = (user.id.clone(), session_id.clone());
-    let session = match state
+    let gateway_attachment = tool == OUTLOOK_PROJECT_UPLOAD;
+    let (session, paired_attachment) = match state
         .auth
         .with_database(move |db| {
             let session = SessionService::new(db)
@@ -366,12 +466,18 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 return Ok(None);
             };
             let local = local_execution_allowed(db, &owner, session.project_id.as_deref())?;
-            Ok(Some((session, local)))
+            let paired = if gateway_attachment && !local {
+                paired_attachment_project(db, &owner, &session)?
+            } else {
+                None
+            };
+            Ok(Some((session, local, paired)))
         })
         .await
     {
-        Ok(Some((session, true))) => session,
-        Ok(Some((_, false))) => {
+        Ok(Some((session, true, _))) => (session, None),
+        Ok(Some((session, false, Some(paired)))) => (session, Some(paired)),
+        Ok(Some((_, false, None))) => {
             return auth::response(
                 503,
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Project execution node is not available"}),
@@ -385,9 +491,26 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| state.project_root.clone());
-    if !project_root.is_absolute() {
+    // The device opens its own path using native confinement. Only gateway-local
+    // effects may interpret a project path as a path on this host.
+    if paired_attachment.is_none() && !project_root.is_absolute() {
         return auth::response(409, json!({"error": "SESSION_PROJECT_ROOT_INVALID"}));
     }
+    let email = state.mail_and_calendar.email.clone();
+    let email = if let Some(paired) = &paired_attachment {
+        let Some(hub) = state.ws_hub.lock().ok().and_then(|g| g.clone()) else {
+            return auth::response(
+                503,
+                json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Project execution node is not available"}),
+            );
+        };
+        email.with_paired_attachment(paired.root.clone(), paired.node.clone(), hub)
+    } else {
+        email
+    };
+    let allowed_tools = paired_attachment
+        .as_ref()
+        .map(|_| HashSet::from([OUTLOOK_PROJECT_UPLOAD.to_owned()]));
     let user_id = user.id.clone();
     let disabled_tools = match state
         .auth
@@ -407,7 +530,8 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             decision_db: Some(state.auth.worker()),
             messenger: Some(state.messenger.clone()),
             calendar: Some(state.mail_and_calendar.calendar.clone()),
-            email: Some(state.mail_and_calendar.email.clone()),
+            email: Some(email),
+            allowed_tools: allowed_tools.as_ref(),
             terminals: state.chat_terminals.clone(),
             ..Default::default()
         },
@@ -415,11 +539,20 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),
     };
-    chat_tools::enforce_session_authority(
-        &mut executor,
-        state.auth.clone(),
-        state.project_root.clone(),
-    );
+    if let Some(paired) = paired_attachment {
+        Arc::get_mut(&mut executor)
+            .expect("new executor must be uniquely owned")
+            .set_effect_authority(enforce_paired_attachment_authority(
+                state.auth.clone(),
+                paired,
+            ));
+    } else {
+        chat_tools::enforce_session_authority(
+            &mut executor,
+            state.auth.clone(),
+            state.project_root.clone(),
+        );
+    }
     let context = ToolExecutionContext {
         user_id: user.id,
         session_id,

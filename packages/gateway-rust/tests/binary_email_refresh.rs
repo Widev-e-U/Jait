@@ -321,20 +321,71 @@ async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
     assert_eq!(res.status().as_u16(), 400);
 }
 
+type AttachmentSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn socket_event(socket: &mut AttachmentSocket, kind: &str) -> Value {
+    use futures_util::StreamExt;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let message = socket.next().await.unwrap().unwrap();
+            if let Ok(data) = message.to_text() {
+                let value: Value = serde_json::from_str(data).unwrap();
+                assert_ne!(value["type"], "error", "{value}");
+                if value["type"] == kind {
+                    return value["payload"].clone();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("missing {kind}"))
+}
+
+async fn socket_send(socket: &mut AttachmentSocket, kind: &str, data: Value) {
+    use futures_util::SinkExt;
+    socket
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            json!({"type":kind,"payload":data}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+}
+
+async fn attachment_socket(base: &str, token: &str) -> AttachmentSocket {
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{}/ws?token={token}",
+        base.trim_start_matches("http://"),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        socket_event(&mut socket, "session.created").await["authenticated"],
+        true
+    );
+    socket
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_through_the_binary() {
     use axum::{body::Bytes, response::IntoResponse};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
 
+    const CHUNK_SIZE: usize = 4 * 1024 * 1024;
+    const LARGE_SIZE: usize = CHUNK_SIZE * 2 + 11;
+    let large_uploads = Arc::new(AtomicUsize::new(0));
     let uploads = Arc::new(AtomicUsize::new(0));
     let deletions = Arc::new(AtomicUsize::new(0));
     let app = Router::new().route(
         "/{*path}",
         any({
             let uploads = uploads.clone();
+            let large_uploads = large_uploads.clone();
             let deletions = deletions.clone();
             move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
                 let deletions = deletions.clone();
                 let uploads = uploads.clone();
+                let large_uploads = large_uploads.clone();
                 async move {
                 if method == Method::GET && uri.path() == "/graph.microsoft.com/v1.0/me/messages/received/attachments/pdf/$value" {
                     assert_eq!(headers["authorization"], "Bearer test-access-token");
@@ -360,6 +411,15 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
                         assert_eq!(body["contentBytes"], "AID/");
                         uploads.fetch_add(1, Ordering::SeqCst);
                         (StatusCode::CREATED, json!({"id":"attachment-123","name":"attachment.bin","size":3}))
+                    }
+                    (Method::POST, "/graph.microsoft.com/v1.0/me/messages/draft-123/attachments/createUploadSession") => {
+                        assert_eq!(headers["authorization"], "Bearer test-access-token");
+                        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
+                            "AttachmentItem":{"attachmentType":"file","name":"attachment.bin","size":LARGE_SIZE}
+                        }));
+                        large_uploads.fetch_add(1, Ordering::SeqCst);
+                        // Deliberately return an untrusted URL so the fixture never uploads over an external network.
+                        (StatusCode::CREATED, json!({"uploadUrl":"https://example.invalid/upload"}))
                     }
                     (Method::GET, "/graph.microsoft.com/v1.0/me/messages/received/attachments/pdf") => {
                         assert_eq!(headers["authorization"], "Bearer test-access-token");
@@ -565,6 +625,142 @@ async fn email_outlook_tools_preserve_consent_ownership_and_partial_results_thro
     assert_eq!(attached["data"]["id"], "attachment-123", "{attached}");
     assert_eq!(attached["data"]["accountId"], account_id, "{attached}");
     assert_eq!(uploads.load(Ordering::SeqCst), 1);
+    let mut observer = attachment_socket(&gw.base, &owner).await;
+    let mut device = attachment_socket(&gw.base, &owner).await;
+    let node = "outlook-attachment-device";
+    let root = "/paired-only/workspace";
+    socket_send(
+        &mut device,
+        "node.hello",
+        json!({
+            "id":node,"name":"Attachment Device","platform":"linux","role":"desktop","pairCredential":true,
+        }),
+    )
+    .await;
+    assert_eq!(
+        socket_event(&mut observer, "node.updated").await["id"],
+        node
+    );
+    assert_eq!(
+        socket_event(&mut device, "node.credential").await["nodeId"],
+        node
+    );
+    socket_send(
+        &mut device,
+        "fs.register-node",
+        json!({
+            "id":node,"name":"Attachment Device","platform":"linux","confirmRegistration":true,
+        }),
+    )
+    .await;
+    assert_eq!(
+        socket_event(&mut device, "node.registration").await["ok"],
+        true
+    );
+    let grant = |allowed| {
+        json!({
+            "requestId": format!("filesystem-{allowed}"),"nodeId":node,"grants":{"filesystem":allowed}
+        })
+    };
+    socket_send(&mut observer, "nodes.update-permissions", grant(true)).await;
+    socket_event(&mut observer, "nodes.permissions.saved").await;
+    let remote_session: Value = http
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({"nodeId":node,"projectPath":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let remote_upload = |action: &str| {
+        run_tool(
+            &owner,
+            &remote_session["id"],
+            "email_draft_attachment_add",
+            json!({"id":"draft-123","accountId":account_id,"path":"attachment.bin"}),
+            action,
+        )
+    };
+    let denied = remote_upload("reject").await;
+    assert_eq!(denied["data"]["consentRejected"], true, "{denied}");
+    assert_eq!(uploads.load(Ordering::SeqCst), 1);
+    let (attached, ()) = tokio::join!(remote_upload("approve"), async {
+        let chunk = socket_event(&mut device, "fs.op-request").await;
+        assert_eq!(chunk["op"], "readProjectBinaryChunk");
+        assert_eq!(chunk["projectRoot"], root);
+        assert_eq!(chunk["path"], "attachment.bin");
+        assert_eq!(chunk["offset"], 0);
+        assert!(chunk["revision"].is_null());
+        socket_send(
+            &mut device,
+            "fs.op-response",
+            json!({
+                "requestId":chunk["requestId"],
+                "result":{"content":"AID/","offset":0,"size":3,"revision":"remote-small"},
+            }),
+        )
+        .await;
+    });
+    assert_eq!(attached["data"]["id"], "attachment-123", "{attached}");
+    assert_eq!(uploads.load(Ordering::SeqCst), 2);
+    let (revoked, ()) = tokio::join!(remote_upload("approve"), async {
+        let chunk = socket_event(&mut device, "fs.op-request").await;
+        socket_send(&mut observer, "nodes.update-permissions", grant(false)).await;
+        socket_event(&mut observer, "nodes.permissions.saved").await;
+        socket_send(
+            &mut device,
+            "fs.op-response",
+            json!({
+                "requestId":chunk["requestId"],
+                "result":{"content":"AID/","offset":0,"size":3,"revision":"remote-revoked"},
+            }),
+        )
+        .await;
+    });
+    assert!(
+        revoked["message"]
+            .as_str()
+            .unwrap()
+            .contains("not granted filesystem"),
+        "{revoked}"
+    );
+    assert_eq!(uploads.load(Ordering::SeqCst), 2);
+    socket_send(&mut observer, "nodes.update-permissions", grant(true)).await;
+    socket_event(&mut observer, "nodes.permissions.saved").await;
+    let (large, ()) = tokio::join!(remote_upload("approve"), async {
+        for (index, offset) in (0..LARGE_SIZE).step_by(CHUNK_SIZE).enumerate() {
+            let chunk = socket_event(&mut device, "fs.op-request").await;
+            assert_eq!(chunk["op"], "readProjectBinaryChunk");
+            assert_eq!(chunk["offset"], offset);
+            assert_eq!(chunk["projectRoot"], root);
+            assert_eq!(
+                chunk["revision"],
+                if index == 0 {
+                    Value::Null
+                } else {
+                    json!("remote-large")
+                }
+            );
+            let content = STANDARD.encode(vec![index as u8; (LARGE_SIZE - offset).min(CHUNK_SIZE)]);
+            socket_send(&mut device, "fs.op-response", json!({
+                "requestId":chunk["requestId"],
+                "result":{"content":content,"offset":offset,"size":LARGE_SIZE,"revision":"remote-large"},
+            })).await;
+        }
+    });
+    assert!(
+        large["message"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected upload endpoint"),
+        "{large}"
+    );
+    assert_eq!(large_uploads.load(Ordering::SeqCst), 1);
+
     let sent = run_tool(
         &owner,
         &session["id"],

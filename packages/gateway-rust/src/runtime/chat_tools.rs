@@ -432,6 +432,7 @@ pub(crate) struct MailAndCalendarTools {
 #[derive(Clone)]
 pub(crate) struct EmailToolMount {
     tools: Arc<EmailTools>,
+    paired_attachment: Option<(String, String, Arc<crate::ws::WsHub>)>,
     resolver: FileSystemResolver,
     surfaces: Arc<crate::surfaces::registry::SurfaceRegistry>,
 }
@@ -493,9 +494,20 @@ impl EmailToolMount {
         });
         Ok(Self {
             tools,
+            paired_attachment: None,
             resolver: FileSystemResolver::new(root, lane)?,
             surfaces: Arc::new(surfaces),
         })
+    }
+
+    pub(crate) fn with_paired_attachment(
+        mut self,
+        root: String,
+        node: String,
+        hub: Arc<crate::ws::WsHub>,
+    ) -> Self {
+        self.paired_attachment = Some((root, node, hub));
+        self
     }
 
     async fn execute(&self, name: &str, input: &Value, execution: &ToolExecutionContext) -> Value {
@@ -507,14 +519,17 @@ impl EmailToolMount {
                 name,
                 "email_draft_attachment_add" | "email_attachment_save"
             )
-            .then(|| {
-                EmailAttachmentProject {
+            .then(|| match &self.paired_attachment {
+                Some((root, node, hub)) => EmailAttachmentProject::Paired {
+                    root: root.clone(),
+                    node: node.clone(),
+                    hub: hub.clone(),
+                },
+                None => EmailAttachmentProject::Local {
                     root: execution.project_root.to_string_lossy().into_owned(),
-                    // The native project executor admits gateway-local projects only.
-                    execution_node_id: Some("gateway".into()),
                     registry: self.surfaces.clone(),
                     resolver: self.resolver.clone(),
-                }
+                },
             }),
         };
         self.tools.execute(name, input, &context).await

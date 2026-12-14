@@ -1,10 +1,16 @@
 //! Read-only requests to a paired node's live filesystem registration.
 use super::{DeliveryScope, PairedNodeSocket, WsHub, envelope};
+use crate::execution::process_runner::ProcessCancellation;
+use crate::services::email::transport::OUTLOOK_ATTACHMENT_LIMIT;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+pub(super) const MAX_ATTACHMENT_READS: usize = 8;
+const ATTACHMENT_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_READS: usize = 128;
 const MAX_PENDING_READS_PER_NODE: usize = 8;
@@ -38,6 +44,7 @@ pub(super) enum FilesystemRead {
     Exists,
     GitInventory,
     LegacyGitInventory,
+    ProjectBinaryChunk,
 }
 
 impl FilesystemRead {
@@ -45,7 +52,10 @@ impl FilesystemRead {
         match self {
             Self::Roots => "fs.roots-response",
             Self::Browse => "fs.browse-response",
-            Self::Exists | Self::GitInventory | Self::LegacyGitInventory => "fs.op-response",
+            Self::Exists
+            | Self::GitInventory
+            | Self::LegacyGitInventory
+            | Self::ProjectBinaryChunk => "fs.op-response",
         }
     }
 
@@ -54,6 +64,7 @@ impl FilesystemRead {
             Self::Roots => "Roots request timed out",
             Self::Browse => "Browse request timed out",
             Self::Exists => "Filesystem existence request timed out",
+            Self::ProjectBinaryChunk => "Project attachment read timed out",
             Self::GitInventory | Self::LegacyGitInventory => "Git inventory request timed out",
         })
     }
@@ -108,6 +119,7 @@ impl FilesystemRead {
                         .to_owned(),
                 )
             }
+            Self::ProjectBinaryChunk => payload["result"].clone(),
             Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
             Self::Browse => json!({
                 "path": payload["path"].as_str().unwrap_or_default(),
@@ -249,13 +261,70 @@ impl WsHub {
         ))
     }
 
+    /// Chunked attachment reads are tied to the first live socket. A reconnect
+    /// or capability change invalidates the transfer, even at a chunk boundary.
+    pub(crate) async fn read_project_attachment(
+        &self,
+        user: &str,
+        node: &str,
+        project_root: &str,
+        path: &str,
+        cancellation: &ProcessCancellation,
+    ) -> Result<Vec<u8>, FilesystemRequestError> {
+        tokio::select! {
+            biased;
+            _ = cancellation.wait_cancelled() => Err(FilesystemRequestError::Remote("Email operation cancelled".into())),
+            result = tokio::time::timeout(ATTACHMENT_TIMEOUT, async {
+                let _permit = self.attachment_reads.try_acquire().map_err(|_| FilesystemRequestError::Busy)?;
+                let mut socket = None;
+                let mut attachment = ProjectAttachment::default();
+                loop {
+                    let reply = self.request_paired_filesystem_read_on_socket(
+                        user,
+                        node,
+                        FilesystemRead::ProjectBinaryChunk,
+                        "fs.op-request",
+                        json!({
+                            "op": "readProjectBinaryChunk", "projectRoot": project_root, "path": path,
+                            "offset": attachment.bytes.len(), "revision": attachment.revision(),
+                        }),
+                        &mut socket,
+                    ).await?;
+                    if attachment.append(reply)? {
+                        return Ok(attachment.bytes);
+                    }
+                }
+            }) => result.map_err(|_| FilesystemRequestError::Timeout("Project attachment read timed out"))?,
+        }
+    }
+
     async fn request_paired_filesystem_read(
         &self,
         user: &str,
         node: &str,
         kind: FilesystemRead,
         message_type: &str,
+        payload: Value,
+    ) -> Result<Value, FilesystemRequestError> {
+        self.request_paired_filesystem_read_on_socket(
+            user,
+            node,
+            kind,
+            message_type,
+            payload,
+            &mut None,
+        )
+        .await
+    }
+
+    async fn request_paired_filesystem_read_on_socket(
+        &self,
+        user: &str,
+        node: &str,
+        kind: FilesystemRead,
+        message_type: &str,
         mut payload: Value,
+        pinned: &mut Option<PairedNodeSocket>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
@@ -278,6 +347,13 @@ impl WsHub {
                 };
                 if !self.paired_socket_current(&inner, &socket) {
                     return Err(FilesystemRequestError::Unavailable);
+                }
+                if let Some(expected) = pinned.as_ref() {
+                    if expected.client_id != client_id || expected.generation != generation {
+                        return Err(FilesystemRequestError::Disconnected);
+                    }
+                } else {
+                    *pinned = Some(socket.clone());
                 }
                 if inner.filesystem_reads.len() >= MAX_PENDING_READS
                     || inner
@@ -392,5 +468,62 @@ impl WsHub {
         {
             self.finish_filesystem_read(request_id, kind.result(payload));
         }
+    }
+}
+
+#[derive(Default)]
+struct ProjectAttachment {
+    bytes: Vec<u8>,
+    info: Option<(usize, String)>,
+}
+
+impl ProjectAttachment {
+    fn revision(&self) -> Option<&str> {
+        self.info.as_ref().map(|(_, revision)| revision.as_str())
+    }
+
+    fn append(&mut self, data: Value) -> Result<bool, FilesystemRequestError> {
+        let invalid =
+            || FilesystemRequestError::Remote("Invalid project attachment chunk response.".into());
+        let offset = self.bytes.len();
+        let size = data["size"]
+            .as_u64()
+            .filter(|&size| size <= OUTLOOK_ATTACHMENT_LIMIT as u64)
+            .ok_or_else(invalid)? as usize;
+        let revision = data["revision"]
+            .as_str()
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 160
+                    && value.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+            .ok_or_else(invalid)?;
+        if data["offset"].as_u64() != Some(offset as u64)
+            || (offset != 0 && size <= offset)
+            || self
+                .info
+                .as_ref()
+                .is_some_and(|(previous_size, previous_revision)| {
+                    *previous_size != size || previous_revision != revision
+                })
+        {
+            return Err(invalid());
+        }
+        let bytes_expected = (size - offset).min(ATTACHMENT_CHUNK_BYTES);
+        let encoded = data["content"]
+            .as_str()
+            .filter(|content| content.len() == bytes_expected.div_ceil(3) * 4)
+            .ok_or_else(invalid)?;
+        if self.info.is_none() {
+            self.info = Some((size, revision.to_owned()));
+            self.bytes.reserve_exact(size);
+        }
+        STANDARD
+            .decode_vec(encoded, &mut self.bytes)
+            .map_err(|_| invalid())?;
+        if self.bytes.len() != offset + bytes_expected {
+            return Err(invalid());
+        }
+        Ok(self.bytes.len() == size)
     }
 }
