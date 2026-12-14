@@ -4,6 +4,31 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.5](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.5) — 2026-12-14
+
+- Exercise voice Assist with a live chat and approval callback — e08758811
+- Apply Rust formatting to gateway changes — 1a2dab7e3
+- Show team activity in chat rows, refine loop progress and handoffs, and extend Rust gateway services and consent — ffeb93015
+- Update tool approvals, agent panels, composer, prompts and voice assistance — a055a7e27
+- Expand source review contracts and downgrade stale coverage claims — a14918a2b
+- Keep milestone segments visible while measuring current work — 3745194c6
+- Enforce context-filtered MCP dispatch and individual ACP terminal consent — 0ea2a4088
+- Match serialized Rust loop measurements and checkpoint field order to the shared schema — 0570085f8
+- Integrate deployed browser profiles, calendar, notifications, team updates and gateway changes — 6514a3330
+- Track per-user tool approval routes and settings requests in Rust API inventory — 4a6e6b7af
+- Use the gateway nullable object schema for loop measurements — ecda11675
+- Show responsive loop progress, measured work and reviewable finish conditions in chat — ffbc71bd8
+- Track browser profile routes, Teams passkey and calendar authorization in Rust parity inventory — 98fab1029
+- Explain and test scoped Git inventory refusal on legacy devices — 30241cf8b
+- Exercise ACP rejection and approval through the isolated Rust browser smoke — 16f7a0572
+- Allow explicit operator ACP configuration in isolated manual Rust smoke runs — 817ab3a6d
+- Verify streamed tool approval and terminal events in the Rust browser smoke test — 7163fa286
+- Track persona self-check startup and timer in the gateway API inventory — 0426f4091
+- Include local gateway, agent recovery, and web updates — 3658c9084
+- Report exact source review case drift — e0d9731af
+- perf(release): use faster Windows installer compression — 358fe1a77
+- Apply saved theme before startup paint — 6657d3a38
+
 ## [v0.2.4](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.4) — 2026-12-14
 
 - perf(release): use faster Windows installer compression — 358fe1a77
