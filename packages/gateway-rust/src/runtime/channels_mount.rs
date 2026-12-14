@@ -1092,6 +1092,7 @@ pub async fn email_routes(
             .with_outlook_download(email_api_base.as_deref())?,
         ),
         public_base: None,
+        calendar: None,
         image_resolver: base_resolver,
         image_transport: remote_images::native_transport(),
     })

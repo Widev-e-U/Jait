@@ -27,6 +27,7 @@ use std::{
 pub struct EmailRoutes {
     pub auth: AuthState,
     pub email: Arc<EmailService>,
+    pub calendar: Option<Arc<crate::services::calendar::CalendarService>>,
     pub public_base: Option<String>,
     pub image_resolver: ImageResolver,
     pub image_transport: ImageTransport,
@@ -154,6 +155,35 @@ async fn dispatch(State(state): State<EmailRoutes>, request: Request) -> Respons
     if path == "/api/email/oauth/callback" {
         if !state.auth.origin_allowed(&headers) {
             return error(403, "ORIGIN_FORBIDDEN");
+        }
+        if let Some(state_param) = q("state").filter(|s| s.starts_with("teams-calendar.")) {
+            let code = if q("error").is_none_or(str::is_empty) {
+                q("code").filter(|s| !s.is_empty())
+            } else {
+                None
+            };
+            let ok = match &state.calendar {
+                Some(calendar) => calendar.complete_teams_calendar(state_param, code).await,
+                None => false,
+            };
+            let mut resp = (
+                axum::http::StatusCode::OK,
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static("text/plain; charset=utf-8"),
+                )],
+                if ok {
+                    "Calendar connected."
+                } else {
+                    "Calendar access was not granted."
+                },
+            )
+                .into_response();
+            resp.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+            return resp;
         }
         if let Some(e) = q("error").filter(|s| !s.is_empty()) {
             return callback_html(q("error_description").unwrap_or(e), false);

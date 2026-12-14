@@ -722,6 +722,8 @@ fn messenger_snapshot(
 #[serde(rename_all = "camelCase")]
 pub struct TeamsReauthState {
     pub phase: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_connected: Option<bool>,
     pub message: String,
     pub live_view_url: Option<String>,
     pub started_at: Option<String>,
@@ -732,6 +734,7 @@ impl TeamsReauthState {
     fn idle() -> Self {
         Self {
             phase: "idle".into(),
+            calendar_connected: None,
             message: String::new(),
             live_view_url: None,
             started_at: None,
@@ -740,11 +743,25 @@ impl TeamsReauthState {
     }
 }
 
+pub type TeamsCalendarStarter = Arc<
+    dyn Fn(
+            String,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<
+                Option<crate::services::calendar::service::TeamsCalendarAuthorization>,
+                crate::services::calendar::service::Error,
+            >,
+        > + Send
+        + Sync,
+>;
+
 struct TeamsReauthEntry {
     id: uuid::Uuid,
     tenant: Option<(String, String)>,
     state: TeamsReauthState,
     task: Option<JoinHandle<()>>,
+    calendar_cancel: Option<crate::services::calendar::service::TeamsCalendarCancel>,
 }
 
 struct BridgeCache {
@@ -756,6 +773,7 @@ pub struct NativeMessengerService {
     state_dir: PathBuf,
     sessions: Mutex<HashMap<String, PersistedSession>>,
     reauth: Mutex<HashMap<String, TeamsReauthEntry>>,
+    teams_calendar_authorization: Mutex<Option<TeamsCalendarStarter>>,
     bridge_cache: Mutex<Option<BridgeCache>>,
     bridge_probe: AsyncMutex<()>,
     refresh_bridge_status: Notify,
@@ -777,6 +795,7 @@ impl NativeMessengerService {
             state_dir,
             sessions: Mutex::new(HashMap::new()),
             reauth: Mutex::new(HashMap::new()),
+            teams_calendar_authorization: Mutex::new(None),
             bridge_cache: Mutex::new(None),
             bridge_probe: AsyncMutex::new(()),
             refresh_bridge_status: Notify::new(),
@@ -784,6 +803,13 @@ impl NativeMessengerService {
             ws_hub,
             http,
         }
+    }
+
+    pub fn set_teams_calendar_authorization(&self, starter: TeamsCalendarStarter) {
+        *self
+            .teams_calendar_authorization
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(starter);
     }
 
     fn ws_hub(&self) -> Option<Arc<WsHub>> {
@@ -1246,6 +1272,9 @@ impl NativeMessengerService {
     pub fn stop_all_reauth(&self) {
         let mut guard = self.reauth.lock().unwrap_or_else(|e| e.into_inner());
         for entry in guard.values_mut() {
+            if let Some(cancel) = entry.calendar_cancel.take() {
+                cancel.cancel();
+            }
             if let Some(task) = entry.task.take() {
                 task.abort();
             }
@@ -2675,6 +2704,7 @@ fn no_store_json(status: u16, body: impl Serialize) -> Response {
 pub struct MessengerRoutes {
     pub auth: AuthState,
     pub service: Arc<NativeMessengerService>,
+    pub user_secrets: Option<crate::services::user_secrets::UserSecretService>,
 }
 
 impl MessengerRoutes {
@@ -2697,6 +2727,10 @@ impl MessengerRoutes {
                 get(get_teams_reauth)
                     .post(start_teams_reauth)
                     .delete(cancel_teams_reauth),
+            )
+            .route(
+                "/api/messenger/bridge-reauth/teams/passkey",
+                post(open_teams_passkey),
             )
             .route(
                 "/api/messenger/bridge-accounts/teams",
@@ -3224,6 +3258,7 @@ async fn start_teams_reauth(
         .unwrap_or(2_500);
     let initial = TeamsReauthState {
         phase: "waiting_login".into(),
+        calendar_connected: None,
         message: "Waiting for Microsoft Teams sign-in.".into(),
         live_view_url: std::env::var("JAIT_LIVE_VIEW_PORT")
             .ok()
@@ -3238,13 +3273,17 @@ async fn start_teams_reauth(
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(entry) = guard.get(&user.id)
-        && entry.state.phase == "waiting_login"
+        && matches!(
+            entry.state.phase.as_str(),
+            "starting" | "waiting_login" | "applying" | "calendar"
+        )
     {
         let current = if entry.tenant == tenant {
             entry.state.clone()
         } else {
             TeamsReauthState {
                 phase: "error".into(),
+                calendar_connected: None,
                 message: "Another Teams sign-in is already in progress.".into(),
                 live_view_url: None,
                 started_at: entry.state.started_at.clone(),
@@ -3256,6 +3295,7 @@ async fn start_teams_reauth(
 
     let svc = state.service.clone();
     let uid = user.id.clone();
+    let is_guest_tenant = tenant.is_some();
     let id = uuid::Uuid::new_v4();
     let task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(poll_ms));
@@ -3266,19 +3306,90 @@ async fn start_teams_reauth(
             let completed = done_file
                 .as_deref()
                 .is_some_and(|p| std::path::Path::new(p).is_file());
-            let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) else {
-                break;
+            let still_active = {
+                let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) else {
+                    break;
+                };
+                entry.state.polls = entry.state.polls.saturating_add(1);
+                if !completed {
+                    true
+                } else {
+                    entry.state.phase = "applying".into();
+                    false
+                }
             };
-            entry.state.polls = entry.state.polls.saturating_add(1);
-            if completed {
+            if still_active {
+                continue;
+            }
+            svc.refresh_bridge_status.notify_one();
+            let starter = if !is_guest_tenant {
+                svc.teams_calendar_authorization
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+            } else {
+                None
+            };
+            let mut message = "Microsoft Teams sign-in applied.".to_owned();
+            let mut calendar_connected = None;
+            if let Some(start_calendar) = starter {
+                match start_calendar(uid.clone()).await {
+                    Ok(Some(authz)) => {
+                        let registered = {
+                            let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id)
+                            {
+                                entry.state.phase = "calendar".into();
+                                entry.state.message =
+                                    "Allow read-only calendar access in Microsoft.".into();
+                                entry.calendar_cancel = Some(authz.cancel);
+                                true
+                            } else {
+                                authz.cancel.cancel();
+                                false
+                            }
+                        };
+                        if !registered {
+                            break;
+                        }
+                        svc.notify_owner(&uid, TEAMS_REAUTH_CHANGED);
+                        let connected = matches!(
+                            tokio::time::timeout(Duration::from_secs(5 * 60), authz.result).await,
+                            Ok(Ok(true))
+                        );
+                        calendar_connected = Some(connected);
+                        message = if connected {
+                            "Teams and Calendar are connected.".into()
+                        } else {
+                            "Teams is connected. Calendar access was not granted. Sign in again to retry."
+                                .into()
+                        };
+                    }
+                    Ok(None) => {
+                        calendar_connected = Some(false);
+                        message = "Teams is connected. To sync Calendar, configure Outlook OAuth in Email settings and sign in again.".into();
+                    }
+                    Err(_) => {
+                        calendar_connected = Some(false);
+                        message =
+                            "Teams is connected. Calendar setup failed. Sign in again to retry."
+                                .into();
+                    }
+                }
+            }
+            let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) {
+                if let Some(cancel) = entry.calendar_cancel.take() {
+                    cancel.cancel();
+                }
                 entry.state.phase = "done".into();
-                entry.state.message = "Microsoft Teams sign-in applied.".into();
+                entry.state.calendar_connected = calendar_connected;
+                entry.state.message = message;
                 entry.state.live_view_url = None;
                 svc.notify_owner(&uid, TEAMS_REAUTH_CHANGED);
-                svc.refresh_bridge_status.notify_one();
-                break;
             }
+            break;
         }
     });
     guard.insert(
@@ -3288,10 +3399,95 @@ async fn start_teams_reauth(
             tenant,
             state: initial.clone(),
             task: Some(task),
+            calendar_cancel: None,
         },
     );
     state.service.notify_owner(&user.id, TEAMS_REAUTH_CHANGED);
     no_store_json(200, serde_json::to_value(initial).unwrap())
+}
+
+async fn open_teams_passkey(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let parsed = match auth::parse_body(body, &headers).await {
+        Ok(val) => val,
+        Err(_) => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
+    };
+    let Some(obj) = parsed.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    };
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "startedAt" | "referenceId"))
+    {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    }
+    let Some(started_at) = obj
+        .get("startedAt")
+        .and_then(Value::as_str)
+        .filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+    else {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    };
+    let reference_id = match obj.get("referenceId") {
+        None => None,
+        Some(Value::String(s))
+            if s.len() == 36 && uuid::Uuid::try_parse_ascii(s.as_bytes()).is_ok() =>
+        {
+            Some(s.clone())
+        }
+        _ => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
+    };
+    let active_match = {
+        let guard = state
+            .service
+            .reauth
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).is_some_and(|entry| {
+            entry.state.phase == "waiting_login"
+                && entry.state.started_at.as_deref() == Some(started_at)
+        })
+    };
+    if !active_match {
+        return no_store_json(200, json!({"status": "closed"}));
+    }
+    if let Some(ref_id) = reference_id {
+        let Some(secrets) = state.user_secrets.clone() else {
+            return no_store_json(200, json!({"status": "missing"}));
+        };
+        let owner = user.id.clone();
+        let valid = state
+            .auth
+            .with_database(move |db| {
+                let Some(item) = secrets
+                    .list(db, Some(&owner), Some("microsoft-passkey-reference"))?
+                    .into_iter()
+                    .find(|item| item.id == ref_id)
+                else {
+                    return Ok(false);
+                };
+                let value = secrets.get_value(
+                    db,
+                    Some(&owner),
+                    "microsoft-passkey-reference",
+                    &item.key,
+                )?;
+                Ok(value.as_deref().is_some_and(is_valid_teams_email))
+            })
+            .await
+            .unwrap_or(false);
+        if !valid {
+            return no_store_json(200, json!({"status": "missing"}));
+        }
+    }
+    no_store_json(200, json!({"status": "unavailable"}))
 }
 
 async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {
@@ -3305,7 +3501,10 @@ async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: Head
             .reauth
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.remove(&user.id) {
+        if let Some(mut entry) = guard.remove(&user.id) {
+            if let Some(cancel) = entry.calendar_cancel.take() {
+                cancel.cancel();
+            }
             if let Some(task) = entry.task {
                 task.abort();
             }

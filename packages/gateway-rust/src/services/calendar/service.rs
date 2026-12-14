@@ -4,6 +4,10 @@ use super::{
     Transport, field,
     google::GoogleCalendarClient,
     js_text,
+    microsoft::{
+        MicrosoftTokenGrant, authorize_microsoft, microsoft_email, microsoft_events,
+        microsoft_tokens, teams_calendar_info,
+    },
     oauth::{
         CalendarOAuthClient, CalendarOAuthCredentials, build_calendar_authorize_url,
         create_calendar_pkce, env_calendar_credentials,
@@ -16,6 +20,7 @@ use crate::{
         worker::{DatabaseError, DatabaseWorker},
     },
     services::{
+        email::{contracts::EmailProvider, oauth::env_client_credentials},
         provider_reset_windows::parse_iso,
         user_secrets::{SaveSecretParams, UserSecretService},
     },
@@ -28,8 +33,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+use tokio::sync::oneshot;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type CredentialSource = Arc<dyn Fn() -> Option<CalendarOAuthCredentials> + Send + Sync>;
 const COLUMNS: &str = "id,user_id,provider,email,display_name,status,error,created_at,updated_at";
@@ -39,6 +48,44 @@ struct PendingConnect {
     redirect: String,
     created_at: i64,
 }
+struct PendingTeamsCalendar {
+    user_id: String,
+    credentials: CalendarOAuthCredentials,
+    verifier: String,
+    redirect_uri: String,
+    cancelled: Arc<AtomicBool>,
+    responder: Option<oneshot::Sender<bool>>,
+}
+pub struct TeamsCalendarCancel {
+    state: String,
+    cancelled: Arc<AtomicBool>,
+    pending: Arc<Mutex<HashMap<String, PendingTeamsCalendar>>>,
+}
+impl TeamsCalendarCancel {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Some(mut entry) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.state)
+            && let Some(tx) = entry.responder.take()
+        {
+            let _ = tx.send(false);
+        }
+    }
+}
+impl Drop for TeamsCalendarCancel {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+pub struct TeamsCalendarAuthorization {
+    pub auth_url: String,
+    pub state: String,
+    pub result: oneshot::Receiver<bool>,
+    pub cancel: TeamsCalendarCancel,
+}
 pub struct CalendarService {
     db: DatabaseWorker,
     secrets: UserSecretService,
@@ -46,6 +93,7 @@ pub struct CalendarService {
     clock: Clock,
     env: CredentialSource,
     pending: Mutex<HashMap<String, PendingConnect>>,
+    teams_pending: Arc<Mutex<HashMap<String, PendingTeamsCalendar>>>,
 }
 fn fail(message: impl Into<String>) -> Error {
     std::io::Error::other(message.into()).into()
@@ -58,7 +106,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let status: String = r.get(5)?;
     Ok(
         json!({"id":r.get::<_,String>(0)?,"userId":r.get::<_,Option<String>>(1)?,
-        "provider":if provider=="android"{"android"}else{"google"},"email":r.get::<_,String>(3)?,"displayName":r.get::<_,String>(4)?,
+        "provider":if provider=="android"{"android"}else if provider=="microsoft"{"microsoft"}else{"google"},"email":r.get::<_,String>(3)?,"displayName":r.get::<_,String>(4)?,
         "status":if status=="error"{"error"}else{"connected"},"error":r.get::<_,Option<String>>(6)?,
         "createdAt":r.get::<_,String>(7)?,"updatedAt":r.get::<_,String>(8)?}),
     )
@@ -137,7 +185,169 @@ impl CalendarService {
             clock,
             env,
             pending: Mutex::new(HashMap::new()),
+            teams_pending: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+    async fn microsoft_credentials(
+        &self,
+        user: Option<&str>,
+    ) -> Result<Option<CalendarOAuthCredentials>, Error> {
+        let secrets = self.secrets.clone();
+        let user = user.map(String::from);
+        let stored = self
+            .run(move |db| {
+                let id = secrets.get_value(
+                    db,
+                    user.as_deref(),
+                    "email-oauth-app",
+                    "outlook-client-id",
+                )?;
+                let secret = secrets.get_value(
+                    db,
+                    user.as_deref(),
+                    "email-oauth-app",
+                    "outlook-client-secret",
+                )?;
+                Ok(id
+                    .zip(secret)
+                    .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+                    .map(|(client_id, client_secret)| CalendarOAuthCredentials {
+                        client_id,
+                        client_secret,
+                    }))
+            })
+            .await?;
+        Ok(stored.or_else(|| {
+            env_client_credentials(EmailProvider::Outlook).map(|c| CalendarOAuthCredentials {
+                client_id: c.client_id,
+                client_secret: c.client_secret,
+            })
+        }))
+    }
+    pub async fn start_teams_calendar(
+        &self,
+        user_id: &str,
+        redirect_uri: &str,
+    ) -> Result<Option<TeamsCalendarAuthorization>, Error> {
+        let Some(credentials) = self.microsoft_credentials(Some(user_id)).await? else {
+            return Ok(None);
+        };
+        let mut entropy = [0u8; 24];
+        getrandom::fill(&mut entropy).map_err(|e| fail(e.to_string()))?;
+        let state = format!("teams-calendar.{}", URL_SAFE_NO_PAD.encode(entropy));
+        let pkce = create_calendar_pkce().map_err(fail)?;
+        let verifier = pkce["verifier"].as_str().unwrap_or("").to_owned();
+        let challenge = pkce["challenge"].as_str().unwrap_or("").to_owned();
+        let auth_url =
+            authorize_microsoft(&credentials.client_id, redirect_uri, &state, &challenge);
+        let (tx, rx) = oneshot::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.teams_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                state.clone(),
+                PendingTeamsCalendar {
+                    user_id: user_id.to_owned(),
+                    credentials,
+                    verifier,
+                    redirect_uri: redirect_uri.to_owned(),
+                    cancelled: cancelled.clone(),
+                    responder: Some(tx),
+                },
+            );
+        Ok(Some(TeamsCalendarAuthorization {
+            auth_url,
+            state: state.clone(),
+            result: rx,
+            cancel: TeamsCalendarCancel {
+                state,
+                cancelled,
+                pending: self.teams_pending.clone(),
+            },
+        }))
+    }
+    pub async fn complete_teams_calendar(&self, state: &str, code: Option<&str>) -> bool {
+        let Some(mut pending) = self
+            .teams_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(state)
+        else {
+            return false;
+        };
+        let mut connected = false;
+        if let Some(code) = code.filter(|s| !s.is_empty())
+            && !pending.cancelled.load(Ordering::Acquire)
+            && let Ok(tokens) = microsoft_tokens(
+                &self.http,
+                &self.clock,
+                &pending.credentials,
+                MicrosoftTokenGrant::AuthorizationCode {
+                    code,
+                    redirect_uri: &pending.redirect_uri,
+                    code_verifier: &pending.verifier,
+                },
+            )
+            .await
+            && let Some(access_token) = tokens["accessToken"].as_str()
+            && let Ok(email) = microsoft_email(&self.http, access_token).await
+            && !pending.cancelled.load(Ordering::Acquire)
+            && let Ok(account) = self
+                .upsert_account(Some(&pending.user_id), &email, "microsoft")
+                .await
+            && let Some(account_id) = account["id"].as_str()
+            && self
+                .store_tokens(account_id, Some(&pending.user_id), &tokens)
+                .await
+                .is_ok()
+        {
+            connected = true;
+        }
+        if let Some(tx) = pending.responder.take() {
+            let _ = tx.send(connected);
+        }
+        connected
+    }
+    async fn upsert_account(
+        &self,
+        user: Option<&str>,
+        email: &str,
+        provider: &str,
+    ) -> Result<Value, Error> {
+        let now = iso((self.clock)()).map_err(fail)?;
+        let user = user.map(String::from);
+        let email = email.to_owned();
+        let provider = provider.to_owned();
+        self.run(move |db| {
+            if let Some(mut existing) = find_account(db, user.as_deref(), &provider, &email)? {
+                db.execute(
+                    "UPDATE calendar_accounts SET status='connected',error=NULL,updated_at=? WHERE id=?",
+                    params![now, existing["id"].as_str()],
+                )?;
+                existing["status"] = json!("connected");
+                existing["error"] = Value::Null;
+                existing["updatedAt"] = json!(now);
+                return Ok(existing);
+            }
+            let id = uuidv7().to_string();
+            db.execute(
+                "INSERT INTO calendar_accounts(id,user_id,provider,email,display_name,status,error,created_at,updated_at)VALUES(?,?,?,?,?,'connected',NULL,?,?)",
+                params![id, user, provider, email, email, now, now],
+            )?;
+            Ok(json!({
+                "id": id,
+                "userId": user,
+                "provider": provider,
+                "email": email,
+                "displayName": email,
+                "status": "connected",
+                "error": null,
+                "createdAt": now,
+                "updatedAt": now,
+            }))
+        })
+        .await
     }
     async fn run<T: Send + 'static>(
         &self,
@@ -440,6 +650,43 @@ impl CalendarService {
         if !truthy(refresh) {
             return Err(fail("Calendar access expired. Reconnect the account."));
         }
+        if account["provider"] == "microsoft" {
+            let credentials = self
+                .microsoft_credentials(account["userId"].as_str())
+                .await?
+                .ok_or_else(|| fail("Microsoft calendar OAuth is not configured."))?;
+            let refresh_str = js_text(refresh);
+            let refreshed = microsoft_tokens(
+                &self.http,
+                &self.clock,
+                &credentials,
+                MicrosoftTokenGrant::RefreshToken {
+                    refresh_token: &refresh_str,
+                },
+            )
+            .await
+            .map_err(fail)?;
+            let user_owned = account["userId"].as_str().map(String::from);
+            let id_owned = account["id"].as_str().unwrap_or("").to_owned();
+            let secrets = self.secrets.clone();
+            let current_refresh = self
+                .run(move |db| {
+                    Ok(secrets
+                        .get_value(db, user_owned.as_deref(), "calendar-account", &id_owned)?
+                        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                        .and_then(|v| v["refreshToken"].as_str().map(String::from)))
+                })
+                .await?;
+            if current_refresh.as_deref() == Some(refresh_str.as_str()) {
+                self.store_tokens(
+                    account["id"].as_str().unwrap(),
+                    account["userId"].as_str(),
+                    &refreshed,
+                )
+                .await?;
+            }
+            return Ok(refreshed["accessToken"].as_str().unwrap_or("").into());
+        }
         let credentials = self
             .resolve_credentials(account["userId"].as_str())
             .await?
@@ -465,6 +712,8 @@ impl CalendarService {
         let calendars = if account["provider"] == "android" {
             let id = account["id"].as_str().unwrap().to_string();
             self.run(move |db| Ok(snapshot(db, &id)?)).await?["calendars"].clone()
+        } else if account["provider"] == "microsoft" {
+            json!([teams_calendar_info()])
         } else {
             let token = self.valid_access_token(&account).await?;
             GoogleCalendarClient::new(self.http.clone())
@@ -543,6 +792,24 @@ impl CalendarService {
                 })
                 .cloned()
                 .collect::<Vec<_>>()
+        } else if account["provider"] == "microsoft" {
+            if let Some(cid) = calendar_id
+                && cid != "primary"
+            {
+                return Err(fail("Calendar not found."));
+            }
+            let token = token.unwrap();
+            let limit_usize = if limit.is_nan() { 0 } else { limit as usize };
+            microsoft_events(
+                &self.http,
+                &token,
+                &min,
+                &max,
+                limit_usize,
+                options["query"].as_str(),
+            )
+            .await
+            .map_err(fail)?
         } else {
             let token = token.unwrap();
             let client = GoogleCalendarClient::new(self.http.clone());
