@@ -33,9 +33,17 @@ pub struct BrowserProfilesState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileChange {
-    Create { name: String },
-    Rename { id: String, name: String },
-    Select { target: ProfileTarget, id: Option<String> },
+    Create {
+        name: String,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Select {
+        target: ProfileTarget,
+        id: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,8 +197,7 @@ impl BrowserProfiles {
                 .unwrap_or("profile"),
             Uuid::new_v4()
         ));
-        let payload =
-            serde_json::to_vec(&state).map_err(|e| ProfileError::Io(e.to_string()))?;
+        let payload = serde_json::to_vec(&state).map_err(|e| ProfileError::Io(e.to_string()))?;
         fs::write(&temp, payload).map_err(|e| ProfileError::Io(e.to_string()))?;
         #[cfg(unix)]
         {

@@ -1649,12 +1649,10 @@ impl Application {
             .map_err(std::io::Error::other)?;
         email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
-        let browser_profiles = Arc::new(
-            crate::routes::browser_profiles::BrowserProfileState::new(
-                crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
-                Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher),
-            ),
-        );
+        let browser_profiles = Arc::new(crate::routes::browser_profiles::BrowserProfileState::new(
+            crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
+            Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher),
+        ));
         let persona_self_check = Arc::new(
             crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker()),
         );

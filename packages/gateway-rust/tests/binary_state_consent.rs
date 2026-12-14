@@ -146,7 +146,12 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     // Per-user permanent tool approvals: auth, eligibility, CRUD and cross-user isolation.
     let approvals_path = "/api/consent/tool-approvals";
     assert_eq!(
-        client.get(url(approvals_path)).send().await.unwrap().status(),
+        client
+            .get(url(approvals_path))
+            .send()
+            .await
+            .unwrap()
+            .status(),
         401
     );
     assert_eq!(
@@ -198,7 +203,13 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
         !eligible_names.contains(&"file.read"),
         "read-only tools must not appear in permanent approvals: {eligible_names:?}"
     );
-    for ineligible in ["settings.update", "email_send", "browser.eval", "file.read", "unknown.tool"] {
+    for ineligible in [
+        "settings.update",
+        "email_send",
+        "browser.eval",
+        "file.read",
+        "unknown.tool",
+    ] {
         let (status, rejected) = call(
             M::POST,
             approvals_path.into(),

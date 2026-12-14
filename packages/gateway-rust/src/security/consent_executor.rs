@@ -347,9 +347,7 @@ impl ConsentAwareExecutor {
             name,
             "terminal.run" | "terminal.stream" | "execute" | "jait.terminal"
         );
-        if is_command_tool
-            && let Some(command) = input.get("command").and_then(Value::as_str)
-        {
+        if is_command_tool && let Some(command) = input.get("command").and_then(Value::as_str) {
             let command_permission = if matches!(name, "execute" | "jait.terminal") {
                 self.options
                     .permissions

@@ -253,11 +253,7 @@ fn save_tool_approval_sql(
     .map(|_| true)
     .map_err(|e| e.to_string())
 }
-fn remove_tool_approval_sql(
-    db: &Connection,
-    user_id: &str,
-    tool_name: &str,
-) -> Result<(), String> {
+fn remove_tool_approval_sql(db: &Connection, user_id: &str, tool_name: &str) -> Result<(), String> {
     db.execute(
         "DELETE FROM consent_tool_approvals WHERE user_id=?1 AND tool_name=?2",
         params![user_id, tool_name],
@@ -303,12 +299,7 @@ impl ConsentPersistence for SqliteConsentStore {
         let db = self.db.lock().unwrap();
         has_tool_approval_sql(&db, user_id, tool_name)
     }
-    fn save_tool_approval(
-        &self,
-        user_id: &str,
-        tool_name: &str,
-        at: &str,
-    ) -> Result<bool, String> {
+    fn save_tool_approval(&self, user_id: &str, tool_name: &str, at: &str) -> Result<bool, String> {
         let db = self.db.lock().unwrap();
         save_tool_approval_sql(&db, user_id, tool_name, at)
     }
@@ -351,7 +342,9 @@ impl ConsentPersistence for DatabaseWorkerConsentStore {
     ) -> Result<(), String> {
         let (request, decision) = (request.clone(), decision.clone());
         self.worker
-            .run_blocking(move |db| persist_decision_sql(db, &request, &decision).map_err(Into::into))
+            .run_blocking(move |db| {
+                persist_decision_sql(db, &request, &decision).map_err(Into::into)
+            })
             .map_err(|e| e.to_string())
     }
     fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApproval>, String> {
@@ -368,12 +361,7 @@ impl ConsentPersistence for DatabaseWorkerConsentStore {
             })
             .map_err(|e| e.to_string())
     }
-    fn save_tool_approval(
-        &self,
-        user_id: &str,
-        tool_name: &str,
-        at: &str,
-    ) -> Result<bool, String> {
+    fn save_tool_approval(&self, user_id: &str, tool_name: &str, at: &str) -> Result<bool, String> {
         let (user_id, tool_name, at) = (user_id.to_owned(), tool_name.to_owned(), at.to_owned());
         self.worker
             .run_blocking(move |db| {
@@ -1216,7 +1204,15 @@ impl ConsentManager {
         reason: Option<String>,
         prepared: PreparedDecisionTime,
     ) -> Result<Option<DecisionClaim>, String> {
-        self.claim_for_session_with_scope(id, expected_session, approved, via, reason, None, prepared)
+        self.claim_for_session_with_scope(
+            id,
+            expected_session,
+            approved,
+            via,
+            reason,
+            None,
+            prepared,
+        )
     }
     pub(crate) fn claim_for_session_with_scope(
         &self,
