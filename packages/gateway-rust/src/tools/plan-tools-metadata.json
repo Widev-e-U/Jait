@@ -1,0 +1,78 @@
+[
+  {
+    "name": "plan.create",
+    "description": "Draft a plan of dependency-ordered tasks for one of your repositories, either from explicit tasks or from a built-in template (see plan.template.list). The plan is validated like a run (ids, dependencies, cycles, resource claims, worker, tools, at least one verification gate per task) and saved as a draft with every task proposed. It cannot approve tasks: the owner approves them in the repository's Plan view, and only then can plan.run.start run it. Defaults to the repository registered at the current project root.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Plan title, 1-200 characters. Defaults to the template's title."
+        },
+        "repoId": {
+          "type": "string",
+          "description": "Repository ID. Omit to use the repository at the current project root."
+        },
+        "template": {
+          "type": "object",
+          "description": "Instead of tasks: { id, params } of a built-in template from plan.template.list. Placeholders are filled from params.",
+          "properties": {
+            "id": { "type": "string" },
+            "params": { "type": "object" }
+          },
+          "required": ["id"]
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Tasks in definition order. Status is not accepted; every task is saved as proposed.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task id: letters, digits, '.', '_' or '-' (max 64)"
+              },
+              "title": { "type": "string" },
+              "description": {
+                "type": "string",
+                "description": "What the worker must do, up to 4000 characters"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Ids of tasks that must pass first"
+              },
+              "resources": {
+                "type": "object",
+                "description": "Project-relative claims: { reads?: string[], writes?: string[], protects?: string[], protectTests?: boolean }. Omit to claim the whole project, which runs the task alone."
+              },
+              "worker": {
+                "type": "object",
+                "description": "{ kind: \"jait\", backend?, model? } (default; without model it uses the owner's selected Jait model, which needs Jait as their chat provider), { kind: \"acp\", providerId, model? } (needs writes), { kind: \"agent\", agentId } (a saved agent from the Agents page) or { kind: \"none\" } (check-only: runs only the gates)"
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Tools for a jait or saved-agent worker: file.read, file.list, file.stat, search, file.write, file.patch, terminal.run (writing tasks only), web.search, web.fetch (GET only), codegraph.query, codegraph.path. Default: the file tools for the task's access."
+              },
+              "maxAttempts": { "type": "number", "description": "1-5, default 2" },
+              "timeoutSeconds": { "type": "number", "description": "1-86400, default 1800" },
+              "priority": { "type": "number", "description": "-10..10, default 0" },
+              "verification": {
+                "type": "array",
+                "description": "At least one gate: { id, label, required?, check } where check is { kind: \"command\", command, timeoutSeconds? } | { kind: \"artifact\", path } | { kind: \"content\", path, contains?, notContains?, matches?, minBytes? } | { kind: \"json\", path, schema? } | { kind: \"review\", criteria, paths?, model?, backend? }",
+                "items": { "type": "object" }
+              }
+            },
+            "required": ["id", "title", "verification"]
+          }
+        }
+      },
+      "required": []
+    }
+  }
+]

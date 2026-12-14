@@ -57,6 +57,10 @@ pub mod core;
 pub mod catalog;
 
 pub mod file_tools;
+pub mod floorplan_tools;
+pub mod mcp_tool_names;
+pub mod plan_tools;
+pub mod work_ledger;
 
 pub mod memory_tools;
 

@@ -1,0 +1,77 @@
+[
+  {
+    "name": "floorplan.scan",
+    "description": "Inventory a project's files, imports, routes and external calls for its floor plan. Run this first; it writes floorplan/.cache/scan.json and prints a worksheet listing subsystems, entrypoints and hotspots. Then read the scan to decide what the map should contain.",
+    "tier": "standard",
+    "category": "filesystem",
+    "source": "builtin",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "description": "Project root to scan. Defaults to the current project."
+        }
+      }
+    }
+  },
+  {
+    "name": "floorplan.build",
+    "description": "Build the interactive floor plan page from floorplan/architecture.json and the cached scan. Run floorplan.scan first, write architecture.json (see the floorplan skill's references/schema.md), then call this. The map appears in the project's Floor plan tab.",
+    "tier": "standard",
+    "category": "filesystem",
+    "source": "builtin",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "description": "Project root to build. Defaults to the current project."
+        }
+      }
+    }
+  },
+  {
+    "name": "floorplan.status",
+    "description": "Report whether a project has a floor plan, when it was built, and how many files, modules and subsystems it covers.",
+    "tier": "standard",
+    "category": "filesystem",
+    "source": "builtin",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "description": "Project root to inspect. Defaults to the current project."
+        }
+      }
+    }
+  },
+  {
+    "name": "floorplan.query",
+    "description": "Query a project's built floor plan without a model call. Commands: `overview` (whole map), `find <text>` (search map ids), `show <id>` (one node), `path <from> <to>` (dependency path). Use this to answer questions about structure precisely.",
+    "tier": "standard",
+    "category": "filesystem",
+    "source": "builtin",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "enum": ["overview", "find", "show", "path"],
+          "description": "Which query to run."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Arguments for the command, e.g. [\"gateway\"] for find."
+        },
+        "projectRoot": {
+          "type": "string",
+          "description": "Project root. Defaults to the current project."
+        }
+      },
+      "required": ["command"]
+    }
+  }
+]
