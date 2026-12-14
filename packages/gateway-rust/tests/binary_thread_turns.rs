@@ -230,6 +230,9 @@ impl Model {
                     "terminal_run",
                     json!({"command": TERMINAL_SECRET_COMMAND}),
                 ),
+                content if content.contains("Review your assigned milestones and prior work.") => {
+                    text_event("Agenda checked.")
+                }
                 content if content.contains("This is a periodic self-check.") => {
                     text_event("No update needed.")
                 }
@@ -291,9 +294,10 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
             async move {
                 if body["stream"] == false {
                     if body["messages"][0]["content"].as_str().is_some_and(|policy| policy.starts_with("Decide as the saved agent")) {
+                        let choice = if body["messages"][1]["content"].as_str().is_some_and(|evidence| evidence.contains("Check agenda conflicts")) { "work" } else { "update" };
                         model.summary_requests.lock().unwrap().push(body);
                         return axum::response::IntoResponse::into_response(axum::Json(json!({
-                            "choices":[{"message":{"role":"assistant","content":"update"}}]
+                            "choices":[{"message":{"role":"assistant","content":choice}}]
                         })));
                     }
                     let summary = body["messages"][1]["content"]
@@ -6009,6 +6013,15 @@ async fn acp_completion_notification_uses_the_owners_jait_backend_default() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persona_self_check_starts_a_supervised_owned_turn_on_restart() {
+    run_saved_agent_check(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persona_self_check_completes_an_owned_team_assignment_on_restart() {
+    run_saved_agent_check(true).await;
+}
+
+async fn run_saved_agent_check(team: bool) {
     let mut gateway = Gateway::start();
     let client = reqwest::Client::new();
     let token = register(&client, &gateway.base).await;
@@ -6016,6 +6029,24 @@ async fn persona_self_check_starts_a_supervised_owned_turn_on_restart() {
     let (url, server) = serve_model(model.clone()).await;
     configure_model(&client, &gateway.base, &token, &url).await;
     let profile = save_helper(&client, &gateway.base, &token).await;
+    let room = if team {
+        let (status, body) = post_json(
+            &client,
+            &gateway.base,
+            &token,
+            "/api/team-rooms",
+            json!({"agentId":"helper"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let id = body["room"]["id"].as_str().unwrap().to_owned();
+        let goal = json!({"description":"Prepare the meeting", "status":"active", "criteria":["Check agenda conflicts"]});
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(db.execute("UPDATE team_rooms SET data=json_set(data,'$.goal',json(?1)) WHERE id=?2 AND root_agent_id='helper'", rusqlite::params![goal.to_string(), id]).unwrap(),1);
+        Some(id)
+    } else {
+        None
+    };
     gateway.restart();
     let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
     let deadline = tokio::time::Instant::now() + WAIT;
@@ -6034,11 +6065,41 @@ async fn persona_self_check_starts_a_supervised_owned_turn_on_restart() {
     };
     assert_ne!(profile["chatSessionId"], session);
     wait_for_status(&client, &gateway.base, &token, &id, "completed").await;
-    assert!(
-        session_messages(&client, &gateway.base, &token, &session)
+    let messages = session_messages(&client, &gateway.base, &token, &session).await;
+    if let Some(room) = room {
+        assert!(messages.contains("Agenda checked."), "{messages}");
+        let delivery = db.query_row(
+            "SELECT d.status, json_extract(m.data,'$.handoffAuthority.consentSessionId'),
+                    json_extract(p.data,'$.chatSessionId')
+             FROM team_room_deliveries d JOIN team_room_messages m ON m.id=d.message_id AND m.room_id=d.room_id
+             JOIN team_rooms r ON r.id=d.room_id JOIN persona_agents p ON p.user_id=r.user_id AND p.id=d.agent_id
+             WHERE d.room_id=?1 AND d.session_id=?2 AND d.agent_id='helper'",
+            rusqlite::params![room,id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))
+        ).unwrap();
+        assert_eq!(delivery.0, "completed");
+        assert_eq!(delivery.1, delivery.2);
+        assert_ne!(delivery.1, session);
+        let public: Value = client
+            .get(format!("{}/api/team-rooms/{room}", gateway.base))
+            .bearer_auth(&token)
+            .send()
             .await
-            .contains("No update needed.")
-    );
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            public
+                .to_string()
+                .contains("Review your assigned milestones"),
+            "{public}"
+        );
+        assert!(!public.to_string().contains("handoffAuthority"));
+    } else {
+        assert!(messages.contains("No update needed."), "{messages}");
+    }
     assert!(
         model.summary_requests.lock().unwrap()[0]
             .to_string()
