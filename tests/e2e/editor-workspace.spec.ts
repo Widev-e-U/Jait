@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 const ROOT = path.resolve(__dirname, '../..')
 const webRequire = createRequire(path.join(ROOT, 'apps/web/package.json'))
 const monacoRequire = createRequire(webRequire.resolve('@monaco-editor/react/package.json'))
-const monacoRoot = path.dirname(monacoRequire.resolve('monaco-editor/min/vs/loader.js'))
+// Resolve the exported entry point first. Monaco's wildcard export maps
+// requests for bundled assets into its ESM source tree.
+const monacoRoot = path.dirname(monacoRequire.resolve('monaco-editor'))
 import { registerTestUser } from './helpers/agent-user'
 const API_URL = process.env.API_URL || 'http://localhost:8000'
 if (process.env.EDITOR_BUNDLE_ROOT) test.use({ launchOptions: { args: ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] } })
@@ -19,13 +21,35 @@ test(diffOnly ? 'hide editor opened by edit tool arrow' : 'hide editor with rest
  expect(response.ok()).toBeTruthy()
  const {access_token:token} = await response.json()
  const headers = {Authorization:`Bearer ${token}`}
- const rootPath = ROOT.replace(/\/$/, '')
+ const rustProjectBase = process.env.JAIT_RUST_SMOKE_PROJECT_ROOT
+ const rootPath = rustProjectBase ? await mkdtemp(path.join(rustProjectBase, 'editor-')) : ROOT
+ if (rustProjectBase) {
+   await mkdir(path.join(rootPath, 'apps/web/public'), { recursive: true })
+   for (const fixture of ['package.json', 'apps/web/public/icon.svg']) {
+     await copyFile(path.join(ROOT, fixture), path.join(rootPath, fixture))
+   }
+ }
  const p = await request.post(`${API_URL}/api/projects`,{headers,data:{rootPath,nodeId:'gateway',title:'Editor regression'}})
+ expect(p.ok()).toBeTruthy()
  const project = await p.json()
  const s = await request.post(`${API_URL}/api/projects/${project.id}/sessions`,{headers,data:{name:'Editor test'}})
+ expect(s.ok()).toBeTruthy()
  const session = await s.json()
  if (diffOnly) {
-   // Replay a completed edit without modifying a project file or running a model.
+   if (rustProjectBase) {
+     const opened = await request.post(`${API_URL}/api/project/open`, {
+       headers, data: { path: rootPath, sessionId: session.id, nodeId: 'gateway', openPanel: false },
+     })
+     expect(opened.ok()).toBeTruthy()
+     const { surfaceId } = await opened.json()
+     const filePath = path.join(rootPath, 'package.json')
+     const original = await readFile(filePath, 'utf8')
+     const edited = await request.post(`${API_URL}/api/project/write`, {
+       headers, data: { path: filePath, surfaceId, content: original.replace('"jait"', '"jait-editor-fixture"') },
+     })
+     expect(edited.ok()).toBeTruthy()
+   }
+   // Replay the completed edit tool event without running a model.
    await page.route(`**/api/sessions/${session.id}/messages?*`, async route => {
      const response = await route.fetch()
      const data = await response.json()
@@ -37,11 +61,13 @@ test(diffOnly ? 'hide editor opened by edit tool arrow' : 'hide editor with rest
      }] } })
    })
  }
- await request.patch(`${API_URL}/api/projects/${project.id}/state`,{headers,data:{'project.ui':{
+ const state = await request.patch(`${API_URL}/api/projects/${project.id}/state`,{headers,data:{'project.ui':{
  panel:{open:true,remotePath:rootPath,nodeId:'gateway'},
  tabs:{remoteRoot:rootPath,tabs:diffOnly ? [] : [{path:rootPath+'/package.json'}, {path:rootPath+'/apps/web/public/icon.svg'}],activePath:rootPath+'/package.json'},
  layout:{tree:!diffOnly,editor:!diffOnly,panelSize:800,treeSize:300},terminal:null,preview:null}}})
- await request.post(`${API_URL}/api/projects/select`,{headers,data:{projectId:project.id,sessionId:session.id}})
+ expect(state.ok()).toBeTruthy()
+ const selection = await request.post(`${API_URL}/api/projects/select`,{headers,data:{projectId:project.id,sessionId:session.id}})
+ expect(selection.ok()).toBeTruthy()
  await page.context().addCookies([{name:'jait_token',value:token,url:API_URL,httpOnly:true,sameSite:'Lax'}])
  await page.addInitScript(([url,t])=>{localStorage.setItem('jait-gateway-url',url);localStorage.setItem('jait-auth-token',t);localStorage.setItem('developerSidebarView','files');localStorage.setItem('jait.navigationSidebarCollapsed','true');localStorage.setItem('showSessionsSidebar','true');sessionStorage.setItem('jait:loop-error-auto-reloaded','1')},[API_URL,token])
  await page.setViewportSize({width:1280,height:1000})
@@ -69,7 +95,8 @@ test(diffOnly ? 'hide editor opened by edit tool arrow' : 'hide editor with rest
      } else await route.fallback()
    })
  }
- await page.goto('/', {waitUntil:'domcontentloaded'})
+ const chatPath = rustProjectBase ? `/chat?sessionId=${session.id}&projectId=${project.id}` : '/'
+ await page.goto(chatPath, {waitUntil:'domcontentloaded'})
  if (process.env.EDITOR_BUNDLE_ROOT) {
    await page.getByRole('button',{name:'Projects & Chats',exact:true}).click()
    if (!diffOnly) await page.getByRole('button',{name:'Files',exact:true}).click()

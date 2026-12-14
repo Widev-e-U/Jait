@@ -99,6 +99,7 @@ test('React, remove reaction, and edit own message', async ({ page }) => {
   await expect(reaction).toContainText('👍')
   await reaction.click()
   await expect(reaction).toHaveCount(0)
+  await own.locator('[data-messenger-bubble]').hover()
   await own.getByRole('button', { name: 'Message options' }).click()
   await page.getByRole('menuitem', { name: 'Edit message' }).click()
   await own.getByRole('textbox', { name: 'Edit message' }).fill('Updated message')
@@ -119,6 +120,7 @@ test('Edit box keeps the bubble width and its controls stay inside', async ({ pa
   const save = own.getByRole('button', { name: 'Save' })
   const cancel = own.getByRole('button', { name: 'Cancel' })
   const startEdit = async () => {
+    await own.locator('[data-messenger-bubble]').hover()
     await own.getByRole('button', { name: 'Message options' }).click()
     await page.getByRole('menuitem', { name: 'Edit message' }).click()
     await expect(editor).toBeVisible()
@@ -195,6 +197,7 @@ test('Reply actions and a right swipe focus the message editor', async ({ page }
   await mount(page)
   const incoming = page.locator('[data-message-id="$one"]')
   const editor = page.getByRole('textbox', { name: 'Message', exact: true })
+  await incoming.locator('[data-messenger-bubble]').hover()
   await incoming.getByRole('button', { name: 'Message options' }).click()
   await page.getByRole('menuitem', { name: 'Reply', exact: true }).click()
   await expect(page.locator('[data-reply-preview]')).toContainText('Incoming message')
@@ -244,6 +247,7 @@ test('Failed edits keep the text available for retry', async ({ page }) => {
   await page.route('**/api/messenger/command', route => route.request().postDataJSON().action === 'edit'
     ? route.fulfill({ status: 400, json: { error: 'Rejected' } }) : route.fallback())
   const own = page.locator('[data-message-id="$two"]')
+  await own.locator('[data-messenger-bubble]').hover()
   await own.getByRole('button', { name: 'Message options' }).click()
   await page.getByRole('menuitem', { name: 'Edit message' }).click()
   await own.getByRole('textbox', { name: 'Edit message' }).fill('Keep my edit')

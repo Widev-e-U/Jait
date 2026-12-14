@@ -35,6 +35,7 @@ export function sameMessageGroup(
   previous: GroupableMessage | undefined,
   current: GroupableMessage,
   windowMs = MESSAGE_GROUP_WINDOW_MS,
+  ownWindowMs = windowMs,
 ): boolean {
   if (!previous) return false
   if (previous.own !== current.own) return false
@@ -50,16 +51,17 @@ export function sameMessageGroup(
   // A day divider between two messages always breaks the run.
   if (needsDayDivider(previous.timestamp, current.timestamp)) return false
   const gap = Math.abs(current.timestamp - previous.timestamp)
-  return Number.isFinite(gap) && gap <= windowMs
+  return Number.isFinite(gap) && gap <= (current.own ? ownWindowMs : windowMs)
 }
 
 /** Per-message run boundaries, in the same order as `messages`. */
 export function messageGroupPositions(
   messages: readonly GroupableMessage[],
   windowMs = MESSAGE_GROUP_WINDOW_MS,
+  ownWindowMs = windowMs,
 ): MessageGroupPosition[] {
   return messages.map((message, index) => ({
-    start: !sameMessageGroup(messages[index - 1], message, windowMs),
-    end: !(messages[index + 1] && sameMessageGroup(message, messages[index + 1], windowMs)),
+    start: !sameMessageGroup(messages[index - 1], message, windowMs, ownWindowMs),
+    end: !(messages[index + 1] && sameMessageGroup(message, messages[index + 1], windowMs, ownWindowMs)),
   }))
 }

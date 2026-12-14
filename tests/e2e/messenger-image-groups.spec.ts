@@ -57,7 +57,9 @@ test('caps album previews and loads hidden media on demand while preserving cach
   await page.keyboard.press('ArrowLeft')
   await expect(dialog.getByRole('img', { name: 'two.png' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await group.locator('[data-message-id="$three"]').getByRole('button', { name: 'Message options' }).click()
+  const thirdTile = group.locator('[data-message-id="$three"]')
+  await thirdTile.locator('[data-messenger-bubble]').hover()
+  await thirdTile.getByRole('button', { name: 'Message options' }).click()
   await expect(page.getByRole('menuitem', { name: 'Forward' })).toBeVisible()
   await page.keyboard.press('Escape')
 

@@ -1,3 +1,5 @@
+import { getInternalChatRequestHeaders } from "./services/internal-chat-request.js";
+import { PersonaSelfCheck } from "./services/persona-self-check.js";
 import { GithubIntakeService } from "./services/github-intake.js";
 import { registerMessengerRoutes } from './routes/messenger.js';
 import { TeamsReauthService } from './services/bridge-reauth.js';
@@ -33,7 +35,7 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerBrowserDevToolsRoutes } from "./routes/browser-devtools.js";
 import { signPreviewToken, verifyPreviewToken } from "./security/preview-token.js";
 import { ControlAccess } from "./security/control-access.js";
-import { requireAuth, extractBearerToken, resolveAuth, isPublicApiPath } from "./security/http-auth.js";
+import { requireAuth, extractBearerToken, resolveAuth, isPublicApiPath, signAuthToken } from "./security/http-auth.js";
 import { isAllowedRequestOrigin } from "./security/request-origin.js";
 import { registerTerminalRoutes } from "./routes/terminals.js";
 import { registerConsentRoutes } from "./routes/consent.js";
@@ -369,13 +371,15 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   }
   // Owner-wide autonomous-execution kill switch. Created before the routes that
   // consult it so every dispatch path shares one instance (and one durable row).
+  let personaSelfCheck: PersonaSelfCheck | undefined;
   const agentControl: AgentControlService | undefined = deps.db
     ? new AgentControlService(deps.db, {
       stopRunning: async (userId) => {
+        const checksStopped = personaSelfCheck?.halt(userId) ?? 0;
         const stopThreads = (app as unknown as { stopUserThreads?: (id: string) => Promise<AgentStopResult> }).stopUserThreads;
         const orchestrated = orchestration?.stopForUser(userId) ?? { stopped: 0, errors: [] };
         const results = await Promise.all([stopThreads?.(userId) ?? { stopped: 0, errors: [] }, haltPersonaChatRuns(userId), orchestrated]);
-        return { stopped: results.reduce((sum, result) => sum + result.stopped, 0), errors: results.flatMap(result => result.errors) };
+        return { stopped: results.reduce((sum, result) => sum + result.stopped, checksStopped), errors: results.flatMap(result => result.errors) };
       },
       onChange: ({ userId, state }) => {
         deps.ws?.broadcastToUser(userId, {
@@ -499,6 +503,31 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     deps.toolRegistry?.register(createTeamChatTool(teamChat, deps.sessionService));
   }
   const hasPendingConsent = (sourceId: string) => (deps.consentManager?.listPending(sourceId).length ?? 0) > 0;
+  if (teamChat && agentControl && deps.db && deps.userService && deps.providerRegistry && deps.threadService) {
+    personaSelfCheck = new PersonaSelfCheck({
+      db: deps.db, config, users: deps.userService, providers: deps.providerRegistry, control: agentControl,
+      team: teamChat, threads: deps.threadService,
+      chatBusy: (userId, agentId) => getPersonaChatRuntime(userId, agentId, hasPendingConsent).state !== "idle",
+      startThread: async (userId, threadId, message, signal) => {
+        const user = deps.userService?.findById(userId);
+        if (!user) throw new Error("Agent owner unavailable.");
+        const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+        signal.throwIfAborted();
+        agentControl.assertCanRun(userId, "agent-self-check");
+        const response = await app.inject({ method: "POST", url: `/api/threads/${encodeURIComponent(threadId)}/start`,
+          headers: getInternalChatRequestHeaders(config, token), payload: { message, titleTask: "", displayContent: "Agent self-check" },
+        });
+        if (response.statusCode >= 400) throw new Error(`Agent self-check thread returned HTTP ${response.statusCode}.`);
+      },
+      reportError: (agentId, error) => app.log.warn({ agentId, error }, "Agent self-check failed"),
+    });
+    app.addHook("onListen", () => {
+      personaSelfCheck?.start();
+      app.log.info("Agent self-check scheduler started");
+    });
+    app.addHook("preClose", async () => { personaSelfCheck?.close(); });
+  }
+
   registerChatRoutes(app, config, {
     hasPendingConsent,
     previewService: deps.previewService,

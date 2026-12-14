@@ -412,20 +412,28 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
               aria-current={selectedId === m.id || undefined}
               onClick={() => { if (linkedMessageId) setLinkedMessageId(''); void openMsg(m.id) }}
               className={cn(
-                'flex w-full flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
+                'flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/40',
                 selectedId === m.id && 'bg-primary/15',
               )}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className={cn('min-w-0 flex-1 truncate text-compact-label', m.unread && 'font-bold')}>{senderName(m.from)}</span>
-                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{formatDate(m.date)}</span>
+              <span
+                aria-hidden
+                className={cn('grid size-8 shrink-0 place-items-center rounded-full', m.unread ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}
+              >
+                <Mail className="size-icon-sm" />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={cn('min-w-0 flex-1 truncate text-compact-label', m.unread && 'font-bold')}>{senderName(m.from)}</span>
+                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{formatDate(m.date)}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {m.labels.some((l) => l.toLowerCase() === 'starred') && <Star className="size-icon-xs shrink-0 fill-yellow-400 text-yellow-400" />}
+                  <span className={cn('truncate text-2xs', m.unread ? 'font-medium text-foreground' : 'text-muted-foreground')}>{m.subject || '(no subject)'}</span>
+                  {m.hasAttachments && <Paperclip className="ml-auto size-icon-xs shrink-0 text-muted-foreground" />}
+                </div>
+                <span className="truncate text-2xs text-muted-foreground">{m.snippet}</span>
               </div>
-              <div className="flex items-center gap-1">
-                {m.labels.some((l) => l.toLowerCase() === 'starred') && <Star className="size-icon-xs shrink-0 fill-yellow-400 text-yellow-400" />}
-                <span className={cn('truncate text-2xs', m.unread ? 'font-medium text-foreground' : 'text-muted-foreground')}>{m.subject || '(no subject)'}</span>
-                {m.hasAttachments && <Paperclip className="ml-auto size-icon-xs shrink-0 text-muted-foreground" />}
-              </div>
-              <span className="truncate text-2xs text-muted-foreground">{m.snippet}</span>
             </button>
           ))}
         </div>

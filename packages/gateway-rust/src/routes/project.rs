@@ -124,6 +124,85 @@ fn confine(root: &Path, relative: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
+#[cfg(any(target_os = "linux", windows))]
+fn read_binary_preview(root: &Path, target: &Path, requested_path: &str) -> Response {
+    use crate::security::scoped_file::ScopedFileRoot;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use chrono::{DateTime, SecondsFormat, Utc};
+    use std::io::Read;
+
+    const LIMIT: u64 = 20 * 1024 * 1024;
+    let extension = Path::new(requested_path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        _ => return fail(400, "UNSUPPORTED_IMAGE", "Unsupported preview type"),
+    };
+    let failed = || fail(400, "READ_FAILED", "Unable to read preview file");
+    let too_large = || fail(413, "IMAGE_TOO_LARGE", "Previews are limited to 20 MiB");
+    #[cfg(target_os = "linux")]
+    let scope = ScopedFileRoot::open_canonical(root);
+    #[cfg(windows)]
+    let scope = ScopedFileRoot::open(root);
+    let Ok(scope) = scope else {
+        return failed();
+    };
+    let Ok(canonical_root) = root.canonicalize() else {
+        return failed();
+    };
+    let Ok(canonical_target) = target.canonicalize() else {
+        return failed();
+    };
+    let Ok(relative) = canonical_target.strip_prefix(canonical_root) else {
+        return fail(400, "INVALID_PATH", "Path is outside the project root");
+    };
+    let Ok(file) = scope.open_regular(relative) else {
+        return failed();
+    };
+    let Ok(metadata) = file.metadata() else {
+        return failed();
+    };
+    if metadata.len() > LIMIT {
+        return too_large();
+    }
+    let mut bytes = Vec::new();
+    if file.take(LIMIT + 1).read_to_end(&mut bytes).is_err() {
+        return failed();
+    }
+    if bytes.len() as u64 > LIMIT {
+        return too_large();
+    }
+    let Ok(modified) = metadata.modified() else {
+        return failed();
+    };
+    let modified = DateTime::<Utc>::from(modified).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let content = format!("data:{mime};base64,{}", STANDARD.encode(&bytes));
+    response(
+        200,
+        json!({ "path": requested_path, "content": content, "size": bytes.len(), "modified": modified }),
+    )
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn read_binary_preview(_root: &Path, _target: &Path, _requested_path: &str) -> Response {
+    fail(
+        501,
+        "PREVIEW_UNAVAILABLE",
+        "Confined binary previews are unavailable on this platform",
+    )
+}
+
 #[derive(Clone)]
 pub struct ProjectRoutes {
     pub auth: AuthState,
@@ -512,12 +591,19 @@ async fn dispatch(State(state): State<ProjectRoutes>, request: Request) -> Respo
                 return fail(404, "NO_PROJECT", "No project is open");
             };
             let relative = query.get("path").cloned().unwrap_or_default();
+            let preview = query.get("format").is_some_and(|format| format == "image");
+            if preview && relative.is_empty() {
+                return fail(400, "VALIDATION_ERROR", "path query parameter is required");
+            }
             state
                 .filesystem
                 .run(move || {
                     let Some(target) = confine(&root, &relative) else {
                         return fail(400, "INVALID_PATH", "Path is outside the project root");
                     };
+                    if preview {
+                        return read_binary_preview(&root, &target, &relative);
+                    }
                     match std::fs::read_to_string(&target) {
                         Ok(content) => {
                             response(200, json!({ "content": content, "path": relative }))

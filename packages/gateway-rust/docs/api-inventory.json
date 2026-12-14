@@ -4,8 +4,8 @@
     "native-tested": 530,
     "nativeRouteReferencePct": 100,
     "nativeTested": 727,
-    "nativeTestedDenominator": 727,
-    "nativeTestedPct": 100,
+    "nativeTestedDenominator": 728,
+    "nativeTestedPct": 99.86,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
@@ -17,8 +17,8 @@
     "clientRequestCalls": 455,
     "clientNonLiteralRequestCalls": 117,
     "clientReviewedRequestSites": 86,
-    "backgroundServices": 36,
-    "backgroundServicesMissing": 0,
+    "backgroundServices": 37,
+    "backgroundServicesMissing": 1,
     "httpRustStatus": {
       "native-tested": 530,
       "native-untested": 0,
@@ -32,7 +32,7 @@
     "serviceRustStatus": {
       "native-tested": 36,
       "native-untested": 0,
-      "missing": 0
+      "missing": 1
     }
   },
   "http": [
@@ -11679,7 +11679,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:463 orchestration.recoverAfterRestart"
+        "server.ts:467 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11691,6 +11691,18 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "name": "personaSelfCheck",
+      "kind": "service",
+      "nodeSites": [
+        "server.ts:525 personaSelfCheck?.start",
+        "services/persona-self-check.ts:54 setInterval"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "name": "teamChatRecovery",
@@ -11943,7 +11955,7 @@
       "name": "messengerBridgeStatusProbe",
       "kind": "service",
       "nodeSites": [
-        "server.ts:312 setInterval"
+        "server.ts:314 setInterval"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12260,14 +12272,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4908 setInterval",
-        "routes/chat.ts:7159 setInterval",
-        "routes/chat.ts:7273 setInterval",
-        "routes/chat.ts:7281 setInterval",
-        "routes/chat.ts:7369 setInterval",
-        "routes/chat.ts:7403 setInterval",
-        "routes/chat.ts:7481 setInterval",
-        "routes/chat.ts:7497 setInterval"
+        "routes/chat.ts:4912 setInterval",
+        "routes/chat.ts:7163 setInterval",
+        "routes/chat.ts:7277 setInterval",
+        "routes/chat.ts:7285 setInterval",
+        "routes/chat.ts:7373 setInterval",
+        "routes/chat.ts:7407 setInterval",
+        "routes/chat.ts:7485 setInterval",
+        "routes/chat.ts:7501 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12310,7 +12322,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5792 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5796 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },

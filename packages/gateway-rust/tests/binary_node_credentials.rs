@@ -756,6 +756,28 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         403
     );
     assert_eq!(read_inventory(token, "C:\\different").await.status(), 403);
+    // A legacy device must never be retried with a generic shell-backed Git operation.
+    let legacy = tokio::spawn(read_inventory(token, windows_root));
+    let request = node_ws_read(&mut message).await;
+    assert_eq!(request["payload"]["op"], "git-inventory");
+    node_ws_send(
+        &mut message,
+        json!({
+            "type": "fs.op-response",
+            "payload": {
+                "requestId": request["payload"]["requestId"],
+                "error": "Unsupported fs op: git-inventory",
+            },
+        }),
+    )
+    .await;
+    let response = legacy.await.unwrap();
+    assert_eq!(response.status(), 502);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "This device does not support project-scoped Git inventory. Update the paired gateway."
+    );
+
     let pending = tokio::spawn(read_inventory(token, windows_root));
     let inventory_request = node_ws_read(&mut message).await;
     assert_eq!(inventory_request["type"], "fs.op-request");

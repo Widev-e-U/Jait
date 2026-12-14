@@ -21,6 +21,15 @@ describe('sameMessageGroup', () => {
     expect(sameMessageGroup(previous, current)).toBe(false)
   })
 
+  it('uses a longer window for consecutive outgoing messages', () => {
+    const previous = base({ own: true })
+    const current = base({ own: true, timestamp: previous.timestamp + 16 * 60 * 1000 })
+    expect(sameMessageGroup(previous, current)).toBe(true)
+    expect(sameMessageGroup(previous, current, MESSAGE_GROUP_WINDOW_MS)).toBe(false)
+    const later = base({ own: true, timestamp: previous.timestamp + 30 * 60 * 1000 + 1 })
+    expect(sameMessageGroup(previous, later)).toBe(false)
+  })
+
   it('breaks the run when the sender changes, including own messages', () => {
     const previous = base()
     expect(sameMessageGroup(previous, base({ id: 'm2', sender: 'Papa', timestamp: previous.timestamp + 1 }))).toBe(false)
@@ -38,6 +47,12 @@ describe('sameMessageGroup', () => {
     expect(sameMessageGroup(previous, base({ id: 'm2', pending: true, timestamp: previous.timestamp + 1 }))).toBe(false)
     expect(sameMessageGroup(previous, base({ id: 'm3', failed: true, timestamp: previous.timestamp + 1 }))).toBe(false)
     expect(sameMessageGroup(base({ pending: true }), base({ id: 'm4', timestamp: previous.timestamp + 1 }))).toBe(false)
+  })
+
+  it('keeps outgoing messages with unfinished bridge delivery in their own group', () => {
+    const sent = base({ own: true })
+    expect(sameMessageGroup(base({ own: true, bridgeStatus: 'pending' }), sent)).toBe(false)
+    expect(sameMessageGroup(base({ own: true, bridgeStatus: 'failed' }), sent)).toBe(false)
   })
 
   it('breaks the run across a date divider', () => {

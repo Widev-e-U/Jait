@@ -239,8 +239,8 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
     message('$second', 'The dates are in the release history.', 20_000),
     message('$third', 'I can add those to the document.', 40_000),
     message('$own-first', 'That would be great, thanks!', 65_000, 'Alice'),
-    message('$own-second', 'Please include the staging dates too.', 80_000, 'Alice'),
-    message('$later', 'The document is updated.', 420_000),
+    message('$own-second', 'Please include the staging dates too.', 65_000 + 16 * 60_000, 'Alice'),
+    message('$later', 'The document is updated.', 1_420_000),
   ]
   await page.route('**/api/messenger**', route => route.fulfill({ json: { snapshot: {
     status: 'ready', error: null, notifications: false, assistantAccess: false,
@@ -257,7 +257,7 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
       } })
     })
   }
-  await page.setViewportSize({ width: 440, height: 705 })
+  await page.setViewportSize({ width: hasTouch ? 390 : 1100, height: 705 })
   await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21room%3Atest')
   const log = page.getByRole('log', { name: 'Messages' })
   const row = (id: string) => log.locator(`[data-message-id="${id}"]`)
@@ -266,11 +266,21 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
   await expect(log.getByText('Riley', { exact: true })).toHaveCount(2)
   await expect(log.locator('[data-day-divider]')).toHaveCount(1)
   await expect(row('$own-second').locator('time')).toHaveCount(0)
+  await expect(row('$own-first').getByRole('img', { name: 'Sent', exact: true })).toHaveCount(0)
+  await expect(row('$own-second').getByRole('img', { name: 'Sent', exact: true })).toBeVisible()
+  const firstBubble = row('$own-first').locator('[data-messenger-bubble]')
+  const secondBubble = row('$own-second').locator('[data-messenger-bubble]')
+  await expect.poll(async () => {
+    const [first, second] = await Promise.all([firstBubble.boundingBox(), secondBubble.boundingBox()])
+    return first && second ? Math.abs(first.x + first.width - second.x - second.width) : Infinity
+  }).toBeLessThan(1)
   const messageOptions = (id: string) => row(id).getByRole('button', { name: 'Message options' })
   const followUp = row('$second').getByText(messages[1].body, { exact: true })
   const options = messageOptions('$second')
   await expect(messageOptions('$first')).toHaveCSS('clip', hasTouch ? 'rect(0px, 0px, 0px, 0px)' : 'auto')
+  const ownOptions = messageOptions('$own-first')
   await expect(options).toHaveCSS('opacity', '0')
+  await expect(ownOptions).toHaveCSS('opacity', '0')
   await expect(messageOptions('$own-second')).toHaveCSS('opacity', '0')
   await page.screenshot({ path: resolve(shotsDir, hasTouch ? 'messenger-grouped-messages-touch.png' : 'messenger-grouped-messages.png') })
   if (hasTouch) {
@@ -295,7 +305,12 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
     await expect(page.locator('html')).toHaveAttribute('data-vibrations', '10,10')
     await page.getByRole('button', { name: 'Cancel reply' }).click()
   } else {
+    await row('$own-first').getByText(messages[3].body, { exact: true }).hover()
+    await expect(ownOptions).toHaveCSS('opacity', '1')
+    await expect(messageOptions('$own-second')).toHaveCSS('opacity', '0')
+    await page.screenshot({ path: resolve(shotsDir, 'messenger-grouped-messages-hover.png') })
     await followUp.hover()
+    await expect(ownOptions).toHaveCSS('opacity', '0')
     await expect(options).toHaveCSS('opacity', '1')
     await page.mouse.move(0, 0)
     await expect(options).toHaveCSS('opacity', '0')

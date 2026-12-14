@@ -42,6 +42,14 @@ fn unique_review_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a
     unique
 }
 
+fn assert_review_ids_match(expected: &BTreeSet<&str>, actual: &BTreeSet<&str>, label: &str) {
+    if expected != actual {
+        let missing: Vec<_> = expected.difference(actual).copied().collect();
+        let unexpected: Vec<_> = actual.difference(expected).copied().collect();
+        panic!("{label}: missing {missing:#?}; unexpected {unexpected:#?}");
+    }
+}
+
 #[test]
 fn duplicate_source_case_ids_are_rejected_before_execution() {
     assert!(std::panic::catch_unwind(|| unique_review_ids(["same", "same"])).is_err());
@@ -145,15 +153,15 @@ fn reviewed_sources_pass_and_reject_mutations() {
             .flat_map(|s| s["case_ids"].as_array().unwrap())
             .map(|id| id.as_str().unwrap()),
     );
-    assert_eq!(
-        registered,
-        unique_review_ids(cases.iter().map(|c| c.id())),
-        "reviewed vector inventory drift"
+    assert_review_ids_match(
+        &registered,
+        &unique_review_ids(cases.iter().map(|c| c.id())),
+        "reviewed vector inventory drift",
     );
-    assert_eq!(
-        registered,
-        unique_review_ids(REQUIRED_CASES.iter().copied()),
-        "Rust registration drift"
+    assert_review_ids_match(
+        &registered,
+        &unique_review_ids(REQUIRED_CASES.iter().copied()),
+        "Rust registration drift",
     );
     let unique_paths: BTreeSet<_> = sources
         .iter()
@@ -456,22 +464,9 @@ const REQUIRED_CASES: &[&str] = &[
     "internal.sourcereview.reusedAcpRunner-packages_gateway_src_tools_agent_acp_runner_test_ts_162_3",
     "internal.sourcereview.reusedAcpRunner-packages_gateway_src_tools_agent_acp_runner_test_ts_193_3",
     "internal.sourcereview.reusedAcpRunner-packages_gateway_src_tools_agent_acp_runner_test_ts_216_3",
-    "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_15_3",
-    "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_178_3",
-    "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_224_3",
-    "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_314_3",
-    "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_370_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_71_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_78_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_90_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_100_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_109_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_123_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_211_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_218_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_226_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_236_3",
-    "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_251_3",
+    "internal.sourcereview.jobs-delivery-thread-title",
+    "internal.sourcereview.jobs-history-and-legacy",
+    "internal.sourcereview.scheduler-one-shot-lifecycle",
     "internal.sourcereview.reusedSecurityEngines-packages_gateway_src_lib_security_engines_test_ts_4_1",
     "internal.sourcereview.reusedSecurityEngines-packages_gateway_src_lib_security_engines_test_ts_11_1",
     "internal.sourcereview.reusedSecurityEngines-packages_gateway_src_lib_security_engines_test_ts_21_1",
@@ -534,7 +529,7 @@ const REQUIRED_CASES: &[&str] = &[
     "internal.sourcereview.reusedMsTeamsConnector-packages_gateway_src_channels_msteams_connector_test_ts_47_3",
     "internal.sourcereview.reusedMsTeamsConnector-packages_gateway_src_channels_msteams_connector_test_ts_56_3",
     "internal.sourcereview.reusedMsTeamsConnector-packages_gateway_src_channels_msteams_connector_test_ts_124_3",
-    "internal.sourcereview.reusedConsentManager-packages_gateway_src_routes_consent_notification_test_ts_55_3",
+    "internal.sourcereview.consent-stopped-action",
     "internal.sourcereview.reusedMobileRoutes-packages_gateway_src_routes_thread_consent_test_ts_56_3",
     "internal.sourcereview.reusedScreenshotPaths-packages_gateway_src_tools_screenshot_tools_test_ts_7_3",
     "internal.sourcereview.reusedScreenshotPaths-packages_gateway_src_tools_screenshot_tools_test_ts_10_3",
@@ -620,7 +615,7 @@ const REQUIRED_CASES: &[&str] = &[
     "internal.sourcereview.reusedRemoteTerminal-packages_gateway_src_surfaces_remote_terminal_test_ts_161_3",
     "internal.sourcereview.reusedRemoteTerminal-packages_gateway_src_surfaces_remote_terminal_test_ts_177_3",
     "internal.sourcereview.reusedRemoteTerminal-packages_gateway_src_surfaces_remote_terminal_test_ts_190_3",
-    "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_55_3",
+    "internal.sourcereview.consent-notification-scope",
     "internal.sourcereview.reusedSqliteShim-packages_gateway_src_db_sqlite_shim_test_ts_25_3",
     "internal.sourcereview.reusedSqliteShim-packages_gateway_src_db_sqlite_shim_test_ts_33_3",
     "internal.sourcereview.reusedSqliteShim-packages_gateway_src_db_sqlite_shim_test_ts_39_3",
@@ -874,12 +869,7 @@ const REQUIRED_CASES: &[&str] = &[
     "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_125_3",
     "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_135_3",
     "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_142_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_166_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_181_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_195_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_212_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_228_3",
-    "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_286_3",
+    "internal.sourcereview.remote-executor-dispatch",
     "internal.sourcereview.reusedChannelAssistant-packages_gateway_src_channels_assistant_test_ts_21_3",
     "internal.sourcereview.reusedChannelAssistant-packages_gateway_src_channels_assistant_test_ts_38_3",
     "internal.sourcereview.reusedChannelAssistant-packages_gateway_src_channels_assistant_test_ts_44_3",
@@ -1691,6 +1681,7 @@ const REQUIRED_CASES: &[&str] = &[
     "internal.sourcereview.notification-generation-truncation",
     "internal.sourcereview.notification-generation-empty",
     "internal.sourcereview.notification-generation-failure",
+    "internal.sourcereview.provider-account-codex-isolation",
     "internal.sourcereview.surface-policy",
     "internal.sourcereview.ownership-policy",
     "internal.sourcereview.assessment-exclusive-and-stale-release",

@@ -29,7 +29,12 @@ use axum::{
 };
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{
+    collections::HashSet,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
 /// Surface kind used by every route in this module.
 pub const TERMINAL_KIND: &str = "terminal";
@@ -195,12 +200,27 @@ enum Lookup {
     Missing,
 }
 
+/// Exclusive framed-command access. Raw terminal input can still answer prompts.
+pub(crate) struct TerminalCommandClaim {
+    busy: Arc<Mutex<HashSet<String>>>,
+    id: String,
+}
+
+impl Drop for TerminalCommandClaim {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.busy.lock() {
+            busy.remove(&self.id);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TerminalRoutes {
     auth: AuthState,
     registry: SurfaceRegistry,
     control: Arc<dyn TerminalControl>,
     project_root: Arc<str>,
+    busy: Arc<Mutex<HashSet<String>>>,
     ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
 }
 
@@ -211,8 +231,20 @@ impl TerminalRoutes {
             registry: SurfaceRegistry::default(),
             control: Arc::new(NoTerminalControl),
             project_root: Arc::from(default_project_root()),
+            busy: Arc::default(),
             ws_hub: None,
         }
+    }
+
+    pub(crate) fn try_claim_command(&self, id: &str) -> Option<TerminalCommandClaim> {
+        let mut busy = self.busy.lock().ok()?;
+        if !busy.insert(id.to_owned()) {
+            return None;
+        }
+        Some(TerminalCommandClaim {
+            busy: self.busy.clone(),
+            id: id.into(),
+        })
     }
 
     pub fn with_ws_hub(
@@ -869,7 +901,7 @@ async fn execute_in_terminal(
             json!({ "error": "VALIDATION_ERROR", "details": "command is required" }),
         );
     }
-    let timeout_ms = resolve_command_timeout_ms(Some(&body));
+    let timeout_ms = resolve_command_timeout_ms(body.get("timeout"));
     let surface = match lookup_response(state.lookup(&user, &id)) {
         Ok(surface) => surface,
         Err(response) => return response,
@@ -878,24 +910,38 @@ async fn execute_in_terminal(
         return runtime_detached();
     };
 
+    let Some(claim) = state.try_claim_command(&id) else {
+        return auth::response(
+            409,
+            json!({ "error": "TERMINAL_BUSY", "details": "Terminal is still running a command" }),
+        );
+    };
     let marker = exit_marker();
-    let outcome = match handle
-        .run(TerminalRun {
-            command: &command,
-            marker: &marker,
-            timeout_ms,
-        })
-        .await
-    {
-        Ok(outcome) => outcome,
-        Err(message) => {
-            let details = if message.trim().is_empty() {
-                "Command failed".to_string()
-            } else {
-                message
-            };
-            return terminal_error_internal(details);
+    let (run_command, run_marker) = (command.clone(), marker.clone());
+    // The operation still owns the terminal if the HTTP client disconnects.
+    let run = tokio::spawn(async move {
+        let _claim = claim;
+        let outcome = handle
+            .run(TerminalRun {
+                command: &run_command,
+                marker: &run_marker,
+                timeout_ms,
+            })
+            .await?;
+        if outcome.timed_out {
+            handle.interrupt()?;
+            tokio::task::spawn_blocking(move || handle.settle())
+                .await
+                .map_err(|error| error.to_string())?;
         }
+        Ok::<_, String>(outcome)
+    });
+    let outcome = match run.await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(message)) if !message.trim().is_empty() => {
+            return terminal_error_internal(message);
+        }
+        _ => return terminal_error_internal("Command failed".to_string()),
     };
 
     let output = cap_output(&finish_output(&outcome.raw_output, &command, &marker));
@@ -2019,6 +2065,7 @@ mod tests {
         let id = body["id"].as_str().expect("terminal id").to_string();
 
         let handle = Arc::new(FakeHandle::with_run(Box::new(|request| {
+            assert_eq!(request.timeout_ms, 5.0);
             Ok(TerminalRunOutcome {
                 raw_output: format!("{}{}\r\n", "x".repeat(MAX_OUTPUT_CHARS + 5), request.marker),
                 exit_code: None,
@@ -2038,7 +2085,7 @@ mod tests {
                     "POST",
                     &format!("/api/terminals/{id}/execute"),
                     Some("alice"),
-                    Some(json!({ "command": "yes", "timeoutMs": 5 })),
+                    Some(json!({ "command": "yes", "timeout": 5 })),
                 ),
             )
             .await,

@@ -3411,6 +3411,7 @@ export function registerChatRoutes(
         },
       });
       if (response.statusCode >= 400) {
+        if (executionSessions.isClosed) return false;
         app.log.error(
           { sessionId, statusCode: response.statusCode, body: response.body.slice(0, 500) },
           "Failed to automatically recover interrupted chat turn",
@@ -4614,7 +4615,10 @@ export function registerChatRoutes(
     // The in-memory activeStreams set disappears on process death. Persist a
     // compact marker before recording the turn so startup can distinguish an
     // interrupted run from a normally completed chat and resume it.
-    if (recovering && (executionSessions.isClosed || isChatTurnActive(sessionId)
+    if (executionSessions.isClosed) {
+      return reply.status(503).send({ error: "Gateway is shutting down" });
+    }
+    if (recovering && (isChatTurnActive(sessionId)
       || typeof body["_recoveryTurnId"] !== "string" || !chatTurns?.isCurrent(sessionId, body["_recoveryTurnId"]))) {
       return reply.status(409).send({ error: "Chat recovery superseded" });
     }
@@ -6344,16 +6348,15 @@ export function registerChatRoutes(
     // are stopped even when the persistence above throws.
 
     try {
-      const interrupted = sessionAbortControllers.get(sessionId)?.signal.aborted;
-      const outcome = turnErrorMessage || loopErrorMessage ? "failed" : interrupted || turnCancelledOrErrored ? "interrupted" : "completed";
-      // A turn aborted by gateway shutdown is not finished: keep the durable
-      // marker so the next process resumes it instead of leaving the chat
-      // looking frozen with a half-written answer. A turn the user cancelled
-      // still clears its marker.
-      if (executionSessions.isClosed && interrupted) {
+      const explicitlyCancelled = streamAbort.signal.aborted;
+      const outcome = turnErrorMessage || loopErrorMessage ? "failed" : explicitlyCancelled || turnCancelledOrErrored ? "interrupted" : "completed";
+      // Provider teardown may report an error without aborting the chat's
+      // controller. Keep unfinished turns for restart unless an explicit stop,
+      // restart-from, or agent halt already aborted the controller.
+      if (executionSessions.isClosed && outcome !== "completed" && !explicitlyCancelled) {
         app.log.info(
           { sessionId, turnId: activeTurnId },
-          "Turn aborted by shutdown; keeping durable marker for restart recovery",
+          "Turn interrupted during shutdown; keeping durable marker for restart recovery",
         );
       } else {
         chatTurns?.finish(sessionId, activeTurnId, outcome);
@@ -6549,6 +6552,7 @@ export function registerChatRoutes(
     if (loopAtEnd?.status === "waiting" && !sessionWaits.list(sessionId).some(wait => wait.kind === "question")) {
       notifyLoopAttention(sessionId, "Loop needs your answer", loopAtEnd.summary);
     }
+    if (executionSessions.isClosed) return;
     const completions = pendingCommandCompletions.get(sessionId);
     const completion = completions?.shift();
     if (completions?.length === 0) pendingCommandCompletions.delete(sessionId);

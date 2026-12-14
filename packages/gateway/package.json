@@ -1,6 +1,6 @@
 {
   "name": "@jait/gateway",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Jait AI gateway — local-first AI coding agent with terminal, filesystem, and browser control",
   "author": "JakobWl",
   "type": "module",
@@ -58,7 +58,7 @@
     "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.1",
     "@matrix-org/matrix-sdk-crypto-wasm": "^18.9.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/codex": "0.169.0",
+    "@openai/codex": "0.177.4",
     "@parcel/watcher": "^2.6.0",
     "@simplewebauthn/server": "^13",
     "baileys": "^7.0.0-rc14",

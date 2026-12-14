@@ -19,8 +19,8 @@
 use crate::{
     execution::process_runner::ProcessCancellation,
     routes::terminals::{
-        TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome, exit_marker,
-        finish_output, strip_ansi,
+        TerminalCommandClaim, TerminalHandle, TerminalRoutes, TerminalRun, TerminalRunOutcome,
+        exit_marker, finish_output, strip_ansi,
     },
     security::consent_executor::{EffectAuthority, ToolExecutionContext, watch_project_authority},
     services::{
@@ -32,7 +32,7 @@ use crate::{
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
@@ -119,7 +119,6 @@ type SessionKey = (String, String, String);
 #[derive(Default)]
 struct State {
     by_session: HashMap<SessionKey, String>,
-    busy: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -136,7 +135,7 @@ pub struct ChatTerminals {
 struct ClaimedCommand {
     terminal_id: String,
     handle: Arc<dyn TerminalHandle>,
-    _claim: Claim,
+    _claim: TerminalCommandClaim,
     output_offset: usize,
     execution: Value,
 }
@@ -147,20 +146,6 @@ impl Drop for CancelUnyielded {
     fn drop(&mut self) {
         if let Some(cancellation) = &self.0 {
             cancellation.cancel();
-        }
-    }
-}
-
-/// Releases a terminal claim when the command ends, however it ends.
-struct Claim {
-    state: Arc<Mutex<State>>,
-    terminal_id: String,
-}
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.busy.remove(&self.terminal_id);
         }
     }
 }
@@ -470,30 +455,22 @@ impl ChatTerminals {
         &self,
         context: &ToolExecutionContext,
         preferred: Option<&str>,
-    ) -> Result<(String, Arc<dyn TerminalHandle>, Claim), String> {
+    ) -> Result<(String, Arc<dyn TerminalHandle>, TerminalCommandClaim), String> {
         let live = |id: &str| {
             self.routes
                 .owned_handle(&context.user_id, id)
                 .filter(|handle| !handle.output_since(usize::MAX).closed)
         };
-        let claim = |id: String| Claim {
-            state: self.state.clone(),
-            terminal_id: id,
-        };
         if let Some(id) = preferred {
             let handle =
                 live(id).ok_or_else(|| format!("Requested terminal {id} is not running"))?;
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "Terminal state is unavailable")?;
-            if !state.busy.insert(id.to_owned()) {
-                return Err(format!(
+            let claim = self.routes.try_claim_command(id).ok_or_else(|| {
+                format!(
                     "Requested terminal {id} is still running a command. Wait for it to finish instead of sending another command to that terminal."
-                ));
-            }
+                )
+            })?;
             handle.touch();
-            return Ok((id.to_owned(), handle, claim(id.to_owned())));
+            return Ok((id.to_owned(), handle, claim));
         }
         let key = (
             context.user_id.clone(),
@@ -507,12 +484,12 @@ impl ChatTerminals {
                 .map_err(|_| "Terminal state is unavailable")?;
             if let Some(id) = state.by_session.get(&key).cloned() {
                 match live(&id) {
-                    Some(handle) if !state.busy.contains(&id) => {
-                        state.busy.insert(id.clone());
-                        handle.touch();
-                        return Ok((id.clone(), handle, claim(id)));
+                    Some(handle) => {
+                        if let Some(claim) = self.routes.try_claim_command(&id) {
+                            handle.touch();
+                            return Ok((id, handle, claim));
+                        }
                     }
-                    Some(_) => {}
                     None => {
                         state.by_session.remove(&key);
                     }
@@ -523,13 +500,16 @@ impl ChatTerminals {
             .routes
             .spawn_for_tool(&context.user_id, &context.session_id, &key.2)?;
         let handle = live(&id).ok_or("Terminal runtime is not attached")?;
+        let claim = self
+            .routes
+            .try_claim_command(&id)
+            .ok_or("Terminal is still running a command")?;
         let mut state = self
             .state
             .lock()
             .map_err(|_| "Terminal state is unavailable")?;
         state.by_session.entry(key).or_insert_with(|| id.clone());
-        state.busy.insert(id.clone());
-        Ok((id.clone(), handle, claim(id)))
+        Ok((id, handle, claim))
     }
 
     /// Stop reusing a terminal whose command was stopped or whose shell has ended.

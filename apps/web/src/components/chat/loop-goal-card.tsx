@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { getApiUrl } from '@/lib/gateway-url'
 
 // Keep expansion subtle and respect reduced-motion preferences.
+const COLLAPSED_HEIGHT = 'h-9 [@media(pointer:coarse)]:h-11'
 const GOAL_TRANSITION = '[transition-duration:180ms] [transition-timing-function:cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none'
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
@@ -182,20 +183,20 @@ export function LoopGoalCard({ loop, sessionId, onControl, mobile = false, statu
     else if (selectedBounds.bottom > cardBounds.bottom) card.scrollTop += selectedBounds.bottom - cardBounds.bottom
   }, [loop.id, completedMilestones, selectedIndex, mobile, collapsed])
 
+  const compact = collapsed && !closing
+
   return (
-    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card" data-goal-collapsed={collapsed || undefined} tabIndex={mobile || collapsed ? undefined : 0}
-      className={`pointer-events-auto relative min-h-0 w-full overflow-x-hidden overflow-y-auto overscroll-contain text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${GOAL_TRANSITION} transition-[height]`}
-      style={{ height }}>
+    <div ref={cardRef} role="region" aria-label={ariaLabel} data-testid="loop-goal-card" data-goal-collapsed={compact || undefined} tabIndex={mobile || collapsed ? undefined : 0}
+      className={`pointer-events-auto relative min-h-0 w-full ${compact ? COLLAPSED_HEIGHT : ''} overflow-x-hidden overflow-y-auto overscroll-contain text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${GOAL_TRANSITION} transition-[height]`}
+      style={{ height: compact ? undefined : height }}>
       <div ref={contentRef}>
         <div className={`sticky top-0 z-10 ${collapsed ? '' : 'bg-background'}`}>
-          <div className={collapsed ? undefined : 'p-2'}>
-            <button type="button" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-controls={contentId} aria-describedby={`${contentId}-count`} aria-label={collapsed ? 'Expand goal card' : 'Collapse goal card'}
-              className={`flex w-full items-center gap-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${collapsed ? 'ui-inset-surface min-h-12 rounded-lg border px-3 [@media(pointer:coarse)]:min-h-[3.75rem]' : 'min-h-8 rounded-md px-1.5 [@media(pointer:coarse)]:min-h-11'}`}>
-              <span className="me-auto min-w-0 truncate font-medium text-foreground">Milestones</span>
-              <span id={`${contentId}-count`} aria-live="polite" className="shrink-0 tabular-nums">{completedMilestones}/{milestones.length}</span>
-              <ChevronDown aria-hidden="true" className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
-            </button>
-          </div>
+          <button type="button" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-controls={contentId} aria-describedby={`${contentId}-count`} aria-label={collapsed ? 'Expand goal card' : 'Collapse goal card'}
+            className={`flex items-center gap-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${collapsed ? `ui-inset-surface w-fit max-w-full whitespace-nowrap rounded-lg border px-2.5 ${COLLAPSED_HEIGHT}` : 'mx-2 min-h-12 w-[calc(100%-1rem)] rounded-md px-1.5 [@media(pointer:coarse)]:min-h-[3.75rem]'}`}>
+            <span className="me-auto min-w-0 truncate font-medium text-foreground">Milestones</span>
+            <span id={`${contentId}-count`} aria-live="polite" className="shrink-0 tabular-nums">{completedMilestones}/{milestones.length}</span>
+            <ChevronDown aria-hidden="true" className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${collapsed ? '' : 'rotate-180'}`} />
+          </button>
           {onControl && !collapsed && !completed && !stopped && <div className="flex items-center justify-between gap-1 px-2 pb-1">
             <Button size="sm" variant="ghost" className="px-2 text-xs [@media(pointer:coarse)]:min-h-11" disabled={pending}
               onClick={() => void control(running ? 'pause' : 'resume')} aria-label={running ? 'Pause goal loop' : 'Resume goal loop'}>

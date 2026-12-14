@@ -307,6 +307,15 @@ async fn device_inventory(state: &GitRoutes, owner: &str, node: &str, cwd: &str)
     }
     match hub.request_filesystem_git_inventory(owner, node, cwd).await {
         Ok(inventory) => super::ok_json(inventory),
+        // Older devices only expose a shell command without device-side root checks.
+        Err(FilesystemRequestError::Remote(message))
+            if message == "Unsupported fs op: git-inventory" =>
+        {
+            error_response(
+                502,
+                "This device does not support project-scoped Git inventory. Update the paired gateway.",
+            )
+        }
         Err(error) => {
             let status = match error {
                 FilesystemRequestError::Permission => 403,

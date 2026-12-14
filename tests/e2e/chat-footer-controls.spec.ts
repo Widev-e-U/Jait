@@ -77,3 +77,32 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
   await page.getByRole('option', { name: 'Ultra' }).click()
   await expect(effort).toHaveText('Ultra')
 })
+
+test('provider controls slide after closing the picker', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
+    providers: ['Personal', 'Work'].map((name, index) => ({ id: `codex-${index + 1}`, providerType: 'codex', name: `Codex ${name}`, available: true, modes: ['full-access'], nodeId: 'gateway' })), remoteProviders: [],
+  } }))
+  await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models: [{ id: 'first', name: 'First model', isDefault: true }] } }))
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+  await page.evaluate(() => {
+    document.body.dataset.providerSlides = '0'
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      if (Array.isArray(frames) && frames[0]?.translate === '4px 0') {
+        document.body.dataset.providerSlides = String(Number(document.body.dataset.providerSlides) + 1)
+      }
+      return animate.call(this, frames, options)
+    }
+  })
+  await page.getByRole('button', { name: /^Provider Codex Personal/ }).click()
+  const work = page.getByRole('option', { name: /Codex Work/ })
+  await work.click()
+  await expect(work).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('body')).toHaveAttribute('data-provider-slides', '0')
+  await page.keyboard.press('Escape')
+  await expect(work).toBeHidden()
+  await expect(page.locator('body')).toHaveAttribute('data-provider-slides', '1')
+})

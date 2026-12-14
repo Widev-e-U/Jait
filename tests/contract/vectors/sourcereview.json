@@ -1,5 +1,37 @@
 [
   {
+    "id": "internal.sourcereview.provider-account-codex-isolation",
+    "calls": [
+      {
+        "op": "sourcereview.providerAccounts",
+        "module": "providerAccounts"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "eq",
+        "value": [
+          {
+            "distinctIds": true,
+            "labels": [
+              "Personal",
+              "Work"
+            ],
+            "ownerType": "codex",
+            "otherUserHasAdapter": false,
+            "personalName": "Codex: Personal",
+            "renamedWorkName": "Codex: Studio",
+            "personalHomeMatches": true,
+            "workHomeMatches": true,
+            "distinctHomes": true,
+            "personalDirectoryExists": true
+          }
+        ]
+      }
+    ]
+  },
+  {
     "id": "internal.sourcereview.surface-policy",
     "calls": [
       {
@@ -75163,116 +75195,159 @@
     ]
   },
   {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_166_3",
+    "id": "internal.sourcereview.remote-executor-dispatch",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.remoteDispatch",
         "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_166_3"
+        "tool": "terminal.run",
+        "bound": false,
+        "input": {
+          "command": "pwd"
+        }
+      },
+      {
+        "op": "sourcereview.remoteDispatch",
+        "module": "reusedRemoteExecutor",
+        "tool": "memory.search",
+        "bound": true,
+        "input": {
+          "query": "fixture"
+        }
+      },
+      {
+        "op": "sourcereview.remoteDispatch",
+        "module": "reusedRemoteExecutor",
+        "tool": "fixture.new-tool",
+        "bound": true,
+        "input": {}
+      },
+      {
+        "op": "sourcereview.remoteDispatch",
+        "module": "reusedRemoteExecutor",
+        "tool": "file.read",
+        "bound": true,
+        "input": {
+          "path": "/fixture/remote-project/index.ts"
+        }
+      },
+      {
+        "op": "sourcereview.remoteDispatch",
+        "module": "reusedRemoteExecutor",
+        "tool": "file.read",
+        "bound": true,
+        "localFile": true
+      },
+      {
+        "op": "sourcereview.remoteDispatch",
+        "module": "reusedRemoteExecutor",
+        "tool": "file.write",
+        "bound": true,
+        "input": {
+          "path": "/fixture/remote-project/out.txt",
+          "content": "fixture"
+        },
+        "reject": true
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_181_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_181_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_195_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_195_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_212_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_212_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_228_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_228_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_286_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedRemoteExecutor",
-        "source": "packages/gateway/src/tools/remote-executor.ts",
-        "source_test": "packages/gateway/src/tools/remote-executor.test.ts",
-        "fixture": "gateway-src-tools-remote-executor-test-15c0d319",
-        "test": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_286_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "result": {
+              "ok": true,
+              "message": "local"
+            },
+            "localCalls": [
+              {
+                "tool": "terminal.run",
+                "sameInput": true,
+                "sameContext": true,
+                "sameOptions": true
+              }
+            ],
+            "proxyCalls": []
+          },
+          {
+            "result": {
+              "ok": true,
+              "message": "local"
+            },
+            "localCalls": [
+              {
+                "tool": "memory.search",
+                "sameInput": true,
+                "sameContext": true,
+                "sameOptions": true
+              }
+            ],
+            "proxyCalls": []
+          },
+          {
+            "result": {
+              "ok": true,
+              "message": "local"
+            },
+            "localCalls": [
+              {
+                "tool": "fixture.new-tool",
+                "sameInput": true,
+                "sameContext": true,
+                "sameOptions": true
+              }
+            ],
+            "proxyCalls": []
+          },
+          {
+            "result": {
+              "ok": true,
+              "message": "proxied"
+            },
+            "localCalls": [],
+            "proxyCalls": [
+              {
+                "nodeId": "fixture-node",
+                "tool": "file.read",
+                "sameInput": true,
+                "sessionId": "fixture-session",
+                "projectRoot": "/fixture/remote-project"
+              }
+            ]
+          },
+          {
+            "result": {
+              "ok": true,
+              "message": "local"
+            },
+            "localCalls": [
+              {
+                "tool": "file.read",
+                "sameInput": true,
+                "sameContext": true,
+                "sameOptions": true
+              }
+            ],
+            "proxyCalls": []
+          },
+          {
+            "result": {
+              "ok": false,
+              "message": "Remote execution failed: fixture remote rejection"
+            },
+            "localCalls": [],
+            "proxyCalls": [
+              {
+                "nodeId": "fixture-node",
+                "tool": "file.write",
+                "sameInput": true,
+                "sessionId": "fixture-session",
+                "projectRoot": "/fixture/remote-project"
+              }
+            ]
+          }
+        ]
       }
     ]
   },
@@ -81575,21 +81650,41 @@
     ]
   },
   {
-    "id": "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_55_3",
+    "id": "internal.sourcereview.consent-notification-scope",
     "calls": [
       {
-        "op": "sourcereview.reused",
-        "module": "reusedConsentRoutes",
-        "source": "packages/gateway/src/routes/consent.ts",
-        "source_test": "packages/gateway/src/routes/consent-notification.test.ts",
-        "fixture": "gateway-src-routes-consent-notification-test-714ba2c1",
-        "test": "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_55_3"
+        "op": "sourcereview.consentNotification",
+        "module": "consentRoutes"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "unauthenticated": 401,
+            "foreign": 404,
+            "missing": 404,
+            "auditBeforeApproval": 0,
+            "foreignBeforeApproval": 1,
+            "status": 200,
+            "approvedCount": 2,
+            "returnedOriginRequests": true,
+            "approved": [
+              true,
+              true
+            ],
+            "otherPending": 1,
+            "foreignPending": 1,
+            "auditCount": 2,
+            "auditedOriginRequests": true,
+            "futurePending": 1,
+            "stale": 404,
+            "bypass": false,
+            "switches": 0
+          }
+        ]
       }
     ]
   },
@@ -84282,21 +84377,47 @@
     ]
   },
   {
-    "id": "internal.sourcereview.reusedConsentManager-packages_gateway_src_routes_consent_notification_test_ts_55_3",
+    "id": "internal.sourcereview.consent-stopped-action",
     "calls": [
       {
-        "op": "sourcereview.reused",
-        "module": "reusedConsentManager",
-        "source": "packages/gateway/src/security/consent-manager.ts",
-        "source_test": "packages/gateway/src/routes/consent-notification.test.ts",
-        "fixture": "gateway-src-routes-consent-notification-test-714ba2c1",
-        "test": "tailstatic_packages_gateway_src_routes_consent_notification_test_ts_55_3"
+        "op": "sourcereview.consentCancellation",
+        "module": "consentManager",
+        "approveBeforeStop": false
+      },
+      {
+        "op": "sourcereview.consentCancellation",
+        "module": "consentManager",
+        "approveBeforeStop": true
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "pendingBeforeAbort": 1,
+            "pendingAfterAbort": 0,
+            "approved": false,
+            "via": "auto",
+            "cancelled": true,
+            "preAbortedApproved": false,
+            "pendingWithoutSignal": 1,
+            "withoutSignalApproved": true,
+            "remaining": 0
+          },
+          {
+            "pendingBeforeAbort": 1,
+            "pendingAfterAbort": 0,
+            "approved": true,
+            "via": "click",
+            "cancelled": false,
+            "preAbortedApproved": false,
+            "pendingWithoutSignal": 1,
+            "withoutSignalApproved": true,
+            "remaining": 0
+          }
+        ]
       }
     ]
   },
@@ -86885,306 +87006,231 @@
     ]
   },
   {
-    "id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_15_3",
+    "id": "internal.sourcereview.jobs-delivery-thread-title",
     "calls": [
       {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.jobsDeliveryThreadTitle",
+        "module": "reusedJobRoutes"
+      }
+    ],
+    "assertions": [
+      {
+        "path": "",
+        "kind": "eq",
+        "value": [
+          {
+            "createStatus": 201,
+            "createdHasTitle": false,
+            "triggerStatus": 200,
+            "deliveries": 1,
+            "toolName": "thread.control",
+            "deliveryHasTitle": false,
+            "kind": "delivery",
+            "prompt": "Summarize the fixture repository.",
+            "personaAgentId": "fixture-persona",
+            "patchStatus": 200,
+            "model": null
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "internal.sourcereview.jobs-history-and-legacy",
+    "calls": [
+      {
+        "op": "sourcereview.jobsHistoryAndLegacy",
         "module": "reusedJobRoutes",
-        "source": "packages/gateway/src/routes/jobs.ts",
-        "source_test": "packages/gateway/src/routes/jobs.test.ts",
-        "fixture": "gateway-src-routes-jobs-test-02bdd565",
-        "test": "tailstatic_packages_gateway_src_routes_jobs_test_ts_15_3"
-      }
-    ],
-    "assertions": [
+        "mode": "scheduled",
+        "toolName": "gateway.status",
+        "input": {}
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_178_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.jobsHistoryAndLegacy",
         "module": "reusedJobRoutes",
-        "source": "packages/gateway/src/routes/jobs.ts",
-        "source_test": "packages/gateway/src/routes/jobs.test.ts",
-        "fixture": "gateway-src-routes-jobs-test-02bdd565",
-        "test": "tailstatic_packages_gateway_src_routes_jobs_test_ts_178_3"
-      }
-    ],
-    "assertions": [
+        "mode": "toggle",
+        "toolName": "thread.control",
+        "input": {
+          "__jaitJobMeta": {
+            "jobType": "agent_task"
+          }
+        }
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_224_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.jobsHistoryAndLegacy",
         "module": "reusedJobRoutes",
-        "source": "packages/gateway/src/routes/jobs.ts",
-        "source_test": "packages/gateway/src/routes/jobs.test.ts",
-        "fixture": "gateway-src-routes-jobs-test-02bdd565",
-        "test": "tailstatic_packages_gateway_src_routes_jobs_test_ts_224_3"
-      }
-    ],
-    "assertions": [
+        "mode": "metadata",
+        "toolName": "thread.control",
+        "input": {
+          "action": "create",
+          "kind": "delivery",
+          "prompt": "Fixture thread prompt",
+          "providerId": "fixture-provider",
+          "model": "fixture-model"
+        }
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_314_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.jobsHistoryAndLegacy",
         "module": "reusedJobRoutes",
-        "source": "packages/gateway/src/routes/jobs.ts",
-        "source_test": "packages/gateway/src/routes/jobs.test.ts",
-        "fixture": "gateway-src-routes-jobs-test-02bdd565",
-        "test": "tailstatic_packages_gateway_src_routes_jobs_test_ts_314_3"
+        "mode": "metadata",
+        "toolName": "agent.spawn",
+        "input": {
+          "__jaitJobMeta": {
+            "jobType": "agent_task",
+            "model": "legacy-model",
+            "timeZone": "UTC"
+          },
+          "prompt": "Fixture spawn prompt"
+        }
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "status": 200,
+            "total": 1,
+            "items": [
+              {
+                "status": "completed",
+                "triggered_by": "schedule",
+                "result": "{\"handled\":true}"
+              }
+            ]
+          },
+          [
+            {
+              "status": 200,
+              "response": false,
+              "persisted": false
+            },
+            {
+              "status": 200,
+              "response": true,
+              "persisted": true
+            }
+          ],
+          {
+            "listStatus": 200,
+            "detailStatus": 200,
+            "listed": {
+              "job_type": "agent_task",
+              "prompt": "Fixture thread prompt",
+              "provider": "fixture-provider",
+              "model": "fixture-model"
+            },
+            "detail": {
+              "job_type": "agent_task",
+              "prompt": "Fixture thread prompt",
+              "provider": "fixture-provider",
+              "model": "fixture-model"
+            }
+          },
+          {
+            "listStatus": 200,
+            "detailStatus": 200,
+            "listed": {
+              "job_type": "agent_task",
+              "prompt": "Fixture spawn prompt",
+              "provider": null,
+              "model": "legacy-model"
+            },
+            "detail": {
+              "job_type": "agent_task",
+              "prompt": "Fixture spawn prompt",
+              "provider": null,
+              "model": "legacy-model"
+            }
+          }
+        ]
       }
     ]
   },
   {
-    "id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_370_3",
+    "id": "internal.sourcereview.scheduler-one-shot-lifecycle",
     "calls": [
       {
-        "op": "sourcereview.reused",
-        "module": "reusedJobRoutes",
-        "source": "packages/gateway/src/routes/jobs.ts",
-        "source_test": "packages/gateway/src/routes/jobs.test.ts",
-        "fixture": "gateway-src-routes-jobs-test-02bdd565",
-        "test": "tailstatic_packages_gateway_src_routes_jobs_test_ts_370_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_71_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.schedulerOneShot",
         "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_71_3"
-      }
-    ],
-    "assertions": [
+        "once": true,
+        "trigger": "schedule",
+        "delivery": "success"
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_78_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.schedulerOneShot",
         "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_78_3"
-      }
-    ],
-    "assertions": [
+        "once": true,
+        "trigger": "schedule",
+        "delivery": "failure"
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_90_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.schedulerOneShot",
         "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_90_3"
-      }
-    ],
-    "assertions": [
+        "once": true,
+        "trigger": "schedule",
+        "delivery": "throw"
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_100_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.schedulerOneShot",
         "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_100_3"
-      }
-    ],
-    "assertions": [
+        "once": true,
+        "trigger": "manual",
+        "delivery": "success"
+      },
       {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_109_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
+        "op": "sourcereview.schedulerOneShot",
         "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_109_3"
+        "once": false,
+        "trigger": "schedule",
+        "delivery": "success"
       }
     ],
     "assertions": [
       {
         "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_123_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_123_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_211_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_211_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_218_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_218_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_226_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_226_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_236_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_236_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
-      }
-    ]
-  },
-  {
-    "id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_251_3",
-    "calls": [
-      {
-        "op": "sourcereview.reused",
-        "module": "reusedSchedulerService",
-        "source": "packages/gateway/src/scheduler/service.ts",
-        "source_test": "packages/gateway/src/scheduler/service.test.ts",
-        "fixture": "gateway-src-scheduler-service-test-8f7567b2",
-        "test": "tailstatic_packages_gateway_src_scheduler_service_test_ts_251_3"
-      }
-    ],
-    "assertions": [
-      {
-        "path": "",
-        "kind": "reused-tail"
+        "kind": "eq",
+        "value": [
+          {
+            "executions": 1,
+            "threw": false,
+            "enabled": null,
+            "runs": []
+          },
+          {
+            "executions": 1,
+            "threw": false,
+            "enabled": false,
+            "runs": [
+              "failed"
+            ]
+          },
+          {
+            "executions": 1,
+            "threw": true,
+            "enabled": false,
+            "runs": [
+              "failed"
+            ]
+          },
+          {
+            "executions": 1,
+            "threw": false,
+            "enabled": true,
+            "runs": [
+              "completed"
+            ]
+          },
+          {
+            "executions": 1,
+            "threw": false,
+            "enabled": true,
+            "runs": [
+              "completed"
+            ]
+          }
+        ]
       }
     ]
   },

@@ -990,6 +990,29 @@ describe("persistent team coordination", () => {
     expect(service.history(owner, room.id).filter(message => message.kind === "blocked")).toHaveLength(1);
   });
 
+  it("follows up once after a completed coordinator review reports a blocker", async () => {
+    service.setGoal(owner, room.id, "Ship approval prompts", ["Implementation", "Independent review"], human);
+    service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked", ownerId: "Developer", blockedReason: "Provider rate limit" }, sender("Scrum"));
+    service.updateMilestone(owner, room.id, { criterion: 1, status: "active", ownerId: "QA" }, sender("Scrum"));
+    const dispatcher = vi.fn<Parameters<TeamChatService["setDispatcher"]>[0]>(async delivery => {
+      opened.sqlite.prepare("UPDATE agent_threads SET status = 'completed' WHERE id = ?").run(delivery.sessionId);
+      service.post(owner, room.id, {
+        content: "Implementation is still blocked by the provider rate limit.", clientKey: `review-blocked:${delivery.id}`,
+        sender: { ...sender("Scrum"), sourceSessionId: delivery.sessionId }, kind: "blocked", recipientIds: [],
+      });
+      return { content: "Reported the blocker." };
+    });
+    service.setDispatcher(dispatcher);
+    service.post(owner, room.id, { content: "Review the failure", clientKey: "review-failure", sender: human, kind: "review", recipientIds: ["Scrum"] });
+
+    await vi.waitFor(() => expect(service.deliveries(owner, room.id).map(delivery => delivery.status)).toEqual(["failed", "failed"]));
+    expect(dispatcher.mock.calls[1]?.[0].sessionId).toBe(dispatcher.mock.calls[0]?.[0].sessionId);
+    expect(dispatcher.mock.calls[1]?.[2]).toContain("Independent review");
+    await service.recover();
+    expect(dispatcher).toHaveBeenCalledTimes(2);
+    expect(service.get(owner, room.id).goal?.status).toBe("active");
+  });
+
   it("does not wake the coordinator while a reviewer is already running", async () => {
     service.setGoal(owner, room.id, "Ship approval prompts", ["Independent review"], human);
     service.updateMilestone(owner, room.id, { criterion: 0, status: "active", ownerId: "QA" }, sender("Scrum"));

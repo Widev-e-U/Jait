@@ -49,10 +49,10 @@ export const sources: Record<string, string> = {
   reusedVoiceRoutes: '../../../packages/gateway/src/routes/voice.ts',
   reusedScreenshotPaths: '../../../packages/gateway/src/tools/screenshot-tools.ts',
   reusedMobileRoutes: '../../../packages/gateway/src/routes/mobile.ts',
-  reusedConsentManager: '../../../packages/gateway/src/security/consent-manager.ts',
+  consentManager: '../../../packages/gateway/src/security/consent-manager.ts',
   clawhubClient: '../../../packages/gateway/src/clawhub/client.ts',
   messengerRoutes: '../../../packages/gateway/src/routes/messenger.ts',
-  reusedConsentRoutes: '../../../packages/gateway/src/routes/consent.ts',
+  consentRoutes: '../../../packages/gateway/src/routes/consent.ts',
   reusedRemoteTerminal: '../../../packages/gateway/src/surfaces/remote-terminal.ts',
   reusedSqliteShim: '../../../packages/gateway/src/db/sqlite-shim.ts',
   reusedJaitLlm: '../../../packages/gateway/src/services/jait-llm.ts',
@@ -87,7 +87,7 @@ export const sources: Record<string, string> = {
   reusedSystemOne: '../../../packages/gateway/src/services/system-one.ts',
   reusedPreviewRoutes: '../../../packages/gateway/src/routes/preview.ts',
   reusedWhatsApp: '../../../packages/gateway/src/channels/whatsapp/connector.ts',
-  reusedProviderAccounts: '../../../packages/gateway/src/services/provider-accounts.ts',
+  providerAccounts: '../../../packages/gateway/src/services/provider-accounts.ts',
   reusedReminders: '../../../packages/gateway/src/services/reminders.ts',
   reusedSandboxTools: '../../../packages/gateway/src/tools/sandbox-tools.ts',
   reusedOsTools: '../../../packages/gateway/src/tools/os-tools.ts',
@@ -256,9 +256,333 @@ export const sources: Record<string, string> = {
   usage: '../../../packages/gateway/src/providers/usage.ts',
 };
 
+function consentRequest(sessionId: string, signal?: AbortSignal) {
+  return {
+    sessionId, signal, actionId: 'fixture-action', toolName: 'terminal.run',
+    summary: 'Run fixture command', preview: {}, risk: 'medium' as const,
+    policy: { consentLevel: 'always' as const, description: 'Ask first', knownTool: true, source: 'profile' as const },
+    timeoutMs: 2000,
+  };
+}
+
 export async function dispatch(call: any): Promise<unknown> {
   const specifier = sources[call.module];
   if (!specifier) throw new Error('unreviewed source');
+  if (call.op === 'sourcereview.remoteDispatch') {
+    const { createRemoteToolExecutor } = await import(specifier);
+    const repo = new URL('../../../', import.meta.url);
+    const { fileURLToPath } = await import('node:url');
+    const projectRoot = '/fixture/remote-project';
+    const context = { sessionId: 'fixture-session', actionId: 'fixture-action', projectRoot };
+    const options = { dryRun: true, consentTimeoutMs: 1000 };
+    const input = call.localFile
+      ? { path: fileURLToPath(new URL('CONTRIBUTING.md', repo)) }
+      : call.input;
+    const localCalls: unknown[] = [];
+    const proxyCalls: unknown[] = [];
+    const execute = createRemoteToolExecutor({
+      ws: {
+        findNodeByDeviceId: (nodeId: string) => ({ id: nodeId }),
+        proxyToolOp: async (nodeId: string, tool: string, proxied: unknown, scope: Record<string, unknown>) => {
+          proxyCalls.push({ nodeId, tool, sameInput: proxied === input, sessionId: scope.sessionId, projectRoot: scope.projectRoot });
+          if (call.reject) throw new Error('fixture remote rejection');
+          return { ok: true, message: 'proxied' };
+        },
+      },
+      localExecutor: async (tool: string, supplied: unknown, received: unknown, execOptions: unknown) => {
+        localCalls.push({ tool, sameInput: supplied === input, sameContext: received === context, sameOptions: execOptions === options });
+        return { ok: true, message: 'local' };
+      },
+    }, call.bound ? 'fixture-node' : null);
+    const result = await execute(call.tool, input, context, options);
+    return { result, localCalls, proxyCalls };
+  }
+  if (call.op === 'sourcereview.jobsDeliveryThreadTitle' || call.op === 'sourcereview.jobsHistoryAndLegacy') {
+    const repo = new URL('../../../', import.meta.url);
+    const { registerJobRoutes } = await import(specifier);
+    const { default: Fastify } = await import('../../../packages/gateway/node_modules/fastify/fastify.js');
+    const { openDatabase, migrateDatabase } = await import(new URL('packages/gateway/src/db/index.ts', repo).href);
+    const { SchedulerService } = await import(new URL('packages/gateway/src/scheduler/service.ts', repo).href);
+    const { signAuthToken } = await import(new URL('packages/gateway/src/security/http-auth.ts', repo).href);
+    const { loadConfig } = await import(new URL('packages/gateway/src/config.ts', repo).href);
+    const { db, sqlite } = await openDatabase(':memory:');
+    const app = Fastify();
+    try {
+      migrateDatabase(sqlite);
+      const config = { ...loadConfig(), jwtSecret: 'fixture-jobs-secret' };
+      const deliveries: Array<{ toolName: string; input: Record<string, unknown> }> = [];
+      const scheduler = new SchedulerService({
+        db,
+        executeTool: async ({ toolName, input }) => {
+          deliveries.push({ toolName, input: input as Record<string, unknown> });
+          return { ok: true, message: 'fixture delivery', data: { handled: true } };
+        },
+      });
+      registerJobRoutes(app, config, scheduler);
+      const token = await signAuthToken({ id: 'owner', username: 'fixture' }, config.jwtSecret);
+      const headers = { authorization: 'Bearer ' + token };
+      if (call.op === 'sourcereview.jobsHistoryAndLegacy') {
+        const job = scheduler.create({
+          userId: 'owner', name: 'fixture legacy job', cron: '* * * * *',
+          toolName: call.toolName, input: call.input,
+        });
+        const url = '/api/jobs/' + job.id;
+        if (call.mode === 'scheduled') {
+          await scheduler.tick(new Date('2026-05-12T12:34:00.000Z'));
+          const runs = await app.inject({ method: 'GET', url: url + '/runs', headers });
+          const payload = runs.json();
+          return {
+            status: runs.statusCode, total: payload.total,
+            items: payload.items?.map(({ status, triggered_by, result }: Record<string, unknown>) => ({ status, triggered_by, result })),
+          };
+        }
+        if (call.mode === 'toggle') {
+          const states = [];
+          for (const enabled of [false, true]) {
+            const patch = await app.inject({ method: 'PATCH', url, headers, payload: { enabled } });
+            const detail = await app.inject({ method: 'GET', url, headers });
+            states.push({ status: patch.statusCode, response: patch.json().enabled, persisted: detail.json().enabled });
+          }
+          return states;
+        }
+        const list = await app.inject({ method: 'GET', url: '/api/jobs', headers });
+        const detail = await app.inject({ method: 'GET', url, headers });
+        const metadata = (value: Record<string, unknown> | undefined) => value && ({
+          job_type: value.job_type, prompt: value.prompt, provider: value.provider, model: value.model,
+        });
+        return {
+          listStatus: list.statusCode, detailStatus: detail.statusCode,
+          listed: metadata(list.json().items?.find((item: { id: string }) => item.id === job.id)),
+          detail: metadata(detail.json()),
+        };
+      }
+      const created = await app.inject({
+        method: 'POST', url: '/api/jobs', headers,
+        payload: {
+          name: 'fixture summary', cron_expression: '0 9 * * *', job_type: 'agent_task',
+          prompt: 'Summarize the fixture repository.', provider: 'fixture-provider', model: 'fixture-model',
+          payload: { title: 'fixed fixture title', personaAgentId: 'fixture-persona' },
+        },
+      });
+      const job = created.json();
+      if (created.statusCode !== 201) return { createStatus: created.statusCode, job };
+      const url = '/api/jobs/' + job.id;
+      const triggered = await app.inject({ method: 'POST', url: url + '/trigger', headers });
+      const updated = await app.inject({ method: 'PATCH', url, headers, payload: { model: null } });
+      const delivery = deliveries[0];
+      return {
+        createStatus: created.statusCode,
+        createdHasTitle: Object.hasOwn(job.payload, 'title'),
+        triggerStatus: triggered.statusCode,
+        deliveries: deliveries.length,
+        toolName: delivery?.toolName,
+        deliveryHasTitle: delivery && Object.hasOwn(delivery.input, 'title'),
+        kind: delivery?.input.kind,
+        prompt: delivery?.input.prompt,
+        personaAgentId: delivery?.input.personaAgentId,
+        patchStatus: updated.statusCode,
+        model: updated.json().model,
+      };
+    } finally {
+      try {
+        await app.close();
+      } finally {
+        sqlite.close();
+      }
+    }
+  }
+  if (call.op === 'sourcereview.schedulerOneShot') {
+    const { SchedulerService } = await import(specifier);
+    const { openDatabase, migrateDatabase } = await import('../../../packages/gateway/src/db/index.ts');
+    const { db, sqlite } = await openDatabase(':memory:');
+    const failure = new Error('fixture delivery failed');
+    try {
+      migrateDatabase(sqlite);
+      let executions = 0;
+      const scheduler = new SchedulerService({
+        db,
+        executeTool: async () => {
+          executions += 1;
+          if (call.delivery === 'throw') throw failure;
+          return { ok: call.delivery === 'success', message: 'fixture delivery' };
+        },
+      });
+      const job = scheduler.create({
+        name: 'fixture reminder', cron: '0 5 9 8 *', toolName: 'channel.send',
+        input: { __jaitJobMeta: { jobType: 'channel_reminder', once: call.once } },
+      });
+      let threw = false;
+      try {
+        await scheduler.trigger(job.id, undefined, new Date('2026-08-09T05:00:00Z'), call.trigger);
+      } catch (error) {
+        if (error !== failure) throw error;
+        threw = true;
+      }
+      return {
+        executions, threw, enabled: scheduler.get(job.id)?.enabled ?? null,
+        runs: scheduler.listRuns(job.id).map(run => run.status),
+      };
+    } finally {
+      sqlite.close();
+    }
+  }
+  if (call.op === 'sourcereview.consentCancellation') {
+    const { ConsentManager } = await import(specifier);
+    const manager = new ConsentManager();
+    const sessionId = 'workflow:fixture';
+    const controller = new AbortController();
+    try {
+      const waiting = manager.requestConsent(consentRequest(sessionId, controller.signal));
+      const pendingBeforeAbort = manager.listPending(sessionId).length;
+      if (call.approveBeforeStop) manager.approve(manager.listPending(sessionId)[0]?.id, 'click');
+      controller.abort();
+      const pendingAfterAbort = manager.listPending(sessionId).length;
+      const decision = await waiting;
+      const preAborted = await manager.requestConsent(consentRequest(sessionId, controller.signal));
+      const withoutSignal = manager.requestConsent(consentRequest(sessionId));
+      const pendingWithoutSignal = manager.listPending(sessionId).length;
+      manager.approve(manager.listPending(sessionId)[0]?.id, 'click');
+      return {
+        pendingBeforeAbort, pendingAfterAbort, approved: decision.approved, via: decision.decidedVia,
+        cancelled: decision.reason?.includes('cancelled') ?? false,
+        preAbortedApproved: preAborted.approved, pendingWithoutSignal,
+        withoutSignalApproved: (await withoutSignal).approved, remaining: manager.listPending().length,
+      };
+    } finally {
+      manager.cancelAll();
+    }
+  }
+  if (call.op === 'sourcereview.consentNotification') {
+    const { registerConsentRoutes } = await import(specifier);
+    const repo = new URL('../../../', import.meta.url);
+    const { openDatabase, migrateDatabase } = await import(new URL('packages/gateway/src/db/index.ts', repo).href);
+    const { ConsentManager } = await import(new URL('packages/gateway/src/security/consent-manager.ts', repo).href);
+    const { ControlAccess } = await import(new URL('packages/gateway/src/security/control-access.ts', repo).href);
+    const { signAuthToken } = await import(new URL('packages/gateway/src/security/http-auth.ts', repo).href);
+    const { SessionService } = await import(new URL('packages/gateway/src/services/sessions.ts', repo).href);
+    const { default: Fastify } = await import('../../../packages/gateway/node_modules/fastify/fastify.js');
+    const { db, sqlite } = await openDatabase(':memory:');
+    let manager: InstanceType<typeof ConsentManager> | undefined;
+    const app = Fastify();
+    try {
+      const log = console.log;
+      try {
+        console.log = console.error;
+        migrateDatabase(sqlite);
+      } finally {
+        console.log = log;
+      }
+      manager = new ConsentManager({ db });
+      const sessions = new SessionService(db);
+      const config = { jwtSecret: 'fixture-notification-secret' };
+      const audit: Array<{sessionId: string; inputs: { bulk: boolean; requestId: string }}> = [];
+      const switches: string[] = [];
+      registerConsentRoutes(app, manager, { write: (entry: typeof audit[number]) => audit.push(entry) }, {
+        config, access: new ControlAccess(sessions, undefined, manager),
+        onSwitchToFullAccess: (sessionId: string) => switches.push(sessionId),
+      });
+      const chat = sessions.create({ userId: 'owner' });
+      const other = sessions.create({ userId: 'owner' });
+      const foreign = sessions.create({ userId: 'other-user' });
+      const token = await signAuthToken({ id: 'owner', username: 'owner' }, config.jwtSecret);
+      const approve = (id: string, authenticated = true) => app.inject({
+        method: 'POST', url: '/api/consent/' + id + '/approve-all',
+        headers: authenticated ? { authorization: 'Bearer ' + token } : {},
+      });
+      const first = manager.requestConsent(consentRequest(chat.id));
+      const second = manager.requestConsent(consentRequest(chat.id));
+      void manager.requestConsent(consentRequest(other.id));
+      void manager.requestConsent(consentRequest(foreign.id));
+      const ids = manager.listPending(chat.id).map((entry: { id: string }) => entry.id);
+      const foreignId = manager.listPending(foreign.id)[0].id;
+      const unauthenticated = await approve(ids[0], false);
+      const foreignResponse = await approve(foreignId);
+      const missing = await approve('missing');
+      const auditBeforeApproval = audit.length;
+      const foreignBeforeApproval = manager.listPending(foreign.id).length;
+      const response = await approve(ids[0]);
+      const result = response.json();
+      const approved = (await Promise.all([first, second])).map(decision => decision.approved);
+      void manager.requestConsent(consentRequest(chat.id));
+      const stale = await approve(ids[0]);
+      return {
+        unauthenticated: unauthenticated.statusCode, foreign: foreignResponse.statusCode,
+        missing: missing.statusCode, auditBeforeApproval, foreignBeforeApproval,
+        status: response.statusCode, approvedCount: result.approvedCount,
+        returnedOriginRequests: result.sessionId === chat.id && ids.length === result.requestIds.length &&
+          ids.every((id: string, index: number) => id === result.requestIds[index]),
+        approved, otherPending: manager.listPending(other.id).length,
+        foreignPending: manager.listPending(foreign.id).length,
+        auditCount: audit.length,
+        auditedOriginRequests: ids.every((id: string, index: number) =>
+          audit[index]?.sessionId === chat.id && audit[index].inputs.bulk && audit[index].inputs.requestId === id),
+        futurePending: manager.listPending(chat.id).length, stale: stale.statusCode,
+        bypass: manager.isApproveAllEnabledForSession(chat.id), switches: switches.length,
+      };
+    } finally {
+      manager?.cancelAll();
+      try {
+        await app.close();
+      } finally {
+        sqlite.close();
+      }
+    }
+  }
+  if (call.op === 'sourcereview.providerAccounts') {
+    const { ProviderAccountService } = await import(specifier);
+    const repo = new URL('../../../', import.meta.url);
+    const { openDatabase, migrateDatabase } = await import(new URL('packages/gateway/src/db/index.ts', repo).href);
+    const { ProviderRegistry } = await import(new URL('packages/gateway/src/providers/registry.ts', repo).href);
+    const fs = await import('node:fs/promises');
+    const base = new URL('.jait/artifacts/source-review/', repo).pathname;
+    await fs.mkdir(base, { recursive: true });
+    const directory = await fs.mkdtemp(join(base, 'provider-accounts-'));
+    try {
+      const { db, sqlite } = await openDatabase(':memory:');
+      try {
+        // Keep migration output off the driver's JSON response stream.
+        const log = console.log;
+        try {
+          console.log = console.error;
+          migrateDatabase(sqlite);
+        } finally {
+          console.log = log;
+        }
+        const registry = new ProviderRegistry();
+        const service = new ProviderAccountService(db, registry, [{
+          id: 'codex', name: 'Codex', description: 'Codex fixture', command: process.execPath, args: [],
+        }], directory);
+        const owner = 'fixture-owner';
+        const personal = service.create(owner, 'codex', 'Personal');
+        const work = service.create(owner, 'codex', 'Work');
+        const labels = service.list(owner).map((account: { label: string }) => account.label).sort();
+        const personalName = registry.getForUser(personal.id, owner)?.info.name;
+        await service.rename(work.id, owner, 'Studio');
+        const codexHome = (id: string) => {
+          const adapter = registry.get(id) as { config: { env?: Record<string, string> } } | undefined;
+          return adapter?.config.env?.CODEX_HOME;
+        };
+        const personalHome = codexHome(personal.id);
+        const workHome = codexHome(work.id);
+        return {
+          distinctIds: personal.id !== work.id,
+          labels,
+          ownerType: registry.getForUser(personal.id, owner)?.providerType,
+          otherUserHasAdapter: registry.getForUser(personal.id, 'fixture-other') !== undefined,
+          personalName,
+          renamedWorkName: registry.getForUser(work.id, owner)?.info.name,
+          personalHomeMatches: personalHome === join(directory, personal.id),
+          workHomeMatches: workHome === join(directory, work.id),
+          distinctHomes: personalHome !== workHome,
+          personalDirectoryExists: existsSync(join(directory, personal.id)),
+        };
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  }
   if (call.op === 'sourcereview.clawhubClient') {
     const subject = await import(specifier);
     const previous = globalThis.fetch;
@@ -1048,7 +1372,7 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
         const project = path.join(base, 'project');
         const modules = path.join(project, 'node_modules');
         const writePackage = (dir: string, pkg: any) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg)); };
-        const gateway = { name: '@jait-fixture/gateway', version: '9.8.7', files: ['dist', 'assets'], dependencies: { '@jait-fixture/first': '1', '@jait-fixture/second': '1' }, optionalDependencies: { '@jait-fixture/absent-optional': '1' }, peerDependencies: { '@jait-fixture/absent-peer': '1' }, peerDependenciesMeta: { '@jait-fixture/absent-peer': { optional: true } } };
+        const gateway = { name: '@jait/gateway', version: '9.8.7', files: ['dist', 'assets'], dependencies: { '@jait-fixture/first': '1', '@jait-fixture/second': '1' }, optionalDependencies: { '@jait-fixture/absent-optional': '1' }, peerDependencies: { '@jait-fixture/absent-peer': '1' }, peerDependenciesMeta: { '@jait-fixture/absent-peer': { optional: true } } };
         if (call.variant === 'missing-required') gateway.dependencies = { '@jait-fixture/absent-required': '1' } as any;
         writePackage(root, gateway);
         fs.mkdirSync(path.join(root, 'assets')); fs.writeFileSync(path.join(root, 'assets/readme'), 'included asset');
@@ -1056,12 +1380,12 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
         if (call.variant !== 'missing-build') { fs.mkdirSync(path.join(root, 'dist')); fs.writeFileSync(path.join(root, 'dist/index.js'), 'gateway dist'); }
         const first = path.join(modules, '@jait-fixture/first'), second = path.join(modules, '@jait-fixture/second');
         const shared = path.join(modules, '@jait-fixture/shared');
-        writePackage(first, { name: '@jait-fixture/first', version: '1', dependencies: { '@jait-fixture/shared': '1', '@jait-fixture/gateway': '1' } });
+        writePackage(first, { name: '@jait-fixture/first', version: '1', dependencies: { '@jait-fixture/shared': '1', '@jait/gateway': '1' } });
         writePackage(second, { name: '@jait-fixture/second', version: '1', dependencies: { '@jait-fixture/shared': '2' } });
         writePackage(shared, { name: '@jait-fixture/shared', version: '1' });
         writePackage(path.join(second, 'node_modules/@jait-fixture/shared'), { name: '@jait-fixture/shared', version: '2' });
-        fs.mkdirSync(path.join(modules, '@jait-fixture'), { recursive: true });
-        fs.symlinkSync(root, path.join(modules, '@jait-fixture/gateway'), 'dir');
+        fs.mkdirSync(path.join(modules, '@jait'), { recursive: true });
+        fs.symlinkSync(root, path.join(modules, '@jait/gateway'), 'dir');
         fs.mkdirSync(path.join(first, '.git')); fs.writeFileSync(path.join(first, '.git/private'), 'not packaged');
         const dest = path.join(project, 'apps/desktop/src-tauri/gateway');
         fs.mkdirSync(dest, { recursive: true }); fs.writeFileSync(path.join(dest, 'old'), 'removed');
@@ -1072,12 +1396,12 @@ else{let secrets;try{secrets=JSON.parse(fs.readFileSync(path.join(state,'host-se
         return { code: result.status, count: Number(result.stdout.match(/Packaged (\d+) production/)?.[1] ?? 0),
           manifest: manifest ? { gateway: JSON.parse(manifest).gateway, platform: JSON.parse(manifest).platform, arch: JSON.parse(manifest).arch, nodeVersion: /^\d+\.\d+\.\d+$/.test(JSON.parse(manifest).node) } : null,
           runtimeMode: fs.statSync(path.join(dest, 'runtime/node')).mode & 0o777,
-          old: read('old'), dist: read('node_modules/@jait-fixture/gateway/dist/index.js'), asset: read('node_modules/@jait-fixture/gateway/assets/readme'),
-          excluded: read('node_modules/@jait-fixture/gateway/source-secret.ts'), git: read('node_modules/@jait-fixture/first/.git/private'),
+          old: read('old'), dist: read('node_modules/@jait/gateway/dist/index.js'), asset: read('node_modules/@jait/gateway/assets/readme'),
+          excluded: read('node_modules/@jait/gateway/source-secret.ts'), git: read('node_modules/@jait-fixture/first/.git/private'),
           shared: pkgVersion('@jait-fixture/shared'), nested: pkgVersion('@jait-fixture/second/node_modules/@jait-fixture/shared'),
-          cyclicDuplicate: read('node_modules/@jait-fixture/first/node_modules/@jait-fixture/gateway/package.json'),
-          missingRequired: result.stderr.includes('Missing dependency @jait-fixture/gateway -> @jait-fixture/absent-required'),
-          missingBuild: result.stderr.includes('Build @jait-fixture/gateway before packaging') };
+          cyclicDuplicate: read('node_modules/@jait-fixture/first/node_modules/@jait/gateway/package.json'),
+          missingRequired: result.stderr.includes('Missing dependency @jait/gateway -> @jait-fixture/absent-required'),
+          missingBuild: result.stderr.includes('Build @jait/gateway before packaging') };
       }
       if (call.module === 'copyShellScript' || call.module === 'embedShellScript') {
         const dir = path.join(root, 'src/surfaces/shell-integration');

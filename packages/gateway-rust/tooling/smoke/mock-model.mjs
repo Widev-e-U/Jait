@@ -9,6 +9,7 @@
 //   POST /v1/chat/completions  streamed (SSE) when the body asks for it, plain JSON otherwise
 // Replies are driven by the newest message so a browser walk is deterministic:
 //   "write the smoke note"  -> a consent-gated file_write tool call on smoke-note.txt
+//   "run the smoke terminal" -> a consent-gated terminal_run tool call
 //   "read the smoke file"   -> a file_read tool call on README.md
 //   a tool result           -> a sentence that quotes the start of that result
 //   anything else           -> an echo of what the user wrote
@@ -53,6 +54,15 @@ function plan(body) {
         id: "call_smoke_write",
         name: "file_write",
         arguments: { path: "smoke-note.txt", content: "written by the smoke model\n" },
+      },
+    };
+  }
+  if (text.includes("run the smoke terminal")) {
+    return {
+      tool: {
+        id: "call_smoke_terminal",
+        name: "terminal_run",
+        arguments: { command: "echo terminal-smoke-ok > terminal-smoke.txt" },
       },
     };
   }

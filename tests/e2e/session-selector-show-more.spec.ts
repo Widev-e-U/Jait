@@ -579,6 +579,38 @@ for (const touch of [false, true]) {
 test.describe('mobile status filters', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 
+  test('filters Recent by both search and status and gives mobile search a full row', async ({ page }) => {
+    await page.goto('/src/e2e-fixtures/index.html?touch=1&recentRunning=1&unread=1')
+    await loadSidebar(page)
+
+    const sidebar = page.getByRole('complementary', { name: 'Projects and chats' })
+    const search = sidebar.getByRole('searchbox', { name: 'Search chats and projects' })
+    const filters = sidebar.getByRole('group', { name: 'Filter chats by status' })
+    const recent = sidebar.getByRole('region', { name: 'Recent chats' })
+    const recentRows = recent.getByRole('button').filter({ hasNotText: /^Recent$/ })
+    await expect(recentRows).toHaveCount(8)
+    const searchBounds = (await search.locator('..').boundingBox())!
+    const sidebarBounds = (await sidebar.boundingBox())!
+    const filterBounds = (await filters.boundingBox())!
+    expect(searchBounds.width).toBeGreaterThan(sidebarBounds.width - 24)
+    expect(searchBounds.y + searchBounds.height).toBeLessThan(filterBounds.y)
+    await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/recent-chats-mobile-search.png'), animations: 'disabled' })
+
+    await filters.getByRole('button', { name: 'Unread', exact: true }).tap()
+    await expect(recentRows).toHaveText([/^Outside visible projects 2/, /^Release assistant/, /^Project chat 1/])
+    await filters.getByRole('button', { name: 'Running', exact: true }).tap()
+    await expect(recentRows).toHaveText([/^Release assistant/])
+    await search.fill('Outside visible')
+    await expect(recent).toHaveCount(0)
+    await filters.getByRole('button', { name: 'All chats', exact: true }).tap()
+    await expect(recentRows).toHaveText([/^Outside visible projects 2/])
+    await expect(sidebar.getByText('No matching projects or chats.')).toHaveCount(0)
+    await search.fill('release assistant')
+    await expect(recentRows).toHaveText([/^Release assistant/])
+    await search.clear()
+    await expect(recentRows).toHaveCount(8)
+  })
+
   test('centers each status icon and filters within an open project', async ({ page }) => {
     await page.goto('/src/e2e-fixtures/index.html?touch=1&unread=1')
     await loadSidebar(page)

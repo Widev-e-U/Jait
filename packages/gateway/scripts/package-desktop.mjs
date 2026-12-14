@@ -16,6 +16,16 @@ cpSync(process.execPath, runtime);
 chmodSync(runtime, 0o755);
 const rootModules = join(output, 'node_modules');
 const hoisted = new Map();
+const { platform, arch } = process;
+const libc = platform === 'linux'
+  ? (process.report.getReport().header.glibcVersionRuntime ? 'glibc' : 'musl')
+  : undefined;
+
+function supportsTarget(constraints, target) {
+  if (!constraints?.length || target === undefined) return true;
+  if (constraints.includes(`!${target}`)) return false;
+  return constraints.every(value => value.startsWith('!')) || constraints.includes(target) || constraints.includes('any');
+}
 let count = 0;
 function dependencyPath(from, name) {
   for (let base = from; ; base = dirname(base)) {
@@ -24,34 +34,44 @@ function dependencyPath(from, name) {
     if (dirname(base) === base) return null;
   }
 }
-function install(source, parentModules, ancestors = new Map()) {
+function install(source, name, parentModules, ancestors = new Map(), optional = false) {
   const src = realpathSync(source);
   const pkg = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
-  if (ancestors.get(pkg.name) === src) return;
-  if (!ancestors.has(pkg.name) && hoisted.get(pkg.name) === src) return;
-  const modules = !hoisted.has(pkg.name) ? rootModules : parentModules;
-  const dest = join(modules, pkg.name);
-  if (modules === rootModules) hoisted.set(pkg.name, src);
+  if (optional && (!supportsTarget(pkg.os, platform) || !supportsTarget(pkg.cpu, arch) || !supportsTarget(pkg.libc, libc))) return;
+  // Use the dependency name because native npm aliases can share a manifest name.
+  if (ancestors.get(name) === src) return;
+  if (!ancestors.has(name) && hoisted.get(name) === src) return;
+  const modules = !hoisted.has(name) ? rootModules : parentModules;
+  const dest = join(modules, name);
+  if (modules === rootModules) hoisted.set(name, src);
   mkdirSync(dest, { recursive: true });
   const workspace = src.startsWith(join(root, 'packages'));
   const entries = workspace ? ['package.json', ...(pkg.files ?? ['dist'])] : readdirSync(src).filter(n => n !== 'node_modules' && n !== '.git');
   for (const entry of entries) {
-    if (existsSync(join(src, entry))) cpSync(join(src, entry), join(dest, entry), { recursive: true, dereference: true });
+    // node-pty only searches the current target's prebuilds and local builds.
+    const relativePath = pkg.name === 'node-pty' && entry === 'prebuilds' ? join(entry, `${platform}-${arch}`) : entry;
+    if (!existsSync(join(src, relativePath))) continue;
+    cpSync(join(src, relativePath), join(dest, relativePath), {
+      recursive: true,
+      dereference: true,
+      filter: pkg.name === 'node-pty' ? path => !path.endsWith('.pdb') : undefined,
+    });
   }
   if (workspace && !existsSync(join(dest, 'dist/index.js'))) throw new Error(`Build ${pkg.name} before packaging`);
-  const chain = new Map(ancestors).set(pkg.name, src);
+  const chain = new Map(ancestors).set(name, src);
   const dependencies = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies };
-  for (const name of Object.keys(dependencies)) {
-    const dep = dependencyPath(src, name);
+  for (const dependencyName of Object.keys(dependencies)) {
+    const optional = dependencyName in (pkg.optionalDependencies ?? {}) || pkg.peerDependenciesMeta?.[dependencyName]?.optional;
+    const dep = dependencyPath(src, dependencyName);
     if (!dep) {
-      if (name in (pkg.optionalDependencies ?? {}) || pkg.peerDependenciesMeta?.[name]?.optional) continue;
-      throw new Error(`Missing dependency ${pkg.name} -> ${name}`);
+      if (optional) continue;
+      throw new Error(`Missing dependency ${pkg.name} -> ${dependencyName}`);
     }
-    install(dep, join(dest, 'node_modules'), chain);
+    install(dep, dependencyName, join(dest, 'node_modules'), chain, optional);
   }
   count++;
 }
-install(join(root, 'packages/gateway'), rootModules);
+install(join(root, 'packages/gateway'), '@jait/gateway', rootModules);
 writeFileSync(join(output, 'manifest.json'), JSON.stringify({
   platform: process.platform, arch: process.arch, node: process.versions.node,
   gateway: JSON.parse(readFileSync(join(root, 'packages/gateway/package.json'))).version,

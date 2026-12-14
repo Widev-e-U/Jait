@@ -12,11 +12,12 @@ setAuthToken('footer-fixture-token')
 
 function Harness() {
   const [value, setValue] = useState('')
+  const [provider, setProvider] = useState('codex-1')
   const [model, setModel] = useState<string | null>('first')
   const [effort, setEffort] = useState<SessionReasoningEffort | null>(null)
   return <TooltipProvider><div data-testid="panel" style={{ width: 900 }}>
     <div data-testid="composer"><PromptInput value={value} onChange={setValue} onSubmit={() => {}} placeholder="Message Jait"
-      provider="codex-1" onProviderChange={() => {}} cliModel={model} onCliModelChange={setModel}
+      provider={provider} onProviderChange={setProvider} cliModel={model} onCliModelChange={setModel}
       reasoningEffort={effort} onReasoningEffortChange={setEffort} allowPersonalChatNode={false} /></div>
     <div data-testid="panel-footer"><ProviderUsageBadge provider="codex-1" model={model} /></div>
   </div></TooltipProvider>

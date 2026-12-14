@@ -177,6 +177,70 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
     let (status, file) = call(M::GET, q("read", "&path=hello.txt"), owner.clone(), None).await;
     assert_eq!(status, 200, "{file}");
     assert_eq!(file["content"], "hello needle");
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        let fixture = work.join("image.SVG");
+        std::fs::write(&fixture, b"<svg/>").unwrap();
+        let (status, image) = call(
+            M::GET,
+            q("read", "&path=image.SVG&format=image"),
+            owner.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{image}");
+        assert_eq!(image["content"], "data:image/svg+xml;base64,PHN2Zy8+");
+        assert_eq!(image["size"], 6);
+        assert!(image["modified"].as_str().is_some());
+        let (status, body) = call(
+            M::GET,
+            q("read", "&path=image.SVG&format=image"),
+            other.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404, "{body}");
+        std::fs::remove_file(fixture).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            let link = work.join("outside.svg");
+            std::os::unix::fs::symlink(gateway.directory.join("secret.txt"), &link).unwrap();
+            let (status, body) = call(
+                M::GET,
+                q("read", "&path=outside.svg&format=image"),
+                owner.clone(),
+                None,
+            )
+            .await;
+            assert_eq!(status, 400, "{body}");
+            assert_eq!(body["error"], "INVALID_PATH");
+            std::fs::remove_file(link).unwrap();
+        }
+        let (status, body) = call(
+            M::GET,
+            q("read", "&path=hello.txt&format=image"),
+            owner.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["error"], "UNSUPPORTED_IMAGE");
+        let oversized = work.join("large.pdf");
+        std::fs::File::create(&oversized)
+            .unwrap()
+            .set_len(20 * 1024 * 1024 + 1)
+            .unwrap();
+        let (status, body) = call(
+            M::GET,
+            q("read", "&path=large.pdf&format=image"),
+            owner.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, 413, "{body}");
+        assert_eq!(body["error"], "IMAGE_TOO_LARGE");
+        std::fs::remove_file(oversized).unwrap();
+    }
     for route in ["list", "read"] {
         let (status, body) =
             call(M::GET, q(route, "&path=../secret.txt"), owner.clone(), None).await;

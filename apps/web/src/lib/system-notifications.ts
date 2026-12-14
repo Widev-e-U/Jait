@@ -7,6 +7,8 @@ import { openNotification, androidNotificationBridge } from './notification-navi
 import { getApiUrl } from './gateway-url'
 import { agentIdentityToastEnabled, buildAgentIdentityToast } from './agent-notification-toast'
 import { toast } from 'sonner'
+import { createElement } from 'react'
+import { MessengerNotificationAvatar } from '@/components/ui/messenger-notification-avatar'
 
 // Static exports of the profile avatars, also bundled by the Android app.
 const agentNotificationIcons = import.meta.glob('../../../../packages/ui-shared/assets/agent-avatars/*.png', {
@@ -372,9 +374,14 @@ function emitToast(notif: SystemNotificationInput): void {
     : notif.synchronized || notif.agentName || notif.agentId || notif.kind
       ? 'agent' as const
       : 'system' as const
+  // Messenger stores resolve sender images to bounded raster data URLs.
+  const senderAvatarUrl = source === 'messenger' && notif.iconUrl && /^data:image\/(png|jpeg|webp);base64,/.test(notif.iconUrl)
+    ? notif.iconUrl
+    : undefined
   recordNotification({
     id, title: notif.title, body: notif.body, level: notif.level ?? 'info',
     source,
+    ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
     ...(notif.synchronized || (notif.kind === 'completion' && notif.sessionId)
       ? { receipt: { id: notif.id, sessionId: notif.sessionId } } : {}),
     ...(notif.kind ? { kind: notif.kind } : {}),
@@ -409,6 +416,10 @@ function emitToast(notif: SystemNotificationInput): void {
   toastFn(notif.title, {
     id,
     description: notif.body,
+    ...(source === 'messenger' ? {
+      icon: createElement(MessengerNotificationAvatar, { src: senderAvatarUrl }),
+      classNames: { icon: '!m-0 !size-8 !bg-transparent' },
+    } : {}),
     // Closing a Matrix toast keeps the message unread; other notifications
     // have no read state beyond the toast, so closing one reads it.
     onDismiss: dismiss,

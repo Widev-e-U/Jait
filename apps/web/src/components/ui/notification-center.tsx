@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Bell, Check } from 'lucide-react'
+import { Bell, Bot, Check } from 'lucide-react'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { MessengerNotificationAvatar } from '@/components/ui/messenger-notification-avatar'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -13,11 +14,11 @@ import {
 import { openNotificationEntry } from '@/lib/system-notifications'
 import { cn } from '@/lib/utils'
 
-const LEVEL_DOT: Record<NotificationEntry['level'], string> = {
-  info: 'bg-foreground',
-  success: 'bg-foreground',
-  warning: 'bg-amber-400',
-  error: 'bg-destructive',
+const LEVEL_ICON: Record<NotificationEntry['level'], string> = {
+  info: 'text-muted-foreground',
+  success: 'text-muted-foreground',
+  warning: 'text-amber-600 dark:text-amber-400',
+  error: 'text-destructive',
 }
 
 function compactTimeAgo(at: number): string {
@@ -71,13 +72,17 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
               key={item.id}
               className="group flex items-start gap-2.5 rounded-md bg-muted/40 px-2.5 py-2.5 transition-colors hover:bg-muted"
             >
-              {item.agentAvatar ? (
+              {item.source === 'messenger' ? (
+                <MessengerNotificationAvatar src={item.senderAvatarUrl} />
+              ) : item.agentAvatar ? (
                 <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
               ) : (
                 <span
-                  className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', LEVEL_DOT[item.level])}
+                  className={cn('grid size-8 shrink-0 place-items-center rounded-full bg-muted', LEVEL_ICON[item.level])}
                   aria-hidden
-                />
+                >
+                  {item.source === 'agent' ? <Bot className="size-icon-sm" /> : <Bell className="size-icon-sm" />}
+                </span>
               )}
               <button
                 type="button"

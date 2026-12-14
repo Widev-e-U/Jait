@@ -1,14 +1,17 @@
 import { posix, win32 } from "node:path";
 import { and, eq, inArray, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
-import { teamDeliveries, teamMessages, teamRooms } from "../db/schema.js";
+import { agentThreads, sessionState, teamDeliveries, teamMessages, teamRooms } from "../db/schema.js";
 import type { RuntimeMode, TeamRoomMessage } from "@jait/shared";
 
 export interface TeamHandoffAuthority {
   runtimeMode: RuntimeMode;
   allowedTools: string[] | null;
   consentSessionId: string;
+  selfCheck?: true;
 }
+
+export const PERSONA_SELF_CHECK_SCOPE = "thread.personaSelfCheck";
 
 interface StoredTeamMessage extends TeamRoomMessage {
   handoffAuthority?: TeamHandoffAuthority;
@@ -49,7 +52,13 @@ export function sessionTeamHandoffAuthority(db: JaitDB, userId: string, sessionI
     .where(and(eq(teamDeliveries.sessionId, sessionId), eq(teamRooms.userId, userId),
       inArray(teamDeliveries.status, ["running", "completed", "delivered", "failed", "interrupted", "blocked", "cancelled"])))
     .orderBy(desc(teamDeliveries.id)).all();
-  let authority: TeamHandoffAuthority | undefined;
+  const background = db.select({ id: agentThreads.id }).from(agentThreads)
+    .innerJoin(sessionState, eq(sessionState.sessionId, agentThreads.id)).where(and(
+      eq(agentThreads.id, sessionId), eq(agentThreads.userId, userId), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE),
+    )).get();
+  let authority: TeamHandoffAuthority | undefined = background
+    ? { runtimeMode: "supervised", allowedTools: null, consentSessionId: sessionId, selfCheck: true }
+    : undefined;
   for (const delivery of deliveries) {
     const scope = readTeamHandoffAuthority(delivery.data, delivery.status === "running");
     if (!scope) continue;
@@ -58,6 +67,7 @@ export function sessionTeamHandoffAuthority(db: JaitDB, userId: string, sessionI
       ...authority,
       runtimeMode: authority.runtimeMode === "supervised" ? "supervised" : scope.runtimeMode,
       allowedTools: intersectTeamTools(authority.allowedTools, scope.allowedTools),
+      ...(scope.selfCheck ? { selfCheck: true } : {}),
     };
   }
   return authority;
