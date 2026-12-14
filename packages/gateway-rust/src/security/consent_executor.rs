@@ -392,11 +392,19 @@ impl ConsentAwareExecutor {
             )
             && !context.user_id.is_empty())
         .then(|| context.user_id.clone());
-        let has_saved_approval = context.runtime_mode != RuntimeMode::FullAccess
+        let has_saved_approval = if context.runtime_mode != RuntimeMode::FullAccess
             && needs_consent
-            && approval_user_id
-                .as_deref()
-                .is_some_and(|uid| self.consent.has_tool_approval(uid, name));
+            && let Some(uid) = approval_user_id.as_deref()
+        {
+            let consent = self.consent.clone();
+            let uid = uid.to_owned();
+            let tool = name.to_owned();
+            tokio::task::spawn_blocking(move || consent.has_tool_approval(&uid, &tool))
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         if options.dry_run {
             return Ok(ToolResult {
                 ok: true,

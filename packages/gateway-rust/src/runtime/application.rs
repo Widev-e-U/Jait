@@ -1139,16 +1139,21 @@ impl Application {
             state_dir.clone(),
             Arc::downgrade(&ws_hub),
         ));
-        let gateway_port = listener.local_addr().map(|a| a.port()).unwrap_or(3100);
+        let gateway_port = Arc::new(std::sync::atomic::AtomicU16::new(listener.address.port()));
         {
             let calendar_for_teams = calendar.clone();
+            let port_for_teams = gateway_port.clone();
             messenger.set_teams_calendar_authorization(Arc::new(move |user_id| {
                 let calendar_for_teams = calendar_for_teams.clone();
+                let port = match port_for_teams.load(std::sync::atomic::Ordering::Acquire) {
+                    0 => 3100,
+                    p => p,
+                };
                 let base = std::env::var("JAIT_PUBLIC_URL")
                     .ok()
                     .map(|s| s.trim().trim_end_matches('/').to_owned())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| format!("http://localhost:{gateway_port}"));
+                    .unwrap_or_else(|| format!("http://localhost:{port}"));
                 let redirect_uri = format!("{base}/api/email/oauth/callback");
                 Box::pin(async move {
                     calendar_for_teams
@@ -2293,6 +2298,7 @@ impl Application {
         if let Ok(gateway) = &gateway
             && let Ok(addr) = gateway.local_addr()
         {
+            gateway_port.store(addr.port(), std::sync::atomic::Ordering::Release);
             acp_mcp.set_endpoint(addr);
         }
         match gateway {

@@ -20,7 +20,7 @@ use crate::{
         worker::{DatabaseError, DatabaseWorker},
     },
     services::{
-        email::{contracts::EmailProvider, oauth::env_client_credentials},
+        email::oauth::{EmailProvider, env_client_credentials},
         provider_reset_windows::parse_iso,
         user_secrets::{SaveSecretParams, UserSecretService},
     },
@@ -547,7 +547,7 @@ impl CalendarService {
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| fail("No calendar account connected. Connect Google Calendar first."))
+            .ok_or_else(|| fail("No calendar account connected. Connect a calendar first."))
     }
     pub async fn sync_device_calendar(
         &self,

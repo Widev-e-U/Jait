@@ -619,7 +619,7 @@ mod tests {
     ) {
         let dir = TestDir::new();
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        crate::db::migrations::migrate_database(&conn).unwrap();
+        crate::db::migrate_database(&conn).unwrap();
         conn.execute(
             "INSERT INTO users(id, username, password_hash, role, created_at) VALUES(?1, ?1, 'x', 'admin', '2026-01-01T00:00:00Z')",
             ["alice"],

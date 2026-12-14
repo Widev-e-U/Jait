@@ -980,13 +980,15 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                         row.get(2)?,
                     );
                 }
-                // Discarded attempt deltas were filtered before projection.
+                // Discarded attempt deltas were filtered before projection;
+                // invited replies are materialized atomically in `messages`.
                 Some(
                     "content_rollback"
                     | "context_usage"
                     | "request"
                     | "done"
-                    | "tool.approval-required",
+                    | "tool.approval-required"
+                    | "invited_reply",
                 ) => {}
                 Some("activity" | "session.started") if frame["sessionId"] == session => {}
                 _ => return Err("Unprojected stream frame".into()),
@@ -1260,8 +1262,9 @@ fn stream_tail(
                     calls_changed = true;
                 }
             }
-            // The first pass applied the rollback by identifying discarded attempts.
-            Some("content_rollback" | "context_usage" | "request" | "done") => {}
+            // The first pass applied the rollback by identifying discarded attempts;
+            // invited replies are materialized atomically in `messages`.
+            Some("content_rollback" | "context_usage" | "request" | "done" | "invited_reply") => {}
             Some("activity" | "session.started") if value["sessionId"] == session => {}
             // Never advance past a frame whose UI effects we cannot reconstruct.
             _ => return Err("Unprojected stream frame".into()),

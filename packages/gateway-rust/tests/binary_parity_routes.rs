@@ -76,7 +76,7 @@ impl Drop for Gateway {
     }
 }
 
-async fn register_user(client: &reqwest::Client, base: &str, username: &str) -> String {
+async fn register_owner(client: &reqwest::Client, base: &str, username: &str) -> String {
     let resp = client
         .post(format!("{base}/api/auth/register"))
         .json(&json!({
@@ -86,17 +86,50 @@ async fn register_user(client: &reqwest::Client, base: &str, username: &str) -> 
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 201);
+    let status = resp.status().as_u16();
     let body: Value = resp.json().await.unwrap();
-    body["token"].as_str().unwrap().to_owned()
+    assert_eq!(status, 201, "{body}");
+    body["access_token"].as_str().unwrap().to_owned()
+}
+
+async fn register_invited(
+    client: &reqwest::Client,
+    base: &str,
+    owner_token: &str,
+    username: &str,
+) -> String {
+    let invite: Value = client
+        .post(format!("{base}/api/auth/invitations"))
+        .bearer_auth(owner_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let resp = client
+        .post(format!("{base}/api/auth/register"))
+        .json(&json!({
+            "username": username,
+            "password": format!("{username}-password-12345"),
+            "invitation": invite["invitation"],
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(status, 201, "{body}");
+    body["access_token"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]
 async fn browser_profiles_routes_are_owner_scoped_and_validated_through_the_binary() {
     let gw = Gateway::start(&[]);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let alice = register_user(&client, &gw.base, "alice").await;
-    let bob = register_user(&client, &gw.base, "bob").await;
+    let alice = register_owner(&client, &gw.base, "alice").await;
+    let bob = register_invited(&client, &gw.base, &alice, "bob").await;
 
     let unauth = client
         .get(format!("{}/api/browser-profiles", gw.base))
@@ -240,8 +273,8 @@ async fn teams_passkey_and_calendar_authorization_work_through_the_binary() {
         ),
     ]);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let alice = register_user(&client, &gw.base, "alice").await;
-    let bob = register_user(&client, &gw.base, "bob").await;
+    let alice = register_owner(&client, &gw.base, "alice").await;
+    let bob = register_invited(&client, &gw.base, &alice, "bob").await;
 
     // Passkey requires auth and strict schema.
     assert_eq!(
@@ -417,8 +450,8 @@ async fn teams_passkey_and_calendar_authorization_work_through_the_binary() {
 async fn consent_tool_approvals_routes_are_owner_scoped_and_persisted_through_the_binary() {
     let gw = Gateway::start(&[]);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let alice = register_user(&client, &gw.base, "alice").await;
-    let bob = register_user(&client, &gw.base, "bob").await;
+    let alice = register_owner(&client, &gw.base, "alice").await;
+    let bob = register_invited(&client, &gw.base, &alice, "bob").await;
     let url = format!("{}/api/consent/tool-approvals", gw.base);
 
     assert_eq!(

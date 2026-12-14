@@ -59,27 +59,32 @@ pub async fn microsoft_tokens(
     credentials: &CalendarOAuthCredentials,
     grant: MicrosoftTokenGrant<'_>,
 ) -> Result<Value, String> {
-    let mut form = url::form_urlencoded::Serializer::new(String::new());
-    form.append_pair("client_id", &credentials.client_id)
-        .append_pair("client_secret", &credentials.client_secret)
-        .append_pair("scope", MICROSOFT_SCOPE);
+    let body = {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("client_id", &credentials.client_id)
+            .append_pair("client_secret", &credentials.client_secret)
+            .append_pair("scope", MICROSOFT_SCOPE);
+        match grant {
+            MicrosoftTokenGrant::AuthorizationCode {
+                code,
+                redirect_uri,
+                code_verifier,
+            } => {
+                form.append_pair("grant_type", "authorization_code")
+                    .append_pair("code", code)
+                    .append_pair("redirect_uri", redirect_uri)
+                    .append_pair("code_verifier", code_verifier);
+            }
+            MicrosoftTokenGrant::RefreshToken { refresh_token } => {
+                form.append_pair("grant_type", "refresh_token")
+                    .append_pair("refresh_token", refresh_token);
+            }
+        }
+        form.finish()
+    };
     let prior_refresh = match grant {
-        MicrosoftTokenGrant::AuthorizationCode {
-            code,
-            redirect_uri,
-            code_verifier,
-        } => {
-            form.append_pair("grant_type", "authorization_code")
-                .append_pair("code", code)
-                .append_pair("redirect_uri", redirect_uri)
-                .append_pair("code_verifier", code_verifier);
-            None
-        }
-        MicrosoftTokenGrant::RefreshToken { refresh_token } => {
-            form.append_pair("grant_type", "refresh_token")
-                .append_pair("refresh_token", refresh_token);
-            Some(refresh_token)
-        }
+        MicrosoftTokenGrant::AuthorizationCode { .. } => None,
+        MicrosoftTokenGrant::RefreshToken { refresh_token } => Some(refresh_token),
     };
     let mut headers = Map::new();
     headers.insert(
@@ -90,7 +95,7 @@ pub async fn microsoft_tokens(
         url: format!("{MICROSOFT_AUTHORITY}/token"),
         method: "POST".into(),
         headers,
-        body: Some(form.finish()),
+        body: Some(body),
     })
     .await?;
     if !(200..300).contains(&response.status) {
@@ -221,20 +226,20 @@ pub async fn microsoft_events(
     limit: usize,
     query: Option<&str>,
 ) -> Result<Vec<Value>, String> {
-    let mut params = url::form_urlencoded::Serializer::new(String::new());
-    params
-        .append_pair("startDateTime", start_date_time)
-        .append_pair("endDateTime", end_date_time)
-        .append_pair("$orderby", "start/dateTime")
-        .append_pair("$top", "250")
-        .append_pair(
-            "$select",
-            "id,subject,bodyPreview,location,start,end,isAllDay,isCancelled,organizer,attendees,webLink",
-        );
-    let mut next_url = Some(format!(
-        "{MICROSOFT_GRAPH}/calendarView?{}",
+    let first_query = {
+        let mut params = url::form_urlencoded::Serializer::new(String::new());
+        params
+            .append_pair("startDateTime", start_date_time)
+            .append_pair("endDateTime", end_date_time)
+            .append_pair("$orderby", "start/dateTime")
+            .append_pair("$top", "250")
+            .append_pair(
+                "$select",
+                "id,subject,bodyPreview,location,start,end,isAllDay,isCancelled,organizer,attendees,webLink",
+            );
         params.finish()
-    ));
+    };
+    let mut next_url = Some(format!("{MICROSOFT_GRAPH}/calendarView?{first_query}"));
     let search = query
         .map(js_trim)
         .filter(|s| !s.is_empty())
