@@ -7680,6 +7680,24 @@
           "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
         }
       ]
+    },
+    {
+      "name": "personaSelfCheck",
+      "tests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "persona_self_check_persists_one_supervised_thread_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "teamsCalendarAuthorization",
+      "tests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "teams_calendar_denial_through_the_binary"
+        }
+      ]
     }
   ]
 }
