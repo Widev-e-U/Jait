@@ -210,6 +210,14 @@ impl ConsentRoutes {
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/consent/policy", get(handle))
+            .route(
+                "/api/consent/tool-approvals",
+                get(handle).post(handle).delete(handle),
+            )
+            .route(
+                "/api/consent/tool-approvals/{tool_name}",
+                axum::routing::delete(handle),
+            )
             .route("/api/consent/pending", get(handle))
             .route("/api/consent/pending/{session}", get(handle))
             // Fastify falls back to the ID action route by method; Axum's
@@ -236,6 +244,21 @@ impl ConsentRoutes {
         }
     }
 
+    fn is_eligible_tool(&self, tool_name: &str) -> bool {
+        if !crate::security::consent_executor::supports_permanent_tool_approval(tool_name) {
+            return false;
+        }
+        let perms: std::collections::HashMap<String, ToolPermission> = self
+            .permissions
+            .iter()
+            .map(|p| (p.tool_name.clone(), p.clone()))
+            .collect();
+        crate::security::tool_permissions::resolve_tool_permission(tool_name, &perms)
+            .permission
+            .consent_level
+            != crate::security::tool_permissions::ConsentLevel::None
+    }
+
     fn run(
         &self,
         method: Method,
@@ -244,6 +267,82 @@ impl ConsentRoutes {
         body: Value,
     ) -> Result<(u16, Value), String> {
         let p: Vec<&str> = parts.iter().map(String::as_str).collect();
+        if p.get(2) == Some(&"tool-approvals") {
+            match (method, p.as_slice()) {
+                (Method::GET, ["api", "consent", "tool-approvals"]) => {
+                    let tools: Vec<Value> = self
+                        .auth
+                        .tools
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|tool| self.is_eligible_tool(&tool.name))
+                        .map(|tool| {
+                            let mut entry = json!({ "name": tool.name });
+                            if let Some(display) = &tool.display_name {
+                                entry["displayName"] = json!(display);
+                            }
+                            entry
+                        })
+                        .collect();
+                    let approvals = self.manager.list_tool_approvals(&user)?;
+                    return Ok((200, json!({ "approvals": approvals, "tools": tools })));
+                }
+                (Method::POST, ["api", "consent", "tool-approvals"]) => {
+                    let Some(tool_name) = body.get("toolName").and_then(Value::as_str) else {
+                        return Ok((400, json!({ "error": "TOOL_APPROVAL_UNAVAILABLE" })));
+                    };
+                    let registered = self
+                        .auth
+                        .tools
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|tool| tool.name == tool_name);
+                    if !registered || !self.is_eligible_tool(tool_name) {
+                        return Ok((400, json!({ "error": "TOOL_APPROVAL_UNAVAILABLE" })));
+                    }
+                    if !self.manager.save_tool_approval(&user, tool_name)? {
+                        return Ok((503, json!({ "error": "TOOL_APPROVALS_UNAVAILABLE" })));
+                    }
+                    let mut event = json!({
+                        "actionId": uuidv7().to_string(),
+                        "actionType": "consent.tool_approval.add",
+                        "toolName": tool_name,
+                        "status": "executed",
+                        "inputs": { "userId": user },
+                    });
+                    let _ = &mut event;
+                    (self.audit)(event)?;
+                    let approvals = self.manager.list_tool_approvals(&user)?;
+                    return Ok((200, json!({ "approvals": approvals })));
+                }
+                (Method::DELETE, ["api", "consent", "tool-approvals", tool_name]) => {
+                    self.manager.remove_tool_approval(&user, tool_name)?;
+                    (self.audit)(json!({
+                        "actionId": uuidv7().to_string(),
+                        "actionType": "consent.tool_approval.remove",
+                        "toolName": tool_name,
+                        "status": "executed",
+                        "inputs": { "userId": user },
+                    }))?;
+                    let approvals = self.manager.list_tool_approvals(&user)?;
+                    return Ok((200, json!({ "approvals": approvals })));
+                }
+                (Method::DELETE, ["api", "consent", "tool-approvals"]) => {
+                    self.manager.clear_tool_approvals(&user)?;
+                    (self.audit)(json!({
+                        "actionId": uuidv7().to_string(),
+                        "actionType": "consent.tool_approval.clear",
+                        "status": "executed",
+                        "inputs": { "userId": user },
+                    }))?;
+                    let approvals = self.manager.list_tool_approvals(&user)?;
+                    return Ok((200, json!({ "approvals": approvals })));
+                }
+                _ => return Ok(not_found(None)),
+            }
+        }
         let request_action = p.len() == 4 && method == Method::POST;
         let session = if p.get(2) == Some(&"pending") && !request_action {
             p.get(3).copied()
@@ -251,7 +350,7 @@ impl ConsentRoutes {
             None
         };
         let id = if request_action
-            || (p.len() == 3 && !matches!(p[2], "policy" | "pending" | "count"))
+            || (p.len() == 3 && !matches!(p[2], "policy" | "pending" | "count" | "tool-approvals"))
         {
             Some(p[2])
         } else {
@@ -342,12 +441,49 @@ impl ConsentRoutes {
             }
             ["api", "consent", id, action @ ("approve" | "reject")] => {
                 let approve = *action == "approve";
+                let scope = if approve {
+                    match body.get("scope") {
+                        None => None,
+                        Some(Value::String(s)) if s == "once" => {
+                            Some(crate::security::consent_manager::ApprovalScope::Once)
+                        }
+                        Some(Value::String(s)) if s == "forever" => {
+                            Some(crate::security::consent_manager::ApprovalScope::Forever)
+                        }
+                        Some(_) => {
+                            return Ok((400, json!({ "error": "INVALID_APPROVAL_SCOPE" })));
+                        }
+                    }
+                } else {
+                    None
+                };
                 let reason = if approve {
                     reason
                 } else {
                     Some(reason.unwrap_or_else(|| "User rejected".into()))
                 };
-                let ok = self.decide_owned(&user, id, approve, reason.clone())?;
+                let ok = if approve
+                    && scope == Some(crate::security::consent_manager::ApprovalScope::Forever)
+                {
+                    match self.manager.approve_forever(id, &user, reason.clone())? {
+                        crate::security::consent_manager::ApproveForeverResult::Approved => true,
+                        crate::security::consent_manager::ApproveForeverResult::Missing => false,
+                        crate::security::consent_manager::ApproveForeverResult::Unavailable => {
+                            return Ok((409, json!({ "error": "TOOL_APPROVAL_UNAVAILABLE" })));
+                        }
+                    }
+                } else if approve
+                    && scope == Some(crate::security::consent_manager::ApprovalScope::Once)
+                {
+                    self.manager.approve_with_scope(
+                        id,
+                        Some(DecisionVia::Click),
+                        reason.clone(),
+                        scope,
+                    )?
+                } else {
+                    self.decide_owned(&user, id, approve, reason.clone())?
+                };
                 if !ok {
                     return Ok(not_found(Some(
                         "Consent request not found or already resolved",
@@ -356,6 +492,9 @@ impl ConsentRoutes {
                 let mut inputs = json!({"requestId":id});
                 if let Some(reason) = reason {
                     inputs["reason"] = json!(reason);
+                }
+                if let Some(scope) = scope {
+                    inputs["scope"] = serde_json::to_value(scope).unwrap_or(Value::Null);
                 }
                 self.write_audit(None, &format!("consent.{action}"), inputs)?;
                 json!({"ok":true,"decision":if approve { "approved" } else { "rejected" }})

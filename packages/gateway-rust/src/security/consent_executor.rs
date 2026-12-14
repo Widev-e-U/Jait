@@ -24,6 +24,12 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+/// Tools that always require per-action review and can never be saved as permanent
+/// per-user approvals (mirrors `supportsPermanentToolApproval` in `consent-executor.ts`).
+pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
+    !matches!(tool_name, "settings.update" | "email_send" | "browser.eval")
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolResult {
     pub ok: bool,
@@ -338,15 +344,6 @@ impl ConsentAwareExecutor {
             trust_level,
             &self.approvals.lock().unwrap(),
         );
-        if options.dry_run {
-            return Ok(ToolResult {
-                ok: true,
-                message: "Dry-run: showing plan without executing".into(),
-                data: Some(
-                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":requires,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
-                ),
-            });
-        }
         let mut irreversible = None;
         if matches!(
             name,
@@ -361,18 +358,53 @@ impl ConsentAwareExecutor {
             } else {
                 &permission.permission
             };
-            let check = tool_permissions::is_command_allowed(command, Some(command_permission));
-            if !check.allowed {
-                return Ok(ToolResult::message(
-                    false,
-                    format!("Command blocked: {}", check.reason.unwrap_or_default()),
-                ));
+            if !options.dry_run {
+                let check = tool_permissions::is_command_allowed(command, Some(command_permission));
+                if !check.allowed {
+                    return Ok(ToolResult::message(
+                        false,
+                        format!("Command blocked: {}", check.reason.unwrap_or_default()),
+                    ));
+                }
             }
             irreversible = tool_permissions::classify_irreversible_command(command).reason;
         }
         // Elevated runs always re-ask, as the reference does, even when `command` is not a string.
-        if name == "terminal.run" && input.get("elevated") == Some(&Value::Bool(true)) {
+        if matches!(
+            name,
+            "terminal.run" | "terminal.stream" | "execute" | "jait.terminal"
+        ) && input.get("elevated") == Some(&Value::Bool(true))
+        {
             irreversible.get_or_insert("Runs with elevated privileges (sudo / UAC)");
+        }
+        let per_command = context.origin == ExecutionOrigin::AcpTerminal;
+        if per_command {
+            irreversible.get_or_insert("ACP requires explicit approval for each command");
+        }
+        let needs_consent = requires || irreversible.is_some();
+        let approval_user_id = (!per_command
+            && irreversible.is_none()
+            && supports_permanent_tool_approval(name)
+            && !self.supervised_team_handoff
+            && !matches!(
+                context.origin,
+                ExecutionOrigin::Scheduler | ExecutionOrigin::Workflow
+            )
+            && !context.user_id.is_empty())
+        .then(|| context.user_id.clone());
+        let has_saved_approval = context.runtime_mode != RuntimeMode::FullAccess
+            && needs_consent
+            && approval_user_id
+                .as_deref()
+                .is_some_and(|uid| self.consent.has_tool_approval(uid, name));
+        if options.dry_run {
+            return Ok(ToolResult {
+                ok: true,
+                message: "Dry-run: showing plan without executing".into(),
+                data: Some(
+                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":per_command || (context.runtime_mode != RuntimeMode::FullAccess && needs_consent && !has_saved_approval),"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
+                ),
+            });
         }
         // Scheduled executions do not inherit chat trust, full access, or approve-all.
         if context.origin == ExecutionOrigin::Scheduler {
@@ -389,11 +421,6 @@ impl ConsentAwareExecutor {
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
         }
-        let per_command = context.origin == ExecutionOrigin::AcpTerminal;
-        if per_command {
-            irreversible.get_or_insert("ACP requires explicit approval for each command");
-        }
-        let needs_consent = requires || irreversible.is_some();
         // Consent belongs to the handoff's origin session, not the executing thread.
         // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
         let consent_session_id = self.consent_session_id(context);
@@ -401,6 +428,11 @@ impl ConsentAwareExecutor {
             && self
                 .consent
                 .is_approve_all_enabled_for_session(&consent_session_id);
+        if has_saved_approval {
+            return self
+                .run_tool(name, input, context, Arc::new(permit), delegate)
+                .await;
+        }
         if (!per_command && context.runtime_mode == RuntimeMode::FullAccess)
             || !needs_consent
             || (irreversible.is_none() && approve_all)
@@ -416,33 +448,36 @@ impl ConsentAwareExecutor {
         if context.cancellation.is_cancelled() {
             return Ok(cancelled());
         }
-        let mut consent = self.consent.request_consent(RequestConsent {
-            action_id: context.action_id.clone(),
-            tool_name: name.into(),
-            summary: irreversible
-                .map(|reason| format!("{summary} — {reason}"))
-                .unwrap_or(summary),
-            preview,
-            risk: if irreversible.is_some() {
-                Risk::High
-            } else {
-                permission.permission.risk
-            },
-            policy: ConsentRequestPolicy {
-                consent_level: if irreversible.is_some() {
-                    ConsentLevel::Dangerous
+        let mut consent = self.consent.request_consent_with_approval_user(
+            RequestConsent {
+                action_id: context.action_id.clone(),
+                tool_name: name.into(),
+                summary: irreversible
+                    .map(|reason| format!("{summary} — {reason}"))
+                    .unwrap_or(summary),
+                preview,
+                risk: if irreversible.is_some() {
+                    Risk::High
                 } else {
-                    permission.permission.consent_level
+                    permission.permission.risk
                 },
-                description: irreversible
-                    .unwrap_or(&permission.permission.description)
-                    .into(),
-                known_tool: permission.known_tool,
-                source: permission.source,
+                policy: ConsentRequestPolicy {
+                    consent_level: if irreversible.is_some() {
+                        ConsentLevel::Dangerous
+                    } else {
+                        permission.permission.consent_level
+                    },
+                    description: irreversible
+                        .unwrap_or(&permission.permission.description)
+                        .into(),
+                    known_tool: permission.known_tool,
+                    source: permission.source,
+                },
+                session_id: consent_session_id.clone(),
+                timeout_ms: options.consent_timeout_ms,
             },
-            session_id: consent_session_id.clone(),
-            timeout_ms: options.consent_timeout_ms,
-        })?;
+            approval_user_id,
+        )?;
         // Hold admission until a dropped wait has removed its pending approval too.
         let mut pending = PendingConsent {
             manager: self.consent.clone(),
@@ -479,7 +514,7 @@ impl ConsentAwareExecutor {
         let result = self
             .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
-        if result.ok && !per_command {
+        if result.ok && !per_command && decision.approval_scope.is_none() {
             self.trust.record_approval(name).await?;
             // Supervised handoffs do not record approvals for later calls (TS :275-277
             // is unreachable for them because the reference gives the executor an empty

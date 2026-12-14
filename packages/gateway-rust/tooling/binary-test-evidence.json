@@ -2,6 +2,486 @@
   "version": 1,
   "http": [
     {
+      "method": "ALL",
+      "path": "/api/dev-proxy/:port",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/api/dev-proxy/:port/*",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/preview/:previewToken/proxy/:port",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "ALL",
+      "path": "/preview/:previewToken/proxy/:port/*",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/assistants/profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_assistant_profiles.rs",
+          "name": "assistant_profiles_are_persistent_and_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/oidc/link",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/passkeys/:id",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "sign_in_method_reads_advertise_available_methods_and_scope_passkeys"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/auth/settings/archive",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/calendar/accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/pending/:sessionId/approve-all",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals",
+      "tests": [
+        {
+          "file": "tests/binary_parity_routes.rs",
+          "name": "consent_tool_approvals_routes_are_owner_scoped_and_persisted_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals/:toolName",
+      "tests": [
+        {
+          "file": "tests/binary_parity_routes.rs",
+          "name": "consent_tool_approvals_routes_are_owner_scoped_and_persisted_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/email/accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/floorplan/api/flows",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/floorplan/api/health/dismissed",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/jait-todos/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/jobs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/jobs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/jobs/:id/attachments/:attachmentId",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger/bridge-accounts/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/messenger/bridge-reauth/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mobile/push-devices/:deviceId",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/nodes/:id/credential",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "node_credentials_enforce_ownership_and_revocation_through_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/persona-agents/:id",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plans/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/plugins/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/preview/devtools/:grantId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/:id",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/:id/members/:userId",
+      "tests": [
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/archived",
+      "tests": [
+        {
+          "file": "tests/binary_project_repository_assignment.rs",
+          "name": "permanent_archive_deletion_is_atomic_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/provider-accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch1.rs",
+          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/reminders/:id",
+      "tests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/repo-proposals/:id",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/repos/:id",
+      "tests": [
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/secrets/:id",
+      "tests": [
+        {
+          "file": "tests/binary_secrets_routes.rs",
+          "name": "secrets_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/:id",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/store/skills/:slug",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/team-rooms/:id",
+      "tests": [
+        {
+          "file": "tests/application_mounts.rs",
+          "name": "team_rooms_are_stored_per_user_and_authenticated"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/terminals/:id",
+      "tests": [
+        {
+          "file": "tests/binary_terminal.rs",
+          "name": "explicit_gateway_terminal_is_local_and_remote_ids_are_denied"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/threads/:id",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/mcp",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/",
       "tests": [
@@ -18,6 +498,2416 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "agent_control_halt_and_resume_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/agents/:agentId/github-app/intake",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/assistants/profiles",
+      "tests": [
+        {
+          "file": "tests/binary_assistant_profiles.rs",
+          "name": "assistant_profiles_are_persistent_and_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/assistants/profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_assistant_profiles.rs",
+          "name": "assistant_profiles_are_persistent_and_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/account-methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/methods",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/oidc/callback",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/settings",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/settings/env-status",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/settings/tools",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/browser-profiles",
+      "tests": [
+        {
+          "file": "tests/binary_parity_routes.rs",
+          "name": "browser_profiles_routes_are_owner_scoped_and_validated_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/browser/screenshot",
+      "tests": [
+        {
+          "file": "tests/browser_screenshot_mounts.rs",
+          "name": "screenshot_is_auth_gated_project_scoped_and_image_only"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/accounts",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/calendars",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/config",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/connect/google",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/events",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/calendar/oauth/callback",
+      "tests": [
+        {
+          "file": "tests/binary_calendar_routes.rs",
+          "name": "calendar_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/channels",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/channels/:id/setup",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "telegram_setup_guide_is_available_locally_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/channels/:id/status",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/usage",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/code-graph",
+      "tests": [
+        {
+          "file": "tests/binary_code_graph.rs",
+          "name": "code_graph_routes_enforce_owned_project_boundaries"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/code-graph/snapshot",
+      "tests": [
+        {
+          "file": "tests/binary_code_graph.rs",
+          "name": "code_graph_routes_enforce_owned_project_boundaries"
+        },
+        {
+          "file": "tests/binary_code_graph.rs",
+          "name": "owner_index_builds_the_graph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/:id",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/count",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/pending",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/pending/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/pending/:sessionId/approve-all",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/policy",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/tool-approvals",
+      "tests": [
+        {
+          "file": "tests/binary_parity_routes.rs",
+          "name": "consent_tool_approvals_routes_are_owner_scoped_and_persisted_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/dev-file/:encodedPath",
+      "tests": [
+        {
+          "file": "tests/preview_file_mounts.rs",
+          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/dev-file/:encodedPath/*",
+      "tests": [
+        {
+          "file": "tests/preview_file_mounts.rs",
+          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/accounts",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/config",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/connect/:provider",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/discover",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/folders",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/messages",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/messages/:id",
+      "tests": [
+        {
+          "file": "tests/binary_email_routes.rs",
+          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/email/oauth/callback",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/environment/snapshot",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/filesystem/browse",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/filesystem/nodes",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/filesystem/roots",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/cloud/prompt",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/events",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_events_stream_starts_with_ready"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/flows",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/health",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/health/dismissed",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/api/status",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/floorplan/page",
+      "tests": [
+        {
+          "file": "tests/binary_floorplan.rs",
+          "name": "floorplan_serves_status_stores_and_viewer_hooks"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/github-apps",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/github/apps/callback",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/:id/runs",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/:id/runs/:runId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/jobs/providers/available",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/live-view/:port/focus",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/maintenance/runs",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "maintenance_reads_persisted_runs_with_node_filter_and_limit"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/maintenance/runs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "maintenance_reads_persisted_runs_with_node_filter_and_limit"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/jobs",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/notes/:id/attachments/:attachmentId",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/settings",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/speaker-profiles/:id/sample",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/meeting-recordings/summary-models",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/bridge-reauth/teams",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/bridge-status",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/presence",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/messenger/search",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        },
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile-update/check",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "release_routes_report_upstream_failures_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/consent/pending",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/devices",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/discovery",
+      "tests": [
+        {
+          "file": "tests/binary_mobile.rs",
+          "name": "mobile_device_flow_runs_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/os-tool/sessions",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "mobile_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/push-devices",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/mobile/routines",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/network/devices",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/network/interfaces",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/network/nodes",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/network/scan/latest",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/network/topology",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/persona-agents",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plan_run_views_include_live_approvals_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs/:runId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "plan_run_views_include_live_approvals_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs/:runId/integration",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-runs/:runId/tasks/:taskId/attempts",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plan-templates",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "built_in_plan_templates_are_available_to_signed_in_users_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plans/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/plugins/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/inspect/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/logs/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/screenshot/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/preview/session/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "preview_reads_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/backup",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/download",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/info",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/list",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/read",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/search",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/project/stat",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:id",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:id/members",
+      "tests": [
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:id/sessions",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:id/state",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:id/subtree",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/archived",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/last-active",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/search",
+      "tests": [
+        {
+          "file": "tests/binary_move_trust.rs",
+          "name": "session_move_trust_and_project_search_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{}/skill-proposals",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "project_skill_proposals_are_reviewed_by_the_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/provider-accounts",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/provider-usage",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/provider-usage/summary",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "login_terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/:id/auth/status",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "configured_acp_agent_managed_auth_status_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/providers/:id/models",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "builtin_provider_models_and_reset_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/reminders",
+      "tests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/reminders/export.md",
+      "tests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "reminders_are_isolated_by_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/pull-requests",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/pull-requests/:number",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/pull-requests/:number/diff",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:id/strategy",
+      "tests": [
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:repoId/plans",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:repoId/proposals",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos/:repoId/todos",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/chat/:chatId",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/devices",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/screen-share/state",
+      "tests": [
+        {
+          "file": "tests/binary_screen_share_routes.rs",
+          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/secrets",
+      "tests": [
+        {
+          "file": "tests/binary_secrets_routes.rs",
+          "name": "secrets_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/secrets/requests",
+      "tests": [
+        {
+          "file": "tests/binary_secrets_routes.rs",
+          "name": "secrets_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/assessments",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/assessments/:id",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/checks/:id",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/checks/:id/report",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/engines",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/findings/:id/plan",
+      "tests": [
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/security/workbench",
+      "tests": [
+        {
+          "file": "tests/binary_network_security_routes.rs",
+          "name": "network_security_codegraph_through_the_binary"
+        },
+        {
+          "file": "tests/binary_security_workbench.rs",
+          "name": "security_workbench_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:id",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:id/state",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/changes/:changeId",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_90.rs",
+          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/events",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/loop",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/messages",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        },
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/messages/:messageIndex/context-flow",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/messages/:rowId/tool-call",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/plan",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/runtime",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/shared-stream",
+      "tests": [
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/stream",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/sub-agents/:subAgentId",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/:sessionId/trajectory",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/agent-chats",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/last-active",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/streaming",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/unread-count",
+      "tests": [
+        {
+          "file": "tests/session_unread_count.rs",
+          "name": "unread_count_is_owner_scoped_and_clears_when_viewed"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/packages",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/skills",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/store/skills/:slug",
+      "tests": [
+        {
+          "file": "tests/binary_store_routes.rs",
+          "name": "store_routes_work_natively_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/surfaces",
+      "tests": [
+        {
+          "file": "tests/binary_terminals_routes.rs",
+          "name": "terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/team-rooms",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/team-rooms/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminals",
+      "tests": [
+        {
+          "file": "tests/binary_terminals_routes.rs",
+          "name": "terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminals/:id",
+      "tests": [
+        {
+          "file": "tests/binary_terminal.rs",
+          "name": "explicit_gateway_terminal_is_local_and_remote_ids_are_denied"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/terminals/shells",
+      "tests": [
+        {
+          "file": "tests/binary_terminals_routes.rs",
+          "name": "terminal_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/context-flow",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/activities/:activityId/tool-details",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/threads/:id/runtime",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools",
+      "tests": [
+        {
+          "file": "tests/binary_tool_policy.rs",
+          "name": "tool_catalogue_lists_the_runnable_tools_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/sessions.list",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/tools/sessions.status",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "session_sub_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/levels",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/levels/:actionType",
+      "tests": [
+        {
+          "file": "tests/binary_move_trust.rs",
+          "name": "session_move_trust_and_project_search_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/update/changelog",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "release_routes_report_upstream_failures_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/update/check",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "update_check_reads_registry_version_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/update/nodes",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "node_update_directory_requires_ownership_and_reports_the_live_grant"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/user-questions/requests",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice-assistant/status",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/voice/state/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/mcp",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/mcp/sse",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/devtools/:grantId/*",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/file/:encodedPath",
+      "tests": [
+        {
+          "file": "tests/preview_file_mounts.rs",
+          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/file/:encodedPath/*",
+      "tests": [
+        {
+          "file": "tests/preview_file_mounts.rs",
+          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/preview/:previewToken/live/:port/focus",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch3.rs",
+          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/assistants/profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_assistant_profiles.rs",
+          "name": "assistant_profiles_are_persistent_and_owner_scoped"
+        },
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/auth/settings",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/auth/settings/tools",
+      "tests": [
+        {
+          "file": "tests/binary_auth.rs",
+          "name": "binary_authentication_and_invitation_enforce_ownership"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/channels/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/email/accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/jait-todos/:id",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "misc_routes_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/jobs/:id",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/settings",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_dictation_label_persists_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/meeting-recordings/speaker-profiles/:id",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/plans/:id",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/plugins/:id/config",
+      "tests": [
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
+        },
+        {
+          "file": "tests/binary_plugins_routes.rs",
+          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/projects/:id",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/projects/:id/state",
+      "tests": [
+        {
+          "file": "tests/binary_project_files.rs",
+          "name": "project_files_are_confined_and_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/provider-accounts/:id",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/reminders/:id",
+      "tests": [
+        {
+          "file": "tests/binary_reminders.rs",
+          "name": "reminders_are_isolated_by_owner_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/repo-proposals/:id",
+      "tests": [
+        {
+          "file": "tests/binary_repo_proposals_routes.rs",
+          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/repos/:id",
+      "tests": [
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/repos/:id/pull-requests/:number",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/:id",
+      "tests": [
+        {
+          "file": "tests/binary_sessions_projects.rs",
+          "name": "sessions_and_projects_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/:id/share",
+      "tests": [
+        {
+          "file": "tests/binary_project_membership.rs",
+          "name": "project_membership_is_owner_managed_and_revocable"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/:id/state",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twice"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/skills/:id",
+      "tests": [
+        {
+          "file": "tests/binary_skills_discovery.rs",
+          "name": "skill_toggle_updates_the_discovered_registry_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/threads/:id",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/voice/state/:sessionId",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
         }
       ]
     },
@@ -42,68 +2932,12 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/agents/:agentId/github-app",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_github_app_routes.rs",
-          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/agents/:agentId/github-app",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_github_app_routes.rs",
-          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/agents/:agentId/github-app/installation",
       "tests": [
         {
           "file": "tests/binary_agent_github_apps.rs",
           "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/agents/:agentId/github-app/intake",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_github_app_routes.rs",
-          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/agents/:agentId/github-app/intake",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_github_app_routes.rs",
-          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
         }
       ]
     },
@@ -148,20 +2982,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/assistants/profiles",
-      "tests": [
-        {
-          "file": "tests/binary_assistant_profiles.rs",
-          "name": "assistant_profiles_are_persistent_and_owner_scoped"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/assistants/profiles",
       "tests": [
@@ -172,58 +2992,6 @@
         {
           "file": "tests/binary_sessions_projects.rs",
           "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/assistants/profiles/:id",
-      "tests": [
-        {
-          "file": "tests/binary_assistant_profiles.rs",
-          "name": "assistant_profiles_are_persistent_and_owner_scoped"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/assistants/profiles/:id",
-      "tests": [
-        {
-          "file": "tests/binary_assistant_profiles.rs",
-          "name": "assistant_profiles_are_persistent_and_owner_scoped"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/assistants/profiles/:id",
-      "tests": [
-        {
-          "file": "tests/binary_assistant_profiles.rs",
-          "name": "assistant_profiles_are_persistent_and_owner_scoped"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/auth/account-methods",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
         }
       ]
     },
@@ -258,46 +3026,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/auth/me",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/auth/methods",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "oidc_method_discovery_reports_brand_and_reads_only_the_current_issuer_link"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/auth/oidc/callback",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/auth/oidc/link",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/auth/oidc/link",
       "tests": [
@@ -314,16 +3042,6 @@
         {
           "file": "tests/binary_auth.rs",
           "name": "oidc_routes_enforce_origin_authentication_and_issuer_scope"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/auth/passkeys/:id",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "sign_in_method_reads_advertise_available_methods_and_scope_passkeys"
         }
       ]
     },
@@ -398,128 +3116,18 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/auth/settings",
+      "method": "POST",
+      "path": "/api/browser-profiles",
       "tests": [
         {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/auth/settings",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/auth/settings/archive",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/auth/settings/env-status",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/auth/settings/tools",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/auth/settings/tools",
-      "tests": [
-        {
-          "file": "tests/binary_auth.rs",
-          "name": "binary_authentication_and_invitation_enforce_ownership"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/browser/screenshot",
-      "tests": [
-        {
-          "file": "tests/browser_screenshot_mounts.rs",
-          "name": "screenshot_is_auth_gated_project_scoped_and_image_only"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/calendar/accounts",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/calendar/accounts/:id",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/calendar/calendars",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/calendar/config",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
+          "file": "tests/binary_parity_routes.rs",
+          "name": "browser_profiles_routes_are_owner_scoped_and_validated_through_the_binary"
         }
       ]
     },
     {
       "method": "POST",
       "path": "/api/calendar/config/google",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/calendar/connect/google",
       "tests": [
         {
           "file": "tests/binary_calendar_routes.rs",
@@ -538,46 +3146,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/calendar/events",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/calendar/oauth/callback",
-      "tests": [
-        {
-          "file": "tests/binary_calendar_routes.rs",
-          "name": "calendar_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/channels",
-      "tests": [
-        {
-          "file": "tests/binary_channels_routes.rs",
-          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/channels/:id/config",
-      "tests": [
-        {
-          "file": "tests/binary_channels_routes.rs",
-          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/channels/:id/pair",
       "tests": [
@@ -588,28 +3156,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/channels/:id/setup",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "telegram_setup_guide_is_available_locally_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/channels/:id/start",
-      "tests": [
-        {
-          "file": "tests/binary_channels_routes.rs",
-          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/channels/:id/status",
       "tests": [
         {
           "file": "tests/binary_channels_routes.rs",
@@ -682,26 +3230,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/chat/usage",
-      "tests": [
-        {
-          "file": "tests/binary_chat_session_routes.rs",
-          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/code-graph",
-      "tests": [
-        {
-          "file": "tests/binary_code_graph.rs",
-          "name": "code_graph_routes_enforce_owned_project_boundaries"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/code-graph/graphrag/prepare",
       "tests": [
@@ -746,30 +3274,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/code-graph/snapshot",
-      "tests": [
-        {
-          "file": "tests/binary_code_graph.rs",
-          "name": "code_graph_routes_enforce_owned_project_boundaries"
-        },
-        {
-          "file": "tests/binary_code_graph.rs",
-          "name": "owner_index_builds_the_graph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/consent/:id",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/consent/:id/approve",
       "tests": [
@@ -800,56 +3304,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/consent/count",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/consent/pending",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/consent/pending/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/consent/pending/:sessionId/approve-all",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/consent/pending/:sessionId/approve-all",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/consent/pending/:sessionId/approve-all",
       "tests": [
@@ -860,62 +3314,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/consent/policy",
+      "method": "POST",
+      "path": "/api/consent/tool-approvals",
       "tests": [
         {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/dev-file/:encodedPath",
-      "tests": [
-        {
-          "file": "tests/preview_file_mounts.rs",
-          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/dev-file/:encodedPath/*",
-      "tests": [
-        {
-          "file": "tests/preview_file_mounts.rs",
-          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
-        }
-      ]
-    },
-    {
-      "method": "ALL",
-      "path": "/api/dev-proxy/:port",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "ALL",
-      "path": "/api/dev-proxy/:port/*",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/accounts",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
+          "file": "tests/binary_parity_routes.rs",
+          "name": "consent_tool_approvals_routes_are_owner_scoped_and_persisted_through_the_binary"
         }
       ]
     },
@@ -926,36 +3330,6 @@
         {
           "file": "tests/binary_email_routes.rs",
           "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/email/accounts/:id",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/email/accounts/:id",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/config",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
         }
       ]
     },
@@ -970,62 +3344,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/email/connect/:provider",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/discover",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/folders",
-      "tests": [
-        {
-          "file": "tests/binary_email_routes.rs",
-          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/email/images",
       "tests": [
         {
           "file": "tests/binary_state_consent.rs",
           "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/messages",
-      "tests": [
-        {
-          "file": "tests/binary_email_routes.rs",
-          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/email/messages/:id",
-      "tests": [
-        {
-          "file": "tests/binary_email_routes.rs",
-          "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
         }
       ]
     },
@@ -1050,84 +3374,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/email/oauth/callback",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/email/send",
       "tests": [
         {
           "file": "tests/binary_email_routes.rs",
           "name": "email_imap_smtp_mailbox_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/environment/snapshot",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/filesystem/browse",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/filesystem/nodes",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/filesystem/roots",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
         }
       ]
     },
@@ -1162,26 +3414,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/floorplan/api/cloud/prompt",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan/api/events",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_events_stream_starts_with_ready"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/floorplan/api/export",
       "tests": [
@@ -1192,58 +3424,8 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/floorplan/api/flows",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan/api/flows",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/floorplan/api/flows",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan/api/health",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/floorplan/api/health/dismissed",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan/api/health/dismissed",
       "tests": [
         {
           "file": "tests/binary_floorplan.rs",
@@ -1272,28 +3454,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/floorplan/api/status",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/floorplan/build",
-      "tests": [
-        {
-          "file": "tests/binary_floorplan.rs",
-          "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/floorplan/page",
       "tests": [
         {
           "file": "tests/binary_floorplan.rs",
@@ -1318,24 +3480,6 @@
         {
           "file": "tests/binary_floorplan.rs",
           "name": "floorplan_serves_status_stores_and_viewer_hooks"
-        }
-      ]
-    },
-    {
-      "method": "POST",
-      "path": "/api/git/inventory",
-      "tests": [
-        {
-          "file": "tests/binary_git_routes.rs",
-          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
         }
       ]
     },
@@ -1511,6 +3655,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/git/inventory",
+      "tests": [
+        {
+          "file": "tests/binary_git_routes.rs",
+          "name": "git_worktree_routes_create_and_remove_sibling_worktrees_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "credential_issuance_and_revocation_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
+        }
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/git/pr-checks",
       "tests": [
         {
@@ -1604,56 +3766,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/github-apps",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_github_app_routes.rs",
-          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/github/apps/callback",
-      "tests": [
-        {
-          "file": "tests/binary_agent_github_apps.rs",
-          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/github/apps/webhook",
       "tests": [
         {
           "file": "tests/binary_agent_github_apps.rs",
           "name": "agent_github_app_routes_and_intake_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/jait-todos/:id",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/jait-todos/:id",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
         }
       ]
     },
@@ -1678,48 +3796,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/jobs",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/jobs",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/jobs/:id",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/jobs/:id",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/jobs/:id",
       "tests": [
         {
           "file": "tests/binary_jobs_routes.rs",
@@ -1738,52 +3816,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/jobs/:id/runs",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/jobs/:id/runs/:runId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_90.rs",
-          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/jobs/:id/trigger",
       "tests": [
         {
           "file": "tests/binary_jobs_routes.rs",
           "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/jobs/providers/available",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/live-view/:port/focus",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
         }
       ]
     },
@@ -1798,26 +3836,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/maintenance/runs",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "maintenance_reads_persisted_runs_with_node_filter_and_limit"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/maintenance/runs/:id",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "maintenance_reads_persisted_runs_with_node_filter_and_limit"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/meeting-recordings/ask",
       "tests": [
@@ -1828,28 +3846,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/meeting-recordings/jobs",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/meeting-recordings/jobs",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/meeting-recordings/jobs/:id",
       "tests": [
         {
           "file": "tests/binary_plans_routes.rs",
@@ -1860,26 +3858,6 @@
     {
       "method": "POST",
       "path": "/api/meeting-recordings/jobs/:id/attachments",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/meeting-recordings/jobs/:id/attachments/:attachmentId",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/meeting-recordings/jobs/:id/audio",
       "tests": [
         {
           "file": "tests/binary_plans_routes.rs",
@@ -1918,138 +3896,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/meeting-recordings/notes",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/notes/:id",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/meeting-recordings/notes/:id",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/notes/:id/attachments/:attachmentId",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/meeting-recordings/preview",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_settings_and_live_preview_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/settings",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_settings_and_live_preview_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/meeting-recordings/settings",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_dictation_label_persists_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/meeting-recordings/settings",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_settings_and_live_preview_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/speaker-profiles",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/meeting-recordings/speaker-profiles/:id",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/meeting-recordings/speaker-profiles/:id",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/speaker-profiles/:id/sample",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/meeting-recordings/speaker-profiles/collection",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/meeting-recordings/summary-models",
       "tests": [
         {
           "file": "tests/binary_plans_routes.rs",
@@ -2078,62 +3926,12 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/messenger",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/messenger",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/messenger",
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/messenger/bridge-accounts/teams",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/messenger/bridge-reauth/teams",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/messenger/bridge-reauth/teams",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
         }
       ]
     },
@@ -2148,12 +3946,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/messenger/bridge-status",
+      "method": "POST",
+      "path": "/api/messenger/bridge-reauth/teams/passkey",
       "tests": [
         {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+          "file": "tests/binary_parity_routes.rs",
+          "name": "teams_passkey_and_calendar_authorization_work_through_the_binary"
         }
       ]
     },
@@ -2218,50 +4016,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/messenger/presence",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/messenger/presence",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/messenger/search",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
-        },
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mobile-update/check",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "release_routes_report_upstream_failures_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/mobile/consent/:id/approve",
       "tests": [
@@ -2278,26 +4032,6 @@
         {
           "file": "tests/mobile_consent_decisions.rs",
           "name": "mobile_decisions_resolve_pending_consent_for_the_session_owner_only"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mobile/consent/pending",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "mobile_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mobile/devices",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "mobile_routes_through_the_binary"
         }
       ]
     },
@@ -2322,16 +4056,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/mobile/discovery",
-      "tests": [
-        {
-          "file": "tests/binary_mobile.rs",
-          "name": "mobile_device_flow_runs_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/mobile/notifications/read",
       "tests": [
@@ -2342,58 +4066,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/mobile/os-tool/sessions",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "mobile_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mobile/push-devices",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/mobile/push-devices/:deviceId",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/mobile/push-devices/test",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mobile/routines",
-      "tests": [
-        {
-          "file": "tests/binary_mobile_routes.rs",
-          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/mobile/routines/:kind",
       "tests": [
         {
           "file": "tests/binary_mobile_routes.rs",
@@ -2412,36 +4086,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/network/devices",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/network/interfaces",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/network/nodes",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/network/nodes/register",
       "tests": [
@@ -2454,16 +4098,6 @@
     {
       "method": "POST",
       "path": "/api/network/scan",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/network/scan/latest",
       "tests": [
         {
           "file": "tests/binary_network_security_routes.rs",
@@ -2492,82 +4126,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/network/topology",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/nodes/:id/credential",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "node_credentials_enforce_ownership_and_revocation_through_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/nodes/:id/credential",
       "tests": [
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "node_credentials_enforce_ownership_and_revocation_through_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/persona-agents",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/persona-agents/:id",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        },
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/persona-agents/:id",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        },
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "persona_agent_chat_through_the_binary"
-        },
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
         }
       ]
     },
@@ -2578,26 +4142,6 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "persona_agent_chat_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plan-runs",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_90.rs",
-          "name": "plan_run_views_include_live_approvals_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plan-runs/:runId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_90.rs",
-          "name": "plan_run_views_include_live_approvals_through_the_binary"
         }
       ]
     },
@@ -2632,16 +4176,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/plan-runs/:runId/integration",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_integration_reports_owned_local_review_branch_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/plan-runs/:runId/resume",
       "tests": [
@@ -2652,62 +4186,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/plan-runs/:runId/tasks/:taskId/attempts",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "persisted_plan_runs_and_attempts_are_projected_for_the_owner"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plan-templates",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "built_in_plan_templates_are_available_to_signed_in_users_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/plan-templates/:id/instantiate",
       "tests": [
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_template_instantiation_validates_and_returns_proposed_tasks_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/plans/:id",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plans/:id",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/plans/:id",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_routes_through_the_binary"
         }
       ]
     },
@@ -2748,76 +4232,6 @@
         {
           "file": "tests/binary_plans_routes.rs",
           "name": "plan_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plugins",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
-        },
-        {
-          "file": "tests/binary_plugins_routes.rs",
-          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/plugins/:id",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
-        },
-        {
-          "file": "tests/binary_plugins_routes.rs",
-          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plugins/:id",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
-        },
-        {
-          "file": "tests/binary_plugins_routes.rs",
-          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/plugins/:id/config",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
-        },
-        {
-          "file": "tests/binary_plugins_routes.rs",
-          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/plugins/:id/config",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "plugin_records_are_discovered_configured_disabled_and_uninstalled_through_binary"
-        },
-        {
-          "file": "tests/binary_plugins_routes.rs",
-          "name": "plugin_routes_discover_persist_configure_and_toggle_through_the_binary"
         }
       ]
     },
@@ -2876,46 +4290,12 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/preview/devtools/:grantId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/preview/history",
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch3.rs",
           "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/preview/inspect/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/preview/logs/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_reads_are_owner_scoped_through_the_binary"
         }
       ]
     },
@@ -2960,30 +4340,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/preview/screenshot/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/preview/session/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_reads_are_owner_scoped_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/preview/share",
       "tests": [
@@ -3024,16 +4380,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/project/backup",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/project/create-directory",
       "tests": [
@@ -3064,36 +4410,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/project/download",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/project/info",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/project/list",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/project/move",
       "tests": [
@@ -3114,16 +4430,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/project/read",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/project/rename",
       "tests": [
@@ -3136,26 +4442,6 @@
     {
       "method": "POST",
       "path": "/api/project/reveal",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/project/search",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/project/stat",
       "tests": [
         {
           "file": "tests/binary_project_files.rs",
@@ -3194,20 +4480,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/projects",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/projects",
       "tests": [
@@ -3218,66 +4490,8 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/projects/:id",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/:id",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_serves_granted_filesystem_and_shuts_down"
-        },
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/projects/:id",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/:id/members",
-      "tests": [
-        {
-          "file": "tests/binary_project_membership.rs",
-          "name": "project_membership_is_owner_managed_and_revocable"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/projects/:id/members",
-      "tests": [
-        {
-          "file": "tests/binary_project_membership.rs",
-          "name": "project_membership_is_owner_managed_and_revocable"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/projects/:id/members/:userId",
       "tests": [
         {
           "file": "tests/binary_project_membership.rs",
@@ -3316,106 +4530,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/projects/:id/sessions",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/projects/:id/sessions",
       "tests": [
         {
           "file": "tests/binary_state_consent.rs",
           "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/:id/state",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/projects/:id/state",
-      "tests": [
-        {
-          "file": "tests/binary_project_files.rs",
-          "name": "project_files_are_confined_and_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/:id/subtree",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/{}/skill-proposals",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch4.rs",
-          "name": "project_skill_proposals_are_reviewed_by_the_owner_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/projects/archived",
-      "tests": [
-        {
-          "file": "tests/binary_project_repository_assignment.rs",
-          "name": "permanent_archive_deletion_is_atomic_and_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/archived",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/last-active",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/projects/search",
-      "tests": [
-        {
-          "file": "tests/binary_move_trust.rs",
-          "name": "session_move_trust_and_project_search_through_the_binary"
-        },
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "credential_issuance_and_revocation_are_owner_scoped"
         }
       ]
     },
@@ -3430,42 +4550,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/provider-accounts",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/provider-accounts",
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch1.rs",
           "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/provider-accounts/:id",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_100_batch1.rs",
-          "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/provider-accounts/:id",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
         }
       ]
     },
@@ -3476,16 +4566,6 @@
         {
           "file": "tests/binary_coverage_100_batch1.rs",
           "name": "provider_account_lifecycle_opencode_go_and_codex_reset_credit_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/provider-usage",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
         }
       ]
     },
@@ -3536,26 +4616,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/provider-usage/summary",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/providers",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/providers/:id/auth/login",
       "tests": [
@@ -3580,26 +4640,6 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "login_terminal_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/providers/:id/auth/login/terminal/:terminalId",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "login_terminal_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/providers/:id/auth/login/terminal/:terminalId",
       "tests": [
@@ -3620,30 +4660,6 @@
         {
           "file": "tests/binary_providers_routes.rs",
           "name": "configured_acp_agent_managed_auth_status_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/providers/:id/auth/status",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_routes_through_the_binary"
-        },
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "configured_acp_agent_managed_auth_status_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/providers/:id/models",
-      "tests": [
-        {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "builtin_provider_models_and_reset_through_the_binary"
         }
       ]
     },
@@ -3692,16 +4708,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/reminders",
-      "tests": [
-        {
-          "file": "tests/binary_reminders.rs",
-          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/reminders",
       "tests": [
@@ -3712,138 +4718,18 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/reminders/:id",
-      "tests": [
-        {
-          "file": "tests/binary_reminders.rs",
-          "name": "engine_memories_are_listed_and_forgotten_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/reminders/:id",
-      "tests": [
-        {
-          "file": "tests/binary_reminders.rs",
-          "name": "reminders_are_isolated_by_owner_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/reminders/export.md",
-      "tests": [
-        {
-          "file": "tests/binary_reminders.rs",
-          "name": "reminders_are_isolated_by_owner_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/repo-proposals/:id",
-      "tests": [
-        {
-          "file": "tests/binary_repo_proposals_routes.rs",
-          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/repo-proposals/:id",
-      "tests": [
-        {
-          "file": "tests/binary_repo_proposals_routes.rs",
-          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repos",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repos",
       "tests": [
         {
           "file": "tests/binary_repos.rs",
           "name": "repository_crud_and_strategy_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/repos/:id",
-      "tests": [
-        {
-          "file": "tests/binary_repos.rs",
-          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/repos/:id",
-      "tests": [
-        {
-          "file": "tests/binary_repos.rs",
-          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repos/:id/pull-requests",
-      "tests": [
-        {
-          "file": "tests/binary_git_routes.rs",
-          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repos/:id/pull-requests/:number",
-      "tests": [
-        {
-          "file": "tests/binary_git_routes.rs",
-          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/repos/:id/pull-requests/:number",
-      "tests": [
-        {
-          "file": "tests/binary_git_routes.rs",
-          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
         }
       ]
     },
     {
       "method": "POST",
       "path": "/api/repos/:id/pull-requests/:number/comments",
-      "tests": [
-        {
-          "file": "tests/binary_git_routes.rs",
-          "name": "github_forge_routes_use_the_owner_token_after_network_consent_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repos/:id/pull-requests/:number/diff",
       "tests": [
         {
           "file": "tests/binary_git_routes.rs",
@@ -3882,26 +4768,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/repos/:id/strategy",
-      "tests": [
-        {
-          "file": "tests/binary_repos.rs",
-          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/repos/:id/strategy",
-      "tests": [
-        {
-          "file": "tests/binary_repos.rs",
-          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repos/:id/strategy/generate",
       "tests": [
@@ -3916,16 +4782,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/repos/:repoId/plans",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repos/:repoId/plans",
       "tests": [
@@ -3936,28 +4792,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/repos/:repoId/proposals",
-      "tests": [
-        {
-          "file": "tests/binary_repo_proposals_routes.rs",
-          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repos/:repoId/proposals",
-      "tests": [
-        {
-          "file": "tests/binary_repo_proposals_routes.rs",
-          "name": "repository_todos_and_proposal_aliases_are_owner_scoped"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repos/:repoId/todos",
       "tests": [
         {
           "file": "tests/binary_repo_proposals_routes.rs",
@@ -4010,40 +4846,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/screen-share/chat/:chatId",
-      "tests": [
-        {
-          "file": "tests/binary_screen_share_routes.rs",
-          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/screen-share/control/:operation",
       "tests": [
         {
           "file": "tests/binary_screen_share_routes.rs",
           "name": "screen_share_control_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/screen-share/devices",
-      "tests": [
-        {
-          "file": "tests/binary_screen_share_routes.rs",
-          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
         }
       ]
     },
@@ -4128,20 +4936,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/screen-share/state",
-      "tests": [
-        {
-          "file": "tests/binary_screen_share_routes.rs",
-          "name": "screen_share_routes_and_ws_broadcasts_work_through_the_binary"
-        },
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/screen-share/stop",
       "tests": [
@@ -4170,38 +4964,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/secrets",
-      "tests": [
-        {
-          "file": "tests/binary_secrets_routes.rs",
-          "name": "secrets_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/secrets",
-      "tests": [
-        {
-          "file": "tests/binary_secrets_routes.rs",
-          "name": "secrets_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/secrets/:id",
-      "tests": [
-        {
-          "file": "tests/binary_secrets_routes.rs",
-          "name": "secrets_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/secrets/requests",
       "tests": [
         {
           "file": "tests/binary_secrets_routes.rs",
@@ -4230,28 +4994,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/security/assessments",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/security/assessments",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/security/assessments/:id",
       "tests": [
         {
           "file": "tests/binary_network_security_routes.rs",
@@ -4284,34 +5028,6 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/api/security/checks/:id",
-      "tests": [
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/security/checks/:id",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        },
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/security/checks/:id/cancel",
       "tests": [
@@ -4322,20 +5038,6 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/security/checks/:id/report",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        },
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
         }
       ]
     },
@@ -4354,36 +5056,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/security/engines",
-      "tests": [
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/security/findings/:id/decision",
-      "tests": [
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "security_workbench_lifecycle_and_monitors_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/security/findings/:id/plan",
       "tests": [
         {
           "file": "tests/binary_security_workbench.rs",
@@ -4434,66 +5108,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/security/workbench",
-      "tests": [
-        {
-          "file": "tests/binary_network_security_routes.rs",
-          "name": "network_security_codegraph_through_the_binary"
-        },
-        {
-          "file": "tests/binary_security_workbench.rs",
-          "name": "security_workbench_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/sessions",
       "tests": [
         {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/sessions/:id",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:id",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/sessions/:id",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
         }
       ]
     },
@@ -4524,36 +5144,6 @@
         {
           "file": "tests/binary_move_trust.rs",
           "name": "session_move_trust_and_project_search_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/sessions/:id/share",
-      "tests": [
-        {
-          "file": "tests/binary_project_membership.rs",
-          "name": "project_membership_is_owner_managed_and_revocable"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:id/state",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/sessions/:id/state",
-      "tests": [
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "patched_queue_starts_when_idle_and_a_stale_snapshot_never_sends_it_twice"
         }
       ]
     },
@@ -4592,26 +5182,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/changes/:changeId",
-      "tests": [
-        {
-          "file": "tests/binary_coverage_90.rs",
-          "name": "job_single_run_and_session_change_routes_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/events",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/sessions/:sessionId/fork",
       "tests": [
@@ -4622,76 +5192,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/loop",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/sessions/:sessionId/loop",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
           "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PUT",
-      "path": "/api/sessions/:sessionId/loop/checks",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/messages",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        },
-        {
-          "file": "tests/binary_chat_session_routes.rs",
-          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/messages/:rowId/tool-call",
-      "tests": [
-        {
-          "file": "tests/binary_chat_session_routes.rs",
-          "name": "chat_transcript_summary_and_owner_tool_details_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/messages/:messageIndex/context-flow",
-      "tests": [
-        {
-          "file": "tests/binary_chat_session_routes.rs",
-          "name": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/plan",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
         }
       ]
     },
@@ -4736,122 +5242,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/runtime",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/shared-stream",
-      "tests": [
-        {
-          "file": "tests/binary_project_membership.rs",
-          "name": "project_membership_is_owner_managed_and_revocable"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/sessions/:sessionId/steer",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
           "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/stream",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/sub-agents/:subAgentId",
-      "tests": [
-        {
-          "file": "tests/binary_chat_session_routes.rs",
-          "name": "message_context_and_sub_agent_bodies_are_read_from_persisted_rows"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/:sessionId/trajectory",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/agent-chats",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/last-active",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/streaming",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/unread-count",
-      "tests": [
-        {
-          "file": "tests/session_unread_count.rs",
-          "name": "unread_count_is_owner_scoped_and_clears_when_viewed"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/skills",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/skills/:id",
-      "tests": [
-        {
-          "file": "tests/binary_skills_discovery.rs",
-          "name": "skill_toggle_updates_the_discovered_registry_through_the_binary"
         }
       ]
     },
@@ -4866,46 +5262,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/store/packages",
-      "tests": [
-        {
-          "file": "tests/binary_store_routes.rs",
-          "name": "store_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/store/skills",
-      "tests": [
-        {
-          "file": "tests/binary_store_routes.rs",
-          "name": "store_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/store/skills/:slug",
-      "tests": [
-        {
-          "file": "tests/binary_store_routes.rs",
-          "name": "store_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/store/skills/:slug",
-      "tests": [
-        {
-          "file": "tests/binary_store_routes.rs",
-          "name": "store_routes_work_natively_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/store/skills/:slug/install",
       "tests": [
@@ -4916,48 +5272,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/surfaces",
-      "tests": [
-        {
-          "file": "tests/binary_terminals_routes.rs",
-          "name": "terminal_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/team-rooms",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/team-rooms",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/team-rooms/:id",
-      "tests": [
-        {
-          "file": "tests/application_mounts.rs",
-          "name": "team_rooms_are_stored_per_user_and_authenticated"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/team-rooms/:id",
       "tests": [
         {
           "file": "tests/binary_misc_routes.rs",
@@ -4976,38 +5292,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/terminals",
-      "tests": [
-        {
-          "file": "tests/binary_terminals_routes.rs",
-          "name": "terminal_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/terminals",
-      "tests": [
-        {
-          "file": "tests/binary_terminal.rs",
-          "name": "explicit_gateway_terminal_is_local_and_remote_ids_are_denied"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/terminals/:id",
-      "tests": [
-        {
-          "file": "tests/binary_terminal.rs",
-          "name": "explicit_gateway_terminal_is_local_and_remote_ids_are_denied"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/terminals/:id",
       "tests": [
         {
           "file": "tests/binary_terminal.rs",
@@ -5046,96 +5332,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/terminals/shells",
-      "tests": [
-        {
-          "file": "tests/binary_terminals_routes.rs",
-          "name": "terminal_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/threads",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/threads",
       "tests": [
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/threads/:id",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/threads/:id",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/threads/:id",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/threads/:id/activities",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/threads/:id/activities/:activityId/context-flow",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/threads/:id/activities/:activityId/tool-details",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_transcript_pages_and_owner_tool_details_through_the_binary"
         }
       ]
     },
@@ -5180,24 +5382,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/threads/:id/runtime",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "persona_profile_runtime_aggregates_owned_threads_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "thread_turn_waits_for_consent_and_completes_through_the_binary"
-        },
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "thread_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/threads/:id/send",
       "tests": [
@@ -5238,72 +5422,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/tools",
-      "tests": [
-        {
-          "file": "tests/binary_tool_policy.rs",
-          "name": "tool_catalogue_lists_the_runnable_tools_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/tools/execute",
       "tests": [
         {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/tools/sessions.list",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/tools/sessions.status",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "session_sub_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/trust",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/trust/levels",
-      "tests": [
-        {
-          "file": "tests/binary_state_consent.rs",
-          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/trust/levels/:actionType",
-      "tests": [
-        {
-          "file": "tests/binary_move_trust.rs",
-          "name": "session_move_trust_and_project_search_through_the_binary"
         }
       ]
     },
@@ -5328,52 +5452,12 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/update/changelog",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "release_routes_report_upstream_failures_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/update/check",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "update_check_reads_registry_version_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/update/nodes",
-      "tests": [
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "node_update_directory_requires_ownership_and_reports_the_live_grant"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/update/nodes/:nodeId/apply",
       "tests": [
         {
           "file": "tests/binary_ws_messages.rs",
           "name": "node_update_apply_checks_authority_and_correlates_replies_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/user-questions/requests",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "misc_routes_are_owned_through_the_binary"
         }
       ]
     },
@@ -5398,38 +5482,8 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/voice-assistant/status",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/voice/speak",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/voice/state/:sessionId",
-      "tests": [
-        {
-          "file": "tests/binary_voice_routes.rs",
-          "name": "voice_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/voice/state/:sessionId",
       "tests": [
         {
           "file": "tests/binary_voice_routes.rs",
@@ -5468,16 +5522,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/health",
-      "tests": [
-        {
-          "file": "tests/binary_sessions_projects.rs",
-          "name": "sessions_and_projects_are_owned_through_the_binary"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/hooks/agent",
       "tests": [
@@ -5506,26 +5550,6 @@
       ]
     },
     {
-      "method": "DELETE",
-      "path": "/mcp",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
-        }
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/mcp",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/mcp",
       "tests": [
@@ -5546,16 +5570,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/mcp/sse",
-      "tests": [
-        {
-          "file": "tests/binary_misc_routes.rs",
-          "name": "mcp_event_streams_route_requests_only_to_the_open_owner_connection"
-        }
-      ]
-    },
-    {
       "method": "POST",
       "path": "/mcp/sse",
       "tests": [
@@ -5566,62 +5580,118 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/preview/:previewToken/devtools/:grantId/*",
+      "method": "PUT",
+      "path": "/api/agents/:agentId/github-app/intake",
       "tests": [
         {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_github_app_routes.rs",
+          "name": "github_app_connections_and_intake_are_persisted_and_owner_scoped"
         }
       ]
     },
     {
-      "method": "GET",
-      "path": "/preview/:previewToken/file/:encodedPath",
+      "method": "PUT",
+      "path": "/api/meeting-recordings/jobs/:id/audio",
       "tests": [
         {
-          "file": "tests/preview_file_mounts.rs",
-          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
         }
       ]
     },
     {
-      "method": "GET",
-      "path": "/preview/:previewToken/file/:encodedPath/*",
+      "method": "PUT",
+      "path": "/api/meeting-recordings/notes/:id",
       "tests": [
         {
-          "file": "tests/preview_file_mounts.rs",
-          "name": "dev_file_and_preview_file_are_scoped_to_owned_projects"
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
         }
       ]
     },
     {
-      "method": "GET",
-      "path": "/preview/:previewToken/live/:port/focus",
+      "method": "PUT",
+      "path": "/api/meeting-recordings/settings",
       "tests": [
         {
-          "file": "tests/binary_coverage_100_batch3.rs",
-          "name": "live_view_focus_websockify_and_browser_devtools_http_and_ws_through_the_binary"
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_settings_and_live_preview_through_the_binary"
         }
       ]
     },
     {
-      "method": "ALL",
-      "path": "/preview/:previewToken/proxy/:port",
+      "method": "PUT",
+      "path": "/api/meeting-recordings/speaker-profiles/collection",
+      "tests": [
+        {
+          "file": "tests/binary_voice_routes.rs",
+          "name": "voice_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/messenger/presence",
+      "tests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_http_sync_presence_media_keys_and_commands_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/mobile/routines/:kind",
+      "tests": [
+        {
+          "file": "tests/binary_mobile_routes.rs",
+          "name": "push_devices_and_routines_are_owner_scoped_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/persona-agents/:id",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "thread_routes_through_the_binary"
+        },
+        {
+          "file": "tests/binary_misc_routes.rs",
+          "name": "persona_agent_chat_through_the_binary"
+        },
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary"
+        },
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "authenticated_node_hello_bootstraps_a_revocable_credential"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/repos/:id/strategy",
+      "tests": [
+        {
+          "file": "tests/binary_repos.rs",
+          "name": "repository_crud_and_strategy_are_owned_through_the_binary"
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sessions/:sessionId/loop/checks",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
-        }
-      ]
-    },
-    {
-      "method": "ALL",
-      "path": "/preview/:previewToken/proxy/:port/*",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "preview_lifecycle_and_dev_proxy_work_through_the_binary"
+          "name": "session_loop_checks_plan_and_retry_tool_work_through_the_binary"
         }
       ]
     }
@@ -7312,146 +7382,7 @@
   ],
   "services": [
     {
-      "name": "previewBrowserUrlRefresh",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "managed_preview_live_view_works_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "projectWatcher",
-      "tests": [
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "filesystem_changes_follow_the_owned_surface_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "scheduler",
-      "tests": [
-        {
-          "file": "tests/binary_jobs_routes.rs",
-          "name": "jobs_routes_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "planRunRecovery",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "plan_runs_recover_and_cancel_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "meetingJobs",
-      "tests": [
-        {
-          "file": "tests/binary_plans_routes.rs",
-          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "threadRestartRecovery",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
-        }
-      ]
-    },
-    {
-      "name": "databaseRetention",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "gateway_schedules_database_retention_using_host_policy"
-        },
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown"
-        }
-      ]
-    },
-    {
-      "name": "threadRecoverySweep",
-      "tests": [
-        {
-          "file": "tests/binary_thread_routes.rs",
-          "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
-        }
-      ]
-    },
-    {
-      "name": "wsHub",
-      "tests": [
-        {
-          "file": "tests/binary_ws_messages.rs",
-          "name": "hub_heartbeat_pings_idle_sockets_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "emailInboxRefresh",
-      "tests": [
-        {
-          "file": "tests/binary_email_refresh.rs",
-          "name": "email_inbox_refresh_warms_owner_cache_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "primaryLink",
-      "tests": [
-        {
-          "file": "tests/binary_node_credentials.rs",
-          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
-        }
-      ]
-    },
-    {
-      "name": "telegramLongPolling",
-      "tests": [
-        {
-          "file": "tests/binary_channels_routes.rs",
-          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "channelAutoStart",
-      "tests": [
-        {
-          "file": "tests/binary_channels_routes.rs",
-          "name": "enabled_channels_auto_start_on_gateway_restart_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "diskJanitor",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
       "name": "browserDevtoolsGrantCleanup",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "terminalReaper",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
@@ -7469,11 +7400,20 @@
       ]
     },
     {
-      "name": "cliSessionIdleReaper",
+      "name": "browserSandboxBootCleanup",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
           "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "channelAutoStart",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "enabled_channels_auto_start_on_gateway_restart_through_the_binary"
         }
       ]
     },
@@ -7487,16 +7427,7 @@
       ]
     },
     {
-      "name": "personaSelfCheck",
-      "tests": [
-        {
-          "file": "tests/binary_thread_turns.rs",
-          "name": "persona_self_check_starts_a_supervised_owned_turn_on_restart"
-        }
-      ]
-    },
-    {
-      "name": "teamChatRecovery",
+      "name": "cliSessionIdleReaper",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
@@ -7505,7 +7436,20 @@
       ]
     },
     {
-      "name": "orchestratorWorktreeSweep",
+      "name": "databaseRetention",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_schedules_database_retention_using_host_policy"
+        },
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown"
+        }
+      ]
+    },
+    {
+      "name": "diskJanitor",
       "tests": [
         {
           "file": "tests/binary_session_routes.rs",
@@ -7514,61 +7458,16 @@
       ]
     },
     {
-      "name": "orchestratorLeaseHeartbeat",
+      "name": "emailInboxRefresh",
       "tests": [
         {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "orchestratorStandby",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "threadReviewSync",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "browserSandboxBootCleanup",
-      "tests": [
-        {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "pluginBootstrap",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+          "file": "tests/binary_email_refresh.rs",
+          "name": "email_inbox_refresh_warms_owner_cache_through_the_binary"
         }
       ]
     },
     {
       "name": "graphifyBootstrap",
-      "tests": [
-        {
-          "file": "tests/binary_boot_services.rs",
-          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
-        }
-      ]
-    },
-    {
-      "name": "sandboxMaintenance",
       "tests": [
         {
           "file": "tests/binary_boot_services.rs",
@@ -7586,11 +7485,11 @@
       ]
     },
     {
-      "name": "providerUpdateChecks",
+      "name": "meetingJobs",
       "tests": [
         {
-          "file": "tests/binary_providers_routes.rs",
-          "name": "provider_update_checks_background_service_populates_and_refreshes_provider_updates"
+          "file": "tests/binary_plans_routes.rs",
+          "name": "meeting_jobs_review_retry_and_resume_through_the_binary"
         }
       ]
     },
@@ -7622,6 +7521,132 @@
       ]
     },
     {
+      "name": "orchestratorLeaseHeartbeat",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "orchestratorStandby",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "orchestratorWorktreeSweep",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "personaSelfCheck",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "persona_self_check_starts_a_supervised_owned_turn_on_restart"
+        }
+      ]
+    },
+    {
+      "name": "planRunRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_plans_routes.rs",
+          "name": "plan_runs_recover_and_cancel_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "pluginBootstrap",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "previewBrowserUrlRefresh",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "managed_preview_live_view_works_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "primaryLink",
+      "tests": [
+        {
+          "file": "tests/binary_node_credentials.rs",
+          "name": "outbound_primary_link_reconnects_with_saved_credential_after_registration"
+        }
+      ]
+    },
+    {
+      "name": "projectWatcher",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "filesystem_changes_follow_the_owned_surface_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "providerUpdateChecks",
+      "tests": [
+        {
+          "file": "tests/binary_providers_routes.rs",
+          "name": "provider_update_checks_background_service_populates_and_refreshes_provider_updates"
+        }
+      ]
+    },
+    {
+      "name": "sandboxMaintenance",
+      "tests": [
+        {
+          "file": "tests/binary_boot_services.rs",
+          "name": "boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "scheduler",
+      "tests": [
+        {
+          "file": "tests/binary_jobs_routes.rs",
+          "name": "jobs_routes_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "teamChatRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "teamsCalendarAuthorization",
+      "tests": [
+        {
+          "file": "tests/binary_parity_routes.rs",
+          "name": "teams_passkey_and_calendar_authorization_work_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "teamsReauthFlowPoll",
       "tests": [
         {
@@ -7640,11 +7665,65 @@
       ]
     },
     {
+      "name": "telegramLongPolling",
+      "tests": [
+        {
+          "file": "tests/binary_channels_routes.rs",
+          "name": "channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "terminalReaper",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "threadRecoverySweep",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
+        }
+      ]
+    },
+    {
+      "name": "threadRestartRecovery",
+      "tests": [
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
+        }
+      ]
+    },
+    {
+      "name": "threadReviewSync",
+      "tests": [
+        {
+          "file": "tests/binary_session_routes.rs",
+          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+        }
+      ]
+    },
+    {
       "name": "whatsappConnection",
       "tests": [
         {
           "file": "tests/binary_coverage_100_batch4.rs",
           "name": "msteams_webhook_listener_and_whatsapp_connection_through_the_binary"
+        }
+      ]
+    },
+    {
+      "name": "wsHub",
+      "tests": [
+        {
+          "file": "tests/binary_ws_messages.rs",
+          "name": "hub_heartbeat_pings_idle_sockets_through_the_binary"
         }
       ]
     }

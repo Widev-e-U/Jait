@@ -557,6 +557,7 @@ pub struct Application {
     /// Shared Matrix messenger routes and background connection/presence/reauth services.
     messenger_bridge: Arc<crate::services::messenger_bridge::MessengerBridge>,
     messenger: Arc<crate::routes::messenger::NativeMessengerService>,
+    browser_profiles: crate::routes::browser_profiles::BrowserProfilesState,
 }
 
 struct SchedulerOwner {
@@ -1117,6 +1118,12 @@ impl Application {
         // One queue backs both the chat executor and the consent routes, so an approval
         // reaches the tool call that is waiting on it.
         let consent = crate::security::consent_manager::ConsentManager::default();
+        consent.set_tool_approval_store(Arc::new(
+            crate::security::consent_manager::DatabaseWorkerToolApprovalStore::new(
+                auth.worker(),
+                tokio::runtime::Handle::current(),
+            ),
+        ));
         // Network Git prompts go through the same queue and need the owner's approval.
         let git_network = super::git_network::NetworkGuard::new(consent.clone());
         let nodes = Arc::new(crate::runtime::node_ws::ComposedNodes::new(
@@ -1132,6 +1139,24 @@ impl Application {
             state_dir.clone(),
             Arc::downgrade(&ws_hub),
         ));
+        let gateway_port = listener.local_addr().map(|a| a.port()).unwrap_or(3100);
+        {
+            let calendar_for_teams = calendar.clone();
+            messenger.set_teams_calendar_authorization(Arc::new(move |user_id| {
+                let calendar_for_teams = calendar_for_teams.clone();
+                let base = std::env::var("JAIT_PUBLIC_URL")
+                    .ok()
+                    .map(|s| s.trim().trim_end_matches('/').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("http://localhost:{gateway_port}"));
+                let redirect_uri = format!("{base}/api/email/oauth/callback");
+                Box::pin(async move {
+                    calendar_for_teams
+                        .start_teams_calendar(&user_id, &redirect_uri)
+                        .await
+                })
+            }));
+        }
         messenger_bridge.set_gateway_handler(Some(messenger.gateway_assistant()));
         let owner_events: crate::routes::threads::ThreadLifecycleSink = {
             let hub = ws_hub.clone();
@@ -1252,9 +1277,10 @@ impl Application {
             )
             .with_secrets(secret_input.clone())
         });
-        let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
+        let mut email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
             .await
             .map_err(std::io::Error::other)?;
+        email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
         let email_tools = super::chat_tools::EmailToolMount::new(
             auth.clone(),
@@ -2008,9 +2034,21 @@ impl Application {
             ws_hub.clone(),
         );
         let preview_routes = Arc::new(preview_routes);
+        let browser_profiles = crate::routes::browser_profiles::BrowserProfilesState::new(
+            crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
+            live_view_ports.clone(),
+            Arc::new(crate::routes::browser_profiles::ContainerProfileBrowserLauncher),
+        );
         let router = router
             .merge(preview_routes.as_ref().clone().router())
             .merge(crate::routes::preview_file::PreviewFileRoutes { auth: auth.clone() }.router())
+            .merge(
+                crate::routes::browser_profiles::BrowserProfilesRoutes {
+                    auth: auth.clone(),
+                    state: browser_profiles.clone(),
+                }
+                .router(),
+            )
             .merge(
                 crate::routes::browser_screenshot::BrowserScreenshotRoutes { auth: auth.clone() }
                     .router(),
@@ -2228,6 +2266,9 @@ impl Application {
             crate::routes::messenger::MessengerRoutes {
                 auth: auth.clone(),
                 service: messenger.clone(),
+                user_secrets: Some(crate::services::user_secrets::UserSecretService::new(
+                    &secrets_key,
+                )),
             }
             .router(),
         );
@@ -2296,6 +2337,7 @@ impl Application {
                 provider_login_watches,
                 messenger_bridge,
                 messenger,
+                browser_profiles,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -2716,6 +2758,7 @@ impl Application {
         };
         let shutdown_messenger = self.messenger.clone();
         let shutdown_messenger_bridge = self.messenger_bridge.clone();
+        let shutdown_browser_profiles = self.browser_profiles.clone();
         let shutdown_channels = self.channels.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
@@ -2741,6 +2784,7 @@ impl Application {
             sandbox_maintenance_stop.cancel();
             shutdown_messenger.stop_all_reauth();
             shutdown_messenger_bridge.stop();
+            shutdown_browser_profiles.close_all().await;
             let _ = messenger_conn_task.await;
             let _ = messenger_presence_task.await;
             let _ = messenger_bridge_probe_task.await;

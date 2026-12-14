@@ -3544,6 +3544,28 @@ async fn admit_thread_turn(
         Err(_) => return auth::internal_error(),
     };
     let status = status.unwrap_or_default();
+    let remote_node = execution_node
+        .as_deref()
+        .filter(|node| !node.is_empty() && *node != "gateway");
+    if action == ThreadAction::Steer
+        && let Some(handoff) = &handoff
+    {
+        let native_provider = selection
+            .provider
+            .as_deref()
+            .is_none_or(|provider| provider == "jait");
+        if !native_provider
+            || remote_node.is_some()
+            || repository_device.is_some()
+            || handoff.allowed_tools.is_some()
+            || handoff.requires_supervision()
+        {
+            return response(
+                403,
+                json!({"error": "The active thread cannot enforce this team handoff's permissions."}),
+            );
+        }
+    }
     if action == ThreadAction::Resume {
         if !matches!(status.as_str(), "error" | "interrupted")
             || matches!(pr_state.as_deref(), Some("merged" | "closed"))
@@ -3581,9 +3603,6 @@ async fn admit_thread_turn(
     } else {
         None
     };
-    let remote_node = execution_node
-        .as_deref()
-        .filter(|node| !node.is_empty() && *node != "gateway");
     if let Some(handoff) = &handoff {
         // The native path enforces the stored scope in turn preparation (mode +
         // exact tool list + origin-session consent). Remote nodes, repository

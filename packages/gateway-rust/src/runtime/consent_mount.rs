@@ -205,6 +205,15 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             Ok(approved)
         })
     };
+    let permissions = crate::security::tool_profiles::get_profile("coding")
+        .map(|profile| {
+            profile
+                .values()
+                .into_iter()
+                .map(|entry| entry.snapshot())
+                .collect()
+        })
+        .unwrap_or_default();
     ConsentRoutes {
         auth: auth.clone(),
         manager,
@@ -215,8 +224,8 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         claim: Some(claim),
         batch_claim: Some(batch_claim),
         lane: BlockingLane::new(NonZeroU16::new(4).unwrap()),
-        active_profile_name: None,
-        permissions: Vec::new(),
+        active_profile_name: Some("coding".into()),
+        permissions,
     }
 }
 

@@ -47,6 +47,24 @@ pub struct ConsentRequestPolicy {
     pub known_tool: bool,
     pub source: PolicySource,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalScope {
+    Once,
+    Forever,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApproveForeverResult {
+    Approved,
+    Missing,
+    Unavailable,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolApprovalRecord {
+    pub tool_name: String,
+    pub approved_at: String,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsentRequest {
@@ -61,6 +79,8 @@ pub struct ConsentRequest {
     pub created_at: String,
     pub expires_at: String,
     pub status: ConsentStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_approve_forever: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +90,8 @@ pub struct ConsentDecision {
     pub approved: bool,
     pub decided_at: String,
     pub decided_via: DecisionVia,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_scope: Option<ApprovalScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -153,6 +175,198 @@ impl ConsentPersistence for SqliteConsentStore {
             DecisionVia::Timeout => "timeout",
         };
         self.db.lock().unwrap().execute("INSERT INTO consent_log(id,action_id,tool_name,decision,decided_at,decided_via) VALUES(?1,?2,?3,?4,?5,?6)",params![uuidv7().to_string(),request.action_id,request.tool_name,status,decision.decided_at,via]).map(|_|()).map_err(|e|e.to_string())
+    }
+}
+pub trait ToolApprovalStore: Send + Sync {
+    fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApprovalRecord>, String>;
+    fn has_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<bool, String>;
+    fn save_tool_approval(
+        &self,
+        user_id: &str,
+        tool_name: &str,
+        approved_at: &str,
+    ) -> Result<bool, String>;
+    fn remove_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<(), String>;
+    fn clear_tool_approvals(&self, user_id: &str) -> Result<(), String>;
+}
+fn ensure_tool_approvals_table(db: &Connection) -> Result<(), String> {
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS consent_tool_approvals (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            tool_name TEXT NOT NULL,
+            approved_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, tool_name)
+        )",
+        [],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+fn list_tool_approvals_db(
+    db: &Connection,
+    user_id: &str,
+) -> Result<Vec<ToolApprovalRecord>, String> {
+    ensure_tool_approvals_table(db)?;
+    let mut stmt = db
+        .prepare(
+            "SELECT tool_name, approved_at FROM consent_tool_approvals WHERE user_id=?1 ORDER BY tool_name",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([user_id], |row| {
+            Ok(ToolApprovalRecord {
+                tool_name: row.get(0)?,
+                approved_at: row.get(1)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+fn has_tool_approval_db(db: &Connection, user_id: &str, tool_name: &str) -> Result<bool, String> {
+    ensure_tool_approvals_table(db)?;
+    let mut stmt = db
+        .prepare("SELECT 1 FROM consent_tool_approvals WHERE user_id=?1 AND tool_name=?2 LIMIT 1")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt
+        .query(params![user_id, tool_name])
+        .map_err(|e| e.to_string())?;
+    Ok(rows.next().map_err(|e| e.to_string())?.is_some())
+}
+fn save_tool_approval_db(
+    db: &Connection,
+    user_id: &str,
+    tool_name: &str,
+    approved_at: &str,
+) -> Result<bool, String> {
+    ensure_tool_approvals_table(db)?;
+    db.execute(
+        "INSERT INTO consent_tool_approvals(user_id, tool_name, approved_at) VALUES(?1, ?2, ?3) ON CONFLICT(user_id, tool_name) DO NOTHING",
+        params![user_id, tool_name, approved_at],
+    )
+    .map(|_| true)
+    .map_err(|e| e.to_string())
+}
+fn remove_tool_approval_db(db: &Connection, user_id: &str, tool_name: &str) -> Result<(), String> {
+    ensure_tool_approvals_table(db)?;
+    db.execute(
+        "DELETE FROM consent_tool_approvals WHERE user_id=?1 AND tool_name=?2",
+        params![user_id, tool_name],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+fn clear_tool_approvals_db(db: &Connection, user_id: &str) -> Result<(), String> {
+    ensure_tool_approvals_table(db)?;
+    db.execute(
+        "DELETE FROM consent_tool_approvals WHERE user_id=?1",
+        [user_id],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+impl ToolApprovalStore for SqliteConsentStore {
+    fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApprovalRecord>, String> {
+        list_tool_approvals_db(&self.db.lock().unwrap(), user_id)
+    }
+    fn has_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<bool, String> {
+        has_tool_approval_db(&self.db.lock().unwrap(), user_id, tool_name)
+    }
+    fn save_tool_approval(
+        &self,
+        user_id: &str,
+        tool_name: &str,
+        approved_at: &str,
+    ) -> Result<bool, String> {
+        save_tool_approval_db(&self.db.lock().unwrap(), user_id, tool_name, approved_at)
+    }
+    fn remove_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<(), String> {
+        remove_tool_approval_db(&self.db.lock().unwrap(), user_id, tool_name)
+    }
+    fn clear_tool_approvals(&self, user_id: &str) -> Result<(), String> {
+        clear_tool_approvals_db(&self.db.lock().unwrap(), user_id)
+    }
+}
+pub struct DatabaseWorkerToolApprovalStore {
+    worker: crate::db::worker::DatabaseWorker,
+    runtime: tokio::runtime::Handle,
+}
+impl DatabaseWorkerToolApprovalStore {
+    pub fn new(worker: crate::db::worker::DatabaseWorker, runtime: tokio::runtime::Handle) -> Self {
+        Self { worker, runtime }
+    }
+}
+impl ToolApprovalStore for DatabaseWorkerToolApprovalStore {
+    fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApprovalRecord>, String> {
+        let user_id = user_id.to_owned();
+        let worker = self.worker.clone();
+        self.runtime
+            .block_on(async move {
+                worker
+                    .run(move |db| list_tool_approvals_db(db, &user_id).map_err(Into::into))
+                    .await
+            })
+            .map_err(|e| e.to_string())
+    }
+    fn has_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<bool, String> {
+        let (user_id, tool_name) = (user_id.to_owned(), tool_name.to_owned());
+        let worker = self.worker.clone();
+        self.runtime
+            .block_on(async move {
+                worker
+                    .run(move |db| {
+                        has_tool_approval_db(db, &user_id, &tool_name).map_err(Into::into)
+                    })
+                    .await
+            })
+            .map_err(|e| e.to_string())
+    }
+    fn save_tool_approval(
+        &self,
+        user_id: &str,
+        tool_name: &str,
+        approved_at: &str,
+    ) -> Result<bool, String> {
+        let (user_id, tool_name, approved_at) = (
+            user_id.to_owned(),
+            tool_name.to_owned(),
+            approved_at.to_owned(),
+        );
+        let worker = self.worker.clone();
+        self.runtime
+            .block_on(async move {
+                worker
+                    .run(move |db| {
+                        save_tool_approval_db(db, &user_id, &tool_name, &approved_at)
+                            .map_err(Into::into)
+                    })
+                    .await
+            })
+            .map_err(|e| e.to_string())
+    }
+    fn remove_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<(), String> {
+        let (user_id, tool_name) = (user_id.to_owned(), tool_name.to_owned());
+        let worker = self.worker.clone();
+        self.runtime
+            .block_on(async move {
+                worker
+                    .run(move |db| {
+                        remove_tool_approval_db(db, &user_id, &tool_name).map_err(Into::into)
+                    })
+                    .await
+            })
+            .map_err(|e| e.to_string())
+    }
+    fn clear_tool_approvals(&self, user_id: &str) -> Result<(), String> {
+        let user_id = user_id.to_owned();
+        let worker = self.worker.clone();
+        self.runtime
+            .block_on(async move {
+                worker
+                    .run(move |db| clear_tool_approvals_db(db, &user_id).map_err(Into::into))
+                    .await
+            })
+            .map_err(|e| e.to_string())
     }
 }
 pub type RequestObserver = Arc<dyn Fn(SharedRequest) -> Result<(), String> + Send + Sync>;
@@ -308,6 +522,7 @@ fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static st
 }
 pub(crate) struct Pending {
     request: SharedRequest,
+    approval_user_id: Option<String>,
     send: Option<watch::Sender<Answer>>,
     timer: AbortHandle,
     deadline: Instant,
@@ -570,6 +785,7 @@ impl SharedOverrideAuthority {
 struct Inner {
     override_transition: Mutex<()>,
     shared_override_authority: Option<Arc<SharedOverrideAuthority>>,
+    tool_approvals: Mutex<Option<Arc<dyn ToolApprovalStore>>>,
     state: Mutex<State>,
     options: ConsentManagerOptions,
 }
@@ -617,6 +833,7 @@ impl ConsentManager {
             inner: Arc::new(Inner {
                 override_transition: Mutex::new(()),
                 shared_override_authority,
+                tool_approvals: Mutex::new(None),
                 state: Mutex::new(State {
                     recent_decisions: VecDeque::new(),
                     pending: PendingQueue::default(),
@@ -630,9 +847,55 @@ impl ConsentManager {
             }),
         }
     }
+    pub fn set_tool_approval_store(&self, store: Arc<dyn ToolApprovalStore>) {
+        *self.inner.tool_approvals.lock().unwrap() = Some(store);
+    }
+    pub fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApprovalRecord>, String> {
+        let store = self.inner.tool_approvals.lock().unwrap().clone();
+        match store {
+            Some(store) => store.list_tool_approvals(user_id),
+            None => Ok(Vec::new()),
+        }
+    }
+    pub fn has_tool_approval(&self, user_id: &str, tool_name: &str) -> bool {
+        let store = self.inner.tool_approvals.lock().unwrap().clone();
+        match store {
+            Some(store) => store.has_tool_approval(user_id, tool_name).unwrap_or(false),
+            None => false,
+        }
+    }
+    pub fn save_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<bool, String> {
+        let store = self.inner.tool_approvals.lock().unwrap().clone();
+        let Some(store) = store else {
+            return Ok(false);
+        };
+        let now = iso((self.inner.options.clock)())?;
+        store.save_tool_approval(user_id, tool_name, &now)
+    }
+    pub fn remove_tool_approval(&self, user_id: &str, tool_name: &str) -> Result<(), String> {
+        let store = self.inner.tool_approvals.lock().unwrap().clone();
+        if let Some(store) = store {
+            store.remove_tool_approval(user_id, tool_name)?;
+        }
+        Ok(())
+    }
+    pub fn clear_tool_approvals(&self, user_id: &str) -> Result<(), String> {
+        let store = self.inner.tool_approvals.lock().unwrap().clone();
+        if let Some(store) = store {
+            store.clear_tool_approvals(user_id)?;
+        }
+        Ok(())
+    }
     /// Register immediately, before observers run, like the JS Promise executor.
     /// `Err` means the request could not be constructed (invalid expiry).
     pub fn request_consent(&self, input: RequestConsent) -> Result<ConsentHandle, String> {
+        self.request_consent_with_approval_user(input, None)
+    }
+    pub fn request_consent_with_approval_user(
+        &self,
+        input: RequestConsent,
+        approval_user_id: Option<String>,
+    ) -> Result<ConsentHandle, String> {
         let timeout = input
             .timeout_ms
             .unwrap_or(self.inner.options.default_timeout_ms);
@@ -641,6 +904,7 @@ impl ConsentManager {
         if !expires.is_finite() || expires.abs() > 8_640_000_000_000_000.0 {
             return Err("Invalid time value".into());
         }
+        let can_approve_forever = approval_user_id.as_ref().map(|_| true);
         let request = SharedRequest(Arc::new(Mutex::new(ConsentRequest {
             id: uuidv7().to_string(),
             action_id: input.action_id,
@@ -653,6 +917,7 @@ impl ConsentManager {
             created_at: iso(now)?,
             expires_at: iso(expires as i64)?,
             status: ConsentStatus::Pending,
+            can_approve_forever,
         })));
         let id = request.snapshot().id;
         let (send, answer) = watch::channel(Answer::Waiting);
@@ -685,6 +950,7 @@ impl ConsentManager {
             .abort_handle();
             state.pending.insert(Pending {
                 request: request.clone(),
+                approval_user_id,
                 send: Some(send),
                 timer,
                 deadline,
@@ -802,14 +1068,58 @@ impl ConsentManager {
         via: Option<DecisionVia>,
         reason: Option<String>,
     ) -> Result<bool, String> {
+        self.approve_with_scope(id, via, reason, None)
+    }
+    pub fn approve_with_scope(
+        &self,
+        id: &str,
+        via: Option<DecisionVia>,
+        reason: Option<String>,
+        scope: Option<ApprovalScope>,
+    ) -> Result<bool, String> {
         self.decide(
             id,
             true,
             via.unwrap_or(DecisionVia::Click),
             reason,
+            scope,
             false,
             false,
         )
+    }
+    pub fn approve_forever(
+        &self,
+        id: &str,
+        user_id: &str,
+        reason: Option<String>,
+    ) -> Result<ApproveForeverResult, String> {
+        let info = {
+            let state = self.inner.state.lock().unwrap();
+            let Some(index) = state.pending.seq(id) else {
+                return Ok(ApproveForeverResult::Missing);
+            };
+            let pending = &state.pending.entries[&index];
+            (
+                pending.approval_user_id.clone(),
+                pending.request.snapshot().tool_name,
+            )
+        };
+        if info.0.as_deref() != Some(user_id) || !self.save_tool_approval(user_id, &info.1)? {
+            return Ok(ApproveForeverResult::Unavailable);
+        }
+        if self.decide(
+            id,
+            true,
+            DecisionVia::Click,
+            reason,
+            Some(ApprovalScope::Forever),
+            false,
+            false,
+        )? {
+            Ok(ApproveForeverResult::Approved)
+        } else {
+            Ok(ApproveForeverResult::Missing)
+        }
     }
     pub fn reject(
         &self,
@@ -822,6 +1132,7 @@ impl ConsentManager {
             false,
             via.unwrap_or(DecisionVia::Click),
             reason,
+            None,
             false,
             false,
         )
@@ -866,6 +1177,7 @@ impl ConsentManager {
             approved,
             decided_at: prepared.decided_at,
             decided_via: via,
+            approval_scope: None,
             reason,
         };
         let entry = state.pending.remove(index);
@@ -941,6 +1253,7 @@ impl ConsentManager {
                 approved: true,
                 decided_at: prepared.decided_at.clone(),
                 decided_via: DecisionVia::Click,
+                approval_scope: None,
                 reason: reason.clone(),
             };
             let entry = state.pending.remove(index);
@@ -1018,6 +1331,7 @@ impl ConsentManager {
                 approved: true,
                 decided_at: prepared.decided_at.clone(),
                 decided_via: DecisionVia::Click,
+                approval_scope: None,
                 reason: reason.clone(),
             };
             let entry = state.pending.remove(index);
@@ -1094,6 +1408,7 @@ impl ConsentManager {
             approved: false,
             decided_at,
             decided_via: DecisionVia::Auto,
+            approval_scope: None,
             reason: Some(reason.into()),
         };
         {
@@ -1121,16 +1436,19 @@ impl ConsentManager {
             false,
             DecisionVia::Timeout,
             Some("Consent request timed out".into()),
+            None,
             true,
             false,
         )
     }
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &self,
         id: &str,
         approved: bool,
         via: DecisionVia,
         reason: Option<String>,
+        approval_scope: Option<ApprovalScope>,
         timeout: bool,
         cancel_cleanup: bool,
     ) -> Result<bool, String> {
@@ -1172,6 +1490,7 @@ impl ConsentManager {
                 approved,
                 decided_at,
                 decided_via: via,
+                approval_scope,
                 reason,
             };
             let entry = state.pending.remove(index);
