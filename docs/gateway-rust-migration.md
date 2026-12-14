@@ -231,6 +231,15 @@ The provider sends `start-session` over the paired device connection and the
 thread route stops a newly opened session if the owner halted during startup.
 See `packages/gateway/src/routes/threads.ts`, `providers/registry.ts` and
 `providers/remote-cli-provider.ts` under the TypeScript gateway source.
+The reference's `x-jait-settings-access` signature is for settings access.
+For ordinary tools, `resolveMcpToolContext` in `routes/mcp-server.ts` can
+infer execution-backed context from the session or thread when the request
+has no authenticated user. Rust's composed `McpBearerAuth` requires an
+authenticated principal. Paired startup needs a revocable credential scoped
+to the owner, thread, project and device so Rust can preserve that boundary.
+The credential must go only to a trusted gateway origin. The reference
+thread route derives its MCP URL from forwarded or request headers, so that
+URL selection also needs an explicit trust check before attaching a bearer.
 
 Rust has the startup request and timeout in `providers/remote_cli.rs`, the
 paired request transport in `ws/remote_ops.rs`, and a desktop handler in
