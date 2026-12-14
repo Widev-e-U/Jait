@@ -42,6 +42,14 @@ fn unique_review_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a
     unique
 }
 
+fn assert_review_ids_match(expected: &BTreeSet<&str>, actual: &BTreeSet<&str>, label: &str) {
+    if expected != actual {
+        let missing: Vec<_> = expected.difference(actual).copied().collect();
+        let unexpected: Vec<_> = actual.difference(expected).copied().collect();
+        panic!("{label}: missing {missing:#?}; unexpected {unexpected:#?}");
+    }
+}
+
 #[test]
 fn duplicate_source_case_ids_are_rejected_before_execution() {
     assert!(std::panic::catch_unwind(|| unique_review_ids(["same", "same"])).is_err());
@@ -145,15 +153,15 @@ fn reviewed_sources_pass_and_reject_mutations() {
             .flat_map(|s| s["case_ids"].as_array().unwrap())
             .map(|id| id.as_str().unwrap()),
     );
-    assert_eq!(
-        registered,
-        unique_review_ids(cases.iter().map(|c| c.id())),
-        "reviewed vector inventory drift"
+    assert_review_ids_match(
+        &registered,
+        &unique_review_ids(cases.iter().map(|c| c.id())),
+        "reviewed vector inventory drift",
     );
-    assert_eq!(
-        registered,
-        unique_review_ids(REQUIRED_CASES.iter().copied()),
-        "Rust registration drift"
+    assert_review_ids_match(
+        &registered,
+        &unique_review_ids(REQUIRED_CASES.iter().copied()),
+        "Rust registration drift",
     );
     let unique_paths: BTreeSet<_> = sources
         .iter()
