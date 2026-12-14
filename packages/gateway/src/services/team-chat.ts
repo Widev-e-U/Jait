@@ -172,6 +172,7 @@ export function isRetryableDispatchFailure(reason: string): boolean {
 
 export class TeamChatService {
   onDeliveryCompletion?: (completion: DeliveryCompletion) => void;
+  onSelfCheckDeliveryError?: (userId: string, delivery: TeamDelivery, reason: string) => void;
   private dispatch?: (delivery: TeamDelivery, agent: PersonaAgentProfile, prompt: string, authority?: TeamHandoffAuthority) => Promise<{ content: string; delivered?: boolean }>;
   private decisionKeys?: (userId: string) => Record<string, string> | undefined;
   setDecisionKeys(reader: NonNullable<TeamChatService["decisionKeys"]>) { this.decisionKeys = reader; }
@@ -1223,6 +1224,7 @@ export class TeamChatService {
     // also go unhandled).
     let userId = "";
     let agent: PersonaAgentProfile | undefined;
+    let selfCheck = false;
     try {
       const row = this.db.select().from(teamRooms).where(eq(teamRooms.id, delivery.roomId)).get();
       if (!row) throw new Error("Team room no longer exists.");
@@ -1239,6 +1241,7 @@ export class TeamChatService {
       }
       const source = this.db.select({ data: teamMessages.data }).from(teamMessages).where(eq(teamMessages.id, delivery.messageId)).get();
       const authority = source ? readTeamHandoffAuthority(source.data) : undefined;
+      selfCheck = authority?.selfCheck === true;
       const response = await this.dispatch!(delivery, agent, this.deliveryPrompt(userId, message), authority);
       if (this.closed || this.db.select().from(teamDeliveries).where(eq(teamDeliveries.id, delivery.id)).get()?.status !== "running") return;
       const explicit = this.historyAfter(userId, delivery.roomId, message.id).filter(item =>
@@ -1303,6 +1306,7 @@ export class TeamChatService {
       }
       const reason = error instanceof Error ? error.message : "Delivery failed.";
       this.db.update(teamDeliveries).set({ status: reason.startsWith("Execution blocked:") ? "blocked" : "failed", error: reason }).where(eq(teamDeliveries.id, delivery.id)).run();
+      if (selfCheck) this.onSelfCheckDeliveryError?.(userId, delivery, reason);
       // Provider failures cannot rely on another model turn to report a blocker.
       const alreadyBlocked = this.historyAfter(userId, delivery.roomId, delivery.messageId).some(item => item.sender.sourceSessionId === delivery.sessionId && item.kind === "blocked");
       if (agent && !alreadyBlocked) this.post(userId, delivery.roomId, {

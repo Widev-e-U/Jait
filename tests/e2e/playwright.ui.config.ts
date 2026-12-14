@@ -55,7 +55,6 @@ export default defineConfig({
     'team-room-loading.spec.ts',
     'agents-group-panel.spec.ts',
     'team-avatar.spec.ts',
-    'team-activity.spec.ts',
     'team-goal.spec.ts',
     'team-chat-messenger-style.spec.ts',
     'automation-refresh.spec.ts',

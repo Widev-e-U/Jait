@@ -1,34 +1,73 @@
+/* Keep spaces, digits, # and * in the UI font in mixed messages. */
 /* Fluent Emoji Webfont v0.8.5, repacked as COLRv1 WOFF2. See public/licenses/FluentEmojiColor-LICENSE.txt. */
 @font-face {
   font-family: 'Jait Fluent Emoji';
   src: url('../../assets/messenger/FluentEmojiColor.woff2') format('woff2') tech(color-COLRv1);
+  unicode-range: U+200D-2BFF, U+3030, U+303D, U+3297, U+3299, U+FE0F, U+1F000-1FAFF, U+E0020-E007F;
   font-display: swap;
 }
 
 @font-face {
   font-family: 'Local WhatsApp Emoji';
   src: local('WhatsApp Emoji'), local('WhatsAppEmoji');
-}
-
-[data-emoji-service='teams'] .messenger-emoji-glyph {
-  font-family: 'Jait Fluent Emoji', emoji;
-}
-
-[data-emoji-service='whatsapp'] .messenger-emoji-glyph {
-  font-family: 'Local WhatsApp Emoji', emoji;
+  unicode-range: U+200D-2BFF, U+3030, U+303D, U+3297, U+3299, U+FE0F, U+1F000-1FAFF, U+E0020-E007F;
 }
 
 /* Twemoji Webfont v17.0.3. See public/licenses/TwemojiColor-LICENSE.txt. */
 @font-face {
   font-family: 'Jait Twemoji';
   src: url('../../assets/messenger/TwemojiColor.woff2') format('woff2') tech(color-COLRv1);
+  unicode-range: U+200D-2BFF, U+3030, U+303D, U+3297, U+3299, U+FE0F, U+1F000-1FAFF, U+E0020-E007F;
   font-display: swap;
 }
 
-[data-emoji-service='discord'] .messenger-emoji-glyph {
-  font-family: 'Jait Twemoji', emoji;
+/* Device emoji fonts can also cover ASCII keycap bases. Restrict those too. */
+@font-face {
+  font-family: 'Jait Device Emoji';
+  src: local('Apple Color Emoji'), local('Segoe UI Emoji'), local('Noto Color Emoji');
+  unicode-range: U+200D-2BFF, U+3030, U+303D, U+3297, U+3299, U+FE0F, U+1F000-1FAFF, U+E0020-E007F;
 }
 
-[data-emoji-service='telegram'] .messenger-emoji-glyph {
-  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Jait Twemoji', emoji;
+/* A keycap sequence needs its ASCII base in the same font. Try the full
+   faces after the UI font so ordinary digits stay visible. */
+@font-face {
+  font-family: 'Fluent Keycaps';
+  src: url('../../assets/messenger/FluentEmojiColor.woff2') format('woff2') tech(color-COLRv1);
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Twemoji Keycaps';
+  src: url('../../assets/messenger/TwemojiColor.woff2') format('woff2') tech(color-COLRv1);
+  font-display: swap;
+}
+
+[data-emoji-service] {
+  --keycap-emoji: 'Twemoji Keycaps';
+  --device-emoji: 'Jait Device Emoji', 'Jait Twemoji';
+}
+
+[data-emoji-service='teams'] {
+  --keycap-emoji: 'Fluent Keycaps';
+  --messenger-emoji: 'Jait Fluent Emoji', var(--device-emoji);
+}
+
+[data-emoji-service='whatsapp'] {
+  --messenger-emoji: 'Local WhatsApp Emoji', var(--device-emoji);
+}
+
+[data-emoji-service='discord'] {
+  --messenger-emoji: 'Jait Twemoji';
+}
+
+[data-emoji-service='telegram'] {
+  --messenger-emoji: var(--device-emoji);
+}
+
+.messenger-emoji-glyph {
+  font-family: var(--messenger-emoji, var(--device-emoji)), var(--keycap-emoji), emoji;
+}
+
+.messenger-emoji-text {
+  font-family: var(--messenger-emoji), theme('fontFamily.sans'), var(--keycap-emoji);
 }

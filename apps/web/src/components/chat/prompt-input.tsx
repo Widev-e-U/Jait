@@ -3010,6 +3010,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                 ? 'min-h-[36px] max-h-[140px] py-2 px-1.5'
                 : 'min-h-[40px] max-h-[200px] py-2 px-2',
               'whitespace-pre-wrap break-words',
+              messengerService && 'messenger-emoji-text',
               composerDisabled && 'cursor-not-allowed opacity-50',
             )}
             style={{ wordBreak: 'break-word' }}

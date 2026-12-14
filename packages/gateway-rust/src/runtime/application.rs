@@ -1585,7 +1585,6 @@ impl Application {
         let assessments =
             super::channels_mount::assessment_registry().map_err(std::io::Error::other)?;
         let preview_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
-        let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());

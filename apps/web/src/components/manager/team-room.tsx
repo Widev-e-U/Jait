@@ -133,8 +133,8 @@ export interface TeamWorkingAgentMember extends TeamAvatarMember {
 
 /**
  * Right-gutter card for a team chat: only this room's members whose work is
- * in flight (the same active set as TeamActivity: running, waiting, halted
- * or queued). Rows mirror the agent list (SessionRow): spinning avatar for
+ * in flight (running, waiting, halted or queued). Rows mirror the agent
+ * list (SessionRow): spinning avatar for
  * running agents, name, latest-message preview and time, provider icon.
  * Renders nothing when no member is working.
  */

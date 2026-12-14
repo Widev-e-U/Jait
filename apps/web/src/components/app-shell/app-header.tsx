@@ -37,7 +37,6 @@ import type { ThemeMode } from '@/hooks/useAuth'
 
 interface AppHeaderProps {
   agentControl?: React.ReactNode
-  teamActivity?: React.ReactNode
   activeManagerThreads: any
   appPlatform: any
   automation: any
@@ -76,7 +75,6 @@ interface AppHeaderProps {
 export function AppHeader(props: AppHeaderProps) {
   const {
     agentControl,
-    teamActivity,
     activeManagerThreads,
     appPlatform,
     automation,
@@ -189,7 +187,6 @@ export function AppHeader(props: AppHeaderProps) {
 
             </div>
 
-            {teamActivity}
             {!isMobile && agentControl}
             <UpdateButton appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} desktopUpdateLabel={desktopUpdateLabel} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} />
 
