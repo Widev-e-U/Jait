@@ -210,6 +210,7 @@ pub struct McpToolContext {
     pub action_id: String,
     pub progress: Option<ProgressSink>,
     pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
+    pub(crate) paired_grant: Option<crate::providers::paired_mcp::Grant>,
     pub(crate) question_resume: Option<crate::services::input_requests::QuestionResume>,
 }
 
@@ -228,6 +229,7 @@ impl Default for McpToolContext {
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
             acp_revoked: None,
+            paired_grant: None,
             question_resume: None,
         }
     }
@@ -775,7 +777,12 @@ impl McpRoutes {
         query: &HashMap<String, String>,
     ) -> Result<McpToolContext, Response> {
         if let Some(auth) = &self.auth {
-            return auth.resolve(headers, query).await;
+            let context = auth.resolve(headers, query).await?;
+            // Paired callers need a separate executor before any MCP method is available.
+            if context.paired_grant.is_some() {
+                return Err(crate::routes::auth::denied());
+            }
+            return Ok(context);
         }
         let session = headers
             .get("x-jait-session-id")
@@ -1248,6 +1255,44 @@ mod tests {
                 ))
             })
         }
+    }
+
+    #[tokio::test]
+    async fn paired_context_cannot_enter_ordinary_mcp_handlers() {
+        use crate::providers::paired_mcp::{Grant, Scope};
+
+        struct PairedAuth;
+        impl McpAuthenticator for PairedAuth {
+            fn resolve<'a>(
+                &'a self,
+                _headers: &'a HeaderMap,
+                _query: &'a HashMap<String, String>,
+            ) -> BoxFuture<'a, Result<McpToolContext, Response>> {
+                Box::pin(async {
+                    Ok(McpToolContext {
+                        paired_grant: Some(Grant {
+                            scope: Scope {
+                                owner: "owner".into(),
+                                thread: "thread".into(),
+                                chat_session: "session".into(),
+                                project: "project".into(),
+                                project_root: "/workspace".into(),
+                                node: "node".into(),
+                            },
+                            revoked: Default::default(),
+                        }),
+                        ..Default::default()
+                    })
+                })
+            }
+        }
+
+        let state = McpRoutes::new().with_auth(Arc::new(PairedAuth));
+        let error = state
+            .authorize(&HeaderMap::new(), &HashMap::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), crate::routes::auth::denied().status());
     }
 
     fn session_ctx() -> McpToolContext {

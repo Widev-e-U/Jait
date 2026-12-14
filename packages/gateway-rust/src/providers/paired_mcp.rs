@@ -14,6 +14,7 @@ pub const TOKEN_PREFIX: &str = "jait-paired-mcp-";
 pub struct Scope {
     pub owner: String,
     pub thread: String,
+    pub chat_session: String,
     pub project: String,
     pub project_root: String,
     pub node: String,
@@ -140,6 +141,7 @@ mod tests {
         let scope = Scope {
             owner: "owner".into(),
             thread: "thread".into(),
+            chat_session: "session".into(),
             project: "project".into(),
             project_root: "/workspace".into(),
             node: "device".into(),

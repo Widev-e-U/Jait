@@ -332,6 +332,47 @@ fn paired_attachment_project(
     }))
 }
 
+/// Revalidate the paired provider's original binding using persisted authority.
+pub(crate) fn paired_mcp_scope_is_current(
+    db: &rusqlite::Connection,
+    scope: &crate::providers::paired_mcp::Scope,
+) -> rusqlite::Result<bool> {
+    use crate::services::{
+        node_credentials::NodeCredentialsService,
+        node_permissions::{NodeCapability, NodePermissionsService},
+    };
+
+    let bound: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_threads
+         WHERE id = ?1 AND user_id = ?2 AND session_id = ?3 AND execution_node_id = ?4
+           AND status = 'running')",
+        rusqlite::params![scope.thread, scope.owner, scope.chat_session, scope.node],
+        |row| row.get(0),
+    )?;
+    if !bound
+        || NodeCredentialsService::new(Some(db))
+            .owner(&scope.node)?
+            .as_deref()
+            != Some(scope.owner.as_str())
+        || !NodePermissionsService::new(Some(db)).is_granted(&scope.node, NodeCapability::Agent)
+    {
+        return Ok(false);
+    }
+    let Some(session) = SessionService::new(db)
+        .get(&scope.chat_session, Some(&scope.owner))?
+        .filter(|session| session.status.as_deref() == Some("active"))
+    else {
+        return Ok(false);
+    };
+    Ok(
+        paired_attachment_project(db, &scope.owner, &session)?.is_some_and(|project| {
+            project.project == scope.project
+                && project.root == scope.project_root
+                && project.node == scope.node
+        }),
+    )
+}
+
 fn enforce_paired_attachment_authority(
     auth: AuthState,
     expected: PairedAttachmentProject,

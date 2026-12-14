@@ -1366,9 +1366,47 @@ struct McpBearerAuth {
     auth: crate::routes::auth::AuthState,
     project_root: std::path::PathBuf,
     acp: super::acp_mcp::Grants,
+    paired: Option<crate::providers::paired_mcp::Grants>,
 }
 
 impl McpBearerAuth {
+    async fn resolve_paired(
+        &self,
+        token: &str,
+        headers: &axum::http::HeaderMap,
+        query: &std::collections::HashMap<String, String>,
+    ) -> Result<crate::routes::mcp_server::McpToolContext, axum::response::Response> {
+        use crate::routes::auth::{denied, internal_error};
+        let grant = self
+            .paired
+            .as_ref()
+            .and_then(|grants| grants.lookup(token))
+            .ok_or_else(denied)?;
+        let session = grant.scope.chat_session.as_str();
+        if grant.revoked.is_cancelled()
+            || headers
+                .get_all("x-jait-session-id")
+                .iter()
+                .any(|value| value.to_str().ok() != Some(session))
+            || query.get("sessionId").is_some_and(|id| id != session)
+        {
+            return Err(denied());
+        }
+        let scope = grant.scope.clone();
+        let allowed = self
+            .auth
+            .with_database(move |db| super::tools_mount::paired_mcp_scope_is_current(db, &scope))
+            .await
+            .map_err(|_| internal_error())?;
+        if !allowed || grant.revoked.is_cancelled() {
+            return Err(denied());
+        }
+        Ok(crate::routes::mcp_server::McpToolContext {
+            paired_grant: Some(grant),
+            ..Default::default()
+        })
+    }
+
     async fn resolve_acp(
         &self,
         token: &str,
@@ -1441,10 +1479,13 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
                 headers
                     .get(axum::http::header::AUTHORIZATION)
                     .and_then(|v| v.to_str().ok()),
-            )
-            .filter(|token| token.starts_with(super::acp_mcp::TOKEN_PREFIX))
-            {
-                return self.resolve_acp(token, headers, query).await;
+            ) {
+                if token.starts_with(super::acp_mcp::TOKEN_PREFIX) {
+                    return self.resolve_acp(token, headers, query).await;
+                }
+                if token.starts_with(crate::providers::paired_mcp::TOKEN_PREFIX) {
+                    return self.resolve_paired(token, headers, query).await;
+                }
             }
             let user = crate::routes::auth::require_user(&self.auth, headers)
                 .await
@@ -1735,9 +1776,10 @@ pub(crate) fn mcp_routes(
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     mail_and_calendar: super::chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
-    (questions, acp): (
+    (questions, acp, paired): (
         crate::services::input_requests::UserQuestionService,
         super::acp_mcp::Grants,
+        Option<crate::providers::paired_mcp::Grants>,
     ),
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
@@ -1755,6 +1797,7 @@ pub(crate) fn mcp_routes(
                 auth: auth.clone(),
                 project_root,
                 acp,
+                paired,
             })),
     ))
 }
