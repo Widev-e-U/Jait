@@ -2316,28 +2316,6 @@
       ]
     },
     {
-      "path": "packages/gateway/src/routes/architecture.ts",
-      "sha256": "890e77e5e5c18c95c1e6e810b183b644148c0124b9ef610331c64c2b391db911",
-      "review": "Opt-in real authenticated architecture HTTP routes: storage/projection, GET/PUT/HEAD, owner fallback, parser boundaries and partial failed-save effects.",
-      "cases": [
-        {
-          "id": "architecture_routes_auth_cookie_origin_validation_and_real_storage_round_trip",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        },
-        {
-          "id": "architecture_routes_framework_parser_duplicate_query_and_wrong_runtime_types",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        },
-        {
-          "id": "architecture_routes_database_fallback_owner_filter_and_failed_write_file_effects",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/calendar/service.ts",
       "sha256": "5d90f52f72430e9d2b77a245134e800426d34a95258b202be55f17b6bc16ffe9",
       "review": "Opt-in bounded-worker calendar account service; real TypeScript differential checks for ownership, encrypted credentials, OAuth state, device snapshots, token refresh, event aggregation and partial failures. ISO date input boundary documented. Direct callback expiry and state consumption are checked before any token exchange, with the existing exact ten-minute boundary preserved and independent Rust assertions in addition to the differential comparison.",
