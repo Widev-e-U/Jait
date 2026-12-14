@@ -142,9 +142,13 @@ impl Model {
         self.requests.lock().unwrap().push(body);
         let event = if exhaust_rounds {
             tool_call_for(&call_id, "fixture_unavailable_tool", json!({}))
-        } else if last["role"] == "tool" && last["tool_call_id"] == "notify_first" {
+        } else if last["role"] == "tool"
+            && last["tool_call_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("notify_first_"))
+        {
             tool_call_for(
-                "notify_retry",
+                &format!("notify_retry_{}", uuid::Uuid::new_v4()),
                 "user_notify",
                 json!({"message":"Replacement text", "completion":true}),
             )
@@ -182,7 +186,7 @@ impl Model {
                 }
                 content if content.contains("steer please") => text_event("Steered answer."),
                 content if content.contains("send the explicit result") => tool_call_for(
-                    "notify_first",
+                    &format!("notify_first_{}", uuid::Uuid::new_v4()),
                     "user_notify",
                     json!({"message":"Review is ready", "completion":true}),
                 ),
@@ -422,8 +426,14 @@ impl WsClient {
             if payload["threadId"] != thread {
                 continue;
             }
-            if event["type"] == "thread.status" && payload["status"] == status {
-                return activities;
+            if event["type"] == "thread.status" {
+                if payload["status"] == status {
+                    return activities;
+                }
+                assert_ne!(
+                    payload["status"], "error",
+                    "expected {status}, got {payload}"
+                );
             }
             if event["type"] == "thread.activity" {
                 activities.push(payload.clone());
@@ -3338,7 +3348,23 @@ async fn persona_notification_survives_reconnect_and_is_owned_by_the_runner() {
             "{messages}"
         );
         assert!(!messages.contains("Replacement text"));
-        assert!(model.tool_results().to_string().contains("already posted"));
+        // Each run has fresh tool call IDs. Only the completion receipt is reused.
+        {
+            let requests = model.requests.lock().unwrap();
+            let retry = requests.last().unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert_eq!(retry["role"], "tool");
+            assert!(
+                retry["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("already posted"),
+                "{retry}"
+            );
+        }
         let expected = json!({
             "id": id, "synchronized": true, "includeToast": true,
             "link": format!("/chat?sessionId={direct}"), "title": "Helper",
