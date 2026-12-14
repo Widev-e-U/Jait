@@ -182,8 +182,11 @@ commands too, run `packages/gateway-rust/tooling/install-rustc-queue.sh` once
 per host user. It sets `build.rustc-wrapper` in `~/.cargo/config.toml`; delete
 that line to undo. `JAIT_RUSTC_QUEUE=off` skips the queue for one command. Use `node packages/gateway-rust/run.mjs snapshot`
 to get a private gateway executable for a standalone preview or smoke test. The
-command prints its path and saves the binary and input hashes beside it. Use the
-printed path as `SMOKE_GATEWAY_BIN` when running the Rust smoke script.
+command prints its path and saves the binary and input hashes beside it. Pass
+that path as `JAIT_RUST_BINARY` to the Chromium smoke runner at
+`tests/e2e/scripts/run-rust-gateway-smoke.mjs`. If you pass Playwright options,
+include the spec names so Playwright runs the intended suites. The shell smoke
+launcher at `packages/gateway-rust/tooling/smoke/start.sh` uses `SMOKE_GATEWAY_BIN`.
 
 Native build and test logs are under `.jait/artifacts/gateway-rust/cargo-runs/`.
 Focused and full contract runs log to `contract-runs/` in the same directory.

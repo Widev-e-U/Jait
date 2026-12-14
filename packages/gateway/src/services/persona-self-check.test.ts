@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { personaAgentProfileSchema } from "@jait/shared";
+import type { AppConfig } from "../config.js";
+import { migrateDatabase, openDatabase } from "../db/index.js";
+import { ProviderRegistry } from "../providers/registry.js";
+import { AgentControlService } from "./agent-control.js";
+import { callJaitLlmCompletion, resolveJaitLlmConfig } from "./jait-llm.js";
+import { PersonaSelfCheck } from "./persona-self-check.js";
+import { SessionService } from "./sessions.js";
+import { evaluateDecision } from "./system-one.js";
+import { TeamChatService } from "./team-chat.js";
+import { ThreadService } from "./threads.js";
+import type { UserService } from "./users.js";
+
+vi.mock("./system-one.js", async importOriginal => ({
+  ...await importOriginal<typeof import("./system-one.js")>(), evaluateDecision: vi.fn(),
+}));
+vi.mock("./jait-llm.js", () => ({ resolveJaitLlmConfig: vi.fn(), callJaitLlmCompletion: vi.fn() }));
+
+const owner = "owner";
+const profile = personaAgentProfileSchema.parse({
+  id: "james", name: "James", persona: "Check the calendar for material deadlines.", avatar: "James", providerId: "jait",
+  model: "owner-selected-model", repositoryIds: [], skillIds: [], allowedTools: [], paused: false,
+  schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+});
+const decision = (choice: string) => ({ model: "test", answers: { next: { type: "choice" as const, choice } } });
+
+describe("saved-agent self-checks", () => {
+  let database: Awaited<ReturnType<typeof openDatabase>>;
+  let threads: ThreadService;
+  let control: AgentControlService;
+  let team: TeamChatService;
+  let runner: PersonaSelfCheck;
+  let apiKeys: Record<string, string>;
+  const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal) => {});
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    apiKeys = { SYSTEM_ONE_BASE_URL: "http://localhost:9999" };
+    database = await openDatabase(":memory:");
+    migrateDatabase(database.sqlite);
+    threads = new ThreadService(database.db);
+    const sessions = new SessionService(database.db);
+    team = new TeamChatService(database.db, sessions, threads);
+    control = new AgentControlService(database.db, { stopRunning: userId => runner.halt(userId) });
+    team.setHaltGuard(userId => control.isHalted(userId));
+    threads.savePersonaAgent(owner, profile);
+    runner = new PersonaSelfCheck({ db: database.db, config: {} as AppConfig, providers: new ProviderRegistry(),
+      users: { getSettings: () => ({ apiKeys, jaitBackend: "openai" }) } as unknown as UserService,
+      team, control, threads, startThread, chatBusy: () => false, reportError: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    runner?.close();
+    team?.close();
+    database?.sqlite.close();
+    vi.useRealTimers();
+  });
+
+  it("checks on startup and every 30 minutes and keeps idle decisions silent", async () => {
+    vi.useFakeTimers();
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("idle"));
+    runner.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(evaluateDecision).toHaveBeenCalledTimes(2);
+    expect(threads.list(owner)).toEqual([]);
+    expect(startThread).not.toHaveBeenCalled();
+    expect(callJaitLlmCompletion).not.toHaveBeenCalled();
+  });
+
+  it("uses the assigned provider model without System One and opens a supervised, deduplicated update thread", async () => {
+    apiKeys = {};
+    vi.mocked(callJaitLlmCompletion).mockResolvedValue("update");
+    await runner.sweep();
+    expect(resolveJaitLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ requestedModel: profile.model }));
+    expect(evaluateDecision).not.toHaveBeenCalled();
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const thread = threads.list(owner)[0]!;
+    expect(thread).toMatchObject({ personaAgentId: profile.id, providerId: profile.providerId, model: profile.model });
+    expect(threads.handoffAuthority(owner, thread.id)?.runtimeMode).toBe("supervised");
+    expect(threads.handoffAuthority("other", thread.id)).toBeUndefined();
+    expect(startThread.mock.calls[0]?.[2]).toContain("do not call user.notify");
+    await runner.sweep();
+    expect(startThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a decision on global stop and discards a late result", async () => {
+    let answer!: (result: ReturnType<typeof decision>) => void;
+    vi.mocked(evaluateDecision).mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    const sweep = runner.sweep();
+    const result = await control.halt(owner);
+    expect(result.stopped).toBe(1);
+    expect(vi.mocked(evaluateDecision).mock.calls[0]?.[3]?.aborted).toBe(true);
+    answer(decision("update"));
+    await sweep;
+    await runner.sweep();
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
+    expect(threads.list(owner)).toEqual([]);
+  });
+
+  it("queues supervised team work for an owned open milestone", async () => {
+    threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id, paused: true });
+    const room = team.ensureRoom(owner, profile.id)!;
+    team.setGoal(owner, room.id, "Finish the existing deliverable", ["Verify the deliverable"],
+      { kind: "user", name: "Owner", id: owner, avatar: null });
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    await runner.sweep();
+    const delivery = team.deliveries(owner, room.id).at(-1)!;
+    expect(delivery.agentId).toBe(profile.id);
+    expect(threads.getById(delivery.sessionId)?.runtimeMode).toBe("supervised");
+    expect(startThread).not.toHaveBeenCalled();
+  });
+});

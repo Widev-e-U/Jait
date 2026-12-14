@@ -15,6 +15,7 @@ export interface NotificationEntry {
   source?: NotificationSource
   agentName?: string
   agentAvatar?: string
+  senderAvatarUrl?: string
   createdAt: number
 }
 

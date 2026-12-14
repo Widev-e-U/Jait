@@ -112,7 +112,7 @@ import { getProjectRepositoryId } from '@/lib/project-repositories'
 import { resolveProjectContextView, type ProjectContextTarget } from '@/components/project/project-context-target'
 import { toast } from 'sonner'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useConfiguredTheme } from '@/hooks/use-configured-theme'
+import { readStartupThemeMode, saveStartupThemeMode, useConfiguredTheme } from '@/hooks/use-configured-theme'
 import { useWakeWord } from '@/hooks/useWakeWord'
 import { readWakeWordPreset, WAKE_WORD_PRESETS, type WakeWordPreset } from '@/lib/wake-word'
 import { useVoiceRecording } from '@/hooks/useVoiceRecording'
@@ -299,7 +299,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     return isLegacyTeamChatLocation(window.location) ? 'chat' : parseAppView(path) ?? 'chat'
   })
   const isMobile = useIsMobile()
-  const [themeMode, setThemeMode] = useState<ThemeMode>('system')
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readStartupThemeMode)
   const [showSidebar, setShowSidebar] = useState(() => {
     const saved = localStorage.getItem('showSessionsSidebar')
     return saved === null ? !isMobile : saved === 'true'
@@ -568,21 +568,21 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const nextPreviewState: DevPreviewPanelState = {
       open: true,
       target: trimmed,
-      projectRoot: projectRoot?.trim() || activeProject?.projectRoot || null,
+      projectRoot: projectRoot?.trim() || activeProjectRef.current?.projectRoot || null,
       displayState: trimmed ? 'connected' : 'blank',
       displayTarget: trimmed,
     }
     setCurrentView('chat')
     setDevPreviewTarget(trimmed)
     setProjectPreviewState(nextPreviewState)
-    if (!showProject) {
+    if (!showProjectRef.current) {
       showProjectRef.current = true
       setShowProject(true)
     }
     showProjectEditorPanel()
     setProjectPreviewRequest({ target: trimmed, key: ++projectPreviewRequestKeyRef.current })
     return true
-  }, [activeProject?.projectRoot, showProject, showProjectEditorPanel],)
+  }, [showProjectEditorPanel])
 
   const {
     floatingSSPos,
@@ -1817,10 +1817,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [activeSessionId, activeProjectRecord, activeProjectId, loadingProjectUI, routePreviewToProject, projectUI]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Project activity notifications refresh the record while the filesystem
+  // surface is opening. Restore only depends on the record identity and location.
+  const activeProjectRecordId = activeProjectRecord?.id
+  const activeProjectRecordRoot = activeProjectRecord?.rootPath?.trim() || null
+  const activeProjectRecordNodeId = activeProjectRecord?.nodeId
+
   useEffect(() => {
     if (!activeProjectId || !token || !activeSessionId) return
     if (loadingProjectUI) return
-    if (!activeProjectRecord) return
+    if (!activeProjectRecordId) return
     if (pendingWsProjectStateRef.current?.projectId === activeProjectId) return
 
     if (!projectUI) {
@@ -1833,8 +1839,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       if (!projectStateReady) setProjectStateReady(true)
       return
     }
-    projectUiRestoreKeyRef.current = restoreKey
-
     let cancelled = false
 
     const applyProjectUI = async () => {
@@ -1855,14 +1859,14 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       const wp = ui.panel
       if (wp) {
         const savedPath = wp.remotePath?.trim() || null
-        const recordedPath = activeProjectRecord.rootPath?.trim() || null
+        const recordedPath = activeProjectRecordRoot
         const restoredPath = recordedPath || savedPath
         const shouldOpen = wp.open === true
         showProjectRef.current = shouldOpen
         setShowProject(shouldOpen)
         
         if (restoredPath) {
-          const requestedNodeId = activeProjectRecord.nodeId ?? wp.nodeId ?? 'gateway'
+          const requestedNodeId = activeProjectRecordNodeId ?? wp.nodeId ?? 'gateway'
           suppressNextUiSync('project.panel')
           const currentProject = activeProjectRef.current
           const currentNodeId = currentProject?.nodeId ?? 'gateway'
@@ -1916,7 +1920,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       }
 
       if (!cancelled) {
-                setProjectStateReady(true)
+        projectUiRestoreKeyRef.current = restoreKey
+        setProjectStateReady(true)
       }
     }
 
@@ -1928,7 +1933,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [
     activeSessionId,
     activeProjectId,
-    activeProjectRecord,
+    activeProjectRecordId,
+    activeProjectRecordRoot,
+    activeProjectRecordNodeId,
     isMobile,
     loadingProjectUI,
     routePreviewToProject,
@@ -1942,7 +1949,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (!activeProjectId || !activeSessionId || !activeProjectRecord?.rootPath) return
     if (activeProject) return
     if (!showProject) return
-    if (!projectStateReady && loadingProjectUI) return
+    if (!projectStateReady || loadingProjectUI) return
 
     const projectRoot = activeProjectRecord.rootPath.trim()
     if (!projectRoot) return
@@ -3941,8 +3948,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   )
 
   useEffect(() => {
+    if (!settingsLoaded) return
     setThemeMode(settings.theme)
-  }, [settings.theme])
+    saveStartupThemeMode(settings.theme)
+  }, [settingsLoaded, settings.theme])
 
   // Sync chat provider from server settings (e.g. on login or new device).
   // Guard on authLoading so EMPTY_SETTINGS ('jait') doesn't override the

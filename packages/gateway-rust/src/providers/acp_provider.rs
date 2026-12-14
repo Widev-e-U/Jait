@@ -2634,8 +2634,9 @@ impl AcpSessionOwner {
                                     Err(error) => break Err(error.into()),
                                 }
                             }
-                            callback = callbacks.recv() => {
-                                let Some(callback) = callback else { break Err("ACP callback stream closed".into()); };
+                            // EOF closes callbacks too. Let the prompt settle through its
+                            // drain path so the last buffered stdout updates are delivered.
+                            Some(callback) = callbacks.recv() => {
                                 match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
                                     Ok(Ok(Some(event))) => {
                                         if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {

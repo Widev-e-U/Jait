@@ -2,6 +2,11 @@
   "bundle": {
     "resources": {
       "gateway/": "gateway/"
+    },
+    "windows": {
+      "nsis": {
+        "compression": "zlib"
+      }
     }
   }
 }

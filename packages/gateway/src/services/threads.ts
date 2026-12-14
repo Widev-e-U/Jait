@@ -9,11 +9,11 @@
 import { resolve } from "node:path";
 import { AgentControlService } from "./agent-control.js";
 import { isManagedWorktreePath } from "./git.js";
-import { sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
+import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
 import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
-import { agentThreads, agentThreadActivities, personaAgents, threadRecovery, teamDeliveries } from "../db/schema.js";
+import { agentThreads, agentThreadActivities, personaAgents, sessionState, threadRecovery, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { limitUtf8, serializeBoundedJson } from "../lib/bounded-json.js";
 import { summarizeHistoryToolResult } from "./history-tool-summary.js";
@@ -220,6 +220,14 @@ export class ThreadService {
     return this.getById(id)!;
   }
 
+  createSelfCheck(params: CreateThreadParams): ThreadRow {
+    return this.db.transaction(tx => {
+      const thread = this.create({ ...params, runtimeMode: "supervised" });
+      tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: "true", updatedAt: thread.createdAt }).run();
+      return thread;
+    });
+  }
+
   handoffAuthority(userId: string, id: string) {
     return sessionTeamHandoffAuthority(this.db, userId, id);
   }
@@ -421,6 +429,7 @@ export class ThreadService {
       .delete(agentThreadActivities)
       .where(eq(agentThreadActivities.threadId, id))
       .run();
+    this.db.delete(sessionState).where(and(eq(sessionState.sessionId, id), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE))).run();
     this.db.delete(agentThreads).where(eq(agentThreads.id, id)).run();
   }
 

@@ -71,6 +71,89 @@ impl Drop for Gateway {
 }
 
 #[tokio::test]
+async fn terminal_execute_rejects_an_overlapping_command() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let account = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "owner", "password": "owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = account["access_token"].as_str().unwrap();
+    let terminal = client
+        .post(format!("{}/api/terminals", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"projectRoot": gateway.directory, "nodeId": "gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = terminal["id"].as_str().unwrap();
+    let execute_url = format!("{}/api/terminals/{id}/execute", gateway.base);
+    let execute = |command: &str| {
+        client
+            .post(&execute_url)
+            .bearer_auth(token)
+            .json(&json!({"command": command, "timeout": 15000}))
+    };
+
+    let first = tokio::spawn(
+        execute(
+            ": > terminal-started; while [ ! -f terminal-release ]; do sleep 0.02; done; echo first-command",
+        )
+        .send(),
+    );
+    let started = gateway.directory.join("terminal-started");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first command did not start");
+    let overlap = tokio::time::timeout(
+        Duration::from_secs(5),
+        execute(": > terminal-overlap; echo second-command").send(),
+    )
+    .await;
+    std::fs::write(gateway.directory.join("terminal-release"), "").unwrap();
+    assert_eq!(
+        overlap
+            .expect("busy response did not arrive")
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::CONFLICT
+    );
+    let first = first.await.unwrap().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["output"], "first-command", "{first}");
+
+    let reused = execute("echo third-command")
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(reused["ok"], true, "{reused}");
+    assert_eq!(reused["output"], "third-command", "{reused}");
+    assert!(!gateway.directory.join("terminal-overlap").exists());
+}
+
+#[tokio::test]
 async fn explicit_gateway_terminal_is_local_and_remote_ids_are_denied() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()

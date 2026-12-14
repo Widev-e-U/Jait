@@ -58,7 +58,7 @@ impl ScopedFileRoot {
         .metadata()
     }
 
-    pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+    pub(crate) fn open_regular(&self, path: &Path) -> io::Result<File> {
         let (directories, name) = self.parent(path, false)?;
         let file = open_child(
             directories.last().expect("scope is open"),
@@ -74,6 +74,11 @@ impl ScopedFileRoot {
                 "not a regular single-link file",
             ));
         }
+        Ok(file)
+    }
+
+    pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let file = self.open_regular(path)?;
         const LIMIT: u64 = 1024 * 1024;
         let mut data = Vec::new();
         file.take(LIMIT + 1).read_to_end(&mut data)?;

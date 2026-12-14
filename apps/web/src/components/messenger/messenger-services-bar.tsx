@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Search, Settings2, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
@@ -43,7 +44,7 @@ function OwnPresenceControl({ service }: { service: string }) {
   const [state, setState] = useState<OwnState>('online')
   const [keep, setKeep] = useState(false)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(true)
+  const [pending, setPending] = useState<'loading' | 'saving' | null>('loading')
   useEffect(() => {
     let live = true
     void fetch('/api/messenger/presence', { credentials: 'include', headers: { Accept: 'application/json' } })
@@ -54,12 +55,12 @@ function OwnPresenceControl({ service }: { service: string }) {
         setKeep(!!body.keep)
       })
       .catch(() => { if (live) setError('Could not load your Matrix status.') })
-      .finally(() => { if (live) setBusy(false) })
+      .finally(() => { if (live) setPending(null) })
     return () => { live = false }
   }, [])
   const save = useCallback(async (nextState: OwnState, nextKeep: boolean) => {
     setError('')
-    setBusy(true)
+    setPending('saving')
     const previous = { state, keep }
     setState(nextState)
     setKeep(nextKeep)
@@ -76,13 +77,21 @@ function OwnPresenceControl({ service }: { service: string }) {
       setKeep(previous.keep)
       setError('Could not update your Matrix status. Check your Matrix connection and homeserver presence support.')
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }, [state, keep])
   return <div className="space-y-2 border-t pt-3">
     <div className="flex items-center justify-between gap-3">
-      <span className="text-sm font-medium">My Matrix status</span>
-      <Select disabled={busy} value={state} onValueChange={value => void save(value as OwnState, keep)}>
+      <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
+        My Matrix status
+        {pending && (
+          <span role="status" className="inline-flex text-muted-foreground">
+            <LoadingIndicator />
+            <span className="sr-only">{pending === 'loading' ? 'Loading your Matrix status…' : 'Saving your Matrix status…'}</span>
+          </span>
+        )}
+      </span>
+      <Select disabled={pending !== null} value={state} onValueChange={value => void save(value as OwnState, keep)}>
         <SelectTrigger aria-label="My status" className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger>
         <SelectContent align="end">
           <SelectItem value="online" className="text-xs">Available</SelectItem>
@@ -93,7 +102,7 @@ function OwnPresenceControl({ service }: { service: string }) {
     </div>
     <label className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
       Keep this status
-      <Switch disabled={busy} checked={keep} onCheckedChange={value => void save(state, value)} aria-label="Keep this status" />
+      <Switch disabled={pending !== null} checked={keep} onCheckedChange={value => void save(state, value)} aria-label="Keep this status" />
     </label>
     <p className="text-2xs text-muted-foreground">
       {service === 'Teams'

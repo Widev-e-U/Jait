@@ -191,7 +191,7 @@ test('Rust gateway browser smoke: project files and interactive terminal', async
   }
 })
 
-test('Rust gateway browser smoke: streamed chat waits for tool approval', async ({ page, request }, testInfo) => {
+test('Rust gateway browser smoke: streamed chat waits for file and terminal approval', async ({ page, request }, testInfo) => {
   const projectBase = SMOKE_PROJECT_ROOT
   test.skip(!projectBase, 'Requires the isolated Rust gateway smoke runner')
   if (!projectBase) return
@@ -243,7 +243,7 @@ test('Rust gateway browser smoke: streamed chat waits for tool approval', async 
     const { id: sessionId } = await sessionResponse.json() as { id: string }
 
     let gatewaySocketAuthenticated = false
-    let sawSessionApproval = false
+    let sessionApprovals = 0
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== new URL(API_URL).host) return
       socket.on('framereceived', ({ payload }) => {
@@ -252,7 +252,7 @@ test('Rust gateway browser smoke: streamed chat waits for tool approval', async 
           gatewaySocketAuthenticated = true
         }
         if (frame.type === 'consent.required' && frame.sessionId === sessionId) {
-          sawSessionApproval = true
+          sessionApprovals += 1
         }
       })
     })
@@ -268,10 +268,20 @@ test('Rust gateway browser smoke: streamed chat waits for tool approval', async 
     await expect(approveOnce).toBeVisible({ timeout: 25_000 })
     const note = resolve(projectRoot, 'smoke-note.txt')
     await expect(readFile(note, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect.poll(() => sawSessionApproval).toBe(true)
+    await expect.poll(() => sessionApprovals).toBe(1)
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toBeVisible({ timeout: 25_000 })
     expect(await readFile(note, 'utf8')).toBe('written by the smoke model\n')
+
+    await page.locator('[role="textbox"][contenteditable="true"]').fill('run the smoke terminal')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    await expect(approveOnce).toBeVisible({ timeout: 25_000 })
+    const terminalNote = resolve(projectRoot, 'terminal-smoke.txt')
+    await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect.poll(() => sessionApprovals).toBe(2)
+    await approveOnce.click()
+    await expect(page.getByText(/^The tool finished\./)).toHaveCount(2, { timeout: 25_000 })
+    expect(await readFile(terminalNote, 'utf8')).toBe('terminal-smoke-ok\n')
   } finally {
     model.kill()
     await modelClosed

@@ -61,7 +61,7 @@ export async function authenticatePage(page: Page, token: string): Promise<void>
   await page.addLocatorHandler(page.getByText('A node needs your permission', { exact: true }), async () => { await page.getByRole('button', { name: 'Dismiss', exact: true }).click() })
   await page.addLocatorHandler(page.getByRole('heading', { name: 'Set up your first project', exact: true }), async () => { await page.getByRole('button', { name: 'Skip for now', exact: true }).click() })
   await page.goto('/')
-  await expect(page.getByRole('tablist', { name: 'View mode' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('button', { name: 'Account menu', exact: true })).toBeVisible({ timeout: 20_000 })
 }
 
 export async function cleanupTestJobs(token: string): Promise<void> {

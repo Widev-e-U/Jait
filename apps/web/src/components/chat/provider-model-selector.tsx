@@ -1,5 +1,5 @@
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { Check, AlertTriangle, Server, Loader2, Monitor, Search, LogIn, Copy, ExternalLink, X, Network, Brain, Star, ChevronDown, Download, Zap, Gauge, Sparkles, Rocket, Clock } from 'lucide-react'
 import { toast } from 'sonner'
 import { ProviderActionsMenu } from './provider-actions-menu'
@@ -119,6 +119,7 @@ interface ProviderModelSelectorProps {
   model: string | null
   onProviderChange: (provider: ProviderId) => void
   onModelChange: (model: string | null) => void
+  onOpenChange?: (open: boolean) => void
   disabled?: boolean
   /** True while the chat's persisted provider is still hydrating; locks the selector and shows a spinner. */
   loading?: boolean
@@ -357,6 +358,7 @@ export function ProviderModelSelector({
   model,
   onProviderChange,
   onModelChange,
+  onOpenChange,
   disabled,
   loading = false,
   className,
@@ -379,6 +381,9 @@ export function ProviderModelSelector({
     ? controlledReasoningEffort
     : settings?.reasoning_effort ?? null
   const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
   const [search, setSearch] = useState('')
   const {
     providers: allProviders,
@@ -1592,8 +1597,8 @@ export function ProviderModelSelector({
   const selectedEffortValue = reasoningLabel ? (reasoningEffort ?? 'default') : 'default'
   const SelectedEffortIcon = selectedEffortValue === 'default' ? Brain : effortIcon(selectedEffortValue)
   const effortControl = separateEffortControl && modelSupportsReasoning && !loadingModels && (
-    <Select value={selectedEffortValue} onValueChange={(value) => handleReasoningEffortChange(value === 'default' ? null : value)} disabled={disabled}>
-      <SelectTrigger aria-label="Reasoning effort" className="h-10 w-auto shrink-0 gap-1 border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/60 hover:text-foreground data-[state=open]:text-foreground focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:h-8 sm:px-1.5">
+    <Select key={model} value={selectedEffortValue} onValueChange={(value) => handleReasoningEffortChange(value === 'default' ? null : value)} disabled={disabled}>
+      <SelectTrigger aria-label="Reasoning effort" className="motion-composer-effort-enter h-10 w-auto shrink-0 gap-1 border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground shadow-none transition-colors hover:bg-muted/60 hover:text-foreground data-[state=open]:text-foreground focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 sm:h-8 sm:px-1.5">
         {/* Explicit children: Radix's ItemText portal duplicated the label into the trigger. */}
         <SelectValue>
           <span className="flex items-center gap-1.5">

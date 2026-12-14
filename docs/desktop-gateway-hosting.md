@@ -31,7 +31,7 @@ Each gateway owns its own chats, accounts, settings, and node connections. Selec
 
 ## Distribution
 
-`packages/gateway/scripts/package-desktop.mjs` stages the installed production dependency graph after a frozen-lockfile install. It preserves native dependencies for the packaging OS, copies the executing Node binary, and produces a directory without runtime symlink dependencies:
+`packages/gateway/scripts/package-desktop.mjs` stages the installed production dependency graph after a frozen-lockfile install. It copies the executing Node binary, keeps optional native packages for its OS, architecture, and C runtime, and includes only the matching `node-pty` prebuild without its debugger symbol files. The staged directory has no runtime symlink dependencies:
 
 ```
 apps/desktop/src-tauri/gateway/
@@ -43,7 +43,7 @@ apps/desktop/src-tauri/gateway/
 
 The release workflow builds and validates this payload on a Windows runner, transfers it as a tar archive to the existing Linux cross-build job, and merges `tauri.gateway.conf.json` when building NSIS. This keeps normal shell development possible before the payload has been generated; a build without the payload reports that hosting is unavailable.
 
-The gateway runtime does not require a system Node installation. External tools such as Git, provider CLIs, browsers, and optional Python-based graph tooling retain their own installation requirements. Desktop startup does not wait for graph-tool provisioning; failures are reported in its log while the core gateway remains available.
+The desktop updater downloads the complete signed installer, including this runtime payload. Local hosting uses the Node runtime shipped with the app. External tools such as Git, provider CLIs, browsers, and optional Python-based graph tooling retain their own installation requirements. Desktop startup does not wait for graph-tool provisioning; failures are reported in its log while the core gateway remains available.
 
 For local packaging on the intended target OS, use Node 22 or newer:
 

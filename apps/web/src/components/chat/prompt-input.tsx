@@ -1254,7 +1254,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showModeSelector = variant === 'assistant' && !providerLoading && Boolean(mode && onModeChange && sendTarget !== 'thread' && sendTarget !== 'swarm' && (!provider || provider === 'jait'))
   const providerControlsRef = useRef<HTMLDivElement>(null)
   const previousProviderRef = useRef(provider)
+  const [providerPickerOpen, setProviderPickerOpen] = useState(false)
   useLayoutEffect(() => {
+    // The picker stays open while choosing a model and can cover the controls.
+    if (providerPickerOpen || providerLoading) return
     const previousProvider = previousProviderRef.current
     previousProviderRef.current = provider
     const controls = providerControlsRef.current
@@ -1277,7 +1280,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       motionPreference.removeEventListener('change', stopMotion)
       stopMotion()
     }
-  }, [provider])
+  }, [provider, providerLoading, providerPickerOpen])
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
@@ -3176,6 +3179,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                               model={cliModel ?? null}
                               onProviderChange={onProviderChange!}
                               onModelChange={onCliModelChange!}
+                              onOpenChange={setProviderPickerOpen}
                               reconcileSelection={reconcileProviderModelSelection}
                               disabled={selectorsDisabled}
                               loading={providerLoading}

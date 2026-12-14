@@ -47,7 +47,9 @@ for (const width of [390, 1280]) {
       return route.fulfill({ json: { providers: [], models: [], skills: [], user: null } })
     })
     await page.goto('/src/e2e-fixtures/email-workspace.html')
-    await expect(page.getByRole('button', { name: /Welcome aboard/ })).toBeVisible()
+    const welcomeRow = page.getByRole('button', { name: /Welcome aboard/ })
+    await expect(welcomeRow.locator('.lucide-mail')).toBeVisible()
+    if (width === 390) await page.screenshot({ path: path.join(shotsDir, 'email-inbox-icons.png'), animations: 'disabled' })
     if (width === 390) {
       let releaseMessage = () => {}
       const pendingMessage = new Promise<void>((resolve) => { releaseMessage = resolve })

@@ -175,6 +175,26 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   const captionCalls = ['drag', 'drag', 'minimize', 'maximize', 'restore', 'close']
   expect(await windowCalls()).toEqual(captionCalls)
 
+  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect(sidebar).toHaveCSS('width', '56px')
+  await page.setViewportSize({ width: 960, height: 640 })
+  expect((await workspace.boundingBox())?.y).toBe(52)
+  expect((await projectsPanel.boundingBox())?.y).toBe(0)
+  await projectSearch.click()
+  await expect(projectSearch).toBeFocused()
+  await expect(teamActivity).toBeVisible()
+  for (const control of [bell, titlebar.getByRole('button', { name: 'Close', exact: true })]) {
+    await control.click({ trial: true })
+  }
+  if (capture) {
+    await projectSearch.blur()
+    await page.mouse.move(590, 450)
+    await page.screenshot({ animations: 'disabled', path: resolve(__dirname, '../../.jait/shots/tauri-panel-overlap/chat-narrow.png') })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await sidebar.getByRole('button', { name: 'Expand sidebar' }).click()
+  await expect(sidebar).toHaveCSS('width', '224px')
+
   // Team Chats is no longer a sidebar rail entry; the panel still opens from the
   // `panel` parameter, which is what the catalog's "Open Team Chats" link uses.
   await page.evaluate(() => {
@@ -202,7 +222,7 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
     const { path } = JAIT_PAGES[id]
     await navigate(path)
     await expect(page).toHaveURL(url => url.pathname === path)
-    await expectReady(titlebar).toHaveText('')
+    await expectReady(titlebar.getByRole('button', { name: /^Team activity/ })).toHaveCount(0)
     await expect(bell).toBeVisible()
     await expectReady(page.getByText(/^Loading (?:page|messenger|agents|threads)…$/)).toHaveCount(0)
     const nav = page.getByRole('complementary', { name: 'Workspace sidebar' })
@@ -237,10 +257,10 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   await navigate('/messenger')
   const conversations = page.getByRole('complementary', { name: 'Conversations' })
   await expectReady(conversations).toBeVisible()
-  expect((await conversations.boundingBox())?.y).toBe(52)
+  expect((await conversations.boundingBox())?.y).toBe(0)
   await expect(bell).toBeVisible()
   await bell.click()
-  await expect(page.getByText('No unread notifications.')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Notifications', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -251,7 +271,8 @@ test('Tauri side panels overlap the shared title bar without blocking controls o
   await page.evaluate(() => localStorage.setItem('test-desktop-platform', 'linux'))
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/settings', { waitUntil: 'domcontentloaded' })
-  await expectReady(titlebar).toHaveText('')
+  await expectReady(titlebar).toBeVisible()
+  await expectReady(titlebar.getByRole('button', { name: /^Team activity/ })).toHaveCount(0)
   await expect(titlebar.getByRole('button', { name: 'Minimize', exact: true })).toHaveCount(0)
   await expect(bell).toBeVisible()
   await page.mouse.click(640, 20)

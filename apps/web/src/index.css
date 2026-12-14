@@ -975,6 +975,12 @@ html.is-dragging-row-resize {
     animation: jait-overlay-exit var(--motion-exit) var(--motion-ease-out) both;
   }
 
+  @media (prefers-reduced-motion: no-preference) {
+    .motion-composer-effort-enter {
+      animation: jait-composer-effort-enter var(--motion-overlay) var(--motion-ease-out);
+    }
+  }
+
   .motion-tooltip[data-state$='open'] {
     animation: jait-overlay-enter var(--motion-feedback) var(--motion-ease-out);
   }
@@ -998,6 +1004,11 @@ html.is-dragging-row-resize {
 
 @keyframes jait-menu-enter {
   from { opacity: 0.8; translate: var(--menu-enter-offset, 0 -3px); }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes jait-composer-effort-enter {
+  from { opacity: 0; translate: 4px 0; }
   to { opacity: 1; translate: 0 0; }
 }
 
@@ -1037,10 +1048,13 @@ body:has([data-desktop-titlebar]) [data-notification-corner] {
   margin-top: calc(-1 * var(--desktop-header-height));
 }
 
-/* Leave room for the title and caption buttons alongside wide, resizable panels. */
-@media (min-width: 1024px) {
-  [data-desktop-shell] [data-desktop-side-panel]:not([data-desktop-side-panel='navigation']) {
-    margin-top: calc(-1 * var(--desktop-header-height));
-    background-color: hsl(var(--background));
-  }
+[data-desktop-shell] [data-desktop-side-panel]:not([data-desktop-side-panel='navigation']) {
+  margin-top: calc(-1 * var(--desktop-header-height));
+  background-color: hsl(var(--background));
+}
+
+/* Keep window controls reachable beside resized panels without covering the drag area. */
+[data-desktop-titlebar] > * {
+  position: relative;
+  z-index: 1;
 }

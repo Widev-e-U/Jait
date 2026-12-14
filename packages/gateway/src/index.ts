@@ -918,7 +918,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         ? sessionTeamHandoffAuthority(db, userId, context.threadId ?? context.sessionId) : undefined;
       const inheritedHandoff = context.sessionId !== ownerSessionId && (context.threadId ?? context.sessionId) !== ownerSessionId
         ? sessionTeamHandoffAuthority(db, userId, ownerSessionId) : undefined;
-      suppressApprovalPrompt = Boolean(profile);
+      suppressApprovalPrompt = Boolean(profile) && !handoff?.selfCheck && !inheritedHandoff?.selfCheck;
       if (handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
         context = { ...context, runtimeMode: "supervised" };
       } else if (profile && callerThread?.userId !== userId) {

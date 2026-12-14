@@ -6,7 +6,7 @@ import { readChatLoop, readChatLoopHistory } from '@jait/shared'
 import { ChatLoopGoalPlacement, LoopGoalCard, updateChatLoop } from '@/components/chat/loop-goal-card'
 import { ChatLoopHistory } from '@/components/chat/chat-loop-history'
 import { AlertTriangle, FolderOpen, RotateCcw, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 import { PromptInput } from '@/components/chat/prompt-input'
 import { Suggestions } from '@/components/chat/suggestions'
@@ -40,6 +40,7 @@ import { AgentComposerLurk, type ComposerAgent } from '@/components/chat/agent-c
 import { AgentActiveThreadsCard } from '@/components/chat/agent-active-threads-card'
 import type { AgentActiveThread } from '@/lib/agent-active-threads'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { TooltipHint } from '@/components/ui/tooltip'
 import type { ContextUsage } from '@/hooks/useChat'
 import type { DefaultStreamingAction } from '@/lib/prompt-submit-routing'
@@ -413,6 +414,17 @@ export function DeveloperChatWorkspace({
     observer.observe(el)
     return () => observer.disconnect()
   }, [gitDiffIndicatorElement])
+  const [chatControlStack, setChatControlStack] = useState<HTMLDivElement | null>(null)
+  const [chatControlStackHeight, setChatControlStackHeight] = useState(0)
+  useLayoutEffect(() => {
+    if (!chatControlStack) return
+    const updateHeight = () => setChatControlStackHeight(chatControlStack.getBoundingClientRect().height)
+    updateHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(chatControlStack, { box: 'border-box' })
+    return () => observer.disconnect()
+  }, [chatControlStack])
   // ── Mobile new-chat composer visibility ────────────────────────────────
   // The empty state is one centered column. On a phone the soft keyboard
   // shrinks the viewport below the column height, which used to clip the
@@ -867,8 +879,17 @@ export function DeveloperChatWorkspace({
   const hasLoopControls = !showDebugPanel && !readOnly && Boolean(loop && activeSessionId)
   const activityHeaderHeight = teamActivity ? 40 : 0
   const indicatorTop = activityHeaderHeight + 8
-  // On mobile, start below the fixed chat header (bottom edge at 48px).
-  const goalTop = indicatorTop + (isMobile ? 48 : gitDiffIndicatorVisible ? 40 : 0) + (hasLoopControls ? 44 : 0)
+  const controlRowGap = 4
+  const mobileHeaderHeight = isMobile ? 48 : 0
+  const hasControlRows = !isMobile && (hasLoopControls || gitDiffIndicatorVisible)
+  const goalTop = indicatorTop + (hasControlRows ? chatControlStackHeight + controlRowGap : mobileHeaderHeight)
+
+  const loopHistory = hasLoopControls && loop && activeSessionId && (
+    <div className="pointer-events-auto flex shrink-0">
+      <ChatLoopHistory key={activeSessionId} loop={loop} history={readChatLoopHistory(sessionMetadata)}
+        onResume={loopId => updateChatLoop(activeSessionId, token, 'resume', loopId)} />
+    </div>
+  )
 
   return (
     <div
@@ -885,10 +906,15 @@ export function DeveloperChatWorkspace({
               {teamActivity}
             </header>
           )}
-          {(hasGitDiffIndicator || hasLoopControls) && (
-            <div className="pointer-events-none absolute left-2 z-10 flex flex-col items-start gap-1" style={{ top: indicatorTop }}>
+          {(hasGitDiffIndicator || (!isMobile && hasLoopControls)) && (
+            <div ref={setChatControlStack} className="pointer-events-none absolute left-2 z-10 flex flex-col items-start"
+              style={{ top: indicatorTop, rowGap: controlRowGap, paddingTop: mobileHeaderHeight }}>
               {hasGitDiffIndicator && (
-                <div ref={attachGitDiffIndicator} className={showGitDiffIndicator ? 'pointer-events-auto' : 'hidden'}>
+                // On mobile the diff belongs to the fixed header, above the loop controls.
+                <div ref={attachGitDiffIndicator} className={cn(
+                  showGitDiffIndicator ? 'pointer-events-auto' : 'hidden',
+                  isMobile && 'absolute start-0 top-0 w-max',
+                )}>
                   <GitDiffIndicator
                     projectRoot={activeProjectRoot}
                     nodeId={activeProject?.nodeId}
@@ -897,12 +923,7 @@ export function DeveloperChatWorkspace({
                   />
                 </div>
               )}
-              {hasLoopControls && loop && activeSessionId && (
-                <div className={isMobile ? 'pointer-events-auto absolute start-0 top-12' : 'pointer-events-auto'}>
-                  <ChatLoopHistory key={activeSessionId} loop={loop} history={readChatLoopHistory(sessionMetadata)}
-                    onResume={loopId => updateChatLoop(activeSessionId, token, 'resume', loopId)} />
-                </div>
-              )}
+              {!isMobile && loopHistory}
             </div>
           )}
           {!showDebugPanel && (hasLoopControls || agentThreadsCard) && (
@@ -911,9 +932,12 @@ export function DeveloperChatWorkspace({
             <ChatLoopGoalPlacement mobile={isMobile} panelWidth={chatPanelWidth} top={goalTop}
               headerHeight={activityHeaderHeight}>
               <div className="flex min-h-0 max-h-full flex-col gap-2">
-                {!readOnly && loop && activeSessionId && (
-                  <LoopGoalCard key={activeSessionId} loop={loop} sessionId={activeSessionId} mobile={isMobile}
-                    onControl={(action, loopId) => updateChatLoop(activeSessionId, token, action, loopId)} />
+                {hasLoopControls && loop && activeSessionId && (
+                  <div className={isMobile ? 'flex min-h-0 flex-col gap-1 has-[[data-goal-collapsed]]:flex-row has-[[data-goal-collapsed]]:items-center has-[[data-goal-collapsed]]:gap-1.5 [&>[data-goal-collapsed]]:w-fit' : 'contents'}>
+                    {isMobile && loopHistory}
+                    <LoopGoalCard key={activeSessionId} loop={loop} sessionId={activeSessionId} mobile={isMobile}
+                      onControl={(action, loopId) => updateChatLoop(activeSessionId, token, action, loopId)} />
+                  </div>
                 )}
                 {agentThreadsCard}
               </div>

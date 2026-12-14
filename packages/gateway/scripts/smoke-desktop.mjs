@@ -4,11 +4,12 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { hasExited, terminateChild } from './smoke-process.mjs';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const bundle = join(root, 'apps/desktop/src-tauri/gateway');
+const bundle = process.env.JAIT_HOSTING_TEST_RESOURCES || join(root, 'apps/desktop/src-tauri/gateway');
 const runtime = join(bundle, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node');
 const entry = join(bundle, 'node_modules/@jait/gateway/bin/desktop-host.mjs');
 const artifacts = join(root, '.jait/artifacts');
@@ -83,6 +84,12 @@ try {
   assert.ifError(nodeWithoutGateway.error);
   assert.match(nodeWithoutGateway.stderr, /Pass a gateway URL/);
   assert.equal(nodeWithoutGateway.status, 1);
+
+  const codex = createRequire(entry).resolve('@openai/codex/bin/codex.js');
+  const codexVersion = execFileSync(runtime, [codex, '--version'], {
+    cwd: temporary, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+  });
+  assert.match(codexVersion, /\bcodex-cli \d+\./);
 
   // Validate the two native dependencies through the packaged Node and modules.
   const nativeCheck = join(temporary, 'native-check.cjs');

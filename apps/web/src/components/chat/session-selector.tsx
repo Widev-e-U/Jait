@@ -441,7 +441,19 @@ export function SessionSelector({
     sourceProjectId: string | null } | null
   >(null)
   const normalizedSearchQuery = searchQuery.trim().toLowerCase()
-  const recentSection = useSidebarSection(false)
+  const visibleRecentChats = (recentChats ?? []).map(({ session, agent, room }) => ({
+    session,
+    agent,
+    room,
+    label: room?.name || agent?.name || session.name || 'Untitled session',
+    // An agent can be running a delivery thread while its chat is idle.
+    running: isRunning(session) || Boolean(agent?.running),
+  })).filter(({ session, label, running }) => (
+    (statusFilter === 'running' ? running : matchesStatus(session))
+    && (!normalizedSearchQuery || [label, session.name, session.projectPath]
+      .some(term => term?.toLowerCase().includes(normalizedSearchQuery)))
+  )).slice(0, RECENT_CHAT_LIMIT)
+  const recentSection = useSidebarSection(Boolean(normalizedSearchQuery))
   const projectsSection = useSidebarSection(Boolean(normalizedSearchQuery))
   const personalSection = useSidebarSection(Boolean(normalizedSearchQuery))
   const orderedProjects = useMemo(
@@ -951,8 +963,8 @@ export function SessionSelector({
         </div>
       )}
       <div data-desktop-no-drag className="shrink-0 px-2 py-2">
-        <div className={`flex items-center gap-1.5 ${isMobile ? 'flex-wrap' : ''}`}>
-          <label className={`flex flex-1 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11 min-w-20' : 'h-8 min-w-0'}`}>
+        <div className={`flex gap-1.5 ${isMobile ? 'flex-col' : 'items-center'}`}>
+          <label className={`flex min-w-0 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring ${isMobile ? 'h-11' : 'h-8 flex-1'}`}>
             {searchLoading && normalizedSearchQuery
               ? <Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground" />
               : <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />}
@@ -996,20 +1008,13 @@ export function SessionSelector({
         <>
           {/* Projects and root-level personal chats share one hierarchy. */}
           <ScrollArea ref={sidebarScrollRef} className="min-h-0 flex-1">
-            {showProjects && !normalizedSearchQuery && !!recentChats?.length && (
+            {showProjects && visibleRecentChats.length > 0 && (
               <section aria-label="Recent chats">
                 <div className="flex min-h-[35px] items-center pl-1 pr-2 transition-colors hover:bg-muted/30">
                   <SidebarSectionToggle {...recentSection.toggleProps}>Recent</SidebarSectionToggle>
                 </div>
                 <div {...recentSection.contentProps} className="space-y-0.5 px-1.5 pb-1.5">
-                  {recentChats.slice(0, RECENT_CHAT_LIMIT).map(({ session, agent, room }) => {
-                    // Same liveness rule as the project/personal lists plus the
-                    // agent's delivery threads: chat streaming alone misses
-                    // agents that are working in a thread instead of this chat,
-                    // and goal loops that report only through session metadata.
-                    const running = isRunning(session) || Boolean(agent?.running)
-                    const label = room?.name || agent?.name || session.name || 'Untitled session'
-                    return (
+                  {visibleRecentChats.map(({ session, agent, room, running, label }) => (
                     <SessionRow
                       key={session.id}
                       asButton
@@ -1050,8 +1055,7 @@ export function SessionSelector({
                         else onSelectPersonalSession?.(session.id)
                       }}
                     />
-                    )
-                  })}
+                  ))}
                 </div>
               </section>
             )}
@@ -1128,7 +1132,7 @@ export function SessionSelector({
                       </button>
                     </p>
                   )}
-                  {normalizedSearchQuery && !searchLoading && filteredProjects.length === 0 && (!showPersonalChats || filteredPersonalSessions.length === 0) && (
+                  {normalizedSearchQuery && !searchLoading && visibleRecentChats.length === 0 && filteredProjects.length === 0 && (!showPersonalChats || filteredPersonalSessions.length === 0) && (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       {view === 'projects' ? 'No matching projects.' : 'No matching projects or chats.'}
                     </p>

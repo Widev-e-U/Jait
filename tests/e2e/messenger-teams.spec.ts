@@ -58,6 +58,46 @@ async function mount(page: Page, roomId = '!general:test', service = 'Slack', ea
   return calls
 }
 
+test('Teams and Matrix status checks animate while pending', async ({ page }) => {
+  await mount(page, '!general:test', 'Teams')
+  const bridge = Promise.withResolvers<void>()
+  const presence = Promise.withResolvers<void>()
+  await page.route('**/api/messenger/bridge-status', async route => {
+    await bridge.promise
+    await route.fulfill({ json: { bridges: [] } })
+  })
+  await page.route('**/api/messenger/presence', async route => {
+    await presence.promise
+    await route.fulfill({ json: { state: 'online', keep: true } })
+  })
+
+  await page.getByRole('button', { name: 'Teams: Connected' }).click()
+  const teamsStatus = page.getByRole('region', { name: 'Teams connection' }).getByRole('status')
+  const matrixStatus = page.getByRole('status').filter({ hasText: 'Loading your Matrix status…' })
+  await expect(teamsStatus).toHaveText('Checking Teams connection…')
+  const teamsDot = teamsStatus.locator('.loading-indicator > span').first()
+  const matrixDot = matrixStatus.locator('.loading-indicator > span').first()
+  await expect(teamsDot).toHaveCSS('animation-name', 'loading-indicator-pulse')
+  await expect(matrixDot).toHaveCSS('animation-name', 'loading-indicator-pulse')
+
+  const shots = path.resolve(__dirname, '../../.jait/shots')
+  mkdirSync(shots, { recursive: true })
+  await page.getByRole('dialog').filter({ has: teamsStatus }).screenshot({
+    path: path.join(shots, 'messenger-teams-loading.png'),
+  })
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(teamsDot).toHaveCSS('animation-name', 'none')
+  await expect(matrixDot).toHaveCSS('animation-name', 'none')
+
+  bridge.resolve()
+  presence.resolve()
+  await expect(teamsStatus).toHaveCount(0)
+  await expect(matrixStatus).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveText('No Teams connection status was returned.')
+  await expect(page.getByRole('switch', { name: 'Keep this status' })).toBeChecked()
+})
+
 test('Teams group their channels and a channel opens with a channel header', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await mount(page)

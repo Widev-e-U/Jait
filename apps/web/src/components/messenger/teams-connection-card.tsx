@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Loader2, LogIn, Plus, RefreshCw, ShieldQue
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { LoadingState } from '@/components/ui/loading-state'
 import { NoVncSessionView } from '@/components/remote/no-vnc-session-view'
 
 interface BridgeStatus {
@@ -78,7 +79,7 @@ function presentation(status: BridgeStatus) {
  */
 export function TeamsConnectionCard({ className }: { className?: string }) {
   const [status, setStatus] = useState<BridgeStatus | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [reauth, setReauth] = useState<ReauthState | null>(null)
   const reauthRevision = useRef(0)
@@ -100,6 +101,7 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
       const body = (await response.json()) as { bridges?: BridgeStatus[] }
       const teams = body.bridges?.find(bridge => bridge.platform === 'teams') ?? body.bridges?.[0] ?? null
       setStatus(teams)
+      if (!teams) setError('No Teams connection status was returned.')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Status request failed')
     } finally {
@@ -181,10 +183,10 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
     return () => window.clearTimeout(timer)
   }, [reauthPhase, load])
 
-  if (!status && !error) {
+  if (!status && busy) {
     return (
       <section aria-label="Teams connection" className={className}>
-        <p className="text-xs text-muted-foreground">Checking Teams connection…</p>
+        <LoadingState variant="inline" label="Checking Teams connection…" />
       </section>
     )
   }

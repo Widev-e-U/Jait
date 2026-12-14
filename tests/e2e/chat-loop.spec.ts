@@ -339,13 +339,26 @@ for (const width of [390, 1280]) {
 for (const width of [390, 900, 1440]) {
   test(`milestones stay clear of the transcript at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })
+    if (width < 768) await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
     await page.route('**/api/**', route => route.fulfill({ json: { providers: [], models: [], skills: [], agents: [], projects: [], sessions: [] } }))
     await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=1')
     const scroll = page.locator('[data-conversation-viewport]')
     await expect(scroll).toBeVisible({ timeout: 15_000 })
     const overlay = page.getByTestId('chat-goal-overlay')
     const card = page.getByTestId('loop-goal-card')
-    if (width < 768) await card.getByRole('button', { name: 'Expand goal card' }).click()
+    if (width < 768) {
+      const history = page.getByRole('button', { name: 'Loop history' })
+      const expand = card.getByRole('button', { name: 'Expand goal card' })
+      const historyBox = (await history.boundingBox())!
+      const collapsedBox = (await expand.boundingBox())!
+      expect(collapsedBox.x).toBeGreaterThan(historyBox.x + historyBox.width)
+      expect(Math.abs(collapsedBox.y + collapsedBox.height / 2 - (historyBox.y + historyBox.height / 2))).toBeLessThanOrEqual(2)
+      expect(collapsedBox.width).toBeLessThan(160)
+      await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-milestones-mobile.png') })
+      await expand.click()
+      const expandedBox = (await card.boundingBox())!
+      expect(expandedBox.y).toBeGreaterThan(historyBox.y + historyBox.height)
+    }
     const milestones = card.getByRole('listitem')
     await expect(milestones).toHaveCount(4)
     const steps = card.getByRole('region', { name: 'Goal milestones' }).getByRole('button')
@@ -425,7 +438,8 @@ test('loop history stays below the file diff when milestones collapse', async ({
   const diffBox = (await diff.boundingBox())!
   const historyBox = (await history.boundingBox())!
   expect(historyBox.x).toBe(diffBox.x)
-  expect(historyBox.y).toBeGreaterThanOrEqual(diffBox.y + diffBox.height)
+  const diffToHistoryGap = historyBox.y - (diffBox.y + diffBox.height)
+  expect(diffToHistoryGap).toBeGreaterThan(0)
   await card.getByRole('button', { name: 'Collapse goal card' }).click()
   const collapsedRow = card.getByRole('button', { name: 'Expand goal card' })
   await expect(collapsedRow).toHaveText('Milestones1/4')
@@ -435,9 +449,9 @@ test('loop history stays below the file diff when milestones collapse', async ({
   const cardBox = (await card.boundingBox())!
   const rowBox = (await collapsedRow.boundingBox())!
   expect(rowBox.x).toBe(historyBox.x)
-  const gap = rowBox.y - (historyBox.y + historyBox.height)
-  expect(gap).toBeGreaterThanOrEqual(0)
-  expect(gap).toBeLessThanOrEqual(24)
+  expect(rowBox.width).toBeLessThan(160)
+  const historyToMilestonesGap = rowBox.y - (historyBox.y + historyBox.height)
+  expect(historyToMilestonesGap).toBeCloseTo(diffToHistoryGap)
   await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-milestones-collapsed.png'),
     clip: { x: 0, y: 0, width: Math.ceil(cardBox.x + cardBox.width + 8), height: Math.ceil(cardBox.y + cardBox.height + 16) } })
   await history.click()

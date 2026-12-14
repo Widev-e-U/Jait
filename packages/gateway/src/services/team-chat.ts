@@ -269,6 +269,27 @@ export class TeamChatService {
     await this.directChatDispatch(userId, profile, session.id, prompt, authority);
     return { sessionId: session.id, agent: profile };
   }
+  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string): void {
+    if (this.closed || this.isHalted(userId)) return;
+    const session = this.openProfileChat(userId, agent.id);
+    if (!session) return;
+    const authority: TeamHandoffAuthority = {
+      runtimeMode: "supervised", allowedTools: teamProfileToolScope(agent.allowedTools), consentSessionId: session.id, selfCheck: true,
+    };
+    const target = this.preferredAgentRoomThread(userId, roomId, agent, authority);
+    this.post(userId, roomId, {
+      sender: { kind: "system", id: "persona-self-check", name: "Agent self-check", avatar: null, sourceSessionId: session.id },
+      kind: "assignment", recipientIds: [agent.id], handoffAuthority: authority,
+      clientKey: `persona-self-check:${agent.id}:${Math.floor(Date.now() / (30 * 60_000))}`,
+      ...(target ? { targetSessionId: target.id } : {}),
+      content: "You identified an actionable next step on your existing work. Review your assigned milestones and prior work. Continue only the next step you already have authority to take. If the context has changed or the same blocker still applies, stop without repeating a status update.",
+    });
+  }
+
+  selfCheckWorkspace(userId: string, agent: PersonaAgentProfile): string | undefined {
+    return this.workspaceForAgent?.(userId, agent);
+  }
+
   /** True when the session is a one-to-one chat with a saved agent (never a work thread). */
   isDirectProfileChat(userId: string, sessionId: string): boolean {
     if (!sessionId || this.workForSession(userId, sessionId)) return false;
@@ -596,6 +617,7 @@ export class TeamChatService {
       allowedTools: intersectTeamTools(intersectTeamTools(earlier?.allowedTools ?? null, supplied?.allowedTools ?? null),
         teamProfileToolScope(profile?.allowedTools)),
       consentSessionId: earlier?.consentSessionId ?? supplied?.consentSessionId ?? source,
+      ...(supplied?.selfCheck && input.sender.kind === "system" ? { selfCheck: true } : {}),
     };
   }
   async postRouted(userId: string, roomId: string, input: Parameters<TeamChatService["post"]>[2]): Promise<TeamRoomMessage> {
@@ -1082,7 +1104,7 @@ export class TeamChatService {
     const deliveries = this.deliveries(userId, roomId);
     if (deliveries.some(delivery => delivery.status === "queued" || delivery.status === "running")) return;
     const work = deliveries.findLast(delivery => delivery.agentId === coordinator.id);
-    if (!work || (work.status !== "completed" && work.status !== "delivered")) return;
+    if (!work) return;
     const threadIds = new Set(deliveries.map(delivery => delivery.sessionId));
     if ([...threadIds].some(id => this.threadById(userId, id)?.status === "running" || this.profiles.getRecovery(id)?.pending === true)) return;
     const anchor = goal.verificationAfterId ?? "";
@@ -1090,6 +1112,10 @@ export class TeamChatService {
 
     const thread = this.threadById(userId, work.sessionId);
     if (!thread || (thread.status !== "idle" && thread.status !== "completed")) return;
+    // A coordinator can finish its turn by reporting a blocker. The handoff
+    // failed, but the coordinator can still act on other open milestones.
+    if (work.status !== "completed" && work.status !== "delivered" &&
+      !(work.status === "failed" && thread.status === "completed")) return;
     const sender: TeamSender = { kind: "agent", id: coordinator.id, name: coordinator.name, avatar: coordinator.avatar, sourceSessionId: thread.id };
     const authority = this.postAuthority(userId, { sender });
     if ((authority?.runtimeMode === "supervised" && thread.runtimeMode !== "supervised") ||
@@ -1277,6 +1303,7 @@ export class TeamChatService {
       // Infrastructure/consent recovery needs a changed dependency, not another
       // agent using the identical broken environment. Preserve the blocked work.
       if (agent && !reason.startsWith("Execution blocked:")) this.requestRecovery(userId, delivery, agent, reason);
+      if (agent?.id === this.get(userId, delivery.roomId).rootAgentId) this.queueGoalFollowUp(userId, delivery.roomId);
     } finally { this.running.delete(delivery.id); void this.pump(); }
   }
 }

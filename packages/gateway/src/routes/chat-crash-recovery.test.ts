@@ -13,6 +13,8 @@ import type {
   StartSessionOptions,
 } from "../providers/contracts.js";
 import { ProviderRegistry } from "../providers/registry.js";
+import { signAuthToken } from "../security/http-auth.js";
+import { executionSessionsFor } from "../services/execution-sessions.js";
 import { SessionService } from "../services/sessions.js";
 import { ThreadService } from "../services/threads.js";
 import { SessionStateService } from "../services/session-state.js";
@@ -76,6 +78,10 @@ class RecoveryCliProvider implements CliProviderAdapter {
   readonly respondToApproval = vi.fn(async (): Promise<void> => {});
   private readonly emitter = new EventEmitter();
 
+  failTurn(sessionId: string): void {
+    this.emitter.emit("event", { type: "session.error", sessionId, error: "Turn cancelled" } satisfies ProviderEvent);
+  }
+
   async checkAvailability(): Promise<boolean> {
     return true;
   }
@@ -92,6 +98,68 @@ afterEach(() => {
 });
 
 describe("gateway crash chat recovery", () => {
+  it.each([false, true])("runs startup recovery after shutdown cancellation (explicit stop: %s)", async (explicitStop) => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new RecoveryCliProvider();
+    providerRegistry.register(provider);
+    provider.sendTurn.mockImplementationOnce(async () => {});
+    const user = userService.createUser("shutdown-owner", "password123");
+    const chat = sessionService.create({ userId: user.id });
+    sessionState.set(chat.id, {
+      "chat.provider": "codex",
+      "chat.cliModels": { codex: "gpt-5-codex" },
+    });
+    const deps = { db, sqlite, userService, sessionService, sessionState, providerRegistry };
+    const app = await createServer(testConfig, deps);
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    let restarted: Awaited<ReturnType<typeof createServer>> | undefined;
+
+    try {
+      const turn = app.inject({ method: "POST", url: "/api/chat", headers, payload: {
+        sessionId: chat.id, content: "Finish the pending work", mode: "agent",
+        provider: "codex", model: "gpt-5-codex", runtimeMode: "full-access",
+      } }).then(response => response);
+      await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledTimes(1));
+      const [providerSessionId] = provider.sendTurn.mock.calls[0]!;
+      if (explicitStop) {
+        const stop = await app.inject({ method: "POST", url: `/api/sessions/${chat.id}/cancel`, headers });
+        expect(stop.json()).toMatchObject({ cancelled: true });
+      }
+      executionSessionsFor(app, false).beginShutdown();
+      provider.failTurn(providerSessionId);
+      expect((await turn).statusCode).toBe(200);
+      await app.close();
+
+      expect(sessionState.get(chat.id, ["chat.activeTurn"])["chat.activeTurn"] ?? null).toEqual(
+        explicitStop ? null : expect.objectContaining({ provider: "codex", model: "gpt-5-codex" }),
+      );
+      restarted = await createServer({ ...testConfig, nodeEnv: "development" }, deps);
+      await restarted.ready();
+      if (explicitStop) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(provider.sendTurn).toHaveBeenCalledTimes(1);
+      } else {
+        await vi.waitFor(() => {
+          expect(sessionState.get(chat.id, ["chat.turnOutcome"])["chat.turnOutcome"]).toBe("completed");
+        });
+        expect(provider.sendTurn).toHaveBeenCalledTimes(2);
+        expect(db.select().from(messages).where(eq(messages.sessionId, chat.id)).all()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ role: "assistant", content: "Recovered with tools." })]),
+        );
+      }
+    } finally {
+      await restarted?.close();
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("recovers a chat and a thread through gateway startup", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
