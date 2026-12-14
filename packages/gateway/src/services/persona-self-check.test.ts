@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { personaAgentProfileSchema } from "@jait/shared";
 import type { AppConfig } from "../config.js";
 import { migrateDatabase, openDatabase } from "../db/index.js";
+import { messages } from "../db/schema.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { AgentControlService } from "./agent-control.js";
 import { callJaitLlmCompletion, resolveJaitLlmConfig } from "./jait-llm.js";
 import { PersonaSelfCheck } from "./persona-self-check.js";
 import { SessionService } from "./sessions.js";
-import { evaluateDecision } from "./system-one.js";
+import { DecisionError, evaluateDecision } from "./system-one.js";
 import { TeamChatService } from "./team-chat.js";
 import { ThreadService } from "./threads.js";
 import type { UserService } from "./users.js";
@@ -32,6 +34,12 @@ describe("saved-agent self-checks", () => {
   let team: TeamChatService;
   let runner: PersonaSelfCheck;
   let apiKeys: Record<string, string>;
+  const chatBusy = vi.fn((_userId: string, _agentId: string) => false);
+  const publishFailure = vi.fn();
+  const chatMessages = (agentId = profile.id) => {
+    const chat = team.openProfileChat(owner, agentId)!;
+    return database.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
+  };
   const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal) => {});
 
   beforeEach(async () => {
@@ -47,7 +55,7 @@ describe("saved-agent self-checks", () => {
     threads.savePersonaAgent(owner, profile);
     runner = new PersonaSelfCheck({ db: database.db, config: {} as AppConfig, providers: new ProviderRegistry(),
       users: { getSettings: () => ({ apiKeys, jaitBackend: "openai" }) } as unknown as UserService,
-      team, control, threads, startThread, chatBusy: () => false, reportError: vi.fn(),
+      team, control, threads, startThread, chatBusy, reportError: vi.fn(), publishFailure,
     });
   });
 
@@ -71,6 +79,56 @@ describe("saved-agent self-checks", () => {
     expect(threads.list(owner)).toEqual([]);
     expect(startThread).not.toHaveBeenCalled();
     expect(callJaitLlmCompletion).not.toHaveBeenCalled();
+  });
+
+  it("checks every unpaused agent, including agents with active work, and reports each failed check in its own chat", async () => {
+    vi.useFakeTimers();
+    const busy = { ...profile, id: "active", name: "Active" };
+    threads.savePersonaAgent(owner, busy);
+    threads.savePersonaAgent(owner, { ...profile, id: "paused", name: "Paused", paused: true });
+    chatBusy.mockImplementationOnce(() => true);
+    vi.mocked(evaluateDecision).mockResolvedValueOnce(decision("update"))
+      .mockRejectedValue(new DecisionError("timeout", "System One request timed out."));
+
+    runner.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(evaluateDecision).toHaveBeenCalledTimes(2);
+    expect(chatMessages(busy.id)).toEqual([]);
+    expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("System One request timed out.") }]);
+    expect(publishFailure).toHaveBeenCalledTimes(1);
+    expect(startThread).not.toHaveBeenCalled();
+
+    await runner.sweep(); // Simulate another sweep in the same interval.
+    expect(chatMessages()).toHaveLength(1);
+    expect(chatMessages(busy.id)).toMatchObject([{ role: "assistant", content: expect.stringContaining("System One request timed out.") }]);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(chatMessages(busy.id)).toHaveLength(2);
+    expect(chatMessages()).toHaveLength(2);
+    expect(publishFailure).toHaveBeenCalledTimes(4);
+    expect(threads.getPersonaAgent("paused", owner)?.chatSessionId).toBeUndefined();
+  });
+
+  it("leaves a pending direct request actionable after a decision failure", async () => {
+    const chat = team.openProfileChat(owner, profile.id)!;
+    new SessionService(database.db).appendTranscriptMessage({ userId: owner, sessionId: chat.id, role: "user",
+      content: "Check the calendar.", createdAt: new Date().toISOString() });
+    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("timeout", "System One request timed out."))
+      .mockResolvedValueOnce(decision("work"));
+    await runner.sweep();
+    await runner.sweep();
+    expect(startThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts one error for a failing self-check thread and links to the run", async () => {
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("update"));
+    startThread.mockRejectedValueOnce(new Error("Provider unavailable"));
+    await runner.sweep();
+    const thread = threads.list(owner)[0]!;
+    expect(thread.status).toBe("error");
+    threads.markError(thread.id, "Provider unavailable");
+    expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("Provider unavailable") }]);
+    expect(publishFailure).toHaveBeenCalledExactlyOnceWith(owner,
+      expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
   });
 
   it("uses the assigned provider model without System One and opens a supervised, deduplicated update thread", async () => {
@@ -130,6 +188,7 @@ describe("saved-agent self-checks", () => {
     await runner.sweep();
     expect(evaluateDecision).toHaveBeenCalledTimes(1);
     expect(threads.list(owner)).toEqual([]);
+    expect(publishFailure).not.toHaveBeenCalled();
   });
 
   it("queues supervised team work for an owned open milestone", async () => {
@@ -143,5 +202,19 @@ describe("saved-agent self-checks", () => {
     expect(delivery.agentId).toBe(profile.id);
     expect(threads.getById(delivery.sessionId)?.runtimeMode).toBe("supervised");
     expect(startThread).not.toHaveBeenCalled();
+  });
+
+  it("posts a direct chat error when a team self-check fails after dispatch", async () => {
+    threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id, paused: true });
+    const room = team.ensureRoom(owner, profile.id)!;
+    team.setGoal(owner, room.id, "Finish the existing deliverable", ["Verify the deliverable"],
+      { kind: "user", name: "Owner", id: owner, avatar: null });
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    team.setDispatcher(async () => { throw new Error("Provider connection closed"); });
+
+    await runner.sweep();
+    await vi.waitFor(() => expect(publishFailure).toHaveBeenCalledTimes(1));
+    expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("Provider connection closed") }]);
+    expect(threads.getPersonaAgent("report", owner)?.chatSessionId).toBeUndefined();
   });
 });
