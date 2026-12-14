@@ -90,13 +90,13 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
         executionRefs: { type: "array", maxItems: 20, description: "Optional tracked terminal executions supporting criteria; criterion is the zero-based criterion index. Completion rejects missing or unsuccessful executions. A successful exit does not establish relevance or workspace freshness.", items: { type: "object", required: ["criterion", "terminalId", "executionId"], properties: { criterion: { type: "number" }, terminalId: { type: "string" }, executionId: { type: "string" } } } },
         measurement: {
           description: "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
-          anyOf: [{ type: "object", properties: {
+          type: ["object", "null"], properties: {
             workId: { type: "string", minLength: 1, maxLength: 64 },
             unit: { type: "string", minLength: 1, maxLength: 32 },
-            completed: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-            total: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-            milestone: { type: "integer", minimum: 0, maximum: 19 },
-          }, required: ["workId", "unit", "completed", "total"] }, { type: "null" }],
+            completed: { type: "integer", description: "Observed nonnegative count up to total" },
+            total: { type: "integer", description: "Known positive total" },
+            milestone: { type: "integer", description: "Current zero-based step index, omitted for whole-loop work" },
+          }, required: ["workId", "unit", "completed", "total"],
         },
         completedMilestones: { type: "integer", description: "Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check." },
         revision: { type: "number" }, outcome: { type: "string", enum: ["continue", "complete", "waiting"] },
