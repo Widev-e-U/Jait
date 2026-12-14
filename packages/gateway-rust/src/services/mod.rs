@@ -60,6 +60,7 @@ pub mod user_secrets;
 pub mod assistant_profiles;
 pub mod background_command_continuation;
 pub mod background_command_monitor;
+pub mod browser_profiles;
 pub mod computer_control;
 pub mod email;
 pub(crate) mod html_entities;

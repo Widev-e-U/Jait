@@ -311,8 +311,11 @@ async fn upgrade_live_view(
         &req_path,
         move |io, _, stop| async move {
             match target {
-                LiveViewTarget::Loopback(port) => {
-                    let upstream = format!("ws://127.0.0.1:{port}/websockify");
+                LiveViewTarget::Loopback { port, viewer_token } => {
+                    let upstream = match viewer_token {
+                        Some(token) => format!("ws://127.0.0.1:{port}/websockify?token={token}"),
+                        None => format!("ws://127.0.0.1:{port}/websockify"),
+                    };
                     relay_opaque_ws(io, upstream, 16 << 20, stop, None::<fn() -> bool>).await;
                 }
                 #[cfg(unix)]

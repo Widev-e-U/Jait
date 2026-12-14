@@ -36,12 +36,16 @@ pub struct PreviewPortRegistry(Arc<PreviewPorts>);
 #[derive(Default)]
 struct PreviewPorts {
     legacy: RwLock<HashMap<u16, HashSet<String>>>,
+    private_viewers: RwLock<HashMap<u16, (String, String, String)>>,
     #[cfg(unix)]
     managed: RwLock<HashMap<u64, (String, PreviewRfbAccess)>>,
 }
 
 pub(crate) enum LiveViewTarget {
-    Loopback(u16),
+    Loopback {
+        port: u16,
+        viewer_token: Option<String>,
+    },
     #[cfg(unix)]
     Managed(PreviewRfbAccess),
 }
@@ -113,11 +117,73 @@ impl PreviewPortRegistry {
         }
     }
 
+    pub fn register_private_viewer(
+        &self,
+        owner: &str,
+        port: u16,
+        token: String,
+        container_name: String,
+    ) {
+        self.0
+            .private_viewers
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(port, (owner.to_owned(), token, container_name));
+    }
+    pub fn unregister_private_viewer(&self, port: u16) {
+        self.0
+            .private_viewers
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&port);
+    }
+    pub fn private_viewer_owner(&self, port: u16) -> Option<String> {
+        self.0
+            .private_viewers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&port)
+            .map(|(owner, _, _)| owner.clone())
+    }
+    pub fn private_viewer_token(&self, port: u16) -> Option<String> {
+        self.0
+            .private_viewers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&port)
+            .map(|(_, token, _)| token.clone())
+    }
+    pub fn private_browser_containers(&self) -> Vec<String> {
+        self.0
+            .private_viewers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|(_, _, container)| container.clone())
+            .collect()
+    }
+
     pub(crate) fn live_target(&self, owner: &str, value: &str) -> Option<LiveViewTarget> {
         if let Some(port) = parse_port(value) {
+            if let Some((private_owner, token, _)) = self
+                .0
+                .private_viewers
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&port)
+                .cloned()
+            {
+                return (private_owner == owner).then_some(LiveViewTarget::Loopback {
+                    port,
+                    viewer_token: Some(token),
+                });
+            }
             return self
                 .allows(owner, port)
-                .then_some(LiveViewTarget::Loopback(port));
+                .then_some(LiveViewTarget::Loopback {
+                    port,
+                    viewer_token: None,
+                });
         }
         #[cfg(unix)]
         {

@@ -76,6 +76,7 @@ pub mod repo_proposals;
 
 pub mod pull_requests;
 
+pub mod browser_profiles;
 pub mod browser_screenshot;
 pub mod preview;
 pub mod preview_file;
