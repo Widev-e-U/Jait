@@ -268,6 +268,170 @@ function consentRequest(sessionId: string, signal?: AbortSignal) {
 export async function dispatch(call: any): Promise<unknown> {
   const specifier = sources[call.module];
   if (!specifier) throw new Error('unreviewed source');
+  if (call.op === 'sourcereview.remoteCli') {
+    const { RemoteCliProvider } = await import(specifier);
+    let installs = 0;
+    let handler: ((id: string, event: unknown) => void) | undefined;
+    const requests: unknown[] = [];
+    const ws = {
+      findNodeByDeviceId: () => ({ id: 'node-1', providers: ['claude-code'], isGateway: false }),
+      get onRemoteProviderEvent() { return handler; },
+      set onRemoteProviderEvent(fn: typeof handler) { installs++; handler = fn; },
+      async proxyProviderOp(node: string, op: string, args: Record<string, unknown>, timeout: number) {
+        requests.push({ node, op, timeout, ...(op === 'list-models' ? args : { servers: args.mcpServers }) });
+        if (op === 'list-models') {
+          if (call.error) throw new Error(call.error);
+          return call.models ?? [];
+        }
+        if (op === 'start-session') return { ok: true, providerThreadId: 'remote-thread' };
+        if (op === 'stop-session') return { ok: true, stopped: false };
+        if (op === 'send-turn') return { ok: true, completed: true };
+        throw new Error('unexpected remote operation');
+      },
+    };
+    const create = () => new RemoteCliProvider(ws, 'node-1', 'managed', call.provider);
+    const provider = create();
+    if (call.mode === 'account') {
+      const available = await provider.checkAvailability();
+      await provider.listModels();
+      return { available, requests };
+    }
+    if (call.mode === 'models' || call.mode === 'missing') {
+      try {
+        return call.mode === 'models' ? await provider.listModels() : await provider.stopSession('missing-session');
+      } catch (error) { return { error: (error as Error).message }; }
+    }
+    const start = (instance: typeof provider, threadId: string) => instance.startSession({
+      threadId, workingDirectory: process.cwd(), mode: 'full-access', mcpServers: call.servers,
+    });
+    if (call.mode === 'shared') {
+      const second = create();
+      const before = installs;
+      await start(provider, 'first');
+      await start(second, 'second');
+      return { before, installs };
+    }
+    const events: { type: string; sessionId: string; content?: string }[] = [];
+    const unsubscribe = provider.onEvent((event: typeof events[number]) => events.push(event));
+    try {
+      const { id } = await start(provider, 'first');
+      if (call.mode === 'fallback') await provider.sendTurn(id, 'hello');
+      else for (const event of call.events) handler?.(id, { ...event, sessionId: id });
+      return { events: events.map(({ sessionId, ...event }) => ({ ...event, matches: sessionId === id })),
+        ...(call.servers ? { requests } : {}) };
+    } finally { unsubscribe(); }
+  }
+  if (call.op === 'sourcereview.providerQuota') {
+    const quota = await import(specifier);
+    switch (call.mode) {
+      case 'ollama': return call.inputs.map((input: unknown) => quota.isOllamaUsageResponse(input));
+      case 'codex': return call.inputs.map((input: unknown) => quota.isCodexRateLimitsResponse(input));
+      case 'gap': return quota.describeOllamaUsageGap(call.input);
+      case 'normalize': return call.inputs.map((input: unknown) => {
+        const normalized = quota.normalizeCodexRateLimits(input);
+        return { unchanged: normalized === input, limits: normalized.rateLimits };
+      });
+      case 'probe':
+      case 'usage': {
+        const requests: unknown[] = [];
+        const previous = globalThis.fetch;
+        globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+          requests.push({ url: String(url), authorization: new Headers(init?.headers).get('authorization') });
+          if (call.offline) throw new Error('ECONNREFUSED');
+          return Response.json(call.body, { status: call.status });
+        }) as typeof fetch;
+        try {
+          const result = call.mode === 'probe' ? await quota.probeOllamaAccount(call.input)
+            : await quota.fetchOllamaUsageFrom(call.input.baseUrl, call.input.apiKey);
+          return { requests, result, ...(call.invalid ? { valid: [result, ...call.invalid, {
+            ...result, totals: { request_count: Infinity },
+          }].map(input => quota.isOllamaUsageResponse(input)) } : {}) };
+        } catch (error) {
+          if (!(error && typeof error === 'object' && 'status' in error)) throw error;
+          return { requests, status: error.status };
+        } finally {
+          globalThis.fetch = previous;
+        }
+      }
+      default: throw new Error('unknown quota scenario');
+    }
+  }
+  if (call.op === 'sourcereview.questionTool') {
+    const { UserQuestionService } = await import(sources.reusedQuestions);
+    const { createUserAskTool } = await import(sources.reusedQuestionTool);
+    const service = new UserQuestionService();
+    // Exercise the real resumable wait with a short yield interval, without changing global timers.
+    const wait = service.waitForAnswer.bind(service);
+    service.waitForAnswer = (id: string, session: string, owner: string) =>
+      wait(id, session, owner, { yieldAfterMs: 1 });
+    const tool = createUserAskTool(service);
+    const context = { sessionId: 'session', userId: 'owner', requestedBy: 'agent', actionId: 'action', projectRoot: process.cwd() };
+    const question = { id: 'target', header: 'Target', question: 'Where?' };
+    const input = { title: 'Deployment choice', attention: 'urgent', questions: [question] };
+    const answer = { answers: { target: { selected: ['local'], freeText: 'green', skipped: false } } };
+    const count = () => service.listPending().length;
+    if (call.mode === 'metadata') return { tier: tool.tier, timeout: 'timeoutMs' in tool.parameters.properties,
+      clients: tool.description.includes('every connected Jait client') };
+    if (call.mode === 'duplicate') {
+      const result = tool.execute({ questions: [question, question] }, context);
+      const pending = count();
+      for (const request of service.listPending()) service.cancel(request.id, 'owner');
+      return { result: await result, pending };
+    }
+    if (call.mode === 'ask') {
+      const result = tool.execute(input, context);
+      const [{ id, title, attention }] = service.listPending();
+      const submitted = service.submit(id, answer, 'owner');
+      return { title, attention, submitted, result: await result, remaining: count() };
+    }
+    const mcp = { ...context, requestedBy: 'mcp-client' };
+    const first = await tool.execute(input, mcp);
+    const requestId = first.data.requestId;
+    const resume = (overrides = {}) => tool.execute({ requestId }, { ...mcp, ...overrides });
+    const pending = { status: first.data.status, same: requestId === service.listPending()[0].id };
+    if (call.mode === 'scope') {
+      const foreign = await resume({ userId: 'other' });
+      const wrongSession = await resume({ sessionId: 'other' });
+      const waiting = resume();
+      const cancelled = service.cancel(requestId, 'owner');
+      return { pending, foreign, wrongSession, cancelled, result: await waiting, remaining: count() };
+    }
+    if (call.mode !== 'detach') throw new Error('unknown question scenario');
+    const again = await resume();
+    const before = count();
+    const submitted = service.submit(requestId, answer, 'owner');
+    return { pending, again: again.data.status, same: again.data.requestId === requestId, before, submitted,
+      result: await resume(), repeat: await resume(), remaining: count() };
+  }
+  if (call.op === 'sourcereview.questionLifecycle') {
+    const { UserQuestionService } = await import(specifier);
+    const events: string[] = [];
+    const service = new UserQuestionService({
+      onRequest: (request: { title: string }) => events.push(request.title),
+      onResolved: (request: { status: string }) => events.push(request.status),
+    });
+    const input = { sessionId: 'session', userId: 'owner', title: 'Target',
+      questions: [{ id: 'target', header: 'Target', question: 'Where?' }] };
+    const answer = { answers: { target: { selected: ['local'], freeText: null, skipped: false } } };
+    if (call.mode === 'resume') {
+      const id = service.startResumable(input);
+      const wait = (user: string) => service.waitForAnswer(id, 'session', user, { yieldAfterMs: 0 });
+      const foreign = await wait('other');
+      const yielded = await wait('owner');
+      const pending = service.listPending('session', 'owner').length;
+      const submitted = service.submit(id, answer, 'owner');
+      return { foreign, yielded, pending, submitted, first: await wait('owner'), repeat: await wait('owner'), events };
+    }
+    const result = service.ask(input);
+    const [request] = service.listPending('session', 'owner');
+    const hidden = service.listPending('session', 'other').length;
+    const foreignSubmit = service.submit(request.id, answer, 'other');
+    const foreignCancel = service.cancel(request.id, 'other');
+    const pending = service.listPending('session', 'owner').length;
+    const outcome = call.mode === 'cancel' ? service.cancel(request.id, 'owner') : service.submit(request.id, answer, 'owner');
+    return { hidden, foreignSubmit, foreignCancel, pending, expiresAt: request.expiresAt, outcome,
+      result: await result, remaining: service.listPending().length, events };
+  }
   if (call.op === 'sourcereview.remoteDispatch') {
     const { createRemoteToolExecutor } = await import(specifier);
     const repo = new URL('../../../', import.meta.url);
@@ -308,7 +472,13 @@ export async function dispatch(call: any): Promise<unknown> {
     const { db, sqlite } = await openDatabase(':memory:');
     const app = Fastify();
     try {
-      migrateDatabase(sqlite);
+      const log = console.log;
+      try {
+        console.log = console.error;
+        migrateDatabase(sqlite);
+      } finally {
+        console.log = log;
+      }
       const config = { ...loadConfig(), jwtSecret: 'fixture-jobs-secret' };
       const deliveries: Array<{ toolName: string; input: Record<string, unknown> }> = [];
       const scheduler = new SchedulerService({
@@ -397,7 +567,13 @@ export async function dispatch(call: any): Promise<unknown> {
     const { db, sqlite } = await openDatabase(':memory:');
     const failure = new Error('fixture delivery failed');
     try {
-      migrateDatabase(sqlite);
+      const log = console.log;
+      try {
+        console.log = console.error;
+        migrateDatabase(sqlite);
+      } finally {
+        console.log = log;
+      }
       let executions = 0;
       const scheduler = new SchedulerService({
         db,

@@ -1270,8 +1270,8 @@
       ],
       "review": "Execute the production packager with Node in an isolated synthetic dependency tree: workspace file allowlist, external .git/node_modules exclusions, ancestor-cycle termination, two shared dependency versions with nested placement, optional/peer-optional skips, required dependency and missing build errors, manifest and executable runtime mode, old output replacement. No installs or host project packages are staged. Linux only; target-OS execution remains separate.",
       "mutation": {
-        "find": "for (const name of Object.keys(dependencies)) {",
-        "replace": "for (const name of Object.keys(dependencies).slice(0, 0)) {",
+        "find": "for (const dependencyName of Object.keys(dependencies)) {",
+        "replace": "for (const dependencyName of Object.keys(dependencies).slice(0, 0)) {",
         "case_id": "internal.sourcereview.desktop-package-graph-and-failures"
       }
     },
@@ -1482,7 +1482,7 @@
       ],
       "review": "Checks authentication and real conditional input validation; explicit/agent/work room selection; room reads and goal/completion forwarding; neutral chat relay kind versus agent kind, retry/target/parent/thread attribution, delivery filtering and service errors. All service methods are local spies: no messages, handoffs, profiles or goals are written to Jait.",
       "mutation": {
-        "find": "kind: sender.kind === \"chat\" ? \"relay\" : input.kind,",
+        "find": "kind: sender.kind === \"chat\" && !(input.kind === \"question\" && input.targetSessionId) ? \"relay\" : input.kind,",
         "replace": "kind: input.kind,",
         "case_id": "internal.sourcereview.team-tool-chat-relay-attribution"
       }
@@ -1673,7 +1673,7 @@
       "mutation": {
         "find": "resolved.slice(offset, offset + 15)",
         "replace": "resolved.slice(offset, offset + 1)",
-        "case_id": "internal.sourcereview.catalog-detail-refs-and-schemas"
+        "case_id": "internal.sourcereview.catalog-pagination-floor-and-tail"
       }
     },
     {
@@ -2628,19 +2628,14 @@
         "internal.sourcereview.reusedQuestions-3",
         "internal.sourcereview.reusedQuestions-4"
       ],
-      "review": "Checks original ask/list/submit/cancel owner behavior and indefinite waits, through existing Rust-owned assertions. Actual request service and tool/MCP handler run locally with synthetic owners and fake time; no user prompt or model is sent. Concurrent answer races, malformed callback implementations and retention capacity remain separate.",
+      "review": "Checks owner-only submit and cancel, pending visibility, null expiry, yielding and single-use answer retrieval. Direct local tool and service calls exercise repeated MCP waits, detached answers, owner and session isolation and cancellation with shortened yield intervals. Transport, retention limits and concurrent answer races remain separate.",
       "evidence_files": [
-        "packages/gateway/src/routes/mcp-server.test.ts",
-        "packages/gateway/src/services/user-questions.test.ts",
-        "packages/gateway/src/tools/user-question-tools.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-routes-mcp-server-test-e2ec3efc.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-services-user-questions-test-b94303d5.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-tools-user-question-tools-test-4f58fe12.ts"
+        "packages/gateway/src/tools/user-question-tools.ts"
       ],
       "mutation": {
         "find": "if (outcome.status === \"answered\") this.resumable.delete(requestId);",
         "replace": "if (outcome.status === \"pending\") this.resumable.delete(requestId);",
-        "case_id": "internal.sourcereview.reusedQuestions-3"
+        "case_id": "internal.sourcereview.reusedQuestions-2"
       }
     },
     {
@@ -2653,12 +2648,9 @@
         "internal.sourcereview.reusedQuestionTool-3",
         "internal.sourcereview.reusedQuestionTool-4"
       ],
-      "review": "Checks core metadata/no timeout, title and urgency forwarding, answer projection, duplicate IDs before request creation, with the existing Rust-owned tool and MCP assertions. Services are local and time is synthetic; no real question delivery runs. All malformed nested input forms and UI transport fan-out remain separate.",
+      "review": "Checks core metadata, absence of timeout, title and urgency forwarding, answer projection and duplicate ID rejection. Direct local tool and service calls exercise repeated MCP waits, detached answers, owner and session isolation and cancellation with shortened yield intervals. Transport, retention limits and concurrent answer races remain separate.",
       "evidence_files": [
-        "packages/gateway/src/routes/mcp-server.test.ts",
-        "packages/gateway/src/tools/user-question-tools.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-routes-mcp-server-test-e2ec3efc.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-tools-user-question-tools-test-4f58fe12.ts"
+        "packages/gateway/src/services/user-questions.ts"
       ],
       "mutation": {
         "find": "title: input.title,",
@@ -2752,25 +2744,21 @@
       ]
     },
     {
-      "module": "reusedProviderAccounts",
+      "module": "providerAccounts",
       "path": "packages/gateway/src/services/provider-accounts.ts",
       "case_ids": [
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_18_3",
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_37_3",
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_69_3",
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_119_3",
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_145_3",
-        "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_169_3"
+        "internal.sourcereview.provider-account-codex-isolation"
       ],
-      "review": "Reuses six Rust-owned account declarations with real isolated SQLite and project-local credential roots: owner-isolated Go usage with synthetic fetch, independent Codex/Claude homes, auth-disabled type filtering, selected-account deletion, remote-node routing without local credentials and duplicate/unknown-type refusal. Adapters are constructed without launching providers. Definition refresh, rename, failed quota fetches and live authentication remain coverage gaps.",
+      "review": "Creates two Codex accounts for one owner in isolated SQLite, checks registry visibility for a second user, renames one account and checks that each adapter uses its own credential directory. The fixture never launches a provider or reads live credentials. Other account types, quota refresh, deletion and remote accounts are outside this review.",
       "mutation": {
         "find": "CODEX_HOME: accountHome",
         "replace": "CODEX_HOME: this.accountsRoot",
-        "case_id": "internal.sourcereview.reusedProviderAccounts-packages_gateway_src_services_provider_accounts_test_ts_37_3"
+        "case_id": "internal.sourcereview.provider-account-codex-isolation"
       },
       "evidence_files": [
         "packages/gateway/src/services/provider-accounts.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-services-provider-accounts-test-431e77e1.ts"
+        "packages/gateway/src/db/index.ts",
+        "packages/gateway/src/providers/registry.ts"
       ]
     },
     {
@@ -2812,15 +2800,9 @@
         "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_125_3",
         "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_135_3",
         "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_142_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_159_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_174_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_188_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_205_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_221_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_258_3",
-        "internal.sourcereview.reusedRemoteExecutor-packages_gateway_src_tools_remote_executor_test_ts_272_3"
+        "internal.sourcereview.remote-executor-dispatch"
       ],
-      "review": "Partial review of the retained Rust-owned reference cases; other cases were withdrawn pending independent verification. No full-source coverage is claimed.",
+      "review": "Reuses eleven reviewed timeout and node-selection cases. Authored dispatch cases cover local execution, the remote allow-list, a gateway-local file, forwarding session scope, and proxy rejection without local fallback. Real node transport and visible remote terminals require separate evidence.",
       "mutation": {
         "find": "const PROXY_TERMINAL_GRACE_MS = 30_000;",
         "replace": "const PROXY_TERMINAL_GRACE_MS = 30_001;",
@@ -3078,16 +3060,12 @@
         "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_258_3",
         "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_276_3"
       ],
-      "review": "Reuses original Rust-owned quota validation, normalization and Ollama diagnostic declarations: quota/activity shapes and invalid dates/counts, account field normalization/reachability, explicit URL/credential request fields and HTTP error status, offline/cloud/signed-in hints, Codex root/per-limit windows/reset-credit schemas, identity preservation and root account-flag precedence when promoting windows. Every fetch is a synthetic response/rejection; the Codex process launcher is never invoked. Process protocol/timeouts/cleanup, abort timing, additional malformed record fields and live quota accuracy remain explicit gaps.",
+      "review": "Directly exercises quota validation, normalization and Ollama diagnostics: quota/activity shapes and invalid dates/counts, account field normalization/reachability, explicit URL/credential request fields and HTTP error status, offline/cloud/signed-in hints, Codex root/per-limit windows/reset-credit schemas, identity preservation and root account-flag precedence when promoting windows. Every fetch is a synthetic response/rejection; the Codex process launcher is never invoked. Process protocol/timeouts/cleanup, abort timing, additional malformed record fields and live quota accuracy remain explicit gaps.",
       "mutation": {
         "find": "planType: rateLimits.planType ?? snapshot.planType,",
         "replace": "planType: snapshot.planType ?? rateLimits.planType,",
         "case_id": "internal.sourcereview.reusedQuotaFetchers-packages_gateway_src_services_provider_quota_fetchers_test_ts_258_3"
-      },
-      "evidence_files": [
-        "packages/gateway/src/services/provider-quota-fetchers.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-services-provider-quota-fetchers-test-94bdc7be.ts"
-      ]
+      }
     },
     {
       "module": "reusedEmailRoutes",
@@ -3404,21 +3382,19 @@
       ]
     },
     {
-      "module": "reusedConsentRoutes",
+      "module": "consentRoutes",
       "path": "packages/gateway/src/routes/consent.ts",
       "case_ids": [
-        "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_52_3",
-        "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_73_3"
+        "internal.sourcereview.consent-notification-scope"
       ],
-      "review": "Reviewed consent-route authentication/ownership preHandler, pending/policy/count/detail endpoints, approve/reject auditing, notification-scoped bulk approval and session-wide bypass lifecycle. Two selected original Rust-owned Fastify injection fixtures execute authenticated same-chat bulk approval, preserve unrelated and future prompts, audit each approval, reject stale/missing/unauthenticated/foreign requests and verify no unauthorized side effects. In-memory SQLite only; no live consent decision or external request runs. Single approval/rejection, session-wide bypass toggles, policy/count/detail shape, malformed bodies, audit failures and other thread/mobile paths remain separate gaps. Since 90a6a8a4 the approve-all handler repeats the pending-request session ownership check after the preHandler, so disabling either ownership check alone is masked by the other; the mutation control therefore widens bulk approval from the originating chat to every pending request, which the same-chat case must reject.",
+      "review": "Reviewed notification bulk approval through the real Fastify route, ownership checks and an in-memory database. The fixture checks unauthenticated, foreign, missing and stale requests, audit entries, and isolation from other chats and future prompts. Single decisions and switching to Full access are outside this review.",
       "mutation": {
         "find": "for (const entry of consentManager.listPending(sessionId)) {",
         "replace": "for (const entry of consentManager.listPending()) {",
-        "case_id": "internal.sourcereview.reusedConsentRoutes-packages_gateway_src_routes_consent_notification_test_ts_52_3"
+        "case_id": "internal.sourcereview.consent-notification-scope"
       },
       "evidence_files": [
-        "packages/gateway/src/routes/consent-notification.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-routes-consent-notification-test-714ba2c1.ts"
+        "packages/gateway/src/routes/consent-notification.test.ts"
       ]
     },
     {
@@ -3502,21 +3478,19 @@
       ]
     },
     {
-      "module": "reusedConsentManager",
+      "module": "consentManager",
       "path": "packages/gateway/src/security/consent-manager.ts",
       "case_ids": [
-        "internal.sourcereview.reusedConsentManager-packages_gateway_src_routes_consent_notification_test_ts_52_3",
-        "internal.sourcereview.reusedConsentManager-packages_gateway_src_routes_consent_notification_test_ts_73_3"
+        "internal.sourcereview.consent-stopped-action"
       ],
-      "review": "Reviewed consent request/timeout lifecycle, decision resolution, pending filtering, approve-all state hydration/persistence and audit error containment. Selected original Rust-owned notification fixtures exercise per-chat pending isolation, approve decisions, resolved IDs, future prompts and unauthorized bulk actions through an in-memory database. No live consent request is created. Timeout/cancel-all callbacks, rejected decisions, callback failures, approve-all database reload/failure, decision logging failure and retention of shared request references remain gaps.",
+      "review": "Reviewed stopped consent requests through the real ConsentManager. The fixture checks cancellation of a pending request, immediate denial when already stopped, manual approval without a signal, and approval before a later stop. Timeout, database persistence and callback failures are outside this review.",
       "mutation": {
-        "find": "return this.decide(requestId, true, via, reason);",
-        "replace": "return this.decide(requestId, false, via, reason);",
-        "case_id": "internal.sourcereview.reusedConsentManager-packages_gateway_src_routes_consent_notification_test_ts_52_3"
+        "find": "const onAbort = () => {\n          this.decide(request.id, false,",
+        "replace": "const onAbort = () => {\n          this.decide(request.id, true,",
+        "case_id": "internal.sourcereview.consent-stopped-action"
       },
       "evidence_files": [
-        "packages/gateway/src/routes/consent-notification.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-routes-consent-notification-test-714ba2c1.ts"
+        "packages/gateway/src/security/consent-manager.test.ts"
       ]
     },
     {
@@ -3641,16 +3615,12 @@
         "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_231_3",
         "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_240_3"
       ],
-      "review": "Partial review of the retained Rust-owned reference cases; other cases were withdrawn pending independent verification. No full-source coverage is claimed.",
+      "review": "Exercises managed account routing, model normalization and errors, shared socket dispatch, direct and runner events, missing session errors and completion fallback. Uses a synthetic control plane. Live remote connections, event ordering races and reconnects remain separate.",
       "mutation": {
         "find": "const hasProvider = node.providers?.includes(this.providerType);",
         "replace": "const hasProvider = node.providers?.includes(this.id);",
         "case_id": "internal.sourcereview.reusedRemoteCliProvider-packages_gateway_src_providers_remote_cli_provider_test_ts_53_3"
-      },
-      "evidence_files": [
-        "packages/gateway/src/providers/remote-cli-provider.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-providers-remote-cli-provider-test-5eeb2fd1.ts"
-      ]
+      }
     },
     {
       "module": "reusedMsTeamsConnector",
@@ -3797,18 +3767,14 @@
       "module": "reusedJobRoutes",
       "path": "packages/gateway/src/routes/jobs.ts",
       "case_ids": [
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_15_3",
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_116_3",
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_170_3",
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_216_3",
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_306_3",
-        "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_362_3"
+        "internal.sourcereview.jobs-delivery-thread-title",
+        "internal.sourcereview.jobs-history-and-legacy"
       ],
-      "review": "Reviewed authenticated provider/job/run endpoints, user scoping, pagination, cron and agent prompt validation, system tool-name normalization, job metadata inference, stripping fixed thread titles, create/update semantic preservation, model null clearing and trigger persistence/errors. Selected original Rust-owned route cases execute owned JWT/Fastify injection, in-memory scheduler storage and fake tool callbacks to assert delivery-thread payloads, schedule validation, disabled toggles, ownership refusal, run projection and legacy edit metadata. Mutation retains the forbidden fixed title and must fail not-toHaveProperty before restored pass. No scheduler timer, real agent work, provider catalogue or persistent job is started. Provider visibility/catalogue errors, pagination edges, missing/auth refusal on every route, delete, trigger storage failures, every metadata and semantic patch combination remain gaps. The standalone timezone helper case is excluded because it does not exercise this route source. Cases mapped to dedicated non-tail Rust contracts are excluded from this reuse review: rejects agent_task automations without prompt, does not allow one user to trigger another user's job, returns 400 for invalid creates and leaves a job unchanged after invalid edits. Their original declaration evidence remains separate.",
+      "review": "Authenticated Fastify injection with the real in-memory scheduler checks title removal from saved jobs and delivery-thread arguments, preserves the prompt and persona, and clears the model with PATCH. The negative control retains the fixed title. Also checks scheduled run history, toggling legacy jobs without prompts, and list/detail metadata inference for thread.control and agent.spawn jobs. Other endpoint and input combinations need separate evidence.",
       "mutation": {
         "find": "return rest;",
         "replace": "return payload ?? {};",
-        "case_id": "internal.sourcereview.reusedJobRoutes-packages_gateway_src_routes_jobs_test_ts_15_3"
+        "case_id": "internal.sourcereview.jobs-delivery-thread-title"
       },
       "evidence_files": [
         "packages/gateway/src/routes/jobs.test.ts",
@@ -3819,28 +3785,14 @@
       "module": "reusedSchedulerService",
       "path": "packages/gateway/src/scheduler/service.ts",
       "case_ids": [
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_22_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_29_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_41_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_51_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_60_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_74_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_162_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_169_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_177_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_187_3",
-        "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_202_3"
+        "internal.sourcereview.scheduler-one-shot-lifecycle"
       ],
-      "review": "Partial review of the retained Rust-owned reference cases; other cases were withdrawn pending independent verification. No full-source coverage is claimed.",
+      "review": "Partial in-memory reference review of one-shot job lifecycle through the actual scheduler and database. Covers deletion after scheduled success, disarm after returned and thrown failures, and retention after manual or recurring success. Tick concurrency, retention sweeps and the owner-approval flow require separate source evidence. Original test declarations remain in the declaration ledger.",
       "mutation": {
         "find": "return succeeded ? \"delete\" : \"disarm\";",
         "replace": "return \"keep\";",
-        "case_id": "internal.sourcereview.reusedSchedulerService-packages_gateway_src_scheduler_service_test_ts_29_3"
-      },
-      "evidence_files": [
-        "packages/gateway/src/scheduler/service.test.ts",
-        "tests/contract/drivers/tailstatic/fixture-gateway-src-scheduler-service-test-8f7567b2.ts"
-      ]
+        "case_id": "internal.sourcereview.scheduler-one-shot-lifecycle"
+      }
     },
     {
       "module": "reusedSecurityEngines",
