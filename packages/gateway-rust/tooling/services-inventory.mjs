@@ -124,6 +124,7 @@ const COMPOSITION_STARTS = [
   ['jobs.start', 1, 'meetingJobs'],
   ['orchestration.recoverAfterRestart', 1, 'planRunRecovery'],
   ['personaSelfCheck?.start', 1, 'personaSelfCheck'],
+  ['deps.calendarService?.startTeamsCalendar', 1, 'teamsCalendarAuthorization'],
   ['service.recover', 1, 'teamChatRecovery'],
   ['wakeLoop', 1, 'chatLoopRecovery'],
   ['threadReviewSync.start', 1, 'threadReviewSync'],
@@ -248,6 +249,7 @@ export const SERVICES = {
   orchestratorWorktreeSweep: { kind: 'service', hint: /sweep_worktrees|worktree_sweep/i },
   orchestratorLeaseHeartbeat: { kind: 'service', hint: /lease_heartbeat|heartbeat.*lease/i },
   providerUpdateChecks: { kind: 'service', hint: /provider_update|update_check/i },
+  teamsCalendarAuthorization: { kind: 'service', hint: /teams_calendar_authorization/i },
   teamsReauthFlowPoll: { kind: 'flow-poll', hint: /reauth/i },
 };
 
