@@ -3,6 +3,7 @@ import { createPreviewInspectTool, createPreviewOpenTool, createPreviewRestartTo
 import type { ToolContext } from "./contracts.js";
 import { buildToolSchemas, buildTieredToolSchemas } from "./agent-loop.js";
 import { createToolRegistry } from "./index.js";
+import { BrowserProfileRequest } from "../services/browser-profiles.js";
 import { SurfaceRegistry } from "../surfaces/registry.js";
 
 describe("createPreviewOpenTool", () => {
@@ -46,7 +47,10 @@ describe("createPreviewOpenTool", () => {
     expect((await tools.execute("browser.open", { url: "about:blank" }, context)).ok).toBe(false);
     expect(start).not.toHaveBeenCalled();
     expect((await tools.execute("browser.open", { url: "https://example.com/path" }, context)).ok).toBe(true);
-    expect(start).toHaveBeenCalledWith("browser", "browser-owned", { sessionId: "owned", projectRoot: "/project", userId: "owner", requireLiveView: true });
+    expect(start).toHaveBeenCalledWith("browser", "browser-owned", {
+      sessionId: "owned", projectRoot: "/project", userId: "owner", requireLiveView: true,
+      browserProfile: new BrowserProfileRequest("owner", "agents"),
+    });
     expect(surface.navigate).toHaveBeenCalledWith("https://example.com/path", undefined);
     expect((await tools.execute("browser.open", { url: "https://example.com/path" }, { ...context, sessionId: "" })).ok).toBe(false);
   });

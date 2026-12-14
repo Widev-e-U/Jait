@@ -151,6 +151,19 @@ export function CalendarPage() {
   const shiftMonth = useCallback((amount: number) => setMonthCursor((cursor) => addMonths(cursor, amount)), [])
 
   const todayKey = new Date().toDateString()
+  useEffect(() => {
+    if (selectedAccount?.provider !== 'microsoft') return
+    const refreshTeams = () => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1)
+    }
+    const timer = window.setInterval(refreshTeams, 5 * 60_000)
+    document.addEventListener('visibilitychange', refreshTeams)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshTeams)
+    }
+  }, [selectedAccount?.provider])
+
   const loading = loadingAccounts || loadingEvents
   const retryEvents = () => setRefresh((value) => value + 1)
 
@@ -175,7 +188,7 @@ export function CalendarPage() {
             {accounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.displayName || account.email}</SelectItem>)}
           </SelectContent>
         </Select>
-        {selectedAccount && <Badge variant="outline">{selectedAccount.provider === 'android' ? 'Samsung / Android - read-only' : 'Google - read-only'}</Badge>}
+        {selectedAccount && <Badge variant="outline">{selectedAccount.provider === 'android' ? 'Samsung / Android - read-only' : selectedAccount.provider === 'microsoft' ? 'Teams - read-only' : 'Google - read-only'}</Badge>}
         <div role="group" aria-label="Calendar view" className="flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
           <Button variant={view === 'list' ? 'selected' : 'ghost'} size="sm" aria-pressed={view === 'list'} onClick={() => setView('list')}>
             <List className="h-4 w-4" /> List
@@ -209,7 +222,7 @@ export function CalendarPage() {
         />
       ) : accounts.length === 0 ? (
         <Card className="p-8 text-center text-sm text-muted-foreground">
-          {isAndroid ? 'Tap Sync Samsung calendar and allow calendar access, or connect Google Calendar in Settings.' : 'Connect Google Calendar in Settings, or sync Samsung Calendar from the Android app.'}
+          {isAndroid ? 'Tap Sync Samsung calendar and allow calendar access, or connect Google Calendar in Settings.' : 'Connect Teams in Messenger, Google Calendar in Settings, or Samsung Calendar from the Android app.'}
         </Card>
       ) : view === 'month' ? (
         <Card className="overflow-hidden">

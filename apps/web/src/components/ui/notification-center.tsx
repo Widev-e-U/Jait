@@ -41,6 +41,7 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
 
   return (
     <PopoverContent
+      data-notification-inbox=""
       align="end"
       side={side}
       sideOffset={8}
@@ -70,23 +71,11 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
           {notifications.map(item => (
             <li
               key={item.id}
-              className="group flex items-start gap-2.5 rounded-md bg-muted/40 px-2.5 py-2.5 transition-colors hover:bg-muted"
+              className="notification-row group relative rounded-md bg-muted/40 px-2.5 py-2.5 transition-colors hover:bg-muted"
             >
-              {item.source === 'messenger' ? (
-                <MessengerNotificationAvatar src={item.senderAvatarUrl} />
-              ) : item.agentAvatar ? (
-                <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
-              ) : (
-                <span
-                  className={cn('grid size-8 shrink-0 place-items-center rounded-full bg-muted', LEVEL_ICON[item.level])}
-                  aria-hidden
-                >
-                  {item.source === 'agent' ? <Bot className="size-icon-sm" /> : <Bell className="size-icon-sm" />}
-                </span>
-              )}
               <button
                 type="button"
-                className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:underline"
+                className="block w-full text-left focus-visible:outline-none focus-visible:underline"
                 onClick={() => {
                   if (item.link) {
                     openNotificationEntry(item)
@@ -96,28 +85,37 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
                   }
                 }}
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate text-xs font-medium text-foreground">
+                <span className="notification-image">
+                  {item.source === 'messenger' ? (
+                    <MessengerNotificationAvatar src={item.senderAvatarUrl} />
+                  ) : item.agentAvatar ? (
+                    <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
+                  ) : (
+                    <span
+                      className={cn('grid size-8 shrink-0 place-items-center rounded-full bg-muted', LEVEL_ICON[item.level])}
+                      aria-hidden
+                    >
+                      {item.source === 'agent' ? <Bot className="size-icon-sm" /> : <Bell className="size-icon-sm" />}
+                    </span>
+                  )}
+                </span>
+                <span className="notification-heading flex items-baseline justify-between gap-2">
+                  <span className="notification-subject truncate text-[13px] font-semibold text-foreground">
                     {item.title}
                   </span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
                     {compactTimeAgo(item.createdAt)}
                   </span>
-                </div>
+                </span>
                 {item.body && (
-                  <p className={cn(
-                    'mt-0.5 break-words text-xs leading-relaxed text-muted-foreground',
-                    item.agentName === item.title ? 'whitespace-pre-line' : 'line-clamp-2',
-                  )}>
-                    {item.body}
-                  </p>
+                  <span className="notification-preview text-xs text-muted-foreground">{item.body}</span>
                 )}
               </button>
               <TooltipHint content="Mark as read" side="left">
                 <button
                   type="button"
                   aria-label={`Mark "${item.title}" as read`}
-                  className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-70 transition-colors hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                  className="absolute right-2 top-2 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-70 transition-colors hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
                   onClick={() => markNotificationsRead([item.id])}
                 >
                   <Check className="h-3.5 w-3.5" />

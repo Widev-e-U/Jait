@@ -475,6 +475,7 @@ describe("persistent team coordination", () => {
     const solo = service.context(owner, "", profile("Research"))!;
     expect(solo).toContain("You are Research.");
     expect(solo).not.toContain("team.chat");
+    expect(solo).toContain("Stay quiet by default");
     expect(service.findRoom(owner, "Research")).toBeUndefined();
     // A hierarchy without a room still learns its members; team.chat creates the room on first send.
     profiles.savePersonaAgent(owner, profile("Analyst", "Research"));
@@ -492,6 +493,7 @@ describe("persistent team coordination", () => {
     expect(teamContext).not.toContain("in plain language");
     expect(teamContext).toContain("@display name in the text and their listed ID in recipientIds");
     expect(teamContext).toContain("post your room update with team.chat");
+    expect(teamContext).toContain("Skip routine progress");
   });
 
   it("requires root coordinators and intermediate managers to verify completion", () => {

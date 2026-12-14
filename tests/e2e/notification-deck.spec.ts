@@ -34,3 +34,38 @@ test('progress stays in the stack until the operation completes', async ({ page 
   await page.clock.fastForward(1_000)
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
 })
+
+for (const width of [390, 1280]) {
+  test(`agent previews wrap below the avatar and expand in the stack and inbox at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    await page.goto('/src/e2e-fixtures/notification-deck.html')
+    await page.getByRole('button', { name: 'Add notifications' }).click()
+    await page.getByRole('button', { name: 'Add agent reply' }).click()
+    const card = page.locator('[data-sonner-toast]').filter({ hasText: 'Sir Push-a-Lot' })
+    const next = page.locator('[data-sonner-toast]').filter({ hasText: 'Third notification' })
+    const body = card.locator('.agent-identity-toast-body')
+    await expect(body).toHaveCSS('-webkit-line-clamp', '3')
+    await expect.poll(() => body.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const [first, second] = range.getClientRects()
+      return first.left > second.left && second.left === element.getBoundingClientRect().left
+        && element.scrollHeight > element.clientHeight
+    })).toBe(true)
+    await card.hover()
+    await expect(body).toHaveCSS('-webkit-line-clamp', 'none')
+    const expanded = (await card.boundingBox())!
+    expect((await next.boundingBox())!.y).toBeGreaterThan(expanded.y + expanded.height)
+    await page.mouse.move(0, 0)
+    await expect(body).toHaveCSS('-webkit-line-clamp', '3')
+    await card.getByRole('button', { name: 'View reply' }).focus()
+    await expect(body).toHaveCSS('-webkit-line-clamp', 'none')
+    await page.getByRole('button', { name: 'Notifications, 1 unread', exact: true }).click()
+    const preview = page.locator('.notification-preview')
+    await expect(preview).toHaveCSS('-webkit-line-clamp', '3')
+    await preview.hover()
+    await expect(preview).toHaveCSS('-webkit-line-clamp', 'none')
+    await page.mouse.move(0, 0)
+    await expect(preview).toHaveCSS('-webkit-line-clamp', '3')
+  })
+}

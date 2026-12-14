@@ -174,6 +174,15 @@ export function registerMessengerRoutes(
       : undefined;
     return teamsReauth.start(user.id, tenant, parsed.data?.signInEmail);
   });
+  app.post('/api/messenger/bridge-reauth/teams/passkey', async (request, reply) => {
+    const user = await auth(request, reply);
+    if (!user) return;
+    reply.header('Cache-Control', 'no-store');
+    const parsed = z.object({ startedAt: z.string().datetime(), referenceId: z.string().uuid().optional() }).strict().safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: 'Invalid Teams sign-in.' });
+    if (!teamsReauth) return reply.status(404).send({ error: 'Teams sign-in is unavailable.' });
+    return { status: await teamsReauth.openPasskey(user.id, parsed.data.startedAt, parsed.data.referenceId) };
+  });
   app.delete('/api/messenger/bridge-reauth/teams', async (request, reply) => {
     const user = await auth(request, reply);
     if (!user) return;

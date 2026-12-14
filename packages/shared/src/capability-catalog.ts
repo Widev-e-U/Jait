@@ -164,7 +164,7 @@ export const JAIT_PAGES = {
   settings: {
     queryParameters: {
       q: "Search settings across tabs; overrides saved search, including q= to clear.",
-      tab: "Settings tab: general, voice, api, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
+      tab: "Settings tab: general, voice, api, browser, tools, extensions, skills, email, channels, nodes, shortcuts, usage, activity, changelog.",
       toolsQ: "Filter tools; use tab=tools.",
       extensionsQ: "Filter extensions; use tab=extensions.",
       skillsQ: "Filter installed skills; use tab=skills&skillsTab=installed.",
@@ -176,6 +176,7 @@ export const JAIT_PAGES = {
     examples: ["Configure Jait", "Show tools", "Connect a provider", "Manage skills"],
     features: [
       { id: "account", description: "Read and update account preferences, provider defaults, default chat access, tool availability, and API, voice, or meeting options.", toolRefs: ["settings.get", "settings.update"] },
+      { id: "browser_profiles", href: "/settings?tab=browser", description: "Configure persistent Chromium profiles, Chrome extensions and Bitwarden for agents and Teams. Use private setup for secrets or approve agent assistance in chat.", toolRefs: ["browser.profiles"] },
       { id: "discovery", description: "Inspect available tools and the live product capability catalog.", toolRefs: ["jait.catalog", "tools.search", "tools.list"] },
     ],
     toolPrefixes: ["gateway.", "provider.", "model.", "tools.", "skill.", "skills.", "plugin.", "channels.", "os.", "decision.", "jait.catalog"],

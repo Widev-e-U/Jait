@@ -6,7 +6,7 @@ const API_URL = getApiUrl()
 export interface CalendarAccount {
   id: string
   userId: string | null
-  provider: 'google' | 'android'
+  provider: 'google' | 'microsoft' | 'android'
   email: string
   displayName: string
   status: 'connected' | 'error'

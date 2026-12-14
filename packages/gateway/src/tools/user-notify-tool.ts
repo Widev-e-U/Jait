@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { notificationAgentContext, type NotificationAgentIdentity, type UserNotification } from "@jait/shared";
 import type { ToolContext, ToolDefinition } from "./contracts.js";
+import { THREAD_NOTIFICATION_RULE } from "./prompts/shared-sections.js";
 import { ToolName } from "./tool-names.js";
 
 interface NotifyInput { title?: string; message: string; completion?: boolean }
@@ -23,12 +24,12 @@ export interface UserNotifyDeps {
 export function createUserNotifyTool(deps: UserNotifyDeps): ToolDefinition<NotifyInput> {
   return {
     name: ToolName.UserNotify,
-    description: "Send a one-way update from a saved agent to the user. Jait posts it in the agent's direct chat and notifies the user's devices. From inside that direct chat, reply normally. Threads finish silently, so send one concise result when the user should see it. To ask a question and wait for an answer, use user.ask.",
+    description: `${THREAD_NOTIFICATION_RULE} This interrupts the user on their devices and posts in your direct chat. Assume they know nothing about your current work. If they cannot tell what happened and why it matters without opening the thread, rewrite before sending. Reply normally in direct chat. Use user.ask when you need an answer.`,
     parameters: {
       type: "object",
       properties: {
         title: { type: "string", maxLength: 100, description: "Optional fallback title when the agent has no display name." },
-        message: { type: "string", maxLength: 800, description: "Plain-text, lock-screen-safe message. Put the key information directly in the message, without a greeting or signature. Jait links to the chat or run automatically." },
+        message: { type: "string", maxLength: 800, description: "Use 1–3 short sentences in everyday language, safe for a lock screen. Name the task, explain what changed for the user and say what they need to do, if anything. Leave jargon, IDs, file paths and test logs in the linked thread. Example: 'Your backup stopped because the disk is full. Free up space so the next backup can run.'" },
         completion: { type: "boolean", description: "Mark this as the final result of a running agent thread. Retries within the same run reuse the same message in the agent's direct chat instead of duplicating it." },
       },
       required: ["message"],

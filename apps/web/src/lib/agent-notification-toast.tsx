@@ -52,12 +52,6 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
           ? <AgentAvatar avatar={avatar} className="h-9 w-9" />
           : <span className="agent-identity-toast-initial" aria-hidden="true">{initial}</span>}
       </div>
-      <div className="agent-identity-toast-content">
-        {name ? <div className="agent-identity-toast-name">{name}</div> : null}
-        {role ? <div className="agent-identity-toast-role">{role}</div> : null}
-        {!senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
-        {notif.body ? <div className="agent-identity-toast-body">{notif.body}</div> : null}
-      </div>
       {link ? (
         <button
           type="button"
@@ -67,6 +61,12 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
           {notif.actionLabel ?? 'Open'}
         </button>
       ) : null}
+      <div className="agent-identity-toast-content">
+        {name ? <div className="agent-identity-toast-name">{name}</div> : null}
+        {role ? <div className="agent-identity-toast-role">{role}</div> : null}
+        {!senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
+        {notif.body ? <div className="agent-identity-toast-body">{notif.body}</div> : null}
+      </div>
     </div>
   )
 }

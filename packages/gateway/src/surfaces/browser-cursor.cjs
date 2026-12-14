@@ -188,7 +188,19 @@ function prepareCursorClick(element) {
       cursor.setAttribute('aria-hidden', 'true');
       cursor.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:28px;z-index:2147483647;pointer-events:none;display:none;filter:drop-shadow(0 1px 3px #0008);transition:transform 100ms ease-out';
       const shadow = cursor.attachShadow({ mode: 'closed' });
-      shadow.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="28" viewBox="0 0 22 28"><path d="M2 2v21l5-6 5 9 4-2-5-9h9Z" fill="#2563eb" stroke="white" stroke-width="2"/></svg>';
+      // Chromium settings enforces Trusted Types. Build the cursor without HTML sinks.
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('width', '22');
+      svg.setAttribute('height', '28');
+      svg.setAttribute('viewBox', '0 0 22 28');
+      const arrow = document.createElementNS(ns, 'path');
+      arrow.setAttribute('d', 'M2 2v21l5-6 5 9 4-2-5-9h9Z');
+      arrow.setAttribute('fill', '#2563eb');
+      arrow.setAttribute('stroke', 'white');
+      arrow.setAttribute('stroke-width', '2');
+      svg.appendChild(arrow);
+      shadow.appendChild(svg);
       document.documentElement.appendChild(cursor);
     }
     cursor.style.display = 'block';
@@ -335,7 +347,17 @@ function collectPageSnapshot(requestedTarget) {
   const limit = requestedTarget === undefined ? 60 : 32;
   const elements = [];
   // Stop at the cap: large pages can hold tens of thousands of candidates.
-  for (const el of document.querySelectorAll("a, button, input, textarea, select, [role], [onclick], [tabindex]")) {
+  const candidate = "a, button, input, textarea, select, [role], [onclick], [tabindex]";
+  // Chromium WebUI renders controls inside nested open shadow roots. Playwright
+  // can target these directly. Keep ordinary web pages on the fast path.
+  function* settingsControls(root) {
+    for (const node of root.querySelectorAll("*")) {
+      if (node.matches(candidate)) yield node;
+      if (node.shadowRoot) yield* settingsControls(node.shadowRoot);
+    }
+  }
+  const webUI = location.protocol === "chrome:" && ["settings", "extensions"].includes(location.hostname);
+  for (const el of webUI ? settingsControls(document) : document.querySelectorAll(candidate)) {
     if (elements.length >= limit) break;
     if (requestedTarget !== undefined && !matchesTarget(el)) continue;
     if (!isVisible(el)) continue;

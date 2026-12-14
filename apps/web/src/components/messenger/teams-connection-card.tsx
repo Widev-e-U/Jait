@@ -1,3 +1,4 @@
+import { TeamsPasskey } from './teams-passkey'
 import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, LogIn, Plus, RefreshCw, ShieldQuestion, Trash2 } from 'lucide-react'
@@ -21,7 +22,9 @@ interface BridgeStatus {
 type ReauthRequest = { accountId?: string; tenantId?: string; signInEmail?: string }
 
 interface ReauthState {
-  phase: 'idle' | 'starting' | 'waiting_login' | 'applying' | 'done' | 'error'
+  startedAt?: string | null
+  calendarConnected?: boolean
+  phase: 'idle' | 'starting' | 'waiting_login' | 'applying' | 'calendar' | 'done' | 'error'
   message: string
   liveViewUrl: string | null
 }
@@ -147,7 +150,7 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
 
   const closeReauth = () => {
     setReauthOpen(false)
-    if (reauth && ['starting', 'waiting_login', 'applying'].includes(reauth.phase)) void callReauth('DELETE')
+    if (reauth && ['starting', 'waiting_login', 'applying', 'calendar'].includes(reauth.phase)) void callReauth('DELETE')
   }
 
   const removeAccount = useCallback(async (id: string) => {
@@ -172,16 +175,17 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
 
   const reauthPhase = reauth?.phase
   useEffect(() => {
-    if (!reauthOpen || !reauthPhase || !['starting', 'waiting_login', 'applying'].includes(reauthPhase)) return
+    if (!reauthOpen || !reauthPhase || !['starting', 'waiting_login', 'applying', 'calendar'].includes(reauthPhase)) return
     return subscribeGatewayEvents(['messenger.teams-reauth.changed', 'gateway.connected'], () => void callReauth('GET'))
   }, [reauthOpen, reauthPhase, callReauth])
 
   useEffect(() => {
     if (reauthPhase !== 'done') return
     void load(true)
+    if (reauth?.calendarConnected === false) return
     const timer = window.setTimeout(() => setReauthOpen(false), 1500)
     return () => window.clearTimeout(timer)
-  }, [reauthPhase, load])
+  }, [reauthPhase, load, reauth?.calendarConnected])
 
   if (!status && busy) {
     return (
@@ -315,14 +319,17 @@ export function TeamsConnectionCard({ className }: { className?: string }) {
       </Button>
 
       <Dialog open={reauthOpen} onOpenChange={open => { if (!open) closeReauth() }}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-h-[95dvh] max-w-3xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{selectedTenant ? `Sign in to ${selectedTenant.name}` : 'Sign in to Microsoft Teams'}</DialogTitle>
+            <DialogTitle>{reauthPhase === 'calendar' ? 'Connect Teams calendar' : selectedTenant ? `Sign in to ${selectedTenant.name}` : 'Sign in to Microsoft Teams'}</DialogTitle>
             <DialogDescription>
-              {selectedTenant ? `Sign in with your usual account, then select ${selectedTenant.name} in Teams if needed. Guest accounts normally use their original email address. Jait will connect once it receives a session for that organization.` : 'Sign in with the Teams account you want to add or renew in the window below. Jait picks up the new session automatically.'}
+              {reauthPhase === 'calendar' ? 'Approve read-only access for the same Microsoft account. Close this window to keep Teams chat only.' : selectedTenant ? `Sign in with your usual account, then select ${selectedTenant.name} in Teams if needed. Guest accounts normally use their original email address. Jait will connect once it receives a session for that organization.` : 'Sign in with the Teams account you want to add or renew in the window below. Jait will also request read-only access to your calendar.'}
             </DialogDescription>
           </DialogHeader>
-          {reauth?.liveViewUrl && reauth.phase === 'waiting_login' ? (
+          {reauth?.phase === 'waiting_login' && reauth.liveViewUrl && reauth.startedAt && (
+            <TeamsPasskey key={reauth.startedAt} startedAt={reauth.startedAt} />
+          )}
+          {reauth?.liveViewUrl && (reauth.phase === 'waiting_login' || reauth.phase === 'calendar') ? (
             <div className="h-[60vh] overflow-hidden rounded-lg border">
               <NoVncSessionView source={reauth.liveViewUrl} title="Teams sign-in" className="h-full w-full border-0 bg-white" />
             </div>

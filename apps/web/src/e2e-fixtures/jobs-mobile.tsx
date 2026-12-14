@@ -8,5 +8,5 @@ import '@/index.css'
 window.history.replaceState(null, '', `/jobs${window.location.search}`)
 
 createRoot(document.getElementById('root')!).render(
-  <AuthProvider><ConfirmDialogProvider><TooltipProvider><div className="min-h-dvh bg-background text-foreground"><JobsPage /></div></TooltipProvider></ConfirmDialogProvider></AuthProvider>,
+  <AuthProvider><ConfirmDialogProvider><TooltipProvider><div className="h-dvh bg-background text-foreground"><JobsPage /></div></TooltipProvider></ConfirmDialogProvider></AuthProvider>,
 )
