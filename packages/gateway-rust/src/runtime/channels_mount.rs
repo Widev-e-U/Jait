@@ -1823,6 +1823,13 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
     }
 }
 
+pub(crate) struct McpRouteServices {
+    pub questions: crate::services::input_requests::UserQuestionService,
+    pub acp: super::acp_mcp::Grants,
+    pub paired: Option<crate::providers::paired_mcp::Grants>,
+    pub ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+}
+
 /// `/mcp*` for authenticated callers, exposing the native project tools behind consent.
 pub(crate) fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
@@ -1831,12 +1838,12 @@ pub(crate) fn mcp_routes(
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     mail_and_calendar: super::chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
-    (questions, acp, paired, ws_hub): (
-        crate::services::input_requests::UserQuestionService,
-        super::acp_mcp::Grants,
-        Option<crate::providers::paired_mcp::Grants>,
-        std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
-    ),
+    McpRouteServices {
+        questions,
+        acp,
+        paired,
+        ws_hub,
+    }: McpRouteServices,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()

@@ -2023,14 +2023,14 @@ impl Application {
                     messenger_bridge.clone(),
                     mail_and_calendar.clone(),
                     chat_terminals.clone(),
-                    (
-                        questions.clone(),
-                        acp_mcp.clone(),
-                        std::env::var("JAIT_PUBLIC_URL").ok().and_then(|url| {
+                    super::channels_mount::McpRouteServices {
+                        questions: questions.clone(),
+                        acp: acp_mcp.clone(),
+                        paired: std::env::var("JAIT_PUBLIC_URL").ok().and_then(|url| {
                             crate::providers::paired_mcp::Grants::from_public_url(url.trim())
                         }),
-                        ws_hub.clone(),
-                    ),
+                        ws_hub: ws_hub.clone(),
+                    },
                 )
                 .map_err(std::io::Error::other)?,
             );
