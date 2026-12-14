@@ -5,7 +5,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { personaAgentProfileSchema, type PersonaAgentProfile } from "@jait/shared";
 import type { AppConfig } from "../config.js";
 import type { JaitDB } from "../db/connection.js";
-import { agentThreads, messages, personaAgents, scheduledJobs, sessions, teamDeliveries, threadRecovery } from "../db/schema.js";
+import { agentThreads, messages, personaAgents, scheduledJobs, sessions, sessionState, teamDeliveries, threadRecovery } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { collectProviderTurnText } from "../providers/collect-turn-text.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -14,6 +14,7 @@ import type { AgentControlService } from "./agent-control.js";
 import { callJaitLlmCompletion, resolveJaitLlmConfig } from "./jait-llm.js";
 import { evaluateDecision, systemOneEnabled } from "./system-one.js";
 import { teamGoalMilestones, type TeamChatService } from "./team-chat.js";
+import { PERSONA_SELF_CHECK_SCOPE } from "./team-handoff-authority.js";
 import type { ThreadService } from "./threads.js";
 import type { UserService } from "./users.js";
 
@@ -104,7 +105,9 @@ export class PersonaSelfCheck {
     const parsed = personaAgentProfileSchema.safeParse(JSON.parse(row.data));
     if (!parsed.success || parsed.data.paused) return;
     const profile = parsed.data;
-    const recent = db.select().from(agentThreads)
+    const recent = db.select({ id: agentThreads.id, title: agentThreads.title, status: agentThreads.status,
+      createdAt: agentThreads.createdAt, updatedAt: agentThreads.updatedAt, error: agentThreads.error, selfCheck: sessionState.key })
+      .from(agentThreads).leftJoin(sessionState, and(eq(sessionState.sessionId, agentThreads.id), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE)))
       .where(and(eq(agentThreads.userId, userId), eq(agentThreads.personaAgentId, agentId)))
       .orderBy(desc(agentThreads.updatedAt)).limit(8).all();
     const ownThreads = and(eq(agentThreads.userId, userId), eq(agentThreads.personaAgentId, agentId));
@@ -128,7 +131,7 @@ export class PersonaSelfCheck {
       .orderBy(desc(messages.createdAt), desc(messages.id)).limit(8).all() : [];
     // Avoid re-opening an agent after another startup in the same interval.
     const cutoff = Date.now() - INTERVAL_MS;
-    if (recent.some(thread => thread.title === CHECK_THREAD_TITLE && Date.parse(thread.createdAt) > cutoff)
+    if (recent.some(thread => thread.selfCheck && Date.parse(thread.createdAt) > cutoff)
       || addressed.some(message => message.sender.kind === "system" && message.sender.id === "persona-self-check" && Date.parse(message.createdAt) > cutoff)) return;
 
     const jobIds = profile.tasks?.flatMap(task => task.jobId ? [task.jobId] : []) ?? [];
@@ -144,8 +147,13 @@ export class PersonaSelfCheck {
       recentThreads: recent.map(thread => ({ id: thread.id, title: thread.title.slice(0, 220), status: thread.status, at: thread.updatedAt, error: thread.error?.slice(0, 220) })),
       directChat: conversation.map(message => ({ ...message, content: message.content.slice(0, 450) })),
     });
-    return { profile, state, revision: row.updatedAt, room, hasWork: milestones.length > 0 || conversation.some(message => message.role === "user") ||
-      recent.some(thread => ["error", "interrupted", "blocked"].includes(thread.status)) };
+    // A check cannot generate its own backlog. Only reconsider work that changed since it started.
+    const lastCheck = Math.max(0, ...recent.filter(thread => thread.selfCheck).map(thread => Date.parse(thread.createdAt)));
+    const latest = conversation[0];
+    const hasWork = milestones.length > 0 || (latest?.role === "user" && Date.parse(latest.at) > lastCheck) ||
+      recent.some(thread => !thread.selfCheck && Date.parse(thread.updatedAt) > lastCheck &&
+        ["error", "interrupted", "blocked"].includes(thread.status));
+    return { profile, state, revision: row.updatedAt, room, hasWork };
   }
 
   private async check(userId: string, agentId: string, signal: AbortSignal): Promise<void> {

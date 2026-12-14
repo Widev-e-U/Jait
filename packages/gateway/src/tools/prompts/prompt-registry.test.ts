@@ -70,7 +70,7 @@ describe("buildSystemPrompt", () => {
 
     expect(prompt).toContain("<jaitExternalProvider>");
     expect(prompt).toContain("You are operating inside Jait, a tool-centric coding project and gateway.");
-    expect(prompt).toContain("Use Jait tools as the primary way to act.");
+    expect(prompt).toContain("Prefer Jait tools over provider-native equivalents.");
     expect(prompt).toContain("use that tool instead of provider-native or generic tools");
     expect(prompt).toContain("always use `jait.terminal`");
     expect(prompt).toContain("discover it first with the available tool discovery mechanism");
@@ -317,7 +317,7 @@ describe("buildSystemPrompt", () => {
     // <jaitExternalProvider> steering block.
     expect(prompt).not.toContain("<jaitExternalProvider>");
     expect(prompt).not.toContain("You are operating inside Jait, a tool-centric coding project and gateway.");
-    expect(prompt).not.toContain("Prefer Jait tools as the primary way to act.");
+    expect(prompt).not.toContain("Prefer Jait tools over provider-native equivalents.");
     // It still gets identity + safety (internal provider keeps the wrapper shell).
     expect(prompt).toContain("Your name is Jait");
     expect(prompt).toContain("Do not introduce yourself by name unless the user asks");

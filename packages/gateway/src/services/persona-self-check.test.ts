@@ -90,6 +90,34 @@ describe("saved-agent self-checks", () => {
     expect(startThread).toHaveBeenCalledTimes(1);
   });
 
+  it("does not reopen answered chat or failed checks, but accepts fresh requests", async () => {
+    vi.useFakeTimers();
+    const sessions = new SessionService(database.db);
+    const chat = sessions.create({ userId: owner });
+    threads.savePersonaAgent(owner, { ...profile, chatSessionId: chat.id });
+    const append = (role: "user" | "assistant") => {
+      vi.advanceTimersByTime(1000);
+      sessions.appendTranscriptMessage({ userId: owner, sessionId: chat.id, role, content: "Daily", createdAt: new Date().toISOString() });
+    };
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    append("user");
+    append("assistant");
+    await runner.sweep();
+    expect(startThread).not.toHaveBeenCalled();
+    append("user");
+    await runner.sweep();
+    expect(startThread).toHaveBeenCalledTimes(1);
+    threads.markError(threads.list(owner)[0]!.id, "Tool consent unavailable");
+    vi.advanceTimersByTime(31 * 60_000);
+    await runner.sweep();
+    expect(evaluateDecision).toHaveBeenCalledTimes(3);
+    expect(startThread).toHaveBeenCalledTimes(1);
+    append("user");
+    await runner.sweep();
+    expect(startThread).toHaveBeenCalledTimes(2);
+    expect(callJaitLlmCompletion).not.toHaveBeenCalled();
+  });
+
   it("cancels a decision on global stop and discards a late result", async () => {
     let answer!: (result: ReturnType<typeof decision>) => void;
     vi.mocked(evaluateDecision).mockImplementation(() => new Promise(resolve => { answer = resolve; }));

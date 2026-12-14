@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "8f0af276eb9e0583dab240c9274043e87509ba2cc900647b15913c2b58063113",
+  "source_sha256": "9079fec61ce266046f5079ae9ff8e6bd439d50e794e4328ef921d79a526ec0f5",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1960,6 +1960,17 @@
         {
           "kind": "sql",
           "sql": "ALTER TABLE user_settings ADD COLUMN default_agent_sandbox INTEGER NOT NULL DEFAULT 0",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 97,
+      "name": "consent_tool_approvals",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "CREATE TABLE consent_tool_approvals (\n        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        tool_name TEXT NOT NULL,\n        approved_at TEXT NOT NULL,\n        PRIMARY KEY (user_id, tool_name)\n      )",
           "ignore_errors": false
         }
       ]

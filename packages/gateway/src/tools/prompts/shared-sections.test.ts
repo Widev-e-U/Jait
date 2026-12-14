@@ -51,6 +51,12 @@ describe("shared prompt sections", () => {
     expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE).toContain("Save only durable memories");
   });
 
+  it("prefers Jait tools in both external provider prompts", () => {
+    for (const prompt of [JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS, JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS_LITE]) {
+      expect(prompt).toContain("Prefer Jait tools over provider-native equivalents.");
+    }
+  });
+
   it("requires external providers to use visible Jait terminals", () => {
     expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS).toContain("For every shell command, always use `jait.terminal`");
     expect(JAIT_EXTERNAL_PROVIDER_INSTRUCTIONS).toContain("Never use the provider's native shell");

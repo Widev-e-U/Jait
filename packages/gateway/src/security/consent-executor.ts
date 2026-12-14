@@ -21,6 +21,11 @@ import type { ToolPermission } from "./tool-permissions.js";
 import { requiresConsent, isCommandAllowed, classifyIrreversibleCommand, resolveToolPermission } from "./tool-permissions.js";
 
 const COMMAND_TOOL_NAMES = new Set(["terminal.run", "terminal.stream", "execute", "jait.terminal"]);
+const ACTION_APPROVAL_TOOLS = new Set([SETTINGS_UPDATE, "email_send", "browser.eval"]);
+
+export function supportsPermanentToolApproval(toolName: string): boolean {
+  return !ACTION_APPROVAL_TOOLS.has(toolName);
+}
 
 export interface ConsentAwareExecutorOptions {
   toolRegistry: ToolRegistry;
@@ -53,6 +58,8 @@ export interface ExecuteOptions {
   dryRun?: boolean;
   /** Consent timeout override (ms) */
   consentTimeoutMs?: number;
+  /** Notify the caller while the executor waits for the user's decision. */
+  onApprovalRequired?: () => void;
   /** Supplied only by the scheduler after matching the stored reviewed revision. */
   schedulerApproved?: boolean;
   /** Stop at the consent boundary instead of prompting for an autonomous saved agent. */
@@ -142,9 +149,38 @@ export class ConsentAwareExecutor {
       : this.buildSummary(toolName, input);
     const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
 
+    let irreversibleReason: string | undefined;
+    if (COMMAND_TOOL_NAMES.has(toolName)) {
+      if (typeof args.command === "string") {
+        const commandPermission = toolName === "execute" || toolName === "jait.terminal"
+          ? (this.permissions.get("terminal.run") ?? permission)
+          : permission;
+        if (!options.dryRun) {
+          const cmdCheck = isCommandAllowed(args.command, commandPermission);
+          if (!cmdCheck.allowed) return { ok: false, message: `Command blocked: ${cmdCheck.reason}` };
+        }
+        irreversibleReason = classifyIrreversibleCommand(args.command).reason;
+      }
+      if (args.elevated === true) {
+        irreversibleReason ??= "Runs with elevated privileges (sudo / UAC)";
+      }
+    }
+
+    const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
+    // Account approvals apply to interactive tools where the account owner authorized the call.
+    // Jobs, workers with their own review, and delegated senders keep their existing authority.
+    const approvalUserId = !requiresActionApproval && !irreversibleReason && supportsPermanentToolApproval(toolName)
+      && !context.supervisedTeamHandoff && !options.suppressApprovalPrompt
+      && context.requestedBy !== "scheduler" && context.requestedBy !== "workflow" && context.requestedBy !== "loop.check"
+      && !context.requestedBy.startsWith("channel:")
+      && (context.requestedBy !== "mcp-client" || context.authenticatedMcpSession)
+      && this.toolRegistry.get(toolName)
+      ? context.userId : undefined;
+    const hasSavedApproval = Boolean(!isFullAccess && needsConsent && approvalUserId
+      && this.consentManager.hasToolApproval(approvalUserId, toolName));
+
     // ── Dry-run mode: return plan without executing ──
     if (options.dryRun) {
-      const needsConsent = requiresActionApproval || (!isFullAccess && requiresConsent(permission, trustLevel, this.sessionApprovals));
       return {
         ok: true,
         message: "Dry-run: showing plan without executing",
@@ -154,7 +190,7 @@ export class ConsentAwareExecutor {
           input,
           summary,
           preview,
-          requiresConsent: needsConsent,
+          requiresConsent: requiresActionApproval || (!isFullAccess && needsConsent && !hasSavedApproval),
           trustLevel,
           risk: permission.risk,
           policy: {
@@ -166,30 +202,6 @@ export class ConsentAwareExecutor {
           },
         },
       };
-    }
-
-    // ── Command allow/deny check (for terminal tools) ──
-    let irreversibleReason: string | undefined;
-    if (COMMAND_TOOL_NAMES.has(toolName)) {
-      const command = (input as Record<string, unknown>)?.command;
-      if (typeof command === "string") {
-        const commandPermission = toolName === "execute" || toolName === "jait.terminal"
-          ? (this.permissions.get("terminal.run") ?? permission)
-          : permission;
-        const cmdCheck = isCommandAllowed(command, commandPermission);
-        if (!cmdCheck.allowed) {
-          return {
-            ok: false,
-            message: `Command blocked: ${cmdCheck.reason}`,
-          };
-        }
-        irreversibleReason = classifyIrreversibleCommand(command).reason;
-      }
-      // Elevated runs (terminal.run with elevated:true) always re-ask, the way
-      // the standalone elevated.run tool did, regardless of earlier approvals.
-      if (toolName === "terminal.run" && (input as Record<string, unknown>)?.elevated === true) {
-        irreversibleReason ??= "Runs with elevated privileges (sudo / UAC)";
-      }
     }
 
     // Scheduled executions do not inherit chat trust, full access, or approve-all.
@@ -208,10 +220,6 @@ export class ConsentAwareExecutor {
     }
 
     // ── Auto-execute if no consent required ──
-    // An irreversible command always re-asks. Consent is granted per tool, so
-    // without this a single earlier approval — or an approve-all session meant
-    // for ordinary commands — silently authorizes destroying uncommitted work.
-    const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
     // Sub-agents ask in the chat that spawned them; everything else asks in its own session.
     const consentSessionId = context.consentSessionId ?? context.sessionId;
     const approveAllEnabled = !context.supervisedTeamHandoff
@@ -219,6 +227,8 @@ export class ConsentAwareExecutor {
     if (requiresActionApproval && sendsOutsideChannel && typeof args.prompt === "string" && args.prompt.trim()) {
       return { ok: false, message: "Use a fixed message when sending to another conversation so the exact text can be approved" };
     }
+
+    if (hasSavedApproval) return this.runTool(toolName, input, context);
 
     // Changes to the default chat access require a fresh decision even in full access.
     if (!requiresActionApproval && (isFullAccess || !needsConsent || (!settingsWrite && !irreversibleReason && approveAllEnabled))) {
@@ -251,8 +261,11 @@ export class ConsentAwareExecutor {
       },
       sessionId: consentSessionId,
       timeoutMs: options.consentTimeoutMs,
-      // Workflow attempts are stopped by halt, cancel or timeout; their pending approval must not outlive them.
-      signal: requiresActionApproval || context.requestedBy === "workflow" || context.requestedBy === "loop.check" ? context.signal : undefined,
+      approvalUserId,
+      onPending: options.onApprovalRequired,
+      // Close an approval with the live call or worker that requested it.
+      signal: requiresActionApproval || ["voice-assistant", "workflow", "loop.check"].includes(context.requestedBy)
+        ? context.signal : undefined,
     });
 
     if (!decision.approved || (requiresActionApproval && decision.decidedVia === "auto")) {
@@ -266,10 +279,11 @@ export class ConsentAwareExecutor {
     }
 
     // ── Approved: execute the tool ──
+    if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
     const result = await this.runTool(toolName, input, context);
 
-    // Record for trust progression
-    if (result.ok) {
+    // An explicit once or forever decision only grants its chosen scope.
+    if (result.ok && !decision.approvalScope) {
       this.trustEngine.recordApproval(toolName);
       // Mark as session-approved for "once" consent level
       if (permission.consentLevel === "once") {
@@ -298,6 +312,13 @@ export class ConsentAwareExecutor {
         return `Patch file: ${inp?.path ?? "(unknown)"}`;
       case "file.read":
         return `Read file: ${inp?.path ?? "(unknown)"}`;
+      case "homeassistant.assist":
+        return typeof inp?.text === "string" ? `Send “${inp.text}” to Home Assistant` : "Ask Home Assistant";
+      case "homeassistant.call_service": {
+        const service = `${inp?.domain}.${inp?.service}`;
+        const target = Array.isArray(inp?.entity_id) ? inp.entity_id.join(", ") : inp?.entity_id;
+        return `Call Home Assistant ${service}${target ? ` for ${target}` : ""}`;
+      }
       case SETTINGS_UPDATE:
         return "Update your Jait account settings";
       case "os.install":

@@ -9,7 +9,9 @@ import { requireAuth } from "../security/http-auth.js";
 import { loadConfig, type AppConfig } from "../config.js";
 import { ControlAccess } from "../security/control-access.js";
 import type { ConsentManager } from "../security/consent-manager.js";
-import type { ToolPermission } from "../security/tool-permissions.js";
+import { resolveToolPermission, type ToolPermission } from "../security/tool-permissions.js";
+import { supportsPermanentToolApproval } from "../security/consent-executor.js";
+import type { ToolRegistry } from "../tools/registry.js";
 import type { ProfileName } from "../security/tool-profiles.js";
 import type { AuditWriter } from "../services/audit.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -23,6 +25,7 @@ export function registerConsentRoutes(
     access?: ControlAccess;
     activeProfileName?: ProfileName;
     permissions?: Map<string, ToolPermission>;
+    toolRegistry?: ToolRegistry;
     /**
      * The chat that started the plan run behind a worker session, or null. Worker
      * approvals are also listed in that chat, for the run's owner only.
@@ -55,6 +58,51 @@ export function registerConsentRoutes(
       permissions,
       unknownToolsRequireConsent: true,
     };
+  });
+
+  const permissions = options.permissions ?? new Map<string, ToolPermission>();
+  const isEligibleTool = (toolName: string) => supportsPermanentToolApproval(toolName)
+    && resolveToolPermission(toolName, permissions).consentLevel !== "none";
+
+  app.get("/api/consent/tool-approvals", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const tools = options.toolRegistry?.listInfo().filter(tool => isEligibleTool(tool.name)).map(tool => ({
+      name: tool.name,
+      displayName: tool.displayName,
+    })) ?? [];
+    return { approvals: consentManager.listToolApprovals(user.id), tools };
+  });
+
+  app.post<{ Body: { toolName?: unknown } }>("/api/consent/tool-approvals", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const toolName = request.body?.toolName;
+    if (typeof toolName !== "string" || !options.toolRegistry?.get(toolName) || !isEligibleTool(toolName)) {
+      return reply.status(400).send({ error: "TOOL_APPROVAL_UNAVAILABLE" });
+    }
+    if (!consentManager.saveToolApproval(user.id, toolName)) {
+      return reply.status(503).send({ error: "TOOL_APPROVALS_UNAVAILABLE" });
+    }
+    audit.write({ actionId: uuidv7(), actionType: "consent.tool_approval.add", toolName, status: "executed", inputs: { userId: user.id } });
+    return { approvals: consentManager.listToolApprovals(user.id) };
+  });
+
+  app.delete<{ Params: { toolName: string } }>("/api/consent/tool-approvals/:toolName", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    const { toolName } = request.params;
+    consentManager.removeToolApproval(user.id, toolName);
+    audit.write({ actionId: uuidv7(), actionType: "consent.tool_approval.remove", toolName, status: "executed", inputs: { userId: user.id } });
+    return { approvals: consentManager.listToolApprovals(user.id) };
+  });
+
+  app.delete("/api/consent/tool-approvals", async (request, reply) => {
+    const user = await requireAuth(request, reply, config.jwtSecret);
+    if (!user) return;
+    consentManager.clearToolApprovals(user.id);
+    audit.write({ actionId: uuidv7(), actionType: "consent.tool_approval.clear", status: "executed", inputs: { userId: user.id } });
+    return { approvals: consentManager.listToolApprovals(user.id) };
   });
 
   // GET /api/consent/pending — list all pending consent requests
@@ -97,8 +145,23 @@ export function registerConsentRoutes(
     const { id } = request.params as { id: string };
     const body = (request.body as Record<string, unknown>) ?? {};
     const reason = typeof body["reason"] === "string" ? body["reason"] : undefined;
+    const scope = body["scope"];
+    if (scope !== undefined && scope !== "once" && scope !== "forever") {
+      return reply.status(400).send({ error: "INVALID_APPROVAL_SCOPE" });
+    }
 
-    const ok = consentManager.approve(id, "click", reason);
+    let ok: boolean;
+    if (scope === "forever") {
+      const user = await requireAuth(request, reply, config.jwtSecret);
+      if (!user) return;
+      const result = consentManager.approveForever(id, user.id, reason);
+      if (result === "unavailable") {
+        return reply.status(409).send({ error: "TOOL_APPROVAL_UNAVAILABLE" });
+      }
+      ok = result === "approved";
+    } else {
+      ok = consentManager.approve(id, "click", reason, scope);
+    }
     if (!ok) {
       return reply.status(404).send({ error: "NOT_FOUND", details: "Consent request not found or already resolved" });
     }
@@ -107,7 +170,7 @@ export function registerConsentRoutes(
       actionId: uuidv7(),
       actionType: "consent.approve",
       status: "executed",
-      inputs: { requestId: id, reason },
+      inputs: { requestId: id, reason, scope },
     });
 
     return { ok: true, decision: "approved" };

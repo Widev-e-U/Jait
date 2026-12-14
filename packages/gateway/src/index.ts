@@ -1442,7 +1442,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     memoryService: memory,
     toolRegistry,
     providerRegistry,
-    toolExecutor: async (name, input, ctx) => toolExecutor(name, input, ctx),
+    toolExecutor,
     getUserApiKeys: (userId) => userService.getSettings(userId).apiKeys,
   });
 

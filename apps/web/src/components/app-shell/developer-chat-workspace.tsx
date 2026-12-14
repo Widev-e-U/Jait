@@ -68,6 +68,10 @@ interface DeveloperChatWorkspaceProps {
   teamActivity?: ReactNode
   newChatContext?: ReactNode
   chatAgent?: ComposerAgent
+  /** Whether the addressed agent's right-side details panel is currently open. */
+  agentPanelOpen?: boolean
+  /** Toggles the addressed agent's right-side details panel when clicking the peeking agent. */
+  onToggleAgentPanel?: () => void
   /** The addressed agent's in-flight threads, shown as a card in its chat. */
   agentActiveThreads?: readonly AgentActiveThread[]
   onOpenAgentThread?: (threadId: string) => void
@@ -211,6 +215,8 @@ export function DeveloperChatWorkspace({
   teamActivity,
   newChatContext,
   chatAgent,
+  agentPanelOpen = false,
+  onToggleAgentPanel,
   agentActiveThreads,
   onOpenAgentThread,
   activeProject,
@@ -673,7 +679,7 @@ export function DeveloperChatWorkspace({
                 )}
                 {inlinePrompts}
                 {controlRowAboveComposer && developerComposerControlRow}
-                <AgentComposerLurk agent={chatAgent} running={isLoading}>
+                <AgentComposerLurk agent={chatAgent} running={isLoading} panelOpen={agentPanelOpen} onAgentClick={onToggleAgentPanel}>
                   <ErrorBoundary name="Chat composer" variant="section" resetKeys={[activeSessionId, inputVersion, sendTarget]}>
                     <PromptInput
                       {...composerContext}
@@ -1069,7 +1075,7 @@ export function DeveloperChatWorkspace({
               {limitReached && (
                 <p className="text-center text-sm text-destructive">Daily limit reached. Come back tomorrow.</p>
               )}
-              <AgentComposerLurk agent={chatAgent} running={isLoading}>
+              <AgentComposerLurk agent={chatAgent} running={isLoading} panelOpen={agentPanelOpen} onAgentClick={onToggleAgentPanel}>
               <div
                 className={`ui-inset-surface rounded-2xl border overflow-hidden ${getChatComposerActiveFrameClassName()}`}
               >

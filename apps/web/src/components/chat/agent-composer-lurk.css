@@ -33,6 +33,48 @@
   animation: agent-lurk-rise 720ms cubic-bezier(0.22, 0.65, 0.35, 1) both;
 }
 
+.agent-composer-lurker-interactive {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 9999px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.agent-composer-lurker-interactive:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/*
+ * Motion lives on the inner sprite so the button's hit box stays anchored
+ * above the card edge and never flickers hover when the creature jumps up.
+ */
+.agent-composer-lurker-sprite {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: translateY(0) scale(1);
+  transform-origin: center bottom;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agent-composer-lurker-interactive[data-panel-open='true'] .agent-composer-lurker-sprite {
+  transform: translateY(calc(var(--agent-lurk-size) * -0.18));
+}
+
+.agent-composer-lurker-interactive:hover .agent-composer-lurker-sprite,
+.agent-composer-lurker-interactive:focus-visible .agent-composer-lurker-sprite {
+  animation: agent-lurk-jump 420ms cubic-bezier(0.22, 0.68, 0.36, 1) forwards;
+}
+
+.agent-composer-lurker-interactive:active .agent-composer-lurker-sprite {
+  animation: none;
+  transform: translateY(calc(var(--agent-lurk-size) * -0.14)) scale(1.04, 0.94);
+}
+
 /* The composer paints above the creature; its opaque card hides the body. */
 .agent-composer-lurk-cover {
   position: relative;
@@ -47,6 +89,20 @@
   100% { transform: translateY(0); }
 }
 
+@keyframes agent-lurk-jump {
+  0% { transform: translateY(0) scale(1, 1); }
+  18% { transform: translateY(calc(var(--agent-lurk-size) * 0.05)) scale(1.07, 0.91); }
+  50% { transform: translateY(calc(var(--agent-lurk-size) * -0.38)) scale(0.94, 1.07); }
+  76% { transform: translateY(calc(var(--agent-lurk-size) * -0.22)) scale(1.03, 0.97); }
+  100% { transform: translateY(calc(var(--agent-lurk-size) * -0.28)) scale(1, 1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .agent-composer-lurker { animation: none; }
+  .agent-composer-lurker-sprite { transition: none; }
+  .agent-composer-lurker-interactive:hover .agent-composer-lurker-sprite,
+  .agent-composer-lurker-interactive:focus-visible .agent-composer-lurker-sprite {
+    animation: none;
+    transform: translateY(calc(var(--agent-lurk-size) * -0.2));
+  }
 }
