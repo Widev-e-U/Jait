@@ -1398,6 +1398,8 @@ impl McpBearerAuth {
             return Err(denied());
         }
         Ok(crate::routes::mcp_server::McpToolContext {
+            user_id: Some(grant.scope.owner.clone()),
+            session_id: Some(grant.scope.chat_session.clone()),
             paired_grant: Some(grant),
             ..Default::default()
         })
@@ -1537,6 +1539,7 @@ struct ProjectMcpTools {
     mail_and_calendar: super::chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
     questions: crate::services::input_requests::UserQuestionService,
+    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1572,7 +1575,10 @@ impl ProjectMcpTools {
         messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
         mail_and_calendar: super::chat_tools::MailAndCalendarTools,
         chat_terminals: Option<super::chat_terminal::ChatTerminals>,
-        questions: crate::services::input_requests::UserQuestionService,
+        (questions, ws_hub): (
+            crate::services::input_requests::UserQuestionService,
+            std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+        ),
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
             .map(|d| {
@@ -1605,6 +1611,7 @@ impl ProjectMcpTools {
             mail_and_calendar,
             chat_terminals,
             questions,
+            ws_hub,
             descriptors,
         })
     }
@@ -1624,6 +1631,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             Ok(self
                 .descriptors
                 .iter()
+                .filter(|tool| {
+                    ctx.paired_grant.is_none()
+                        || tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                })
                 .filter(|tool| ctx.acp_revoked.is_none() || super::acp_mcp::admits_tool(&tool.name))
                 .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled))
                 .cloned()
@@ -1645,38 +1656,57 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             {
                 return Err(format!("Unknown tool: {name}"));
             }
-            let (Some(user_id), Some(session_id), Some(root)) =
-                (ctx.user_id, ctx.session_id, ctx.project_root)
-            else {
-                return Err("An owned session is required (x-jait-session-id)".into());
+            let paired = ctx.paired_grant;
+            let (user_id, session_id, project_root) = if let Some(grant) = &paired {
+                if name != super::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                    || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant).await?
+                {
+                    return Err(
+                        "Paired provider execution authority is unavailable for this tool".into(),
+                    );
+                }
+                (
+                    grant.scope.owner.clone(),
+                    grant.scope.chat_session.clone(),
+                    std::path::PathBuf::from(&grant.scope.project_root),
+                )
+            } else {
+                let (Some(user_id), Some(session_id), Some(root)) =
+                    (ctx.user_id, ctx.session_id, ctx.project_root)
+                else {
+                    return Err("An owned session is required (x-jait-session-id)".into());
+                };
+                // MCP requests can target a remote project whose path also exists on
+                // this host. Resolve the owned session again at execution admission.
+                let (owner, lookup) = (user_id.clone(), session_id.clone());
+                let local = self
+                    .auth
+                    .with_database(move |db| {
+                        let session = crate::services::sessions::SessionService::new(db)
+                            .get(&lookup, Some(&owner))?
+                            .filter(|session| session.status.as_deref() == Some("active"));
+                        match session {
+                            Some(session) => {
+                                Ok(crate::services::projects::local_execution_allowed(
+                                    db,
+                                    &owner,
+                                    session.project_id.as_deref(),
+                                )?)
+                            }
+                            None => Ok(false),
+                        }
+                    })
+                    .await
+                    .map_err(|_| "Could not verify project execution authority".to_string())?;
+                if !local {
+                    return Err("Project execution node is not available".into());
+                }
+                let project_root = std::path::PathBuf::from(root);
+                if !project_root.is_absolute() {
+                    return Err("Session project root is invalid".into());
+                }
+                (user_id, session_id, project_root)
             };
-            // MCP requests can target a remote project whose path also exists on
-            // this host. Resolve the owned session again at execution admission.
-            let (owner, lookup) = (user_id.clone(), session_id.clone());
-            let local = self
-                .auth
-                .with_database(move |db| {
-                    let session = crate::services::sessions::SessionService::new(db)
-                        .get(&lookup, Some(&owner))?
-                        .filter(|session| session.status.as_deref() == Some("active"));
-                    match session {
-                        Some(session) => Ok(crate::services::projects::local_execution_allowed(
-                            db,
-                            &owner,
-                            session.project_id.as_deref(),
-                        )?),
-                        None => Ok(false),
-                    }
-                })
-                .await
-                .map_err(|_| "Could not verify project execution authority".to_string())?;
-            if !local {
-                return Err("Project execution node is not available".into());
-            }
-            let project_root = std::path::PathBuf::from(root);
-            if !project_root.is_absolute() {
-                return Err("Session project root is invalid".into());
-            }
             // While the session awaits a user's answer, other actions stay paused.
             if !matches!(name, "context.read" | "tools.search" | "jait.catalog")
                 && let Some(pending) = self
@@ -1708,6 +1738,25 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 }
             }
             let disabled_tools = self.disabled_tools(&user_id).await?;
+            let mut email = self.mail_and_calendar.email.clone();
+            let allowed_tools = if let Some(grant) = &paired {
+                let hub = self
+                    .ws_hub
+                    .lock()
+                    .ok()
+                    .and_then(|hub| hub.clone())
+                    .ok_or("Project execution node is not available")?;
+                email = email.with_paired_attachment(
+                    grant.scope.project_root.clone(),
+                    grant.scope.node.clone(),
+                    hub,
+                );
+                Some(std::collections::HashSet::from([
+                    super::tools_mount::OUTLOOK_PROJECT_UPLOAD.to_owned(),
+                ]))
+            } else {
+                None
+            };
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
                 &session_id,
@@ -1718,18 +1767,28 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     decision_db: Some(self.auth.worker()),
                     messenger: Some(self.messenger.clone()),
                     calendar: Some(self.mail_and_calendar.calendar.clone()),
-                    email: Some(self.mail_and_calendar.email.clone()),
+                    email: Some(email),
+                    allowed_tools: allowed_tools.as_ref(),
                     terminals: self.chat_terminals.clone(),
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
                     ..Default::default()
                 },
             )?;
-            super::chat_tools::enforce_session_authority(
-                &mut executor,
-                self.auth.clone(),
-                self.project_root.clone(),
-            );
+            if let Some(grant) = &paired {
+                std::sync::Arc::get_mut(&mut executor)
+                    .expect("new project executor is unshared")
+                    .set_effect_authority(super::tools_mount::enforce_paired_mcp_authority(
+                        self.auth.clone(),
+                        grant.clone(),
+                    ));
+            } else {
+                super::chat_tools::enforce_session_authority(
+                    &mut executor,
+                    self.auth.clone(),
+                    self.project_root.clone(),
+                );
+            }
             let context = crate::security::consent_executor::ToolExecutionContext {
                 user_id,
                 session_id,
@@ -1737,7 +1796,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 project_root,
                 origin: crate::security::consent_executor::ExecutionOrigin::Mcp,
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
-                cancellation: Default::default(),
+                cancellation: paired.map(|grant| grant.revoked).unwrap_or_default(),
                 on_output: None,
             };
             let execution = executor.execute(
@@ -1772,10 +1831,11 @@ pub(crate) fn mcp_routes(
     messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
     mail_and_calendar: super::chat_tools::MailAndCalendarTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
-    (questions, acp, paired): (
+    (questions, acp, paired, ws_hub): (
         crate::services::input_requests::UserQuestionService,
         super::acp_mcp::Grants,
         Option<crate::providers::paired_mcp::Grants>,
+        std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     ),
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
@@ -1787,7 +1847,7 @@ pub(crate) fn mcp_routes(
                 messenger,
                 mail_and_calendar,
                 chat_terminals,
-                questions,
+                (questions, ws_hub),
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),

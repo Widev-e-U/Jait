@@ -2029,6 +2029,7 @@ impl Application {
                         std::env::var("JAIT_PUBLIC_URL").ok().and_then(|url| {
                             crate::providers::paired_mcp::Grants::from_public_url(url.trim())
                         }),
+                        ws_hub.clone(),
                     ),
                 )
                 .map_err(std::io::Error::other)?,

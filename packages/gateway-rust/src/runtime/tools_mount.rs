@@ -267,7 +267,7 @@ async fn list_tools(State(state): State<ToolsState>, request: Request) -> Respon
     auth::response(200, json!({ "tools": tools }))
 }
 
-const OUTLOOK_PROJECT_UPLOAD: &str = "email_draft_attachment_add";
+pub(crate) const OUTLOOK_PROJECT_UPLOAD: &str = "email_draft_attachment_add";
 
 #[derive(Clone, PartialEq, Eq)]
 struct PairedAttachmentProject {
@@ -384,10 +384,29 @@ pub(crate) async fn paired_mcp_grant_is_current(
     }
     let scope = grant.scope.clone();
     let current = auth
-        .with_database(move |db| paired_mcp_scope_is_current(db, &scope))
+        .with_database(move |db| Ok(paired_mcp_scope_is_current(db, &scope)?))
         .await
         .map_err(|_| "Could not verify paired provider authority".to_owned())?;
     Ok(current && !grant.revoked.is_cancelled())
+}
+
+pub(crate) fn enforce_paired_mcp_authority(
+    auth: AuthState,
+    grant: crate::providers::paired_mcp::Grant,
+) -> EffectAuthority {
+    Arc::new(move |context| {
+        let matches_scope = context.user_id == grant.scope.owner
+            && context.session_id == grant.scope.chat_session
+            && context.project_root == std::path::Path::new(&grant.scope.project_root);
+        let (auth, grant) = (auth.clone(), grant.clone());
+        Box::pin(async move {
+            if matches_scope && paired_mcp_grant_is_current(&auth, &grant).await? {
+                Ok(())
+            } else {
+                Err("Paired provider execution authority is no longer available".into())
+            }
+        })
+    })
 }
 
 fn enforce_paired_attachment_authority(

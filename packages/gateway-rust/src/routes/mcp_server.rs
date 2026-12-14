@@ -775,11 +775,12 @@ impl McpRoutes {
         &self,
         headers: &HeaderMap,
         query: &HashMap<String, String>,
+        admit_paired: bool,
     ) -> Result<McpToolContext, Response> {
         if let Some(auth) = &self.auth {
             let context = auth.resolve(headers, query).await?;
-            // Paired callers need a separate executor before any MCP method is available.
-            if context.paired_grant.is_some() {
+            // Paired providers only use the canonical streamable endpoint.
+            if context.paired_grant.is_some() && !admit_paired {
                 return Err(crate::routes::auth::denied());
             }
             return Ok(context);
@@ -1024,7 +1025,10 @@ async fn streamable_post(
     let negotiated = requested.unwrap_or(DEFAULT_PROTOCOL_VERSION);
 
     let query = query_params(&uri);
-    let context = match state.authorize(&headers, &query).await {
+    let context = match state
+        .authorize(&headers, &query, uri.path() == "/mcp")
+        .await
+    {
         Ok(context) => context,
         Err(response) => return response,
     };
@@ -1092,7 +1096,7 @@ pub async fn get_mcp_sse(
     uri: axum::http::Uri,
 ) -> Response {
     let query = query_params(&uri);
-    let owner = match state.authorize(&headers, &query).await {
+    let owner = match state.authorize(&headers, &query, false).await {
         Ok(context) if context.acp_revoked.is_some() => return crate::routes::auth::denied(),
         Ok(context) => context.user_id,
         Err(response) => return response,
@@ -1149,7 +1153,7 @@ pub async fn post_mcp_messages(
     }
     let negotiated = requested.unwrap_or(DEFAULT_PROTOCOL_VERSION);
 
-    let context = match state.authorize(&headers, &query).await {
+    let context = match state.authorize(&headers, &query, false).await {
         Ok(context) => context,
         Err(response) => return response,
     };
@@ -1258,7 +1262,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paired_context_cannot_enter_ordinary_mcp_handlers() {
+    async fn paired_context_only_enters_canonical_streamable_post() {
         use crate::providers::paired_mcp::{Grant, Scope};
 
         struct PairedAuth;
@@ -1289,10 +1293,25 @@ mod tests {
 
         let state = McpRoutes::new().with_auth(Arc::new(PairedAuth));
         let error = state
-            .authorize(&HeaderMap::new(), &HashMap::new())
+            .authorize(&HeaderMap::new(), &HashMap::new(), false)
             .await
             .unwrap_err();
         assert_eq!(error.status(), crate::routes::auth::denied().status());
+
+        let initialize = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
+        for (path, status) in [
+            ("/mcp", StatusCode::OK),
+            ("/mcp/sse", crate::routes::auth::denied().status()),
+        ] {
+            let response = streamable_post(
+                state.clone(),
+                HeaderMap::new(),
+                path.parse().unwrap(),
+                Body::from(initialize),
+            )
+            .await;
+            assert_eq!(response.status(), status, "{path}");
+        }
     }
 
     fn session_ctx() -> McpToolContext {
@@ -1894,7 +1913,7 @@ mod tests {
     async fn auth_denial_is_passed_through_untouched() {
         let state = McpRoutes::new().with_auth(Arc::new(DenyingAuth));
         let response = state
-            .authorize(&HeaderMap::new(), &HashMap::new())
+            .authorize(&HeaderMap::new(), &HashMap::new(), false)
             .await
             .expect_err("denial must not yield a context");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -1915,7 +1934,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-jait-session-id", "sess-42".parse().unwrap());
         let context = state
-            .authorize(&headers, &HashMap::new())
+            .authorize(&headers, &HashMap::new(), false)
             .await
             .expect("context");
         assert_eq!(context.session_id.as_deref(), Some("sess-42"));
