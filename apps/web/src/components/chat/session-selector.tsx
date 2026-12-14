@@ -52,6 +52,7 @@ export interface RecentChat {
   /** Team-chat row: session is a synthetic recency-dated row; select via onSelectRecentRoom. */
   room?: {
     id: string; name: string
+    working?: readonly { id: string; name: string; avatar: string }[]
     members: readonly { id: string; name: string; avatar: string }[]
   }
   agent?: {
@@ -447,7 +448,7 @@ export function SessionSelector({
     room,
     label: room?.name || agent?.name || session.name || 'Untitled session',
     // An agent can be running a delivery thread while its chat is idle.
-    running: isRunning(session) || Boolean(agent?.running),
+    running: isRunning(session) || Boolean(agent?.running || room?.working?.length),
   })).filter(({ session, label, running }) => (
     (statusFilter === 'running' ? running : matchesStatus(session))
     && (!normalizedSearchQuery || [label, session.name, session.projectPath]
@@ -1019,6 +1020,7 @@ export function SessionSelector({
                       key={session.id}
                       asButton
                       session={(agent || room) ? { ...session, name: label } : session}
+                      working={room?.working}
                       avatar={room ? (room.members.length ? <TeamAvatar members={room.members} size={24} className="shrink-0" /> : <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />) : (agent && <AgentAvatar avatar={agent.avatar} running={running} className="size-6 shrink-0" />)}
                       fallbackLabel={room ? 'Team chat' : session.projectId ? 'Project chat' : 'Personal chat'}
                       providerSelection={agent?.providerId ? { provider: agent.providerId, model: agent.model ?? null, reasoningEffort: null } : undefined}

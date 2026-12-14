@@ -274,6 +274,7 @@ mod tests {
             approved: true,
             decided_at: "2026-01-01T00:00:00Z".into(),
             decided_via: DecisionVia::Click,
+            approval_scope: None,
             reason: None,
         }
     }

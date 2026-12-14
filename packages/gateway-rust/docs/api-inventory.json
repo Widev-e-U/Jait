@@ -1,13 +1,12 @@
 {
   "summary": {
     "httpTotal": 537,
-    "native-tested": 529,
-    "missing": 7,
-    "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 98.5,
-    "nativeTested": 726,
+    "native-tested": 535,
+    "mounted-incomplete": 2,
+    "nativeRouteReferencePct": 99.6,
+    "nativeTested": 732,
     "nativeTestedDenominator": 736,
-    "nativeTestedPct": 98.64,
+    "nativeTestedPct": 99.46,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
@@ -20,11 +19,11 @@
     "clientNonLiteralRequestCalls": 119,
     "clientReviewedRequestSites": 88,
     "backgroundServices": 38,
-    "backgroundServicesMissing": 2,
+    "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 529,
+      "native-tested": 535,
       "native-untested": 0,
-      "missing": 8
+      "missing": 2
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -33,8 +32,8 @@
     },
     "serviceRustStatus": {
       "native-tested": 36,
-      "native-untested": 0,
-      "missing": 2
+      "native-untested": 2,
+      "missing": 0
     }
   },
   "http": [
@@ -239,10 +238,16 @@
       "nodeFiles": [
         "routes/consent.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/consent.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -250,10 +255,16 @@
       "nodeFiles": [
         "routes/consent.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/consent.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "DELETE",
@@ -1071,10 +1082,16 @@
       "nodeFiles": [
         "routes/browser-profiles.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/browser_profiles.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "browser_profiles_routes_persist_and_enforce_isolation_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -1409,10 +1426,16 @@
       "nodeFiles": [
         "routes/consent.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/consent.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "GET",
@@ -5182,8 +5205,9 @@
       "nodeFiles": [
         "routes/browser-profiles.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
+      "status": "mounted-incomplete",
+      "testPathReference": true,
+      "rustFile": "routes/browser_profiles.rs",
       "binaryTests": [],
       "rustStatus": "missing"
     },
@@ -5476,10 +5500,16 @@
       "nodeFiles": [
         "routes/consent.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/consent.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_state_consent.rs",
+          "name": "state_trust_and_consent_routes_are_owned_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -6489,10 +6519,16 @@
       "nodeFiles": [
         "routes/messenger.ts"
       ],
-      "status": "missing",
-      "testPathReference": false,
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/messenger.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_coverage_100_batch4.rs",
+          "name": "messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -11763,12 +11799,13 @@
       "kind": "service",
       "nodeSites": [
         "server.ts:529 personaSelfCheck?.start",
-        "services/persona-self-check.ts:55 setInterval"
+        "services/persona-self-check.ts:56 setInterval"
       ],
-      "rustKeywordHint": false,
-      "status": "missing",
+      "rustKeywordHint": true,
+      "rustFile": "runtime/application.rs",
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "name": "teamsCalendarAuthorization",
@@ -11776,10 +11813,11 @@
       "nodeSites": [
         "server.ts:328 deps.calendarService?.startTeamsCalendar"
       ],
-      "rustKeywordHint": false,
-      "status": "missing",
+      "rustKeywordHint": true,
+      "rustFile": "services/calendar/service.rs",
+      "status": "native-untested",
       "binaryTests": [],
-      "rustStatus": "missing"
+      "rustStatus": "native-untested"
     },
     {
       "name": "teamChatRecovery",
@@ -12816,7 +12854,7 @@
     {
       "path": "/api/auth/settings/tools",
       "files": [
-        "apps/web/src/components/manager/agents-page.tsx",
+        "apps/web/src/components/manager/agent-details-panel.tsx",
         "apps/web/src/components/settings/ToolSettings.tsx"
       ],
       "serverPathReference": true,

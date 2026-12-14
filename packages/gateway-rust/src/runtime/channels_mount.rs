@@ -1087,6 +1087,7 @@ pub async fn email_routes(
             )
             .with_loopback_test_host(loopback_test_host),
         ),
+        calendar: None,
         public_base: None,
         image_resolver: base_resolver,
         image_transport: remote_images::native_transport(),

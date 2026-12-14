@@ -30,6 +30,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OptionalField<T> {
 pub enum CalendarProvider {
     Google,
     Android,
+    Microsoft,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

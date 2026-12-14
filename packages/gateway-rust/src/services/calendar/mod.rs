@@ -1,5 +1,6 @@
 //! Calendar API adapters with injectable native HTTP transport.
 pub mod google;
+pub mod microsoft;
 pub mod oauth;
 pub mod service;
 use futures_util::future::BoxFuture;

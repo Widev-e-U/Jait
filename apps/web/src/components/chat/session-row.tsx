@@ -12,6 +12,9 @@ import {
   TerminalSquare,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { AgentAvatar } from '@/components/manager/agent-avatar'
+import type { TeamAvatarMember } from '@/components/manager/team-avatar'
+import './session-row.css'
 import { useId } from 'react'
 import type {
   HTMLAttributes,
@@ -41,6 +44,7 @@ export { isSessionUnread } from '@jait/shared'
 export interface SessionRowProps {
   session: SessionRowSession
   avatar?: ReactNode
+  working?: readonly TeamAvatarMember[]
   asButton?: boolean
   preview?: string | null
   /** Saved agent profile selection for the provider badge. */
@@ -120,6 +124,7 @@ function SessionWaitIcon({ wait, Icon }: { wait: SessionWait; Icon: LucideIcon }
 export function SessionRow({
   session,
   avatar,
+  working,
   asButton = false,
   preview,
   providerSelection,
@@ -192,6 +197,7 @@ export function SessionRow({
   ) : (
     avatar ?? <MessageSquare className={`size-icon-sm shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
   ))
+  const workingLabel = working?.length ? `Working in this chat: ${working.map(member => member.name).join(', ')}` : undefined
   const lastActivity = session.lastActiveAt || session.createdAt
   // Agent rows sit tighter to their name: the 24px avatar slot already sets
   // the rhythm, so the name follows it by 4px instead of the chat rows' 6px.
@@ -239,9 +245,20 @@ export function SessionRow({
         {preview && <span id={`${descriptionId}-preview`} className="block truncate text-2xs text-muted-foreground">{preview}</span>}
       </span>
       <SessionChatIcon metadata={session.metadata} unread={unread} providerSelection={providerSelection} />
-      <span className="w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground">
-        {lastActivity && (
-          <time id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>
+      <span className={cn('w-14 shrink-0 truncate text-start text-2xs tabular-nums text-muted-foreground', working && working.length > 3 && 'w-auto min-w-14')}>
+        {workingLabel && working ? (
+          <TooltipHint content={workingLabel}>
+            <span className="flex items-center gap-0.5">
+              <span id={`${descriptionId}-time`} className="sr-only">{workingLabel}</span>
+              <span aria-hidden="true" className="flex -space-x-1.5">
+                {working.slice(0, 3).map(member => <AgentAvatar key={member.id} avatar={member.avatar} className="size-[17px]" />)}
+              </span>
+              {working.length > 3 && <span aria-hidden="true">+{working.length - 3}</span>}
+              <span aria-hidden="true" className="team-working-dots"><i /><i /><i /></span>
+            </span>
+          </TooltipHint>
+        ) : lastActivity && (
+          <time className={working ? 'team-row-time' : undefined} id={buttonRow ? `${descriptionId}-time` : undefined} dateTime={lastActivity}>
             {formatAgo(lastActivity)}
           </time>
         )}
@@ -250,7 +267,7 @@ export function SessionRow({
   )
 
   if (buttonRow) {
-    const description = [unread && 'unread', preview && 'preview', lastActivity && 'time']
+    const description = [unread && 'unread', preview && 'preview', (lastActivity || workingLabel) && 'time']
       .filter(Boolean).map(part => `${descriptionId}-${part}`).join(' ')
     return (
       <button

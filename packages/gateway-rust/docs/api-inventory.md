@@ -7,13 +7,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 ```json
 {
   "httpTotal": 537,
-  "native-tested": 529,
-  "missing": 7,
-  "mounted-incomplete": 1,
-  "nativeRouteReferencePct": 98.5,
-  "nativeTested": 726,
+  "native-tested": 535,
+  "mounted-incomplete": 2,
+  "nativeRouteReferencePct": 99.6,
+  "nativeTested": 732,
   "nativeTestedDenominator": 736,
-  "nativeTestedPct": 98.64,
+  "nativeTestedPct": 99.46,
   "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 48,
@@ -26,11 +25,11 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "clientNonLiteralRequestCalls": 119,
   "clientReviewedRequestSites": 88,
   "backgroundServices": 38,
-  "backgroundServicesMissing": 2,
+  "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 529,
+    "native-tested": 535,
     "native-untested": 0,
-    "missing": 8
+    "missing": 2
   },
   "wsRustStatus": {
     "native-tested": 161,
@@ -39,8 +38,8 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   },
   "serviceRustStatus": {
     "native-tested": 36,
-    "native-untested": 0,
-    "missing": 2
+    "native-untested": 2,
+    "missing": 0
   }
 }
 ```
@@ -60,8 +59,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | DELETE | `/api/auth/settings/archive` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | DELETE | `/api/calendar/accounts/:id` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | DELETE | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
-| DELETE | `/api/consent/tool-approvals` | missing | missing |  | routes/consent.ts |
-| DELETE | `/api/consent/tool-approvals/:toolName` | missing | missing |  | routes/consent.ts |
+| DELETE | `/api/consent/tool-approvals` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
+| DELETE | `/api/consent/tool-approvals/:toolName` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | DELETE | `/api/email/accounts/:id` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | DELETE | `/api/floorplan/api/flows` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
 | DELETE | `/api/floorplan/api/health/dismissed` | native-tested | native-tested | `tests/binary_floorplan.rs::floorplan_serves_status_stores_and_viewer_hooks` | routes/floorplan.ts |
@@ -108,7 +107,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/auth/settings` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/env-status` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | GET | `/api/auth/settings/tools` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
-| GET | `/api/browser-profiles` | missing | missing |  | routes/browser-profiles.ts |
+| GET | `/api/browser-profiles` | native-tested | native-tested | `tests/binary_profiles_and_services.rs::browser_profiles_routes_persist_and_enforce_isolation_through_the_binary` | routes/browser-profiles.ts |
 | GET | `/api/browser/screenshot` | native-tested | native-tested | `tests/browser_screenshot_mounts.rs::screenshot_is_auth_gated_project_scoped_and_image_only` | server.ts |
 | GET | `/api/calendar/accounts` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | GET | `/api/calendar/calendars` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
@@ -128,7 +127,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/consent/pending/:sessionId` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | GET | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | GET | `/api/consent/policy` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
-| GET | `/api/consent/tool-approvals` | missing | missing |  | routes/consent.ts |
+| GET | `/api/consent/tool-approvals` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | GET | `/api/dev-file/:encodedPath` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
 | GET | `/api/dev-file/:encodedPath/*` | native-tested | native-tested | `tests/preview_file_mounts.rs::dev_file_and_preview_file_are_scoped_to_owned_projects` | server.ts |
 | GET | `/api/email/accounts` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
@@ -343,7 +342,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/auth/refresh` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/register` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
 | POST | `/api/auth/session/bind` | native-tested | native-tested | `tests/binary_auth.rs::binary_authentication_and_invitation_enforce_ownership` | routes/auth.ts |
-| POST | `/api/browser-profiles` | missing | missing |  | routes/browser-profiles.ts |
+| POST | `/api/browser-profiles` | missing | mounted-incomplete |  | routes/browser-profiles.ts |
 | POST | `/api/calendar/config/google` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | POST | `/api/calendar/device/sync` | native-tested | native-tested | `tests/binary_calendar_routes.rs::calendar_routes_through_the_binary` | routes/calendar.ts |
 | POST | `/api/channels/:id/pair` | native-tested | native-tested | `tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary` | routes/channels.ts |
@@ -359,7 +358,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/consent/:id/approve-all` | native-tested | native-tested | `tests/binary_thread_turns.rs::consent_approve_all_resolves_the_pending_request_through_the_binary` | routes/consent.ts |
 | POST | `/api/consent/:id/reject` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | POST | `/api/consent/pending/:sessionId/approve-all` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
-| POST | `/api/consent/tool-approvals` | missing | missing |  | routes/consent.ts |
+| POST | `/api/consent/tool-approvals` | native-tested | native-tested | `tests/binary_state_consent.rs::state_trust_and_consent_routes_are_owned_through_the_binary` | routes/consent.ts |
 | POST | `/api/email/accounts` | native-tested | native-tested | `tests/binary_email_routes.rs::email_imap_smtp_mailbox_routes_work_through_the_binary` | routes/email.ts |
 | POST | `/api/email/config/:provider` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
 | POST | `/api/email/images` | native-tested | native-tested | `tests/binary_state_consent.rs::email_configuration_and_saved_accounts_are_owner_scoped_through_the_binary` | routes/email.ts |
@@ -419,7 +418,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/messages` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary` | channels/msteams/connector.ts |
 | POST | `/api/messenger` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/bridge-reauth/teams` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
-| POST | `/api/messenger/bridge-reauth/teams/passkey` | missing | missing |  | routes/messenger.ts |
+| POST | `/api/messenger/bridge-reauth/teams/passkey` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/bridge-status` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/command` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
 | POST | `/api/messenger/keys` | native-tested | native-tested | `tests/binary_coverage_100_batch4.rs::messenger_http_sync_presence_media_keys_and_commands_through_the_binary` | routes/messenger.ts |
@@ -597,8 +596,8 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1109 scheduler.start, scheduler/service.ts:305 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:471 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
-- `personaSelfCheck` (service) — missing; Rust keyword hint absent; Node: server.ts:529 personaSelfCheck?.start, services/persona-self-check.ts:55 setInterval
-- `teamsCalendarAuthorization` (service) — missing; Rust keyword hint absent; Node: server.ts:328 deps.calendarService?.startTeamsCalendar
+- `personaSelfCheck` (service) — native-untested; Rust keyword hint present; Node: server.ts:529 personaSelfCheck?.start, services/persona-self-check.ts:56 setInterval; Rust: runtime/application.rs
+- `teamsCalendarAuthorization` (service) — native-untested; Rust keyword hint present; Node: server.ts:328 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/team-chat.ts:273 service.recover; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3190 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1110 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -688,7 +687,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/auth/settings` — GET /api/auth/settings, PATCH /api/auth/settings — apps/web/src/hooks/useAuth.ts
 - `/api/auth/settings/archive` — DELETE /api/auth/settings/archive — apps/web/src/hooks/useAuth.ts
 - `/api/auth/settings/env-status` — GET /api/auth/settings/env-status — apps/web/src/components/settings/SettingsPage.tsx
-- `/api/auth/settings/tools` — GET /api/auth/settings/tools, PATCH /api/auth/settings/tools — apps/web/src/components/manager/agents-page.tsx, apps/web/src/components/settings/ToolSettings.tsx
+- `/api/auth/settings/tools` — GET /api/auth/settings/tools, PATCH /api/auth/settings/tools — apps/web/src/components/manager/agent-details-panel.tsx, apps/web/src/components/settings/ToolSettings.tsx
 - `/api/browser-profiles` — GET /api/browser-profiles, POST /api/browser-profiles — apps/web/src/components/settings/BrowserSettings.tsx
 - `/api/browser/screenshot` — GET /api/browser/screenshot — apps/web/src/e2e-fixtures/browser-screenshot.tsx, apps/web/src/lib/chat-image-url.ts
 - `/api/calendar/accounts` — GET /api/calendar/accounts — apps/web/src/lib/calendar-api.ts

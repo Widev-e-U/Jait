@@ -203,6 +203,16 @@ for (const width of [320, 390, 768, 900, 1440]) {
     expect(horizontal ? fill.width / segment.width : fill.height / segment.height).toBeCloseTo(18 / 32, 1)
     const bounds = (await card.boundingBox())!
     if (width === 1440) {
+      const overlay = (await page.getByTestId('chat-goal-overlay').boundingBox())!
+      expect(Math.abs(box.height - overlay.height * 0.6)).toBeLessThan(2)
+      const labels = card.locator('.loop-labels > span')
+      await expect(labels).toHaveCount(5)
+      for (let i = 0; i < 5; i++) {
+        const label = (await labels.nth(i).boundingBox())!
+        const bar = (await segments.nth(i).boundingBox())!
+        expect(Math.abs(label.y - bar.y)).toBeLessThan(1)
+        expect(Math.abs(label.height - bar.height)).toBeLessThan(1)
+      }
       expect(bounds.x + bounds.width).toBeLessThanOrEqual((await page.getByTestId('chat-composer').boundingBox())!.x)
     } else {
       expect(bounds.y + bounds.height).toBeLessThanOrEqual((await scroll.boundingBox())!.y)

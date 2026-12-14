@@ -2675,6 +2675,8 @@ fn no_store_json(status: u16, body: impl Serialize) -> Response {
 pub struct MessengerRoutes {
     pub auth: AuthState,
     pub service: Arc<NativeMessengerService>,
+    pub vault: Option<crate::services::user_secrets::UserSecretService>,
+    pub calendar: Option<Arc<crate::services::calendar::CalendarService>>,
 }
 
 impl MessengerRoutes {
@@ -2697,6 +2699,10 @@ impl MessengerRoutes {
                 get(get_teams_reauth)
                     .post(start_teams_reauth)
                     .delete(cancel_teams_reauth),
+            )
+            .route(
+                "/api/messenger/bridge-reauth/teams/passkey",
+                post(teams_reauth_passkey),
             )
             .route(
                 "/api/messenger/bridge-accounts/teams",
@@ -3257,7 +3263,26 @@ async fn start_teams_reauth(
     let svc = state.service.clone();
     let uid = user.id.clone();
     let id = uuid::Uuid::new_v4();
+    // Guest organizations share the home mailbox.
+    let calendar = state.calendar.clone().filter(|_| tenant.is_none());
+    let callback_redirect = {
+        let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
+        let proto = h("x-forwarded-proto").unwrap_or("http");
+        let host = h("x-forwarded-host")
+            .or_else(|| h("host"))
+            .unwrap_or("127.0.0.1");
+        format!("{proto}://{host}/api/email/oauth/callback")
+    };
     let task = tokio::spawn(async move {
+        let cal_cancel = crate::execution::process_runner::ProcessCancellation::default();
+        let _cal_auth = if let Some(ref cal) = calendar {
+            cal.start_teams_calendar_authorization(&uid, &callback_redirect, cal_cancel.clone())
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let mut interval = tokio::time::interval(Duration::from_millis(poll_ms));
         interval.tick().await;
         loop {
@@ -3268,6 +3293,7 @@ async fn start_teams_reauth(
                 .is_some_and(|p| std::path::Path::new(p).is_file());
             let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) else {
+                cal_cancel.cancel();
                 break;
             };
             entry.state.polls = entry.state.polls.saturating_add(1);
@@ -3292,6 +3318,102 @@ async fn start_teams_reauth(
     );
     state.service.notify_owner(&user.id, TEAMS_REAUTH_CHANGED);
     no_store_json(200, serde_json::to_value(initial).unwrap())
+}
+
+async fn teams_reauth_passkey(
+    State(state): State<MessengerRoutes>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let user = match auth::require_user(&state.auth, &headers).await {
+        Ok(u) => u,
+        Err(e) => return *e,
+    };
+    let raw_bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        Ok(b) => b,
+        Err(_) => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
+    };
+    let Ok(val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    };
+    let Some(obj) = val.as_object() else {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    };
+    let allowed = ["startedAt", "referenceId"];
+    if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    }
+    let Some(started_at) = obj
+        .get("startedAt")
+        .and_then(Value::as_str)
+        .filter(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+    else {
+        return no_store_json(400, json!({"error": "Invalid Teams sign-in."}));
+    };
+    let reference_id = match obj.get("referenceId") {
+        None => None,
+        Some(v) => match v
+            .as_str()
+            .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+            .map(str::to_owned)
+        {
+            Some(id) => Some(id),
+            None => return no_store_json(400, json!({"error": "Invalid Teams sign-in."})),
+        },
+    };
+    let active = {
+        let guard = state
+            .service
+            .reauth
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.get(&user.id).is_some_and(|entry| {
+            entry.state.phase == "waiting_login"
+                && entry.state.started_at.as_deref() == Some(started_at)
+        })
+    };
+    if !active {
+        return no_store_json(200, json!({"status": "closed"}));
+    }
+    if let Some(ref_id) = reference_id {
+        let Some(vault) = state.vault.clone() else {
+            return no_store_json(200, json!({"status": "missing"}));
+        };
+        let uid = user.id.clone();
+        let valid_email = state
+            .auth
+            .with_database(move |db| {
+                let kind = "microsoft-passkey-reference";
+                let records = vault.list(db, Some(&uid), Some(kind))?;
+                let Some(record) = records.into_iter().find(|item| item.id == ref_id) else {
+                    return Ok(false);
+                };
+                let value = vault
+                    .get_value(db, Some(&uid), kind, &record.key)
+                    .map_err(|e| e.to_string())?;
+                Ok(value.as_deref().is_some_and(is_valid_teams_email))
+            })
+            .await
+            .unwrap_or(false);
+        if !valid_email {
+            return no_store_json(200, json!({"status": "missing"}));
+        }
+        let still_active = {
+            let guard = state
+                .service
+                .reauth
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.get(&user.id).is_some_and(|entry| {
+                entry.state.phase == "waiting_login"
+                    && entry.state.started_at.as_deref() == Some(started_at)
+            })
+        };
+        if !still_active {
+            return no_store_json(200, json!({"status": "closed"}));
+        }
+    }
+    no_store_json(200, json!({"status": "unavailable"}))
 }
 
 async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: HeaderMap) -> Response {

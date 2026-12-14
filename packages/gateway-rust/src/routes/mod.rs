@@ -84,6 +84,7 @@ pub mod preview_proxy;
 pub mod network;
 
 pub mod browser_devtools;
+pub mod browser_profiles;
 pub mod mcp_server;
 pub mod messenger;
 pub mod mobile;

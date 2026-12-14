@@ -274,7 +274,7 @@ export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, heade
   return <div data-testid="chat-goal-overlay"
     className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-[var(--chat-goal-gutter-left)] justify-center' : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
-      ? { width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
+      ? { containerType: 'size', width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
       : { marginTop: top - headerHeight, maxHeight: '40%' }}>
     {children}
   </div>

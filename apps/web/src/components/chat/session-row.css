@@ -1,0 +1,13 @@
+.team-working-dots { display: inline-flex; gap: 2px; color: hsl(var(--primary)); }
+.team-working-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .team-working-dots i { animation: team-working-bounce 1.15s ease-in-out infinite; }
+  .team-working-dots i:nth-child(2) { animation-delay: 140ms; }
+  .team-working-dots i:nth-child(3) { animation-delay: 280ms; }
+  .team-row-time { animation: team-row-return var(--motion-feedback) var(--motion-ease-out); }
+}
+@keyframes team-working-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: .6; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+@keyframes team-row-return { from { opacity: 0; } }

@@ -614,6 +614,175 @@ async fn run_decision(
     decision::evaluate(&input, Some(&keys), None, engine).await
 }
 
+/// Default tool permissions for the gateway's native project tools, preserving display order.
+pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
+    let permission = |name: &str, consent_level, risk, description: &str| ToolPermission {
+        tool_name: name.into(),
+        consent_level,
+        risk,
+        allowed_commands: None,
+        denied_commands: None,
+        allowed_paths: None,
+        denied_paths: None,
+        description: description.into(),
+    };
+    let mut permissions = vec![
+        permission(
+            project_tool_batch::NAME,
+            ConsentLevel::None,
+            Risk::Medium,
+            "Execute a declared batch with each step checked independently",
+        ),
+        permission(
+            project_skill_proposals::NAME,
+            ConsentLevel::None,
+            Risk::Low,
+            "Read an existing project skill or stage a change for owner review",
+        ),
+        permission(
+            "user.ask",
+            ConsentLevel::None,
+            Risk::Low,
+            "Ask the user a question",
+        ),
+        permission(
+            "file.read",
+            ConsentLevel::None,
+            Risk::Low,
+            "Read-only access to files inside the project",
+        ),
+        permission(
+            "terminal.run",
+            ConsentLevel::Once,
+            Risk::High,
+            "Run a shell command in the project root",
+        ),
+        permission(
+            "terminal.execution",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect or cancel an owned tracked terminal execution",
+        ),
+        permission(
+            "file.list",
+            ConsentLevel::None,
+            Risk::Low,
+            "List a directory inside the project",
+        ),
+        permission(
+            "tools.list",
+            ConsentLevel::None,
+            Risk::Low,
+            "List available tools by category",
+        ),
+        permission(
+            "tools.search",
+            ConsentLevel::None,
+            Risk::Low,
+            "Search available tool schemas",
+        ),
+        permission(
+            "jait.catalog",
+            ConsentLevel::None,
+            Risk::Low,
+            "Discover available Jait capabilities",
+        ),
+        permission(
+            "jait.link",
+            ConsentLevel::None,
+            Risk::Low,
+            "Render an internal Jait link",
+        ),
+        permission(
+            "decision.evaluate",
+            ConsentLevel::None,
+            Risk::Low,
+            "Evaluate bounded questions using the owner's configured model",
+        ),
+        permission(
+            "file.stat",
+            ConsentLevel::None,
+            Risk::Low,
+            "Get metadata for a path inside the project",
+        ),
+        permission(
+            "file.patch",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Replace the first match of a string in an existing project file",
+        ),
+        permission(
+            "file.write",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Create or overwrite a file inside the project",
+        ),
+    ];
+    permissions.extend(calendar_definitions().iter().filter_map(|definition| {
+        let name = definition["name"].as_str()?;
+        Some(permission(
+            name,
+            ConsentLevel::Once,
+            Risk::Low,
+            definition["description"].as_str().unwrap_or_default(),
+        ))
+    }));
+    permissions.extend(messenger_definitions().into_iter().map(|definition| {
+        let name = definition["name"].as_str().unwrap_or_default();
+        let (level, risk) = match name {
+            "messenger.connect" => (ConsentLevel::None, Risk::Low),
+            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
+            _ => (ConsentLevel::Once, Risk::Low),
+        };
+        permission(
+            name,
+            level,
+            risk,
+            definition["description"].as_str().unwrap_or_default(),
+        )
+    }));
+    permissions
+}
+
+fn permission_map(messenger_definitions: Vec<Value>) -> HashMap<String, ToolPermission> {
+    let mut permissions: HashMap<String, ToolPermission> = default_project_permissions()
+        .into_iter()
+        .filter(|perm| !perm.tool_name.starts_with("messenger."))
+        .map(|perm| (perm.tool_name.clone(), perm))
+        .collect();
+    for definition in messenger_definitions {
+        let name = definition["name"].as_str().unwrap_or_default();
+        let (level, risk) = match name {
+            "messenger.connect" => (ConsentLevel::None, Risk::Low),
+            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
+            "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
+            _ => (ConsentLevel::Once, Risk::Low),
+        };
+        permissions.insert(
+            name.to_owned(),
+            ToolPermission {
+                tool_name: name.into(),
+                consent_level: level,
+                risk,
+                allowed_commands: None,
+                denied_commands: None,
+                allowed_paths: None,
+                denied_paths: None,
+                description: definition["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            },
+        );
+    }
+    permissions
+}
+
+fn build_permissions(messenger_definitions: Vec<Value>) -> HashMap<String, ToolPermission> {
+    permission_map(messenger_definitions)
+}
+
 /// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
 pub(crate) fn project_tools_with_terminals(
     user_id: &str,
@@ -1009,137 +1178,7 @@ pub(crate) fn project_tools_with_terminals(
         .recv()
         .map_err(|_| "tool registry failed to start")?;
     let delegate: ToolDelegate = consent_delegate(handle);
-    let permission = |name: &str, consent_level, risk, description: &str| {
-        (
-            name.to_owned(),
-            ToolPermission {
-                tool_name: name.into(),
-                consent_level,
-                risk,
-                allowed_commands: None,
-                denied_commands: None,
-                allowed_paths: None,
-                denied_paths: None,
-                description: description.into(),
-            },
-        )
-    };
-    let mut permissions = HashMap::from([
-        permission(
-            project_tool_batch::NAME,
-            ConsentLevel::None,
-            Risk::Medium,
-            "Execute a declared batch with each step checked independently",
-        ),
-        permission(
-            project_skill_proposals::NAME,
-            ConsentLevel::None,
-            Risk::Low,
-            "Read an existing project skill or stage a change for owner review",
-        ),
-        permission(
-            "user.ask",
-            ConsentLevel::None,
-            Risk::Low,
-            "Ask the user a question",
-        ),
-        permission(
-            "file.read",
-            ConsentLevel::None,
-            Risk::Low,
-            "Read-only access to files inside the project",
-        ),
-        permission(
-            "terminal.run",
-            ConsentLevel::Once,
-            Risk::High,
-            "Run a shell command in the project root",
-        ),
-        permission(
-            "terminal.execution",
-            ConsentLevel::None,
-            Risk::Low,
-            "Inspect or cancel an owned tracked terminal execution",
-        ),
-        permission(
-            "file.list",
-            ConsentLevel::None,
-            Risk::Low,
-            "List a directory inside the project",
-        ),
-        permission(
-            "tools.list",
-            ConsentLevel::None,
-            Risk::Low,
-            "List available tools by category",
-        ),
-        permission(
-            "tools.search",
-            ConsentLevel::None,
-            Risk::Low,
-            "Search available tool schemas",
-        ),
-        permission(
-            "jait.catalog",
-            ConsentLevel::None,
-            Risk::Low,
-            "Discover available Jait capabilities",
-        ),
-        permission(
-            "jait.link",
-            ConsentLevel::None,
-            Risk::Low,
-            "Render an internal Jait link",
-        ),
-        permission(
-            "decision.evaluate",
-            ConsentLevel::None,
-            Risk::Low,
-            "Evaluate bounded questions using the owner's configured model",
-        ),
-        permission(
-            "file.stat",
-            ConsentLevel::None,
-            Risk::Low,
-            "Get metadata for a path inside the project",
-        ),
-        permission(
-            "file.patch",
-            ConsentLevel::Once,
-            Risk::Medium,
-            "Replace the first match of a string in an existing project file",
-        ),
-        permission(
-            "file.write",
-            ConsentLevel::Once,
-            Risk::Medium,
-            "Create or overwrite a file inside the project",
-        ),
-    ]);
-    permissions.extend(calendar_definitions().iter().filter_map(|definition| {
-        let name = definition["name"].as_str()?;
-        Some(permission(
-            name,
-            ConsentLevel::Once,
-            Risk::Low,
-            definition["description"].as_str().unwrap_or_default(),
-        ))
-    }));
-    permissions.extend(messenger_definitions.into_iter().map(|definition| {
-        let name = definition["name"].as_str().unwrap_or_default();
-        let (level, risk) = match name {
-            "messenger.connect" => (ConsentLevel::None, Risk::Low),
-            "messenger.open" => (ConsentLevel::Always, Risk::Medium),
-            "messenger.attachment" => (ConsentLevel::Once, Risk::Medium),
-            _ => (ConsentLevel::Once, Risk::Low),
-        };
-        permission(
-            name,
-            level,
-            risk,
-            definition["description"].as_str().unwrap_or_default(),
-        )
-    }));
+    let permissions = build_permissions(messenger_definitions.into_iter().cloned().collect());
     let executor = ConsentAwareExecutor::new(
         ConsentExecutorOptions {
             user_id: user_id.into(),
