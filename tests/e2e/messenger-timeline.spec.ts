@@ -321,7 +321,8 @@ test('Messenger groups consecutive messages and keeps their actions accessible',
   await page.keyboard.press('Escape')
 })
 
-test('Messenger composer switches emoji artwork with the conversation service', async ({ page }) => {
+test('Messenger switches message, reaction and picker emoji artwork with the conversation service', async ({ page }) => {
+  test.slow() // Open and search the full emoji grid for each of four services.
   const rooms = [
     { id: '!teams:test', name: 'Design', service: 'Teams' },
     { id: '!whatsapp:test', name: 'Weekend', service: 'WhatsApp' },
@@ -334,14 +335,58 @@ test('Messenger composer switches emoji artwork with the conversation service', 
     return route.fulfill({ json: { snapshot: {
       status: 'ready', error: null, notifications: false, assistantAccess: false,
       session: { homeserver: 'https://matrix.test', userId: '@alice:test', deviceId: 'A' },
-      rooms, selectedRoomId: url.searchParams.get('roomId'), messages: [], typing: [],
+      rooms, selectedRoomId: url.searchParams.get('roomId'), typing: [],
+      messages: ['Ready for 2.7? 😁 1️⃣', '👍🏽'].map((body, index) => ({
+        id: '$sample' + index, body, timestamp: Date.now() - 60000 + index, sender: 'Bob', own: false,
+        encrypted: false, unableToDecrypt: false, pending: false, failed: false,
+        reactions: index ? [] : [{ key: '👍', count: 1, senders: ['Alice'], own: true }],
+      })),
     } } })
   })
   const openPicker = page.getByRole('button', { name: 'Emoji', exact: true })
   const quickThumb = page.getByRole('button', { name: 'Insert 👍', exact: true })
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await page.goto('/src/e2e-fixtures/messenger-gateway.html?roomId=%21teams%3Atest')
+  const mixed = page.getByText('Ready for 2.7? 😁 1️⃣', { exact: true })
+  const standalone = page.getByText('👍🏽', { exact: true })
+  const reaction = page.locator('[data-reaction-emoji]')
+  const checkConversation = async (family: RegExp) => {
+    for (const element of [mixed, standalone, reaction, composer]) {
+      await expect(element).toHaveCSS('font-family', family)
+    }
+  }
+  await checkConversation(/Jait Fluent Emoji/)
+  // Computed CSS alone also passes when Chromium paints a fallback or missing glyph.
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    await page.evaluate(() => document.fonts.ready)
+    const session = await page.context().newCDPSession(page)
+    await session.send('DOM.enable')
+    await session.send('CSS.enable')
+    const { root } = await session.send('DOM.getDocument')
+    for (const [selector, glyphCount] of [
+      ['[data-message-id="$sample0"] .messenger-emoji-text', 2],
+      ['[data-message-id="$sample1"] .messenger-emoji-text', 1],
+      ['[data-reaction-emoji]', 1],
+    ] as const) {
+      const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+      const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId })
+      expect(fonts.find(font => font.familyName === 'Fluent Emoji Color')?.glyphCount, selector).toBe(glyphCount)
+    }
+    await session.detach()
+  }
+  await mixed.click({ button: 'right' })
+  const toolbar = page.getByRole('toolbar', { name: 'Message reactions' })
+  await expect(toolbar.getByText('😡')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  const moreReactions = toolbar.getByRole('button', { name: 'React to message' })
+  await expect(moreReactions).toBeInViewport({ ratio: 1 })
+  await moreReactions.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'React with 👍' }).locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await expect(dialog.getByRole('button', { name: 'grinsendes Gesicht', exact: true }).locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
   await openPicker.click()
+  await expect(page.getByRole('button', { name: 'Insert 😡' })).toBeVisible()
   await expect(quickThumb.locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
   const search = page.getByRole('textbox', { name: 'Search emoji' })
   await search.fill('grinning face')
@@ -362,13 +407,15 @@ test('Messenger composer switches emoji artwork with the conversation service', 
   const services = [
     { name: 'Weekend', service: 'WhatsApp', family: 'Local WhatsApp Emoji' },
     { name: 'Game night', service: 'Discord', family: 'Jait Twemoji' },
-    { name: 'Travel', service: 'Telegram', family: 'Apple Color Emoji.*Jait Twemoji' },
+    { name: 'Travel', service: 'Telegram', family: 'Jait Device Emoji.*Jait Twemoji' },
   ]
   for (const { name, service, family } of services) {
     if (await back.isVisible()) await back.click()
     await page.getByRole('group', { name: `Conversation ${name}` })
       .getByRole('button', { name: `${name} ${service}` }).click()
+    await checkConversation(new RegExp(family))
     await openPicker.click()
+    await expect(page.getByRole('button', { name: 'Insert 🙏' })).toBeVisible()
     await expect(quickThumb.locator('span')).toHaveCSS('font-family', new RegExp(family))
     await search.fill('grinning face')
     await expect(grinning.locator('span')).toHaveCSS('font-family', new RegExp(family))

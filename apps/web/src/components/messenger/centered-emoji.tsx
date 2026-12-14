@@ -41,12 +41,12 @@ function measureInk(text: string, font: string, size: number) {
     ascent: (pad * 2 - minY) / SCALE,
     descent: (maxY + 1 - pad * 2) / SCALE,
   }
-  cache.set(key, ink)
+  if (document.fonts?.check(font, text)) cache.set(key, ink)
   return ink
 }
 
 /** Emoji whose visible pixels, not its font line box, are centred in the parent. */
-export function CenteredEmoji({ emoji, className = '', fontFamily }: { emoji: string; className?: string; fontFamily: string }) {
+export function CenteredEmoji({ emoji, className = '' }: { emoji: string; className?: string }) {
   const element = useRef<HTMLSpanElement>(null)
   const baseline = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
@@ -59,7 +59,7 @@ export function CenteredEmoji({ emoji, className = '', fontFamily }: { emoji: st
       if (!box.width || !box.height) return
       const style = getComputedStyle(span)
       const size = parseFloat(style.fontSize)
-      const ink = measureInk(emoji, `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${fontFamily}`, size)
+      const ink = measureInk(emoji, `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, size)
       if (!ink) return
       // Measure from the untransformed layout so repeated runs stay idempotent.
       span.style.transform = ''
@@ -74,13 +74,12 @@ export function CenteredEmoji({ emoji, className = '', fontFamily }: { emoji: st
     if (element.current) observer.observe(element.current)
     void document.fonts?.ready.then(align)
     return () => { active = false; observer.disconnect() }
-  }, [emoji, fontFamily])
+  }, [emoji, className])
   return <span
     ref={element}
     aria-hidden
     data-reaction-emoji
     className={'inline-block whitespace-nowrap leading-none ' + className}
-    style={{ fontFamily }}
   >
     <span>{emoji}</span><span ref={baseline} aria-hidden="true" className="inline-block h-0 w-0 align-baseline" />
   </span>
