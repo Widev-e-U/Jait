@@ -5,10 +5,11 @@
 //!
 //! WHERE THE EXPECTED VALUES COME FROM
 //! -----------------------------------
-//! Every expectation below is the *unmodified output of the TypeScript reference*
+//! The vectors capture the output of the TypeScript reference
 //! (`packages/gateway/src/...`), captured under `bun` and embedded at compile time from
 //!   tests/contract/fixtures/team-chat/vectors.json
 //!   tests/contract/fixtures/team-chat/vectors_runtime.json
+//!   tests/contract/fixtures/team-chat/vectors_goals.json (generated timestamps normalized)
 //! The original capture scripts imported the real TS modules and recorded raw return values.
 //! That is the
 //! same harness family the contract driver uses (`tests/contract/src/internal_driver.rs`
@@ -580,6 +581,61 @@ fn goals_vectors() -> Value {
     .unwrap()
 }
 
+fn normalize_goal_timestamps(goal: &mut Value) {
+    fn normalize(row: &mut Value) {
+        if let Some(timestamp) = row.get_mut("updatedAt") {
+            let raw = timestamp.as_str().expect("updatedAt must be a string");
+            if raw != "<timestamp>" {
+                let parsed =
+                    chrono::DateTime::parse_from_rfc3339(raw).expect("updatedAt is RFC 3339");
+                assert_eq!(
+                    parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    raw
+                );
+                *timestamp = json!("<timestamp>");
+            }
+        }
+    }
+    normalize(goal);
+    if let Some(milestones) = goal.get_mut("milestones").and_then(Value::as_array_mut) {
+        for milestone in milestones {
+            normalize(milestone);
+        }
+    }
+}
+
+fn assert_goal(actual: jait_gateway::services::team_chat::TeamRoom, expected: &Value) {
+    let mut actual = serde_json::to_value(actual).unwrap();
+    normalize_goal_timestamps(&mut actual["goal"]);
+    // The Rust service takes the owner as an independent store key. Compare the
+    // goal and public room identity here; the TS service result also carries the owner key.
+    let mut expected = expected.clone();
+    assert_eq!(
+        expected.as_object_mut().unwrap().remove("ownerUserId"),
+        Some(json!("u1"))
+    );
+    assert_eq!(actual, expected);
+}
+
+fn active_goal_context_parts(context: &str) -> (Vec<&str>, Value) {
+    let mut prompt = Vec::new();
+    let mut goal = None;
+    for line in context.lines() {
+        if let Some(encoded) = line.strip_prefix("Current goal: ") {
+            assert!(goal.is_none());
+            let mut value = serde_json::from_str(encoded).unwrap();
+            normalize_goal_timestamps(&mut value);
+            goal = Some(value);
+        } else {
+            prompt.push(line);
+        }
+    }
+    (
+        prompt,
+        goal.expect("active goal JSON is part of the prompt"),
+    )
+}
+
 fn goal_sender(id: &str, kind: &str) -> jait_gateway::services::team_chat::TeamSender {
     jait_gateway::services::team_chat::TeamSender {
         kind: kind.into(),
@@ -640,7 +696,7 @@ fn goal_lifecycle_matches_live_typescript_vectors() {
     let goal = service
         .set_goal("u1", "r", "  Ship fix  ", vec!["pass tests".into()], &root)
         .unwrap();
-    assert_eq!(serde_json::to_value(goal).unwrap(), vectors["goal.set"]);
+    assert_goal(goal, &vectors["goal.set"]);
     for (key, result) in [
         (
             "goal.manageDenied",
@@ -683,10 +739,7 @@ fn goal_lifecycle_matches_live_typescript_vectors() {
     let completed = service
         .complete_goal("u1", "r", vec!["ok".into()], &user)
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(completed).unwrap(),
-        vectors["goal.userComplete"]
-    );
+    assert_goal(completed, &vectors["goal.userComplete"]);
     assert!(
         service
             .complete_goal("u1", "r", vec!["ok".into()], &user)
@@ -716,6 +769,24 @@ fn context_matches_actual_typescript_for_leader_and_member() {
         vectors["context.dev"].as_str().unwrap()
     );
     assert_eq!(service.context("u1", "unknown", None).unwrap(), None);
+
+    service
+        .set_goal(
+            "u1",
+            "r",
+            "Ship fix",
+            vec!["pass tests".into()],
+            &goal_sender("root", "agent"),
+        )
+        .unwrap();
+    let active = service
+        .context("u1", "source", Some(&dev))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        active_goal_context_parts(&active),
+        active_goal_context_parts(vectors["context.activeDev"].as_str().unwrap())
+    );
 }
 
 fn post_goal_verification(service: &mut TeamChatService<'_>, sender_id: &str, key: &str) {

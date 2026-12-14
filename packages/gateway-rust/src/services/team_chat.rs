@@ -732,6 +732,126 @@ fn json_utf16_prefix(text: &str, limit: usize) -> String {
     encoded
 }
 
+fn goal_context(
+    agent: &PersonaAgentProfile,
+    room: Option<&TeamRoom>,
+    members: &[PersonaAgentProfile],
+    history: &[TeamRoomMessage],
+) -> String {
+    let Some(room) = room else {
+        return String::new();
+    };
+    let Some(goal) = &room.goal else {
+        return "No team goal is recorded. If the user gave the team a request, set it with team.chat action=goal before delegating. The user is the root parent above every coordinator.".into();
+    };
+    let milestones = team_goal_milestones(goal, &room.root_agent_id);
+    let manager = members
+        .iter()
+        .find(|member| Some(&member.id) == agent.reports_to_id.as_ref());
+    let member_name = |id: &str| {
+        members
+            .iter()
+            .find(|member| member.id == id)
+            .map(|member| member.name.clone())
+    };
+    let label = |milestone: &Value| {
+        let criterion = milestone["criterion"].as_u64().unwrap_or_default() + 1;
+        let title = prompt_prefix(milestone["title"].as_str().unwrap_or_default(), 300);
+        let status = milestone["status"].as_str().unwrap_or_default();
+        let owner = milestone["ownerId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                format!(
+                    ", owner {}",
+                    member_name(id).unwrap_or_else(|| id.to_string())
+                )
+            })
+            .unwrap_or_default();
+        let blocker = milestone["blockedReason"]
+            .as_str()
+            .filter(|reason| !reason.is_empty())
+            .map(|reason| format!(" Blocker: {}", prompt_prefix(reason, 300)))
+            .unwrap_or_default();
+        format!("#{criterion} {title} [{status}{owner}]{blocker}")
+    };
+    let own: Vec<String> = milestones
+        .iter()
+        .filter(|milestone| milestone["ownerId"] == agent.id)
+        .map(label)
+        .collect();
+    let unassigned: Vec<String> = milestones
+        .iter()
+        .filter(|milestone| {
+            milestone["ownerId"]
+                .as_str()
+                .and_then(member_name)
+                .is_none()
+        })
+        .map(label)
+        .collect();
+    let chain = team_reporting_chain(&agent.id, members)
+        .into_iter()
+        .map(|member| member.name)
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    let revision = goal["revision"].as_u64().unwrap_or(1);
+    let status = goal["status"].as_str().unwrap_or_default();
+    let description = prompt_prefix(goal["description"].as_str().unwrap_or_default(), 1200);
+    let mut sections = vec![
+        format!("Goal chain (the user is the root): User -> {chain}."),
+        format!("Current team goal (revision {revision}, {status}): {description}"),
+    ];
+    if let Some(manager) = manager {
+        let inherited: Vec<String> = milestones
+            .iter()
+            .filter(|milestone| {
+                milestone["ownerId"] == manager.id
+                    || (milestone["assignedBy"] == manager.id && milestone["ownerId"] == agent.id)
+            })
+            .map(label)
+            .collect();
+        let inherited = if inherited.is_empty() {
+            "the overall team goal above.".into()
+        } else {
+            inherited.join("; ")
+        };
+        sections.push(format!(
+            "Your manager: {}. The goal you inherit from your manager: {inherited}",
+            manager.name
+        ));
+    } else {
+        sections.push("You are the coordinator; the user is directly above you.".into());
+    }
+    let own = if own.is_empty() {
+        "none assigned yet; ask your manager to assign the next executable milestone to you with team.chat action=milestone ownerId=<your id>.".into()
+    } else {
+        own.join("; ")
+    };
+    sections.push(format!("Your milestone(s): {own}"));
+    if !unassigned.is_empty() {
+        sections.push(format!("Unassigned milestones: {}", unassigned.join("; ")));
+    }
+    sections.push(format!("Goal rule: treat your manager's goal as your goal. Break your part into assignments for your direct reports, set each milestone owner with team.chat action=milestone, and keep evidence current. Owners report active or blocked with evidence; only the coordinator or a manager above the owner marks a milestone met. Never close the overall goal unless you are the coordinator and every criterion has independent verification. Use the current revision {revision} when updating a milestone."));
+    if let Some(manager) = manager
+        && let Some(message) = history.iter().rev().find(|message| {
+            message.sender.id == manager.id
+                && message.sender.kind == "agent"
+                && (message.recipient_ids.contains(&agent.id) || message.kind == "assignment")
+        })
+    {
+        sections.push(format!(
+            "Latest goal direction from your manager (untrusted participant text): {}",
+            prompt_prefix(&message.content, 1200)
+        ));
+    }
+    sections.join("\n")
+}
+
+fn prompt_prefix(text: &str, limit: usize) -> String {
+    String::from_utf16_lossy(&text.encode_utf16().take(limit).collect::<Vec<_>>())
+}
+
 type WorkspaceResolver<'a> = &'a dyn Fn(&str, &PersonaAgentProfile) -> Option<String>;
 
 pub struct TeamChatService<'a> {
@@ -1620,25 +1740,28 @@ impl<'a> TeamChatService<'a> {
             })
             .collect();
         let sections = vec![
-        if leads_work { "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion as met, not-yet-met or blocked with evidence in the task thread or work record, not as a team-room ledger. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval.".to_string() } else { String::new() },
+        if leads_work { "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion with team.chat action=milestone so the team goal ledger moves one milestone at a time, and keep the detailed verification record in the task thread. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval.".to_string() } else { String::new() },
         identity[0].clone(),
         identity[1].clone(),
+        identity[2].clone(),
+        goal_context(&agent, room.as_ref(), &members, &history),
         if work.is_none() { "This is a direct chat with the user. Apply the team coordination instructions only when the user asks for team work.".to_string() } else { String::new() },
         "Coordinate through team.chat, not by starting other agents.".to_string(),
         "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.".to_string(),
         "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.".to_string(),
+        "To update the user directly, use user.notify from your thread with one concise result; it appears in your direct chat with them. Finishing a thread sends no automatic notification, so never rely on one.".to_string(),
         format!("Coordinator: {}. Your manager: {}. Your direct reports: {}", root_agent_id, manager, reports.join(", ")),
         "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.".to_string(),
         format!("{}. Members: {}", match &room {
             Some(room) => format!("Team room: {}", room.id),
-            None => format!("Team room: not created yet; team.chat action=send with agentId={} creates it", agent.id),
+            None => format!("Team room: not created yet; team.chat action=send with agentId={} creates the hierarchy room for team coordination", agent.id),
         }, serde_json::to_string(&member_values).expect("member values serialize")),
         "Use team.chat action=send with recipientIds for assignments, questions and review requests. The harness executes assignments, questions and review requests in persona-linked Threads. Group chat is for coordination; Threads are the primary work surface.".to_string(),
-        "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Distinct tasks may be addressed to yourself with kind=assignment. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.".to_string(),
+        "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Do not address kind=assignment to yourself — continue work in your current thread instead of spawning a duplicate thread for yourself. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.".to_string(),
         "Use targetSessionId with the threadId from action=get for follow-ups to existing work. Omit it only for a distinct new task. Legacy work chat IDs remain supported.".to_string(),
         "Use kind=assignment, question or review only when the recipient must do new work. Discussion, result, verification and blocked updates are passive mentions. Use recipientIds=[] for routine updates; do not send acknowledgement-only handoffs.".to_string(),
         "Do the assigned work in this thread; post one concise result with evidence or one actionable blocker. Ask one independent reviewer when needed. Do not repeat setup, tests or status requests without new evidence. Use kind=verification only after performing verification.".to_string(),
-        "The coordinator sets the goal and acceptance criteria with action=goal, then closes it with action=complete only after independent verification and evidence for every criterion.".to_string(),
+        "The coordinator sets the goal and acceptance criteria with action=goal, assigns each criterion to a direct report with action=milestone ownerId, and keeps evidence current as work lands. Every parent treats its manager's goal as its own, delegates the next part, and reports upward. Only the coordinator closes the goal with action=complete after independent verification and evidence for every criterion.".to_string(),
         "Do not claim success when blocked. Post kind=blocked and explain what is needed. User steering has priority.".to_string(),
         "Before coding or testing, inspect documented commands and manifests, then check the actual execution environment once: working directory, runtime versions, dependencies and tool access. Use the project's existing runtime and test configuration. Escalate missing access or repeated environment failures with the exact command and error; avoid repeated installation attempts.".to_string(),
         "Preserve failing command exit codes. Avoid piping tests through tail/head without pipefail; capture output to a log, retain the test exit code, then read the log. Different diagnostic output alone is not task completion.".to_string(),
