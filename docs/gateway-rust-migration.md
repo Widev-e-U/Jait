@@ -220,35 +220,36 @@ A paired thread's chat ID cannot authorize a provider operation. The composed
 `binary_ws_remote_ops` test sends a turn for a paired thread with a valid chat
 ID and no provider session and checks for HTTP 409 without a WebSocket provider
 operation. This matches the TypeScript `/api/threads/:id/send` guard for an
-idle thread in `packages/gateway/src/routes/threads.ts`. A completed thread in
-that state needs a fresh provider session. Rust returns the same HTTP 503 as
-its paired start route until scoped paired startup is available.
+idle thread in `packages/gateway/src/routes/threads.ts`.
 
-The remaining paired startup gap is in the composed gateway. The reference
-thread route builds MCP server references for the owner, thread, working
-directory and runtime mode before calling `RemoteCliProvider.startSession`.
-The provider sends `start-session` over the paired device connection and the
-thread route stops a newly opened session if the owner halted during startup.
-See `packages/gateway/src/routes/threads.ts`, `providers/registry.ts` and
-`providers/remote-cli-provider.ts` under the TypeScript gateway source.
-The reference's `x-jait-settings-access` signature is for settings access.
-For ordinary tools, `resolveMcpToolContext` in `routes/mcp-server.ts` can
-infer execution-backed context from the session or thread when the request
-has no authenticated user. Rust's composed `McpBearerAuth` requires an
-authenticated principal. Paired startup needs a revocable credential scoped
-to the owner, thread, project and device so Rust can preserve that boundary.
-The credential must go only to a trusted gateway origin. The reference
-thread route derives its MCP URL from forwarded or request headers, so that
-URL selection also needs an explicit trust check before attaching a bearer.
+For start, manual resume and a completed thread whose provider handle is
+missing, `routes/chat.rs` can open a fresh Claude or Codex session on the
+thread's existing paired device. This path requires an active owned chat and
+project, an exact working-directory match, a device advertising the provider,
+and an operator-configured HTTPS origin in `JAIT_PUBLIC_URL`. The gateway
+checks the stored selection, records the new provider session with the running
+turn, and sends the first message only after the device acknowledges startup.
+The desktop `provider_start` handler in
+`apps/desktop/crates/jait-desktop-glue/src/lib.rs` accepts the gateway session
+ID. A `providerThreadId` returned by a provider cannot replace that binding.
 
-Rust has the startup request and timeout in `providers/remote_cli.rs`, the
-paired request transport in `ws/remote_ops.rs`, and a desktop handler in
-`apps/desktop/crates/jait-desktop-glue/src/lib.rs`. The composed thread route
-in `routes/chat.rs` currently uses a persisted binding for send and refuses
-fresh paired startup. Its `local_turn_session` check also refuses paired
-projects before provider chat dispatch. The existing grant in
-`runtime/acp_mcp.rs` points a local child at the gateway and admits only
-`user.ask`. It cannot supply the paired provider's project tool access.
+The TypeScript route in `packages/gateway/src/routes/threads.ts` calls
+`buildJaitMcpServerRefs` using the request base URL. Rust attaches a bearer
+credential to those tool references, so it ignores forwarded and request
+hosts. `runtime/channels_mount.rs` resolves that credential against the same
+registry used for startup, stop and owner halt. The paired tool allowance is
+currently limited to the Outlook project attachment upload. The credential
+expires on failed admission or dispatch and is revoked on committed stop or
+owner halt. Tool access also requires a unique running session binding and
+current project and device authority. `paired_start_and_resume_recheck_the_admitted_session`
+in `binary_ws_remote_ops` exercises credential scoping and a replacement
+binding during startup.
+
+Open work includes account-specific routing, repository-only device selection,
+subdirectories, selection changes, automatic recovery and cleanup of a worker
+that acknowledges startup after it loses authority. The TypeScript route
+explicitly stops a worker when its owner halts during startup. The Rust
+post-reply check alone cannot establish that the worker exited.
 
 The Outlook attachment test in `binary_email_refresh` exercises a direct
 paired-project tool request. A separate composed provider test must cover

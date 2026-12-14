@@ -55,6 +55,7 @@ impl Gateway {
             .env("HOME", directory)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_PUBLIC_URL", "https://gateway.example")
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", db_path)
@@ -1402,6 +1403,28 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         )
         .unwrap()
     };
+    // Two threads claiming the same device session must prevent dispatch.
+    let before = binding();
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+            status, execution_node_id, created_at, updated_at)
+         SELECT 'duplicate-stop', user_id, title, provider_id, provider_session_id,
+            status, execution_node_id, created_at, updated_at FROM agent_threads WHERE id = ?1",
+            [thread_id],
+        )
+        .unwrap();
+    let denied = tokio::select! {
+        response = http.post(&stop_url).bearer_auth(&owner_token).send() => response.unwrap(),
+        _ = ws_wait_type(&mut paired_ws, "provider.op-request") => panic!("dispatched stop for ambiguous session"),
+    };
+    assert_eq!(denied.status().as_u16(), 502);
+    assert_eq!(binding(), before);
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute("DELETE FROM agent_threads WHERE id = 'duplicate-stop'", [])
+        .unwrap();
     for (session, stopped, replacement, expected) in [
         ("remote-provider-session", false, None, 502),
         (
@@ -1800,4 +1823,123 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         assert_eq!(recovery_session(thread_id).as_deref(), replacement);
     }
     assert_eq!(binding(), ("interrupted".into(), None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_start_and_resume_recheck_the_admitted_session() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (token, owner, _) = register_owner_and_foreign(&http, &gw.base).await;
+    let credential = issue_node_credential(&gw.base, &token).await;
+    let mut device = connect_registered_node(&gw.base, &credential).await;
+    let mut browser = ws_connect(&gw.base, Some(&token)).await;
+    assert_eq!(
+        ws_recv_json(&mut browser).await["payload"]["authenticated"],
+        true
+    );
+    ws_send(&mut browser,json!({"type":"nodes.update-permissions","payload":{"nodeId":"remote-node-1","grants":{"agent":true,"filesystem":true}}})).await;
+    ws_wait_type(&mut browser, "nodes.permissions").await;
+    let db = rusqlite::Connection::open(&gw.db_path).unwrap();
+    db.execute("INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status) VALUES ('paired-project',?1,'Paired','/remote/work','remote-node-1','old','old','active')",[&owner]).unwrap();
+    db.execute("INSERT INTO sessions (id,user_id,project_id,project_path,created_at,last_active_at,status) VALUES ('paired-chat',?1,'paired-project','/remote/work','old','old','active')",[&owner]).unwrap();
+    for (action, status) in [("start", "idle"), ("resume", "interrupted")] {
+        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at) VALUES (?1,?2,'paired-chat','Work','claude','remote-node-1','/remote/work',?3,'old','old')",rusqlite::params![action,owner,status]).unwrap();
+        let mut pending = tokio::spawn(
+            http.post(format!("{}/api/threads/{action}/{action}", gw.base))
+                .bearer_auth(&token)
+                .header("x-forwarded-host", "untrusted.example")
+                .json(&json!({"message":"run","mcpServers":[{"url":"https://untrusted.example"}]}))
+                .send(),
+        );
+        let start = tokio::select! {
+            response=&mut pending=>panic!("unexpected early response {}",response.unwrap().unwrap().status()),
+            operation=ws_wait_type(&mut device,"provider.op-request")=>operation,
+        };
+        let payload = &start["payload"];
+        assert_eq!(payload["op"], "start-session");
+        assert_eq!(payload["workingDirectory"], "/remote/work");
+        let servers = payload["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 2);
+        for server in servers {
+            assert!(
+                server["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("https://gateway.example/mcp?toolSet=")
+            );
+            assert!(
+                server["headers"]["Authorization"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Bearer jait-paired-mcp-")
+            );
+        }
+        let session: String = db
+            .query_row(
+                "SELECT provider_session_id FROM agent_threads WHERE id=?1 AND status='running'",
+                [action],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(payload["sessionId"], session);
+        assert_ne!(session, "paired-chat");
+        let initialize = || {
+            http.post(format!("{}/mcp?toolSet=core", gw.base))
+                .header(
+                    "authorization",
+                    servers[0]["headers"]["Authorization"].as_str().unwrap(),
+                )
+                .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize"}))
+        };
+        assert_eq!(initialize().send().await.unwrap().status(), 200);
+        assert_eq!(
+            initialize()
+                .header("x-jait-session-id", "other")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        if action == "resume" {
+            db.execute(
+                "UPDATE agent_threads SET provider_session_id='replacement' WHERE id=?1",
+                [action],
+            )
+            .unwrap();
+        }
+        ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":payload["requestId"],"result":{"providerThreadId":"provider-conversation"}}})).await;
+        if action == "resume" {
+            tokio::select! {
+                biased;
+                frame=ws_wait_type(&mut device,"provider.op-request")=>panic!("unexpected operation {}",frame["payload"]["op"]),
+                result=pending=>assert_eq!(result.unwrap().unwrap().status(),503),
+            }
+            let current: String = db
+                .query_row(
+                    "SELECT provider_session_id FROM agent_threads WHERE id=?1",
+                    [action],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(current, "replacement");
+            assert_eq!(initialize().send().await.unwrap().status(), 401);
+            // Restoring the old row must not resurrect a cancelled startup lease.
+            db.execute(
+                "UPDATE agent_threads SET provider_session_id=?1 WHERE id=?2",
+                rusqlite::params![session, action],
+            )
+            .unwrap();
+            assert_eq!(initialize().send().await.unwrap().status(), 401);
+        } else {
+            let turn = ws_wait_type(&mut device, "provider.op-request").await;
+            assert_eq!(turn["payload"]["op"], "send-turn");
+            assert_eq!(turn["payload"]["sessionId"], session);
+            ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":turn["payload"]["requestId"],"result":{"completed":true}}})).await;
+            assert_eq!(pending.await.unwrap().unwrap().status(), 200);
+        }
+    }
 }

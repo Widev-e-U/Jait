@@ -338,18 +338,31 @@ fn paired_mcp_scope_is_current(
     scope: &crate::providers::paired_mcp::Scope,
 ) -> rusqlite::Result<bool> {
     use crate::services::{
+        agent_control::AgentControlService,
         node_credentials::NodeCredentialsService,
         node_permissions::{NodeCapability, NodePermissionsService},
     };
 
     let bound: bool = db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agent_threads
-         WHERE id = ?1 AND user_id = ?2 AND session_id = ?3 AND execution_node_id = ?4
-           AND status = 'running')",
-        rusqlite::params![scope.thread, scope.owner, scope.chat_session, scope.node],
+        "SELECT EXISTS (SELECT 1 FROM agent_threads AS thread
+         WHERE thread.id = ?1 AND thread.user_id = ?2 AND thread.session_id = ?3
+           AND thread.execution_node_id = ?4 AND thread.provider_session_id = ?5
+           AND thread.status = 'running'
+           AND NOT EXISTS (SELECT 1 FROM agent_threads AS other
+             WHERE other.user_id = thread.user_id AND other.id <> thread.id
+               AND other.execution_node_id = thread.execution_node_id
+               AND other.provider_session_id = thread.provider_session_id))",
+        rusqlite::params![
+            scope.thread,
+            scope.owner,
+            scope.chat_session,
+            scope.node,
+            scope.provider_session
+        ],
         |row| row.get(0),
     )?;
     if !bound
+        || AgentControlService::new(db, &String::new).is_halted(&scope.owner)?
         || NodeCredentialsService::new(Some(db))
             .owner(&scope.node)?
             .as_deref()
@@ -358,19 +371,43 @@ fn paired_mcp_scope_is_current(
     {
         return Ok(false);
     }
+    let current = paired_mcp_scope(
+        db,
+        &scope.owner,
+        &scope.thread,
+        &scope.chat_session,
+        &scope.node,
+        &scope.provider_session,
+    )?;
+    Ok(current.as_ref() == Some(scope))
+}
+
+/// Resolve the scope from the active workspace, never from a startup payload.
+pub(crate) fn paired_mcp_scope(
+    db: &rusqlite::Connection,
+    owner: &str,
+    thread: &str,
+    chat_session: &str,
+    node: &str,
+    provider_session: &str,
+) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
     let Some(session) = SessionService::new(db)
-        .get(&scope.chat_session, Some(&scope.owner))?
+        .get(chat_session, Some(owner))?
         .filter(|session| session.status.as_deref() == Some("active"))
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(
-        paired_attachment_project(db, &scope.owner, &session)?.is_some_and(|project| {
-            project.project == scope.project
-                && project.root == scope.project_root
-                && project.node == scope.node
-        }),
-    )
+    Ok(paired_attachment_project(db, owner, &session)?
+        .filter(|project| project.node == node)
+        .map(|project| crate::providers::paired_mcp::Scope {
+            owner: owner.to_owned(),
+            thread: thread.to_owned(),
+            chat_session: chat_session.to_owned(),
+            provider_session: provider_session.to_owned(),
+            project: project.project,
+            project_root: project.root,
+            node: project.node,
+        }))
 }
 
 /// Check persisted provider authority and lease revocation together. Callers must
@@ -653,6 +690,57 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
     match executor.execute(&tool, &input, &context, options).await {
         Ok(result) => auth::response(200, serde_json::to_value(result).unwrap_or(Value::Null)),
         Err(_) => auth::internal_error(),
+    }
+}
+
+#[cfg(test)]
+mod paired_authority_tests {
+    use super::*;
+
+    #[test]
+    fn paired_mcp_authority_denies_an_ambiguous_binding_or_halted_owner() {
+        let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+                VALUES ('owner', 'owner', 'fixture', 'old', 'old');
+             INSERT INTO nodes (node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at)
+                VALUES ('node', 'owner', 'old', 'old', 'old', 'old');
+             INSERT INTO node_permissions (node_id, capability, granted, updated_at)
+                VALUES ('node', 'agent', 1, 'old');
+             INSERT INTO projects (id, user_id, title, root_path, node_id, created_at, last_active_at, status)
+                VALUES ('project', 'owner', 'Fixture', '/remote/work', 'node', 'old', 'old', 'active');
+             INSERT INTO sessions (id, user_id, project_id, project_path, created_at, last_active_at, status)
+                VALUES ('chat', 'owner', 'project', '/remote/work', 'old', 'old', 'active');
+             INSERT INTO agent_threads (id, user_id, session_id, title, provider_id, provider_session_id,
+                                        execution_node_id, status, created_at, updated_at)
+                VALUES ('thread', 'owner', 'chat', 'Work', 'codex', 'provider-session',
+                        'node', 'running', 'old', 'old');",
+        )
+        .unwrap();
+        let scope = paired_mcp_scope(&db, "owner", "thread", "chat", "node", "provider-session")
+            .unwrap()
+            .unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &scope).unwrap());
+
+        db.execute_batch(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+                                        execution_node_id, status, created_at, updated_at)
+                VALUES ('duplicate', 'owner', 'Duplicate', 'codex', 'provider-session',
+                        'node', 'completed', 'old', 'old');",
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        db.execute("DELETE FROM agent_threads WHERE id = 'duplicate'", [])
+            .unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &scope).unwrap());
+
+        db.execute(
+            "INSERT INTO agent_control (user_id, halted, updated_at) VALUES ('owner', 1, 'now')",
+            [],
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
     }
 }
 

@@ -1362,6 +1362,9 @@ impl Application {
         );
         // The settings factory needs the opened auth state, so it is built here on request.
         let acp_mcp = super::acp_mcp::Grants::default();
+        let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
+            .ok()
+            .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
             (None, true) => Some(Arc::new(
@@ -1477,6 +1480,7 @@ impl Application {
                         mobile_push.clone(),
                     ));
                     chat.session_waits = Some(session_waits.clone());
+                    chat.paired_mcp = paired_mcp.clone();
                     if settings_chat {
                         chat.loop_wake = Some(loop_wake.clone());
                     }
@@ -1690,6 +1694,7 @@ impl Application {
                     })
                 })
                 .with_consent(consent.clone())
+                .with_paired_mcp(paired_mcp.clone())
                 .with_persona_node_provider_check({
                     let nodes = nodes.clone();
                     Arc::new(move |owner, provider| {
@@ -1842,9 +1847,13 @@ impl Application {
             .merge({
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
+                let halt_grants = paired_mcp.clone();
                 let halt_plans = plan_worker.clone();
                 let plan_run_events = plan_run_events.clone();
                 routes.on_halt_persisted = Arc::new(move |db, owner| {
+                    if let Some(grants) = &halt_grants {
+                        grants.revoke_owner(owner);
+                    }
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
@@ -2026,9 +2035,7 @@ impl Application {
                     super::channels_mount::McpRouteServices {
                         questions: questions.clone(),
                         acp: acp_mcp.clone(),
-                        paired: std::env::var("JAIT_PUBLIC_URL").ok().and_then(|url| {
-                            crate::providers::paired_mcp::Grants::from_public_url(url.trim())
-                        }),
+                        paired: paired_mcp.clone(),
                         ws_hub: ws_hub.clone(),
                     },
                 )

@@ -15,6 +15,7 @@ pub struct Scope {
     pub owner: String,
     pub thread: String,
     pub chat_session: String,
+    pub provider_session: String,
     pub project: String,
     pub project_root: String,
     pub node: String,
@@ -35,6 +36,7 @@ pub struct Grants {
 pub struct Lease {
     grants: Grants,
     token: String,
+    session_owned: bool,
     revoked: ProcessCancellation,
 }
 
@@ -73,8 +75,30 @@ impl Grants {
         Lease {
             grants: self.clone(),
             token,
+            session_owned: false,
             revoked,
         }
+    }
+
+    pub(crate) fn revoke_session(&self, owner: &str, node: &str, provider_session: &str) {
+        self.revoke_where(|scope| {
+            scope.owner == owner && scope.node == node && scope.provider_session == provider_session
+        });
+    }
+
+    pub(crate) fn revoke_owner(&self, owner: &str) {
+        self.revoke_where(|scope| scope.owner == owner);
+    }
+
+    fn revoke_where(&self, matches: impl Fn(&Scope) -> bool) {
+        self.active.lock().unwrap().retain(|_, grant| {
+            if matches(&grant.scope) {
+                grant.revoked.cancel();
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Callers must also verify current ownership and project/device authority
@@ -90,6 +114,19 @@ impl Grants {
 }
 
 impl Lease {
+    /// Keep a successful startup's credential until session stop or owner halt.
+    /// Never reinsert a grant that was revoked while the device answered.
+    #[must_use]
+    pub fn commit_session(mut self) -> bool {
+        let active = self.grants.active.lock().unwrap();
+        self.session_owned = active.contains_key(&self.token) && !self.revoked.is_cancelled();
+        self.session_owned
+    }
+
+    pub fn grant(&self) -> Option<Grant> {
+        self.grants.lookup(&self.token)
+    }
+
     pub fn servers(&self) -> Vec<Value> {
         [
             (JAIT_CORE_MCP_SERVER_NAME, "core"),
@@ -112,6 +149,9 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if self.session_owned {
+            return;
+        }
         self.revoked.cancel();
         self.grants.active.lock().unwrap().remove(&self.token);
     }
@@ -136,12 +176,52 @@ mod tests {
     }
 
     #[test]
+    fn session_and_owner_revocation_cancel_only_matching_grants() {
+        let grants = Grants::from_public_url("https://gateway.example/").unwrap();
+        let scope = Scope {
+            owner: "owner".into(),
+            thread: "thread".into(),
+            chat_session: "chat".into(),
+            provider_session: "provider-session".into(),
+            project: "project".into(),
+            project_root: "/workspace".into(),
+            node: "device".into(),
+        };
+        let session = grants.issue(scope.clone());
+        let other_node = grants.issue(Scope {
+            node: "another-device".into(),
+            ..scope.clone()
+        });
+        let other_owner = grants.issue(Scope {
+            owner: "another-owner".into(),
+            ..scope
+        });
+        let token = session.token.clone();
+        let in_flight = session.grant().unwrap();
+        assert!(session.commit_session());
+        assert!(grants.lookup(&token).is_some());
+
+        grants.revoke_session("owner", "device", "provider-session");
+        assert!(in_flight.revoked.is_cancelled());
+        assert!(grants.lookup(&token).is_none());
+        assert!(grants.lookup(&other_node.token).is_some());
+        assert!(grants.lookup(&other_owner.token).is_some());
+
+        grants.revoke_owner("owner");
+        assert!(other_node.revoked.is_cancelled());
+        assert!(grants.lookup(&other_node.token).is_none());
+        assert!(!other_node.commit_session());
+        assert!(grants.lookup(&other_owner.token).is_some());
+    }
+
+    #[test]
     fn lease_revokes_both_new_requests_and_existing_contexts() {
         let grants = Grants::from_public_url("https://gateway.example:8443/").unwrap();
         let scope = Scope {
             owner: "owner".into(),
             thread: "thread".into(),
             chat_session: "session".into(),
+            provider_session: "provider-session".into(),
             project: "project".into(),
             project_root: "/workspace".into(),
             node: "device".into(),

@@ -113,6 +113,20 @@ impl WsHub {
             })
     }
 
+    pub(crate) fn has_paired_provider(&self, node: &str, provider: &str) -> bool {
+        let Some(nodes) = &self.config.nodes else {
+            return false;
+        };
+        let inner = self.inner.lock().expect("hub state");
+        !inner.stopped
+            && inner.clients.iter().any(|(id, client)| {
+                Self::credential_current(client)
+                    && nodes
+                        .paired_node(node, id)
+                        .is_some_and(|n| n.capabilities.providers.iter().any(|p| p == provider))
+            })
+    }
+
     async fn capability_target(
         &self,
         user: &str,
@@ -226,6 +240,34 @@ impl WsHub {
             params,
         )
         .await
+    }
+
+    pub(crate) async fn request_bound_provider_start(
+        &self,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        mut params: Value,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        params["op"] = json!("start-session");
+        params["sessionId"] = json!(session_id);
+        let result = self
+            .request_paired_remote_op_with_timeout(
+                user,
+                node,
+                RemoteOpKind::Provider,
+                NodeCapability::Agent,
+                session_id,
+                params,
+                crate::providers::remote_cli::START_SESSION_TIMEOUT,
+                Some(dispatch_check.clone()),
+            )
+            .await?;
+        if !dispatch_check().await {
+            return Err(FilesystemRequestError::Unavailable);
+        }
+        Ok(result)
     }
 
     pub(crate) async fn request_bound_provider_turn(

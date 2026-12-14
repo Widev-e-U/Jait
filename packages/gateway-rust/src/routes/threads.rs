@@ -40,7 +40,7 @@ use crate::security::consent_manager::ConsentManager;
 use crate::services::history_tool_summary::summarize_tool_result;
 use crate::services::team_handoff_authority;
 use crate::services::thread_activity::ThreadText;
-use crate::services::thread_recovery::get_recovery;
+use crate::services::thread_recovery::{RecoveryEntry, get_recovery};
 use crate::ws::{FilesystemRequestError, WsHub};
 
 type Res<T> = Result<T, Box<Response>>;
@@ -103,9 +103,18 @@ pub struct ThreadRoutes {
     cancel_turn: Option<TurnCancel>,
     ws_hub: Option<Arc<Mutex<Option<Arc<WsHub>>>>>,
     pr_runner: Option<ThreadPrRunner>,
+    paired_mcp: Option<crate::providers::paired_mcp::Grants>,
 }
 
 impl ThreadRoutes {
+    pub(crate) fn with_paired_mcp(
+        mut self,
+        paired_mcp: Option<crate::providers::paired_mcp::Grants>,
+    ) -> Self {
+        self.paired_mcp = paired_mcp;
+        self
+    }
+
     pub fn new(auth: AuthState) -> Self {
         Self {
             auth,
@@ -117,6 +126,7 @@ impl ThreadRoutes {
             cancel_turn: None,
             ws_hub: None,
             pr_runner: None,
+            paired_mcp: None,
         }
     }
 
@@ -131,6 +141,7 @@ impl ThreadRoutes {
             cancel_turn: None,
             ws_hub: None,
             pr_runner: None,
+            paired_mcp: None,
         }
     }
 
@@ -1553,6 +1564,22 @@ async fn halt_paired_thread(
     Ok(())
 }
 
+fn stop_binding_is_current(
+    db: &Connection,
+    owner: &str,
+    thread_id: &str,
+    snapshot: &Value,
+    recovery: Option<&RecoveryEntry>,
+) -> rusqlite::Result<bool> {
+    let Some(current) = select_owned_thread(db, thread_id, owner)? else {
+        return Ok(false);
+    };
+    Ok(["sessionId", "providerSessionId", "executionNodeId"]
+        .iter()
+        .all(|&field| current[field] == snapshot[field])
+        && get_recovery(db, thread_id)?.as_ref() == recovery)
+}
+
 async fn stop_thread(
     Path(id): Path<String>,
     State(state): State<ThreadRoutes>,
@@ -1606,9 +1633,38 @@ async fn stop_thread(
         }
         _ => None,
     };
+    let revoke = target
+        .as_ref()
+        .map(|(session, _, node)| ((*node).to_owned(), (*session).to_owned()));
     if let Some((session, hub, node)) = target {
+        let dispatch_check: crate::ws::ProviderDispatchCheck = Arc::new({
+            let (auth, owner, id) = (state.auth.clone(), owner.clone(), id.clone());
+            let (thread, recovery) = (thread.clone(), recovery.clone());
+            let (node, session) = (node.to_owned(), session.to_owned());
+            move || {
+                let (auth, owner, id) = (auth.clone(), owner.clone(), id.clone());
+                let (thread, recovery) = (thread.clone(), recovery.clone());
+                let (node, session) = (node.clone(), session.clone());
+                Box::pin(async move {
+                    auth.with_database(move |db| {
+                        let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
+                        if !stop_binding_is_current(&tx, &owner, &id, &thread, recovery.as_ref())? {
+                            return Ok(false);
+                        }
+                        Ok(!tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM agent_threads AS other
+                             LEFT JOIN thread_recovery AS recovery ON recovery.thread_id = other.id
+                             WHERE other.user_id = ?1 AND other.execution_node_id = ?2 AND other.id <> ?4
+                               AND (other.provider_session_id = ?3 OR recovery.stale_provider_session_id = ?3))",
+                            params![owner, node, session, id],
+                            |row| row.get::<_, bool>(0),
+                        )?)
+                    }).await.unwrap_or(false)
+                })
+            }
+        });
         let result = hub
-            .request_provider_op(&owner, node, "stop-session", json!({"sessionId": session}))
+            .request_bound_provider_stop(&owner, node, session, dispatch_check)
             .await;
         let failure = provider_stop_failure(result, node, session, provider_session.is_some());
         if let Some(details) = failure {
@@ -1621,14 +1677,7 @@ async fn stop_thread(
     let owner_lookup = owner.clone();
     let payload = match run(&state, move |conn| {
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        let Some(current) = select_owned_thread(&tx, &lookup, &owner_lookup)? else {
-            return Ok(None);
-        };
-        if ["sessionId", "providerSessionId", "executionNodeId"]
-            .iter()
-            .any(|&field| current[field] != thread[field])
-            || get_recovery(&tx, &lookup)? != recovery
-        {
+        if !stop_binding_is_current(&tx, &owner_lookup, &lookup, &thread, recovery.as_ref())? {
             return Ok(None);
         }
         crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &now_iso())?;
@@ -1647,6 +1696,9 @@ async fn stop_thread(
         }
         Err(response) => return *response,
     };
+    if let (Some(grants), Some((node, session))) = (&state.paired_mcp, revoke) {
+        grants.revoke_session(&owner, &node, &session);
+    }
     if let Some(lifecycle) = &state.lifecycle {
         lifecycle(&owner, "thread.status", payload);
     } else if let Some(events) = &state.events {

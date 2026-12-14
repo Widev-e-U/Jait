@@ -1279,6 +1279,7 @@ mod tests {
                                 owner: "owner".into(),
                                 thread: "thread".into(),
                                 chat_session: "session".into(),
+                                provider_session: "provider-session".into(),
                                 project: "project".into(),
                                 project_root: "/workspace".into(),
                                 node: "node".into(),
