@@ -4,6 +4,7 @@
 
 pub mod acp_terminal;
 pub mod jait_mcp;
+pub mod paired_mcp;
 pub mod registry;
 pub mod todo_result;
 
