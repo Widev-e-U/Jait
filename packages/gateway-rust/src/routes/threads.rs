@@ -2128,6 +2128,10 @@ async fn delete_thread(
                 params![id, user_id],
             )?;
             if count > 0 {
+                conn.execute(
+                    "DELETE FROM session_state WHERE session_id=?1 AND key=?2",
+                    params![id, team_handoff_authority::SELF_CHECK_SCOPE],
+                )?;
                 crate::services::thread_recovery::clear_recovery(conn, &id)?;
             }
             Ok(count)

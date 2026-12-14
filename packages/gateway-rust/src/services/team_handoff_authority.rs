@@ -3,6 +3,8 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(crate) const SELF_CHECK_SCOPE: &str = "thread.personaSelfCheck";
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum RuntimeMode {
@@ -58,8 +60,8 @@ impl ThreadHandoff {
 }
 
 /// Loads permissions for the owning room only. Across grants, any restriction stays in force.
-/// The newest grant supplies the consent session. Only running legacy deliveries without a
-/// recorded grant imply supervision.
+/// Self-check threads retain their own consent session. Otherwise the newest grant
+/// supplies it. Only running legacy deliveries without a recorded grant imply supervision.
 pub(crate) fn for_thread(
     db: &Connection,
     owner: &str,
@@ -74,7 +76,17 @@ pub(crate) fn for_thread(
          ORDER BY d.id DESC",
     )?;
     let mut rows = statement.query(params![thread_id, owner])?;
-    let mut handoff: Option<ThreadHandoff> = None;
+    let background: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_threads t JOIN session_state s ON s.session_id=t.id
+          WHERE t.id=?1 AND t.user_id=?2 AND s.key=?3)",
+        params![thread_id, owner, SELF_CHECK_SCOPE],
+        |row| row.get(0),
+    )?;
+    let mut handoff = background.then(|| ThreadHandoff {
+        runtime_mode: RuntimeMode::Supervised,
+        allowed_tools: None,
+        consent_session_id: thread_id.to_owned(),
+    });
     while let Some(row) = rows.next()? {
         let data: String = row.get(0)?;
         let message: Value = serde_json::from_str(&data).map_err(invalid_message)?;
@@ -138,6 +150,32 @@ mod tests {
             "allowedTools": tools,
             "consentSessionId": origin,
         }})
+    }
+
+    #[test]
+    fn background_thread_keeps_its_own_supervision_and_intersects_delivery_limits() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch("INSERT INTO users (id,username,password_hash,created_at,updated_at) VALUES ('owner','owner','fixture','old','old');
+            INSERT INTO agent_threads (id,user_id,title,provider_id,status,created_at,updated_at)
+            VALUES ('thread','owner','Check','jait','idle','old','old');
+            INSERT INTO session_state VALUES ('thread','thread.personaSelfCheck','true','old');
+            INSERT INTO team_rooms VALUES ('room','owner','agent','{}');").unwrap();
+        assert!(for_thread(&db, "other", "thread").unwrap().is_none());
+        let initial = for_thread(&db, "owner", "thread").unwrap().unwrap();
+        assert!(initial.requires_supervision());
+        assert!(initial.allowed_tools.is_none());
+        insert_delivery(
+            &db,
+            "room",
+            "01",
+            "completed",
+            grant("full-access", json!(["todo"]), "source"),
+        );
+        let scope = for_thread(&db, "owner", "thread").unwrap().unwrap();
+        assert!(scope.requires_supervision());
+        assert_eq!(scope.consent_session_id, "thread");
+        assert_eq!(scope.allowed_tools.unwrap(), ["todo"]);
     }
 
     #[test]

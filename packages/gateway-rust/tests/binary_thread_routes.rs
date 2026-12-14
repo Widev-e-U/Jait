@@ -194,6 +194,15 @@ async fn gateway_restart_reconciles_interrupted_thread_runtime() {
         "REMOTE_NODE_UNAVAILABLE"
     );
 
+    database.execute("INSERT INTO session_state VALUES (?1,'thread.personaSelfCheck','true','old'),(?1,'unrelated','true','old')",[thread_id]).unwrap();
+    let escalation = client
+        .patch(&thread_url)
+        .bearer_auth(token)
+        .json(&json!({"runtimeMode":"full-access"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(escalation.status(), 403);
     let deleted = client
         .delete(thread_url)
         .bearer_auth(token)
@@ -201,6 +210,8 @@ async fn gateway_restart_reconciles_interrupted_thread_runtime() {
         .await
         .unwrap();
     assert_eq!(deleted.status(), 204);
+    let remaining:String=database.query_row("SELECT group_concat(key) FROM session_state WHERE session_id=?1 AND key IN ('thread.personaSelfCheck','unrelated')",[thread_id],|row|row.get(0)).unwrap();
+    assert_eq!(remaining, "unrelated");
     let queued: i64 = database
         .query_row(
             "SELECT COUNT(*) FROM thread_recovery WHERE thread_id = ?1",
