@@ -789,6 +789,50 @@ fn context_matches_actual_typescript_for_leader_and_member() {
     );
 }
 
+#[test]
+fn direct_profile_chat_context_stays_one_to_one() {
+    let mut harness = goal_harness();
+    harness
+        .sessions
+        .metadata
+        .remove(&("u1".into(), "source".into()));
+    let room = harness.service().ensure_room("u1", "root", None).unwrap();
+    harness
+        .profiles
+        .agent_chat_sessions
+        .insert(("u1".into(), "root".into()), "source".into());
+    let context = harness
+        .service()
+        .context("u1", "source", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        context.lines().next(),
+        Some("You are Coordinator. Leads the team.")
+    );
+    assert!(context.contains("This is your direct chat with the user: a one-to-one conversation"));
+    assert!(context.contains("Your team: ["));
+    assert!(context.contains(&format!("team work: {}.", room.id)));
+    assert!(context.contains("use team.chat action=send with this roomId"));
+    assert!(!context.contains("Leadership completion check"));
+    assert!(!context.contains("Room discussion"));
+
+    harness.store = InMemoryTeamChatStore::default();
+    harness.profiles.agent_chat_sessions.clear();
+    harness.sessions.metadata.insert(
+        ("u1".into(), "source".into()),
+        json!({"chatPersonaAgentId":"dev"}).to_string(),
+    );
+    let context = harness
+        .service()
+        .context("u1", "source", None)
+        .unwrap()
+        .unwrap();
+    assert!(context.contains("Builds fixes."));
+    assert!(context.contains("This is your direct chat with the user"));
+    assert!(context.contains("ask them to open or create a team chat"));
+}
+
 fn post_goal_verification(service: &mut TeamChatService<'_>, sender_id: &str, key: &str) {
     use jait_gateway::services::team_chat::PostInput;
     service
