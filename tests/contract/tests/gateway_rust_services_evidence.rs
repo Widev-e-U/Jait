@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 mod thread_router {
 
     use jait_gateway::services::thread_router::{
-        RoutingPlan, RoutingSkill, classify_intent, match_skills, route_thread,
+        RoutingSkill, classify_intent, match_skills, route_thread,
     };
 
     fn skill(id: &str, name: &str, description: &str) -> RoutingSkill {
