@@ -24,8 +24,6 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// Tools that always require per-action review and can never be saved as permanent
-/// per-user approvals (mirrors `supportsPermanentToolApproval` in `consent-executor.ts`).
 pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
     !matches!(tool_name, "settings.update" | "email_send" | "browser.eval")
 }
@@ -345,11 +343,11 @@ impl ConsentAwareExecutor {
             &self.approvals.lock().unwrap(),
         );
         let mut irreversible = None;
-        if matches!(
+        let is_command_tool = matches!(
             name,
             "terminal.run" | "terminal.stream" | "execute" | "jait.terminal"
-        ) && let Some(command) = input.get("command").and_then(Value::as_str)
-        {
+        );
+        if is_command_tool && let Some(command) = input.get("command").and_then(Value::as_str) {
             let command_permission = if matches!(name, "execute" | "jait.terminal") {
                 self.options
                     .permissions
@@ -370,18 +368,14 @@ impl ConsentAwareExecutor {
             irreversible = tool_permissions::classify_irreversible_command(command).reason;
         }
         // Elevated runs always re-ask, as the reference does, even when `command` is not a string.
-        if matches!(
-            name,
-            "terminal.run" | "terminal.stream" | "execute" | "jait.terminal"
-        ) && input.get("elevated") == Some(&Value::Bool(true))
-        {
+        if is_command_tool && input.get("elevated") == Some(&Value::Bool(true)) {
             irreversible.get_or_insert("Runs with elevated privileges (sudo / UAC)");
         }
         let per_command = context.origin == ExecutionOrigin::AcpTerminal;
-        if per_command {
-            irreversible.get_or_insert("ACP requires explicit approval for each command");
-        }
-        let needs_consent = requires || irreversible.is_some();
+        let needs_consent = requires || irreversible.is_some() || per_command;
+        // Account approvals apply to interactive tools where the account owner authorized the call.
+        // Jobs, workflows, channels, supervised handoffs, irreversible/elevated commands, and
+        // action-approval tools keep their existing authority.
         let approval_user_id = (!per_command
             && irreversible.is_none()
             && supports_permanent_tool_approval(name)
@@ -390,27 +384,22 @@ impl ConsentAwareExecutor {
                 context.origin,
                 ExecutionOrigin::Scheduler | ExecutionOrigin::Workflow
             )
-            && !context.user_id.is_empty())
-        .then(|| context.user_id.clone());
-        let has_saved_approval = if context.runtime_mode != RuntimeMode::FullAccess
+            && !context.session_id.starts_with("channel:")
+            && !context.user_id.is_empty()
+            && permission.known_tool)
+            .then(|| context.user_id.clone());
+        let has_saved_approval = !per_command
+            && context.runtime_mode != RuntimeMode::FullAccess
             && needs_consent
-            && let Some(uid) = approval_user_id.as_deref()
-        {
-            let consent = self.consent.clone();
-            let uid = uid.to_owned();
-            let tool = name.to_owned();
-            tokio::task::spawn_blocking(move || consent.has_tool_approval(&uid, &tool))
-                .await
-                .unwrap_or(false)
-        } else {
-            false
-        };
+            && approval_user_id
+                .as_deref()
+                .is_some_and(|user_id| self.consent.has_tool_approval(user_id, name));
         if options.dry_run {
             return Ok(ToolResult {
                 ok: true,
                 message: "Dry-run: showing plan without executing".into(),
                 data: Some(
-                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":per_command || (context.runtime_mode != RuntimeMode::FullAccess && needs_consent && !has_saved_approval),"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
+                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":requires && !has_saved_approval,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
                 ),
             });
         }
@@ -428,6 +417,9 @@ impl ConsentAwareExecutor {
             return self
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
+        }
+        if per_command {
+            irreversible.get_or_insert("ACP requires explicit approval for each command");
         }
         // Consent belongs to the handoff's origin session, not the executing thread.
         // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
@@ -487,7 +479,7 @@ impl ConsentAwareExecutor {
             self.consent.request_individual_consent(request)?
         } else {
             self.consent
-                .request_consent_with_approval_user(request, approval_user_id)?
+                .request_consent_for_user(request, approval_user_id)?
         };
         // Hold admission until a dropped wait has removed its pending approval too.
         let mut pending = PendingConsent {
@@ -525,6 +517,7 @@ impl ConsentAwareExecutor {
         let result = self
             .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
+        // An explicit once or forever decision only grants its chosen scope.
         if result.ok && !per_command && decision.approval_scope.is_none() {
             self.trust.record_approval(name).await?;
             // Supervised handoffs do not record approvals for later calls (TS :275-277

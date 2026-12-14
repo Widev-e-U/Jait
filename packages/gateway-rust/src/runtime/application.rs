@@ -1117,13 +1117,16 @@ impl Application {
         }
         // One queue backs both the chat executor and the consent routes, so an approval
         // reaches the tool call that is waiting on it.
-        let consent = crate::security::consent_manager::ConsentManager::default();
-        consent.set_tool_approval_store(Arc::new(
-            crate::security::consent_manager::DatabaseWorkerToolApprovalStore::new(
-                auth.worker(),
-                tokio::runtime::Handle::current(),
-            ),
-        ));
+        let consent = crate::security::consent_manager::ConsentManager::new(
+            crate::security::consent_manager::ConsentManagerOptions {
+                store: Some(Arc::new(
+                    crate::security::consent_manager::DatabaseWorkerConsentStore {
+                        worker: auth.worker(),
+                    },
+                )),
+                ..crate::security::consent_manager::ConsentManagerOptions::default()
+            },
+        );
         // Network Git prompts go through the same queue and need the owner's approval.
         let git_network = super::git_network::NetworkGuard::new(consent.clone());
         let nodes = Arc::new(crate::runtime::node_ws::ComposedNodes::new(

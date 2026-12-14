@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { ToolContext, ToolDefinition, ToolResult } from "../tools/contracts.js";
+import { suppressAgentApprovalPrompt } from "../services/team-handoff-authority.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { ConsentAwareExecutor } from "./consent-executor.js";
 import { ConsentManager } from "./consent-manager.js";
@@ -87,6 +88,19 @@ function createExecutor(extraTools: ToolDefinition[] = []) {
 }
 
 describe("ConsentAwareExecutor consent-sensitive tools", () => {
+  it.each(["direct", "inherited"])("refuses approval-only tools immediately for a %s self-check", async (kind) => {
+    const execute = vi.fn();
+    const { consentManager, executor } = createExecutor([createMockTool("calendar_events", execute)]);
+    const check = { runtimeMode: "supervised", allowedTools: null, consentSessionId: context.sessionId, selfCheck: true } as const;
+    const suppressApprovalPrompt = kind === "direct"
+      ? suppressAgentApprovalPrompt(true, check)
+      : suppressAgentApprovalPrompt(false, undefined, check);
+    const result = executor.execute("calendar_events", {}, { ...context, runtimeMode: "supervised", supervisedTeamHandoff: true }, { suppressApprovalPrompt });
+    expect(consentManager.pendingCount).toBe(0);
+    expect(await result).toMatchObject({ ok: false, message: expect.stringContaining("execution authority") });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("blocks an autonomous agent at the consent boundary without asking the user", async () => {
     const { consentManager, executor, executions } = createExecutor();
     const tool = consentSensitiveTools[1];

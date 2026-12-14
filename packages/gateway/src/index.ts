@@ -4,7 +4,7 @@ import "./crypto-polyfill.js";
 import { BrowserWorkflowService } from "./services/browser-workflows.js";
 import { privateBrowserContainers } from "./routes/browser-profiles.js";
 import { readTeamWork } from "./services/team-chat.js";
-import { intersectTeamTools, sessionTeamHandoffAuthority, teamProfileToolScope } from "./services/team-handoff-authority.js";
+import { intersectTeamTools, sessionTeamHandoffAuthority, suppressAgentApprovalPrompt, teamProfileToolScope } from "./services/team-handoff-authority.js";
 
 import { loadConfig } from "./config.js";
 import { createServer } from "./server.js";
@@ -919,7 +919,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         ? sessionTeamHandoffAuthority(db, userId, context.threadId ?? context.sessionId) : undefined;
       const inheritedHandoff = context.sessionId !== ownerSessionId && (context.threadId ?? context.sessionId) !== ownerSessionId
         ? sessionTeamHandoffAuthority(db, userId, ownerSessionId) : undefined;
-      suppressApprovalPrompt = Boolean(profile) && !handoff?.selfCheck && !inheritedHandoff?.selfCheck;
+      suppressApprovalPrompt = suppressAgentApprovalPrompt(Boolean(profile), handoff, inheritedHandoff);
       if (handoff?.runtimeMode === "supervised" || inheritedHandoff?.runtimeMode === "supervised") {
         context = { ...context, runtimeMode: "supervised" };
       } else if (profile && callerThread?.userId !== userId) {

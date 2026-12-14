@@ -610,14 +610,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   } = useAuth()
   useEffect(() => { roomDrafts.current.clear() }, [token])
   useEffect(() => () => { agentChatRequest.current++ }, [token, currentView])
-  useEffect(() => {
-    if (!token || currentView !== 'chat' || showTeamChatDirectory) return
-    let active = true
-    void teamChatApi.list().then(({ rooms }) => {
-      if (active) setTeamChatDirectory({ token, rooms })
-    }).catch(() => { /* The Team Chats view surfaces load errors and can retry. */ })
-    return () => { active = false }
-  }, [token, currentView, showTeamChatDirectory])
   const managerRuntimePreferenceKey = user?.id ? `jait.manager.runtimeMode.${user.id}` : null
   useEffect(() => {
     let mode: RuntimeMode = 'supervised'
@@ -3359,6 +3351,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     personalSessions: searchResults.personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
   }), [searchResults, agentChatSessionIds])
 
+  // Refresh delivery ownership on thread starts/stops, not on every streamed update.
+  const runningTeamThreads = useMemo(() => automation.threads
+    .filter(thread => thread.personaAgentId && thread.status === 'running')
+    .map(thread => thread.id).sort().join(','), [automation.threads])
+  useEffect(() => {
+    if (!token || currentView !== 'chat' || showTeamChatDirectory) return
+    let active = true
+    void teamChatApi.list().then(({ rooms }) => {
+      if (active) setTeamChatDirectory({ token, rooms })
+    }).catch(() => { /* The Team Chats view surfaces load errors and can retry. */ })
+    return () => { active = false }
+  }, [token, currentView, showTeamChatDirectory, runningTeamThreads])
   const recentRooms = teamChatDirectory?.token === token ? teamChatDirectory.rooms : []
   const recentEntries = useRecentChats(token, recentChatRevision, activeSessionId, projects, personalSessions, recentRooms, activeTeamRoomId)
   const recentChats = useMemo(() => {
@@ -3383,7 +3387,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         const room = entry.room
         // Same membership rule as the Agents & Team Chats list.
         const members = room.memberIds ? agentControl.members.filter(member => room.memberIds!.includes(member.id)) : teamMembers(room.rootAgentId, agentControl.members)
-        return { session: entry.session, room: { id: room.id, name: room.name, members: members.map(member => ({ id: member.id, name: member.name, avatar: member.avatar })) } }
+        const activeIds = new Set(automation.threads.filter(thread => thread.status === 'running' && room.runningWorkIds?.includes(thread.id)).map(thread => thread.personaAgentId))
+        const working = members.filter(member => activeIds.has(member.id))
+        return { session: entry.session, room: { id: room.id, name: room.name, working, members: members.map(member => ({ id: member.id, name: member.name, avatar: member.avatar })) } }
       }
       const agent = agentsBySession.get(entry.session.id)
       return { session: entry.session, agent: agent ? { ...agent, running: activityByAgent.get(agent.id)?.running ?? false } : undefined }

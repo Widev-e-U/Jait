@@ -213,6 +213,18 @@ pub(crate) fn claim_owned_consent<A: ConsentOwnershipLease>(
     approved: bool,
     reason: Option<String>,
 ) -> AccessResult<Option<crate::security::consent_manager::DecisionClaim>> {
+    claim_owned_consent_with_scope(authority, manager, user, request_id, approved, reason, None)
+}
+
+pub(crate) fn claim_owned_consent_with_scope<A: ConsentOwnershipLease>(
+    authority: &A,
+    manager: &crate::security::consent_manager::ConsentManager,
+    user: &str,
+    request_id: &str,
+    approved: bool,
+    reason: Option<String>,
+    approval_scope: Option<crate::security::consent_manager::ApprovalScope>,
+) -> AccessResult<Option<crate::security::consent_manager::DecisionClaim>> {
     use crate::security::consent_manager::DecisionVia;
     if user.trim().is_empty() {
         return Ok(None);
@@ -225,10 +237,10 @@ pub(crate) fn claim_owned_consent<A: ConsentOwnershipLease>(
     let Some(lease) = authority.acquire(&request.session_id, user)? else {
         return Ok(None);
     };
-    let claim = manager.claim_for_session(
+    let claim = manager.claim_for_session_with_scope(
         request_id,
         &request.session_id,
-        approved,
+        (approved, approval_scope),
         DecisionVia::Click,
         reason,
         prepared,

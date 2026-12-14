@@ -150,8 +150,8 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
   const { status, steps, done, reading, verified, finished } = progress
   const count = `${done}/${steps.length}`
   const current = finished ? loop.goal : steps[done]
-  const next = loop.status === 'error' || status === 'Needs approval' || status === 'Waiting' || loop.status === 'waiting'
-    ? loop.summary : !finished && steps[done + 1] ? `Next · ${steps[done + 1]}` : loop.summary
+  const showSummary = loop.status === 'error' || status === 'Needs approval' || status === 'Waiting' || loop.status === 'waiting'
+  const next = showSummary ? loop.summary : !finished && steps[done + 1] ? `Next · ${steps[done + 1]}` : loop.summary
   const details = { loop, progress, onControl, gutter }
   const sideRail = !mobile && !gutter && railHost
   return <div role="region" aria-label="Chat loop goal" data-testid="loop-goal-card"
@@ -160,15 +160,29 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
     <Details key={loop.id + '-plan'} initial="Milestones" {...details}>
       <button type="button" className="loop-plan" aria-label={`Review milestones, ${count} done. ${status}. ${current}. ${reading ?? ''}`} title="Review milestones">
         <span className="loop-heading"><span className="truncate">Milestones</span> {count} <ChevronDown className="size-3 shrink-0" /></span>
-        <span className="loop-line">
-          <span className="loop-state" role="status">{status}</span>
-          <strong className="min-w-0 truncate font-medium">{current}</strong>
-        </span>
-        <span className="loop-reading" aria-live="polite">
-          {reading && <span className="font-medium text-foreground">{reading}</span>}
-          <span className="loop-count">{count} <ChevronDown className="size-3" /></span>
-          {next && <span className="loop-next min-w-0 truncate">{next}</span>}
-        </span>
+        {gutter ? <>
+          <span className="loop-overview" aria-live="polite">
+            <span className="loop-state" role="status">{status}</span>
+            {reading && <span className="font-medium text-foreground">{reading}</span>}
+            {(showSummary || finished) && loop.summary && <span className="truncate">{loop.summary}</span>}
+          </span>
+          <span className="loop-labels">
+            {steps.map((step, index) => <span key={index} title={step} aria-current={index === done ? 'step' : undefined}>
+              {index < done && <Check aria-hidden className="size-3 shrink-0" />}
+              <span>{step}</span>
+            </span>)}
+          </span>
+        </> : <>
+          <span className="loop-line">
+            <span className="loop-state" role="status">{status}</span>
+            <strong className="min-w-0 truncate font-medium">{current}</strong>
+          </span>
+          <span className="loop-reading" aria-live="polite">
+            {reading && <span className="font-medium text-foreground">{reading}</span>}
+            <span className="loop-count">{count} <ChevronDown className="size-3" /></span>
+            {next && <span className="loop-next min-w-0 truncate">{next}</span>}
+          </span>
+        </>}
         {!sideRail && <Meter progress={progress} />}
       </button>
     </Details>

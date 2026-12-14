@@ -80,7 +80,12 @@ impl Sweep {
         mut list: impl FnMut() -> L,
         mut check: impl FnMut(String, String, Cancellation) -> F,
     ) {
-        let mut ticks = interval(INTERVAL);
+        let period_ms = std::env::var("JAIT_PERSONA_SELF_CHECK_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or_else(|| INTERVAL.as_millis() as u64);
+        let mut ticks = interval(std::time::Duration::from_millis(period_ms));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut ready = None;
         loop {

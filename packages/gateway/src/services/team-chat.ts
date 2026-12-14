@@ -283,7 +283,7 @@ export class TeamChatService {
       kind: "assignment", recipientIds: [agent.id], handoffAuthority: authority,
       clientKey: `persona-self-check:${agent.id}:${Math.floor(Date.now() / (30 * 60_000))}`,
       ...(target ? { targetSessionId: target.id } : {}),
-      content: "You identified an actionable next step on your existing work. Review your assigned milestones and prior work. Continue only the next step you already have authority to take. If the context has changed or the same blocker still applies, stop without repeating a status update.",
+      content: "You identified an actionable next step on your existing work. Review your assigned milestones and prior work. Continue only the next step you already have authority to take. If a required tool needs approval, stop without retrying or seeking another route. If the context has changed or the same blocker still applies, stop without repeating a status update.",
     });
   }
 
@@ -384,6 +384,15 @@ export class TeamChatService {
     return room;
   }
   list(userId: string): TeamRoom[] {
+    const runningByRoom = new Map<string, string[]>();
+    const running = this.db.select({ roomId: teamDeliveries.roomId, workId: teamDeliveries.sessionId })
+      .from(teamDeliveries).innerJoin(teamRooms, eq(teamDeliveries.roomId, teamRooms.id))
+      .where(and(eq(teamRooms.userId, userId), eq(teamDeliveries.status, "running"))).all();
+    for (const { roomId, workId } of running) {
+      const ids = runningByRoom.get(roomId) ?? [];
+      ids.push(workId);
+      runningByRoom.set(roomId, ids);
+    }
     // Rooms carry no stored timestamps, so activity is derived: the latest
     // message's createdAt, falling back to the room id's creation time for
     // rooms without messages yet. Most recently used rooms list first, the
@@ -394,6 +403,7 @@ export class TeamChatService {
         .where(eq(teamMessages.roomId, room.id)).orderBy(sql`${teamMessages}.rowid desc`).limit(1).get();
       const createdAt = latest ? (JSON.parse(latest.data) as { createdAt?: unknown }).createdAt : undefined;
       return { ...room, ...(room.goal ? { goal: normalizeTeamGoal(room.goal, room.rootAgentId) } : {}),
+        runningWorkIds: runningByRoom.get(room.id),
         lastActiveAt: typeof createdAt === "string" && createdAt ? createdAt : uuidV7Time(room.id) };
     });
     return rooms.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || b.id.localeCompare(a.id));

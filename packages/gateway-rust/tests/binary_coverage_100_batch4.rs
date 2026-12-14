@@ -3296,6 +3296,126 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
     assert_eq!(started["phase"], "waiting_login");
     assert_messenger_event(&mut ws, reauth_event).await;
 
+    // POST /api/messenger/bridge-reauth/teams/passkey: auth, validation, owner secret scoping, and active-flow checks.
+    let passkey_url = format!("{}/api/messenger/bridge-reauth/teams/passkey", gateway.base);
+    let started_at = started["startedAt"].as_str().unwrap().to_owned();
+    assert_eq!(
+        client
+            .post(&passkey_url)
+            .json(&json!({ "startedAt": started_at }))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    for invalid_body in [
+        json!({}),
+        json!({ "startedAt": "not-a-timestamp" }),
+        json!({ "startedAt": started_at, "unexpected": true }),
+        json!({ "startedAt": started_at, "referenceId": "not-a-uuid" }),
+    ] {
+        let resp = client
+            .post(&passkey_url)
+            .bearer_auth(&owner)
+            .json(&invalid_body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400, "invalid payload: {invalid_body}");
+    }
+    // Inactive / mismatched timestamp or other user without an active flow returns closed.
+    let closed_other: Value = client
+        .post(&passkey_url)
+        .bearer_auth(&other)
+        .json(&json!({ "startedAt": started_at }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(closed_other["status"], "closed");
+    let closed_stale: Value = client
+        .post(&passkey_url)
+        .bearer_auth(&owner)
+        .json(&json!({ "startedAt": "2020-01-01T00:00:00Z" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(closed_stale["status"], "closed");
+    // Unknown referenceId returns missing; owner's valid passkey reference or omitted referenceId reaches unavailable.
+    let missing_ref: Value = client
+        .post(&passkey_url)
+        .bearer_auth(&owner)
+        .json(&json!({
+            "startedAt": started_at,
+            "referenceId": "00000000-0000-4000-8000-000000000099",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(missing_ref["status"], "missing");
+    let saved_secret: Value = client
+        .post(format!("{}/api/secrets", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "type": "microsoft-passkey-reference",
+            "key": "teams-passkey",
+            "label": "Teams Passkey",
+            "value": "alice@example.com",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ref_id = saved_secret["secret"]["id"].as_str().unwrap();
+    let with_ref: Value = client
+        .post(&passkey_url)
+        .bearer_auth(&owner)
+        .json(&json!({
+            "startedAt": started_at,
+            "referenceId": ref_id,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(with_ref["status"], "unavailable");
+    let without_ref: Value = client
+        .post(&passkey_url)
+        .bearer_auth(&owner)
+        .json(&json!({ "startedAt": started_at }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(without_ref["status"], "unavailable");
+
     let repeated: Value = client
         .post(&reauth_url)
         .bearer_auth(&owner)
