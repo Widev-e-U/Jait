@@ -3,13 +3,27 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::{
-    fs::Metadata,
+    fs::File,
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     path::Path,
 };
 
+#[cfg(windows)]
+#[path = "project_binary/scoped_open_windows.rs"]
 mod scoped_open;
+#[cfg(unix)]
+mod scoped_open;
+
+struct OpenedProjectFile {
+    file: File,
+    #[cfg(windows)]
+    _directories: Vec<File>,
+}
+
+struct FileSnapshot {
+    size: u64,
+    revision: String,
+}
 
 // Four MiB remains below the gateway's eight MiB WebSocket limit after base64.
 const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
@@ -52,17 +66,12 @@ pub fn read_chunk(
     }
 
     let path = path.replace('\\', "/");
-    let mut file = scoped_open::open_scoped(root, Path::new(&path))
+    let mut opened = scoped_open::open_scoped(root, Path::new(&path))
         .map_err(|error| format!("Cannot open file within the active project: {error}"))?;
-    let info = file.metadata().map_err(|error| error.to_string())?;
-    if !info.is_file() || info.nlink() != 1 {
-        return Err("Choose a regular file within the active project.".into());
-    }
-    let size = info.len();
+    let FileSnapshot { size, revision } = scoped_open::snapshot(&opened.file)?;
     if size > MAX_FILE_BYTES {
         return Err("Choose a project file up to 25 MiB.".into());
     }
-    let revision = file_revision(&info);
     if expected_revision.is_some_and(|expected| expected != revision) {
         return Err("Project file changed during the attachment transfer.".into());
     }
@@ -70,11 +79,12 @@ pub fn read_chunk(
         return Err("Invalid project file chunk offset.".into());
     }
     let mut bytes = vec![0; (size - offset).min(CHUNK_BYTES) as usize];
-    file.seek(SeekFrom::Start(offset))
-        .and_then(|_| file.read_exact(&mut bytes))
+    opened
+        .file
+        .seek(SeekFrom::Start(offset))
+        .and_then(|_| opened.file.read_exact(&mut bytes))
         .map_err(|error| format!("Cannot read project file chunk: {error}"))?;
-    let after = file.metadata().map_err(|error| error.to_string())?;
-    if file_revision(&after) != revision {
+    if scoped_open::snapshot(&opened.file)?.revision != revision {
         return Err("Project file changed during the attachment transfer.".into());
     }
     Ok(ProjectBinaryChunk {
@@ -85,29 +95,10 @@ pub fn read_chunk(
     })
 }
 
-fn file_revision(info: &Metadata) -> String {
-    format!(
-        "{}:{}:{}:{}:{}:{}:{}:{}",
-        info.dev(),
-        info.ino(),
-        info.nlink(),
-        info.len(),
-        info.mtime(),
-        info.mtime_nsec(),
-        info.ctime(),
-        info.ctime_nsec(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        ffi::CString,
-        fs,
-        os::unix::{ffi::OsStrExt, fs::symlink},
-        path::PathBuf,
-    };
+    use std::{fs, path::PathBuf};
 
     struct Fixture(PathBuf);
 
@@ -128,8 +119,13 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_links_directories_and_pipes_inside_the_project() {
+        use std::{
+            ffi::CString,
+            os::unix::{ffi::OsStrExt, fs::symlink},
+        };
         let fixture = Fixture::new();
         let root = fixture.0.join("project");
         fs::create_dir(&root).unwrap();
@@ -156,19 +152,57 @@ mod tests {
         assert!(read_chunk(&fixture.0.join("root-link"), "file", 0, None).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn refuses_hard_links_and_special_windows_names() {
+        let fixture = Fixture::new();
+        let root = fixture.0.join("project");
+        let outside = fixture.0.join("outside");
+        fs::create_dir(&root).unwrap();
+        fs::write(&outside, b"outside data").unwrap();
+        fs::write(root.join("ordinary"), b"ordinary project data").unwrap();
+        fs::hard_link(&outside, root.join("hard")).unwrap();
+        for path in [
+            "hard",
+            "ordinary:stream",
+            "ordinary.",
+            "ordinary ",
+            "../outside",
+        ] {
+            assert!(read_chunk(&root, path, 0, None).is_err(), "allowed {path}");
+        }
+        assert_eq!(
+            STANDARD
+                .decode(read_chunk(&root, "ordinary", 0, None).unwrap().content)
+                .unwrap(),
+            b"ordinary project data"
+        );
+    }
+
     #[test]
     fn accepts_empty_files_and_enforces_exact_attachment_limit() {
         let fixture = Fixture::new();
-        let file = fs::File::create(fixture.0.join("attachment")).unwrap();
+        let path = fixture.0.join("attachment");
+        fs::File::create(&path).unwrap();
         let empty = read_chunk(&fixture.0, "attachment", 0, None).unwrap();
         assert!(empty.content.is_empty());
         assert_eq!(empty.size, 0);
-        file.set_len(MAX_FILE_BYTES).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_FILE_BYTES)
+            .unwrap();
         assert_eq!(
             read_chunk(&fixture.0, "attachment", 0, None).unwrap().size,
             MAX_FILE_BYTES
         );
-        file.set_len(MAX_FILE_BYTES + 1).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
         assert!(read_chunk(&fixture.0, "attachment", 0, None).is_err());
     }
 }

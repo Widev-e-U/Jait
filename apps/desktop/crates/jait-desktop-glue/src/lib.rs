@@ -353,7 +353,7 @@ impl HostState {
                             "size": text.len(),
                         }))
                     }
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     "readprojectbinarychunk" => {
                         let offset = params["offset"]
                             .as_u64()
@@ -2480,11 +2480,11 @@ exit 2
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn fs_op_reads_bounded_project_binary_chunks() {
         let st = state();
-        let dir = temp_dir();
+        let dir = temp_dir().canonicalize().unwrap();
         let path = dir.join("attachment");
         let first_chunk = 4 * 1024 * 1024;
         let mut bytes = vec![0xAB; first_chunk];

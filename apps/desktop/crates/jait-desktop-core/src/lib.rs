@@ -17,7 +17,7 @@ pub mod credentials;
 pub mod fsops;
 pub mod gitops;
 pub mod info;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod project_binary;
 pub mod providers;
 pub mod runner;
