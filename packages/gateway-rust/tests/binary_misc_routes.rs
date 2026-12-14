@@ -1242,6 +1242,45 @@ async fn team_rooms_enforce_thread_ownership_and_persist_messages() {
         .unwrap();
     assert_eq!(loaded["messages"].as_array().unwrap().len(), 1);
     assert_eq!(loaded["messages"][0]["content"], "hello");
+    db.execute("INSERT INTO team_room_deliveries (id,room_id,message_id,agent_id,session_id,status) VALUES ('active-delivery',?1,?2,'pa1','owned-thread','running')", [room_id, message["message"]["id"].as_str().unwrap()]).unwrap();
+    let summaries: Value = client
+        .get(&collection)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let summary = summaries["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == room_id)
+        .unwrap();
+    assert_eq!(summary["lastActiveAt"], message["message"]["createdAt"]);
+    assert_eq!(summary["runningWorkIds"], json!(["owned-thread"]));
+    db.execute(
+        "UPDATE team_room_deliveries SET status='completed' WHERE id='active-delivery'",
+        [],
+    )
+    .unwrap();
+    let settled: Value = client
+        .get(&collection)
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        settled["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("runningWorkIds").is_none())
+    );
     let foreign: Value = client
         .get(&collection)
         .bearer_auth(other)

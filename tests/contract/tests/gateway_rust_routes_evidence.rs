@@ -3678,6 +3678,7 @@ mod email {
         let routes = EmailRoutes {
             auth: auth.clone(),
             email,
+            calendar: None,
             public_base: None,
             image_resolver: Arc::new(|_: String| {
                 Box::pin(async { Err("dns is unavailable in contract tests".to_owned()) })

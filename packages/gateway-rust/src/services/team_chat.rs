@@ -1042,7 +1042,49 @@ impl<'a> TeamChatService<'a> {
         Ok(room)
     }
 
-    /// `orderBy(desc(teamRooms.id))`.
+    /// List-only activity fields are derived from owned rooms and never persisted.
+    pub(crate) fn room_summaries(&self, user_id: &str) -> Vec<Value> {
+        let mut rows = Vec::new();
+        for room in self.store.rooms_for_user(user_id) {
+            let active = self
+                .store
+                .newest_messages(&room.id, None, 1)
+                .pop()
+                .map(|message| message.created_at)
+                .filter(|time| !time.is_empty())
+                .unwrap_or_else(|| {
+                    let prefix: String = room
+                        .id
+                        .chars()
+                        .filter(|c| *c != '-')
+                        .take(12)
+                        .take_while(char::is_ascii_hexdigit)
+                        .collect();
+                    iso_timestamp(u128::from_str_radix(&prefix, 16).unwrap_or_default())
+                });
+            let running: Vec<_> = self
+                .store
+                .deliveries(&room.id)
+                .into_iter()
+                .filter(|delivery| delivery.status == "running")
+                .map(|delivery| delivery.session_id)
+                .collect();
+            let mut row = serde_json::json!(room);
+            row["lastActiveAt"] = Value::String(active);
+            if !running.is_empty() {
+                row["runningWorkIds"] = serde_json::json!(running);
+            }
+            rows.push(row);
+        }
+        rows.sort_by(|a, b| {
+            b["lastActiveAt"]
+                .as_str()
+                .cmp(&a["lastActiveAt"].as_str())
+                .then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
+        });
+        rows
+    }
+
     pub fn list(&self, user_id: &str) -> Vec<TeamRoom> {
         let mut rooms = self.store.rooms_for_user(user_id);
         rooms.sort_by(|a, b| b.id.cmp(&a.id));

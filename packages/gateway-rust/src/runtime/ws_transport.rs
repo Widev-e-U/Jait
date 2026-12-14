@@ -304,6 +304,7 @@ async fn upgrade_live_view(
     let Some(target) = live_ports.live_target(user_id, &port_param) else {
         return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
     };
+    let owner = user_id.to_owned();
     let req_path = request.uri().path().to_owned();
     upgrade_with(
         transport,
@@ -312,11 +313,28 @@ async fn upgrade_live_view(
         move |io, _, stop| async move {
             match target {
                 LiveViewTarget::Loopback { port, viewer_token } => {
-                    let upstream = match viewer_token {
+                    let upstream = match &viewer_token {
                         Some(token) => format!("ws://127.0.0.1:{port}/websockify?token={token}"),
                         None => format!("ws://127.0.0.1:{port}/websockify"),
                     };
-                    relay_opaque_ws(io, upstream, 16 << 20, stop, None::<fn() -> bool>).await;
+                    // Revalidate owner and viewer token for the relay's lifetime, so
+                    // closing the private setup revokes an already-open live view.
+                    let authority_ports = live_ports.clone();
+                    let authority_owner = owner.clone();
+                    relay_opaque_ws(
+                        io,
+                        upstream,
+                        16 << 20,
+                        stop,
+                        Some(move || {
+                            matches!(
+                                authority_ports.live_target(&authority_owner, &port.to_string()),
+                                Some(LiveViewTarget::Loopback { viewer_token: current, .. })
+                                    if current == viewer_token
+                            )
+                        }),
+                    )
+                    .await;
                 }
                 #[cfg(unix)]
                 LiveViewTarget::Managed(access) => relay_managed_rfb(io, access, stop).await,

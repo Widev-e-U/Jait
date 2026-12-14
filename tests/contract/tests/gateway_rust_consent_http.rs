@@ -89,6 +89,7 @@ async fn compare(call: Value) {
         auth: auth.clone(),
         manager: manager.clone(),
         claim: None,
+        scoped_claim: None,
         batch_claim: None,
         owns_workflow_session: None,
         origin_workflows: None,
@@ -115,6 +116,7 @@ async fn compare(call: Value) {
         active_profile_name: call["profile"].as_str().map(str::to_owned),
         permissions: serde_json::from_value(call.get("permissions").cloned().unwrap_or(json!([])))
             .unwrap(),
+        available_tools: vec![],
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -295,6 +297,7 @@ async fn native_origin_deleted_user_and_closed_lane_deny_before_consent_effects(
         auth: auth.clone(),
         manager: manager.clone(),
         claim: None,
+        scoped_claim: None,
         batch_claim: None,
         owns_workflow_session: None,
         origin_workflows: None,
@@ -309,6 +312,7 @@ async fn native_origin_deleted_user_and_closed_lane_deny_before_consent_effects(
         }),
         active_profile_name: None,
         permissions: vec![],
+        available_tools: vec![],
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!(
