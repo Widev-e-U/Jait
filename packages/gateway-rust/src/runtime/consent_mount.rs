@@ -108,10 +108,9 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                 manager.claim_for_session_with_scope(
                     id,
                     &session,
-                    approve,
+                    (approve, scope),
                     DecisionVia::Click,
                     reason,
-                    scope,
                     manager.prepare_decision_time()?,
                 )?
             } else {

@@ -373,7 +373,7 @@ fn build_snapshot(
          ORDER BY t.updated_at DESC
          LIMIT 8",
     )?;
-    let recent: Vec<(
+    type RecentRow = (
         String,
         String,
         String,
@@ -381,7 +381,8 @@ fn build_snapshot(
         String,
         Option<String>,
         Option<String>,
-    )> = recent_stmt
+    );
+    let recent: Vec<RecentRow> = recent_stmt
         .query_map(
             params![user_id, agent_id, PERSONA_SELF_CHECK_SCOPE],
             |row| {

@@ -1207,10 +1207,9 @@ impl ConsentManager {
         self.claim_for_session_with_scope(
             id,
             expected_session,
-            approved,
+            (approved, None),
             via,
             reason,
-            None,
             prepared,
         )
     }
@@ -1218,10 +1217,9 @@ impl ConsentManager {
         &self,
         id: &str,
         expected_session: &str,
-        approved: bool,
+        (approved, approval_scope): (bool, Option<ApprovalScope>),
         via: DecisionVia,
         reason: Option<String>,
-        approval_scope: Option<ApprovalScope>,
         prepared: PreparedDecisionTime,
     ) -> Result<Option<DecisionClaim>, String> {
         if !Arc::ptr_eq(&self.inner, &prepared.inner) {

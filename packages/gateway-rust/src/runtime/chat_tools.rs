@@ -727,7 +727,7 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             definition["description"].as_str().unwrap_or_default(),
         ))
     }));
-    permissions.extend(messenger_definitions().into_iter().map(|definition| {
+    permissions.extend(messenger_definitions().map(|definition| {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {
             "messenger.connect" => (ConsentLevel::None, Risk::Low),
