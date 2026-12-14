@@ -43,7 +43,7 @@ export const ROUTE_SITES = [
   { key: 'routes/channels.ts|registerChannelRoutes', count: 7 },
   { key: 'routes/chat.ts|registerChatRoutes', count: 26 },
   { key: 'routes/code-graph.ts|registerCodeGraphRoutes', count: 6 },
-  { key: 'routes/consent.ts|registerConsentRoutes', count: 12 },
+  { key: 'routes/consent.ts|registerConsentRoutes', count: 16 },
   { key: 'routes/email.ts|registerEmailRoutes', count: 16 },
   { key: 'routes/environment.ts|registerEnvironmentRoutes', count: 1 },
   { key: 'routes/filesystem.ts|registerFilesystemRoutes', count: 3 },
