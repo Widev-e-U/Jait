@@ -16,7 +16,12 @@
  * Pass --manual to start only the isolated Rust gateway for a live browser
  * check. Configure the provider/model you already use in the isolated UI
  * and use the normal approval controls. SIGINT/SIGTERM deletes manual state.
+ * --manual --operator-acp exposes the configured JAIT_ACP_COMMAND, optional
+ * JAIT_ACP_ARGS (JSON string array) and JAIT_ACP_TYPE to this gateway only.
+ * Use a trusted adapter that works with an empty HOME. It can act on the host.
+ * Keep credentials out of arguments. Select the provider and model in the UI.
  */
+import { smokeOptions } from './rust-smoke-options.mjs'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
@@ -32,8 +37,15 @@ if (!existsSync(binary)) throw new Error(`Rust gateway binary not found at ${bin
 if (!existsSync(join(webDir, 'index.html'))) throw new Error(`Built web UI not found at ${webDir}; build it first (apps/web build script)`)
 
 const extra = process.argv.slice(2)
-const manual = extra.includes('--manual')
-if (manual && extra.length !== 1) throw new Error('--manual cannot be combined with Playwright arguments')
+const fixture = extra.includes('--fixture-acp')
+if (fixture && extra.includes('--manual')) throw new Error('ACP fixture requires an automated run')
+if (fixture) extra.splice(extra.indexOf('--fixture-acp'), 1)
+const { manual, adapter } = smokeOptions(extra, process.env)
+if (fixture) {
+  adapter.JAIT_ACP_TERMINAL = '1'
+  adapter.JAIT_ACP_COMMAND = process.execPath
+  adapter.JAIT_ACP_ARGS = JSON.stringify([join(here, 'rust-acp-fixture.mjs')])
+}
 
 const port = Number(process.env.JAIT_RUST_SMOKE_PORT || 18123)
 const origin = `http://127.0.0.1:${port}`
@@ -57,6 +69,7 @@ const logFd = manual ? 'ignore' : openSync(join(stateDir, 'gateway.log'), 'w')
 const server = spawn(binary, [], {
   stdio: ['ignore', logFd, logFd],
   env: {
+    ...adapter,
     HOME: join(stateDir, 'home'),
     PATH: process.env.PATH,
     JAIT_RUST_APPLICATION: '1',
@@ -118,6 +131,7 @@ try {
         stdio: 'inherit',
         env: {
           ...process.env,
+          JAIT_RUST_ACP_FIXTURE: fixture ? '1' : '',
           FRONTEND_URL: origin,
           API_URL: origin,
           JAIT_RUST_SMOKE_PROJECT_ROOT: projectRoot,

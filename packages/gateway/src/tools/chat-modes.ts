@@ -106,6 +106,7 @@ export const MUTATING_TOOLS = new Set([
   "screen.record",
   "computer.session",
   "computer.act",
+  "browser.profiles",
   "browser.click",
   "browser.type",
   "browser.select",

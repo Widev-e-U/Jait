@@ -6,6 +6,7 @@ import type { ChatPersona, PersonaAgentProfile, TeamRoom, TeamRoomMessage, TeamS
 import type { JaitDB } from "../db/connection.js";
 import { messages, teamRooms, teamMessages, teamDeliveries } from "../db/schema.js";
 import { uuidv7 } from "../db/uuidv7.js";
+import { THREAD_NOTIFICATION_RULE } from "../tools/prompts/shared-sections.js";
 import type { SessionService } from "./sessions.js";
 import type { ThreadRow, ThreadService } from "./threads.js";
 import { isAgentHaltedError } from "./agent-control.js";
@@ -830,7 +831,7 @@ export class TeamChatService {
     if (this.isDirectProfileChat(userId, sessionId)) {
       return [...identity,
         "This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.",
-        "Reply directly in this chat. To update the user from a work thread, post one concise result with user.notify there; it appears in this chat. Finishing a thread sends no automatic notification.",
+        "Reply directly in this chat. " + THREAD_NOTIFICATION_RULE,
         memberProfiles.length > 1 ? "Your team: " + JSON.stringify(members) : "",
         room ? "An existing team chat for this team is available if the user asks for team work: " + room.id + ". If asked to relay a message, use team.chat action=send with this roomId. In supervised mode Jait asks the user to approve the message. Do not create team rooms from this direct chat." : "If the user asks for team work, ask them to open or create a team chat in the Team Chats panel on the Agents page.",
       ].filter(Boolean).join("\n");
@@ -838,7 +839,7 @@ export class TeamChatService {
     if (!room && !memberProfiles.some(member => member.id !== agent.id)) {
       return [...identity,
         "You are a single saved agent without a team; there is no team chat to create.",
-        "Post user-facing updates from your threads with user.notify; they appear in your direct chat with the user. Finishing a thread sends no automatic notification.",
+        THREAD_NOTIFICATION_RULE,
       ].join("\n");
     }
     const leadsWork = agent.id === rootAgentId || this.agents(userId).some(member => member.reportsToId === agent.id);
@@ -850,7 +851,7 @@ export class TeamChatService {
       "Coordinate through team.chat, not by starting other agents.",
       "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.",
       "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.",
-      "To update the user directly, use user.notify from your thread with one concise result; it appears in your direct chat with them. Finishing a thread sends no automatic notification, so never rely on one.",
+      THREAD_NOTIFICATION_RULE,
       "Coordinator: " + rootAgentId + ". Your manager: " + (members.some(member => member.id === agent.reportsToId) ? agent.reportsToId : "none in this room (coordinate with the listed members)") + ". Your direct reports: " + members.filter(member => member.reportsToId === agent.id).map(member => member.id).join(", "),
       "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.",
       (room ? "Team room: " + room.id : "Team room: not created yet; team.chat action=send with agentId=" + agent.id + " creates the hierarchy room for team coordination") + ". Members: " + JSON.stringify(members),

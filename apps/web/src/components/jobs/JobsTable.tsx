@@ -294,9 +294,9 @@ export function JobsTable({
   isLoading = false,
 }: JobsTableProps) {
   return (
-    <div className="ui-inset-surface min-w-0 rounded-xl border sm:overflow-x-auto">
+    <div className="ui-inset-surface min-h-32 min-w-0 flex-1 overflow-auto rounded-xl border">
       <table className="block w-full text-sm sm:table">
-        <thead className="hidden sm:table-header-group">
+        <thead className="sticky top-0 z-10 hidden bg-background sm:table-header-group">
           <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground">
             <th scope="col" className="px-3 py-2 font-medium sm:px-4">Job</th>
             <th scope="col" className="px-3 py-2 font-medium sm:px-4">Schedule</th>

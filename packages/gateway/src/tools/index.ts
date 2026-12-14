@@ -54,6 +54,7 @@ export { createUserAskTool } from "./user-question-tools.js";
 export { createScreenShareTool, createScreenCaptureTool, createScreenRecordTool, createOsTool } from "./screen-share-tools.js";
 export {
   createBrowserOpenTool,
+  createBrowserProfilesTool,
   createBrowserNavigateTool,
   createBrowserSnapshotTool,
   createBrowserInspectTool,
@@ -225,6 +226,7 @@ import { createUserAskTool, type UserAskRoomResolver } from "./user-question-too
 import { createScreenShareTool, createScreenCaptureTool, createScreenRecordTool, createOsTool } from "./screen-share-tools.js";
 import {
   createBrowserOpenTool,
+  createBrowserProfilesTool,
   createBrowserNavigateTool,
   createBrowserSnapshotTool,
   createBrowserIntelligenceTools,
@@ -736,6 +738,7 @@ export function createToolRegistry(
   // Legacy preview calls retain the managed project runner. New browser opens load a URL directly.
   tools.registerCompatibility(createPreviewOpenTool(deps.ws, deps.sessionState, deps.previewService));
   tools.register(createBrowserOpenTool(surfaceRegistry, deps.previewService));
+  tools.register(createBrowserProfilesTool(surfaceRegistry, deps.previewService, deps.effectConsent));
   // Status is a read-only compatibility endpoint, not a browser startup entry point.
   // browser.open handles both startup and current-page inspection.
   const previewStatus = createPreviewStatusTool(deps.previewService);

@@ -40,6 +40,7 @@ export function registerEmailRoutes(
   app: FastifyInstance,
   config: AppConfig,
   email: EmailService,
+  calendar?: import("../services/calendar/index.js").CalendarService,
 ): void {
   const auth = (request: FastifyRequest, reply: FastifyReply) => requireAuth(request, reply, config.jwtSecret);
 
@@ -126,6 +127,12 @@ export function registerEmailRoutes(
   // OAuth redirect target — unauthenticated; trust is via the signed `state`.
   app.get("/api/email/oauth/callback", async (request, reply) => {
     const query = request.query as { code?: string; state?: string; error?: string; error_description?: string };
+    // Reuse the Outlook app's registered redirect without requesting mail permissions.
+    if (typeof query.state === "string" && query.state.startsWith("teams-calendar.")) {
+      const code = !query.error && typeof query.code === "string" ? query.code : undefined;
+      const ok = await calendar?.completeTeamsCalendar(query.state, code);
+      return reply.header("Cache-Control", "no-store").type("text/plain").send(ok ? "Calendar connected." : "Calendar access was not granted.");
+    }
     reply.header("Content-Type", "text/html; charset=utf-8");
     if (query.error) return reply.send(callbackHtml(query.error_description ?? query.error, false));
     if (!query.code || !query.state) return reply.send(callbackHtml("Missing authorization code.", false));

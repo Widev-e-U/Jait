@@ -486,7 +486,16 @@ pub(crate) fn session_effect_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
 ) -> crate::security::consent_executor::EffectAuthority {
+    project_session_authority(auth, default_root, None)
+}
+
+pub(crate) fn project_session_authority(
+    auth: crate::routes::auth::AuthState,
+    default_root: std::path::PathBuf,
+    pinned_project: Option<String>,
+) -> crate::security::consent_executor::EffectAuthority {
     Arc::new(move |ctx| {
+        let pinned_project = pinned_project.clone();
         let auth = auth.clone();
         let owner = ctx.user_id.clone();
         let id = ctx.session_id.clone();
@@ -506,7 +515,9 @@ pub(crate) fn session_effect_authority(
                         .as_deref()
                         .map(std::path::Path::new)
                         .unwrap_or(default_root.as_path());
-                    if current_root != root {
+                    if current_root != root
+                        || (pinned_project.is_some() && session.project_id != pinned_project)
+                    {
                         return Ok(false);
                     }
                     Ok(crate::services::projects::local_execution_allowed(

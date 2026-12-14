@@ -1,4 +1,4 @@
-//! Turn-scoped access to the gateway's question tools from a local ACP child.
+//! Turn-scoped access to the gateway's scoped tools from a local ACP child.
 use crate::{
     execution::process_runner::ProcessCancellation, services::input_requests::QuestionResume,
 };
@@ -11,8 +11,40 @@ use std::{
 
 pub(crate) const TOKEN_PREFIX: &str = "jait-acp-";
 
-pub(crate) fn admits_tool(tool: &str) -> bool {
-    tool == "user.ask"
+pub(crate) fn admits_tool(tool: &str, terminal: bool) -> bool {
+    tool == "user.ask" || (terminal && tool == "terminal.run")
+}
+
+fn terminal_allowed(enabled: bool, branch: bool, scope: &QuestionResume) -> bool {
+    enabled
+        && !branch
+        && scope.selection.operator_acp
+        && !scope.selection.ask_mode
+        && scope.selection.handoff.is_none()
+        && scope
+            .project_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty())
+}
+
+pub(crate) fn scope_descriptor(tool: &mut crate::routes::mcp_server::McpToolDescriptor) {
+    if tool.name == "terminal.run" {
+        tool.description = "Request approval to run a single-line foreground command in the current project. The command stops when the turn ends.".into();
+        tool.parameters = json!({
+            "type": "object",
+            "properties": {"command": {"type": "string", "minLength": 1,
+                "description": "A single line without surrounding whitespace or control characters."}},
+            "required": ["command"],
+            "additionalProperties": false
+        });
+    }
+}
+
+pub(crate) fn valid_command(args: &Value) -> bool {
+    args.as_object().is_some_and(|fields| fields.len() == 1)
+        && args["command"].as_str().is_some_and(|cmd| {
+            !cmd.trim().is_empty() && cmd.trim() == cmd && !cmd.contains(char::is_control)
+        })
 }
 
 #[derive(Clone, Default)]
@@ -29,6 +61,7 @@ pub(crate) struct Grant {
     pub owner: String,
     pub session: String,
     pub scope: QuestionResume,
+    pub terminal: bool,
     pub revoked: ProcessCancellation,
 }
 
@@ -55,6 +88,7 @@ impl Grants {
         owner: String,
         session: String,
         scope: QuestionResume,
+        question_branch: bool,
     ) -> Option<Lease> {
         let endpoint = *self.0.endpoint.get()?;
         let token = format!("{TOKEN_PREFIX}{}", uuid::Uuid::new_v4());
@@ -64,6 +98,11 @@ impl Grants {
             Grant {
                 owner,
                 session,
+                terminal: terminal_allowed(
+                    std::env::var("JAIT_ACP_TERMINAL").as_deref() == Ok("1"),
+                    question_branch,
+                    &scope,
+                ),
                 scope,
                 revoked: revoked.clone(),
             },
@@ -98,5 +137,74 @@ impl Drop for Lease {
     fn drop(&mut self) {
         self.revoked.cancel();
         self.grants.0.active.lock().unwrap().remove(&self.token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acp_terminal_needs_operator_project_and_write_turn() {
+        let mut scope = QuestionResume {
+            project_id: Some("local".into()),
+            project_root: "/project".into(),
+            selection: Default::default(),
+        };
+        assert!(!terminal_allowed(true, false, &scope));
+        scope.selection.operator_acp = true;
+        assert!(!terminal_allowed(false, false, &scope));
+        assert!(!terminal_allowed(true, true, &scope));
+        assert!(terminal_allowed(true, false, &scope));
+        scope.selection.ask_mode = true;
+        assert!(!terminal_allowed(true, false, &scope));
+        scope.selection.ask_mode = false;
+        scope.project_id = None;
+        assert!(!terminal_allowed(true, false, &scope));
+        assert!(!admits_tool("terminal.run", false));
+        assert!(admits_tool("terminal.run", true));
+        assert!(!admits_tool("terminal.execution", true));
+        assert!(admits_tool("user.ask", false));
+    }
+
+    #[test]
+    fn acp_terminal_advertises_only_the_approved_command() {
+        use crate::routes::mcp_server::McpToolDescriptor;
+        let mut tool = McpToolDescriptor::new("terminal.run");
+        tool.risk = "execute".into();
+        tool.parameters = json!({"properties":{"background":{"type":"boolean"}}});
+        scope_descriptor(&mut tool);
+        let wire = tool.to_mcp_tool();
+        let schema = &wire["inputSchema"];
+        assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
+        assert_eq!(schema["properties"]["command"]["type"], "string");
+        assert_eq!(schema["required"], json!(["command"]));
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(wire["annotations"]["readOnlyHint"], false);
+        let mut ask = McpToolDescriptor::new("user.ask");
+        let before = ask.to_mcp_tool();
+        scope_descriptor(&mut ask);
+        assert_eq!(ask.to_mcp_tool(), before);
+    }
+
+    #[test]
+    fn acp_terminal_does_not_accept_target_or_lifetime_overrides() {
+        assert!(valid_command(&json!({"command":"echo ready"})));
+        for field in [
+            "terminalId",
+            "nodeId",
+            "elevated",
+            "background",
+            "yieldMs",
+            "timeoutMs",
+            "cwd",
+        ] {
+            assert!(!valid_command(
+                &json!({"command":"echo ready",(field):true})
+            ));
+        }
+        for cmd in ["", " ", "echo ok\nexit", "echo ok\r", "\u{3}"] {
+            assert!(!valid_command(&json!({"command":cmd})));
+        }
     }
 }

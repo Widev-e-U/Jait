@@ -243,7 +243,10 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     const { id: sessionId } = await sessionResponse.json() as { id: string }
 
     let gatewaySocketAuthenticated = false
-    let sessionApprovals = 0
+    const events: string[] = []
+    const replies: string[] = []
+    let reply = ''
+    let pendingConsent: string | undefined
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== new URL(API_URL).host) return
       socket.on('framereceived', ({ payload }) => {
@@ -251,8 +254,26 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
         if (frame.type === 'session.created' && frame.payload?.authenticated === true) {
           gatewaySocketAuthenticated = true
         }
-        if (frame.type === 'consent.required' && frame.sessionId === sessionId) {
-          sessionApprovals += 1
+        if (frame.sessionId !== sessionId) return
+        const data = frame.payload
+        if (frame.type === 'tool.call') events.push('call')
+        if (frame.type === 'consent.required') {
+          pendingConsent = data.id
+          events.push('requested')
+        }
+        if (frame.type === 'consent.resolved') {
+          events.push(pendingConsent && data.requestId === pendingConsent && data.approved === true ? 'approved' : 'unexpected decision')
+          pendingConsent = undefined
+        }
+        if (frame.type === 'terminal.execution' && !events.includes('terminal')) events.push('terminal')
+        if (frame.type === 'message.delta' && data.content) {
+          if (!reply) events.push('streaming')
+          reply += data.content
+        }
+        if (frame.type === 'message.complete') {
+          replies.push(reply)
+          reply = ''
+          events.push('complete')
         }
       })
     })
@@ -268,7 +289,7 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(approveOnce).toBeVisible({ timeout: 25_000 })
     const note = resolve(projectRoot, 'smoke-note.txt')
     await expect(readFile(note, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect.poll(() => sessionApprovals).toBe(1)
+    await expect.poll(() => events).toEqual(['call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toBeVisible({ timeout: 25_000 })
     expect(await readFile(note, 'utf8')).toBe('written by the smoke model\n')
@@ -278,12 +299,170 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(approveOnce).toBeVisible({ timeout: 25_000 })
     const terminalNote = resolve(projectRoot, 'terminal-smoke.txt')
     await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect.poll(() => sessionApprovals).toBe(2)
+    const fileTurn = ['call', 'requested', 'approved', 'streaming', 'complete']
+    await expect.poll(() => events).toEqual([...fileTurn, 'call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toHaveCount(2, { timeout: 25_000 })
     expect(await readFile(terminalNote, 'utf8')).toBe('terminal-smoke-ok\n')
+    await expect.poll(() => events).toEqual([
+      ...fileTurn, 'call', 'requested', 'approved', 'terminal', 'streaming', 'complete',
+    ])
+    for (const text of replies) expect(text).toMatch(/^The tool finished\./)
   } finally {
     model.kill()
     await modelClosed
   }
+})
+
+// Run with run-rust-gateway-smoke.mjs --fixture-acp rust-gateway-smoke.spec.ts
+// The adapter only echoes decisions. No real provider or shell is involved.
+test('Rust gateway browser smoke: ACP permission decisions reach the adapter', async ({ page, request }) => {
+  test.skip(process.env.JAIT_RUST_ACP_FIXTURE !== '1' || !SMOKE_PROJECT_ROOT, 'Requires the isolated ACP fixture')
+  test.setTimeout(90_000)
+  const token = await registerAgentTestUser(request, API_URL, `rust-acp-${Date.now()}`, PASSWORD)
+  const headers = { Authorization: `Bearer ${token}` }
+  const settings = await request.patch(`${API_URL}/api/auth/settings`, {
+    headers, data: { api_keys: { JAIT_CHAT_PROVIDER: 'acp' }, default_chat_runtime_mode: 'supervised' },
+  })
+  expect(settings.ok()).toBeTruthy()
+  const session = await request.post(`${API_URL}/api/sessions`, { headers, data: {} })
+  expect(session.ok()).toBeTruthy()
+  const { id } = await session.json()
+  const events: string[] = []
+  let pending: string | undefined
+  let authenticated = false
+  let text = ''
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).host !== new URL(API_URL).host) return
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload.toString())
+      if (frame.type === 'session.created' && frame.payload?.authenticated) authenticated = true
+      if (frame.sessionId !== id) return
+      if (frame.type === 'consent.required') {
+        pending = frame.payload.id
+        events.push(frame.payload.toolName)
+      }
+      if (frame.type === 'consent.resolved') {
+        events.push(pending && pending === frame.payload.requestId ? String(frame.payload.approved) : 'unmatched')
+        pending = undefined
+      }
+      if (frame.type === 'message.delta') text += frame.payload.content
+      if (frame.type === 'message.complete') {
+        events.push(text)
+        text = ''
+      }
+    })
+  })
+  await page.addInitScript(savedToken => window.localStorage.setItem('jait-auth-token', savedToken), token)
+  await page.goto(`/chat?sessionId=${id}`)
+  await dismissFirstProjectSetup(page)
+  await expect.poll(() => authenticated).toBe(true)
+  for (const approve of [false, true]) {
+    events.length = 0
+    await page.locator('[role="textbox"][contenteditable="true"]').fill('Inspect the fixture')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const approval = page.getByRole('region', { name: 'Tool approval' })
+    await expect(approval).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => events).toEqual(['Inspect smoke fixture'])
+    expect(text).toBe('')
+    await approval.getByRole('button', { name: approve ? 'Approve once' : 'Reject', exact: true }).click()
+    const reply = `Fixture decision ${approve ? 'approved' : 'rejected'}`
+    await expect.poll(() => events).toEqual(['Inspect smoke fixture', String(approve), reply])
+    await expect(page.getByText(reply, { exact: true }).first()).toBeVisible()
+  }
+})
+
+test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', async ({ page, request }) => {
+  test.skip(process.env.JAIT_RUST_ACP_FIXTURE !== '1' || !SMOKE_PROJECT_ROOT, 'Requires the isolated ACP fixture')
+  if (!SMOKE_PROJECT_ROOT) return
+  test.setTimeout(120_000)
+  const root = await mkdtemp(resolve(SMOKE_PROJECT_ROOT, 'acp-'))
+  const token = await registerAgentTestUser(request, API_URL, `rust-terminal-${Date.now()}`, PASSWORD)
+  const headers = { Authorization: `Bearer ${token}` }
+  const settings = await request.patch(`${API_URL}/api/auth/settings`, {
+    headers, data: { api_keys: { JAIT_CHAT_PROVIDER: 'acp' }, default_chat_runtime_mode: 'supervised' },
+  })
+  expect(settings.ok()).toBeTruthy()
+  const project = await request.post(`${API_URL}/api/projects`, {
+    headers, data: { title: 'ACP fixture', rootPath: root, nodeId: 'gateway' },
+  })
+  expect(project.ok()).toBeTruthy()
+  const session = await request.post(`${API_URL}/api/projects/${(await project.json()).id}/sessions`, {
+    headers, data: { name: 'Scoped terminal' },
+  })
+  expect(session.ok()).toBeTruthy()
+  const { id } = await session.json()
+  const events: string[] = []
+  const terminals: { terminalId: string, execution: { command: string, executionId: string, completedAt: unknown } | null }[] = []
+  let pending: string | undefined
+  let authenticated = false
+  let text = ''
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).host !== new URL(API_URL).host) return
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload.toString())
+      if (frame.type === 'session.created' && frame.payload?.authenticated) authenticated = true
+      if (frame.sessionId !== id) return
+      if (frame.type === 'consent.required') {
+        pending = frame.payload.id
+        events.push(frame.payload.toolName, frame.payload.preview.command)
+      }
+      if (frame.type === 'consent.resolved') {
+        events.push(pending && pending === frame.payload.requestId ? String(frame.payload.approved) : 'unmatched')
+        pending = undefined
+      }
+      if (frame.type === 'terminal.execution') {
+        if (!terminals.length) events.push('terminal')
+        terminals.push(frame.payload)
+      }
+      if (frame.type === 'message.delta') text += frame.payload.content
+      if (frame.type === 'message.complete') {
+        events.push(text)
+        text = ''
+      }
+    })
+  })
+  await page.addInitScript(savedToken => window.localStorage.setItem('jait-auth-token', savedToken), token)
+  await page.goto(`/chat?sessionId=${id}`)
+  await dismissFirstProjectSetup(page)
+  await expect.poll(() => authenticated).toBe(true)
+  for (const action of ['reject', 'approve', 'cancel']) {
+    events.length = 0
+    terminals.length = 0
+    const approve = action !== 'reject'
+    const cancel = action === 'cancel'
+    const command = cancel ? 'echo started > started.txt && sleep 4 && echo leaked > leaked.txt' : 'echo approved > approved.txt'
+    const marker = resolve(root, cancel ? 'started.txt' : 'approved.txt')
+    await page.locator('[role="textbox"][contenteditable="true"]').fill(`Request fixture terminal${cancel ? ' end early' : ''}`)
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const approval = page.getByRole('region', { name: 'Tool approval' })
+    await expect(approval).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => events).toEqual(['terminal.run', command])
+    await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await approval.getByRole('button', { name: approve ? 'Approve once' : 'Reject', exact: true }).click()
+    const reply = `Fixture terminal ${cancel ? 'ending turn' : approve ? 'approved' : 'rejected'}`
+    await expect.poll(() => events, { timeout: 15_000 }).toEqual([
+      'terminal.run', command, String(approve), ...(approve ? ['terminal'] : []), reply,
+    ])
+    if (!approve) {
+      expect(terminals).toHaveLength(0)
+      await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      continue
+    }
+    await expect.poll(() => terminals.length).toBe(2)
+    const [claim, release] = terminals
+    expect(claim.terminalId).toBeTruthy()
+    expect(claim.execution).toMatchObject({ command, completedAt: null, isBackground: false })
+    expect(claim.execution?.executionId).toBeTruthy()
+    expect(release.terminalId).toBe(claim.terminalId)
+    if (cancel) expect(release.execution).toBeNull()
+    else {
+      expect(release.execution?.executionId).toBe(claim.execution?.executionId)
+      expect(release.execution?.completedAt).toBeTruthy()
+    }
+    expect((await readFile(marker, 'utf8')).trim()).toBe(cancel ? 'started' : 'approved')
+  }
+  // The final write would run after four seconds if ending the turn left the command alive.
+  await new Promise(resolve => setTimeout(resolve, 5_000))
+  await expect(readFile(resolve(root, 'leaked.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
 })

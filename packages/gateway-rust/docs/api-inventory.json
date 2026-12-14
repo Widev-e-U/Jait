@@ -1,29 +1,30 @@
 {
   "summary": {
-    "httpTotal": 530,
+    "httpTotal": 537,
     "native-tested": 529,
+    "missing": 7,
     "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 99.8,
+    "nativeRouteReferencePct": 98.5,
     "nativeTested": 726,
-    "nativeTestedDenominator": 727,
-    "nativeTestedPct": 99.86,
+    "nativeTestedDenominator": 736,
+    "nativeTestedPct": 98.64,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 107,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 289,
+    "clientPathCandidates": 292,
     "clientOnlyRoutes": 4,
     "rustOnlyRoutes": 27,
-    "clientRequestCalls": 455,
-    "clientNonLiteralRequestCalls": 117,
-    "clientReviewedRequestSites": 86,
-    "backgroundServices": 36,
-    "backgroundServicesMissing": 0,
+    "clientRequestCalls": 462,
+    "clientNonLiteralRequestCalls": 119,
+    "clientReviewedRequestSites": 88,
+    "backgroundServices": 38,
+    "backgroundServicesMissing": 2,
     "httpRustStatus": {
       "native-tested": 529,
       "native-untested": 0,
-      "missing": 1
+      "missing": 8
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -33,7 +34,7 @@
     "serviceRustStatus": {
       "native-tested": 36,
       "native-untested": 0,
-      "missing": 0
+      "missing": 2
     }
   },
   "http": [
@@ -231,6 +232,28 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/consent/tool-approvals/:toolName",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "DELETE",
@@ -1044,6 +1067,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/browser-profiles",
+      "nodeFiles": [
+        "routes/browser-profiles.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "GET",
       "path": "/api/browser/screenshot",
       "nodeFiles": [
         "server.ts"
@@ -1368,6 +1402,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "GET",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "GET",
@@ -5133,6 +5178,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/browser-profiles",
+      "nodeFiles": [
+        "routes/browser-profiles.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "method": "POST",
       "path": "/api/calendar/config/google",
       "nodeFiles": [
         "routes/calendar.ts"
@@ -5413,6 +5469,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/consent/tool-approvals",
+      "nodeFiles": [
+        "routes/consent.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -6415,6 +6482,17 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
+      "path": "/api/messenger/bridge-reauth/teams/passkey",
+      "nodeFiles": [
+        "routes/messenger.ts"
+      ],
+      "status": "missing",
+      "testPathReference": false,
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "method": "POST",
@@ -11579,8 +11657,8 @@
       "name": "primaryLink",
       "kind": "service",
       "nodeSites": [
-        "index.ts:187 primaryLink.start",
-        "index.ts:1846 primaryLink.start"
+        "index.ts:188 primaryLink.start",
+        "index.ts:1847 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11597,7 +11675,7 @@
       "name": "emailInboxRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:242 emailService.startInboxRefresh",
+        "index.ts:243 emailService.startInboxRefresh",
         "services/email/service.ts:75 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11615,7 +11693,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:405 projectWatcher.watch"
+        "index.ts:406 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11632,7 +11710,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1108 scheduler.start",
+        "index.ts:1109 scheduler.start",
         "scheduler/service.ts:305 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11667,7 +11745,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:463 orchestration.recoverAfterRestart"
+        "server.ts:471 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11679,6 +11757,29 @@
         }
       ],
       "rustStatus": "native-tested"
+    },
+    {
+      "name": "personaSelfCheck",
+      "kind": "service",
+      "nodeSites": [
+        "server.ts:529 personaSelfCheck?.start",
+        "services/persona-self-check.ts:55 setInterval"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
+      "name": "teamsCalendarAuthorization",
+      "kind": "service",
+      "nodeSites": [
+        "server.ts:328 deps.calendarService?.startTeamsCalendar"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
     },
     {
       "name": "teamChatRecovery",
@@ -11718,7 +11819,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1109 threadReviewSync.start",
+        "index.ts:1110 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11736,7 +11837,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1797 ws.start",
+        "index.ts:1798 ws.start",
         "ws.ts:312 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11754,7 +11855,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1818 scheduleDatabaseRetention",
+        "index.ts:1819 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -11776,7 +11877,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1820 diskJanitor.start",
+        "index.ts:1821 diskJanitor.start",
         "services/disk-janitor.ts:291 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -11794,7 +11895,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1824 jaitProvider.startSandboxMaintenance",
+        "index.ts:1825 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:194 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11812,7 +11913,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1834 channelManager.startEnabled"
+        "index.ts:1835 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11829,7 +11930,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1422 mcpManager.connectAll"
+        "index.ts:1423 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11846,7 +11947,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1379 pluginManager.syncAndLoad"
+        "index.ts:1380 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11863,7 +11964,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1815 ensureGraphifyRuntime"
+        "index.ts:1816 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11880,7 +11981,7 @@
       "name": "previewBrowserUrlRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:361 setInterval"
+        "index.ts:362 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/preview_mount.rs",
@@ -11897,7 +11998,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1851 setInterval"
+        "index.ts:1852 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11914,7 +12015,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1916 setInterval"
+        "index.ts:1917 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11931,7 +12032,7 @@
       "name": "messengerBridgeStatusProbe",
       "kind": "service",
       "nodeSites": [
-        "server.ts:312 setInterval"
+        "server.ts:315 setInterval"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11999,7 +12100,7 @@
       "name": "teamsReauthFlowPoll",
       "kind": "flow-poll",
       "nodeSites": [
-        "services/bridge-reauth.ts:114 setInterval"
+        "services/bridge-reauth.ts:122 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "routes/messenger.rs",
@@ -12137,7 +12238,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1825 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1826 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12248,14 +12349,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4908 setInterval",
-        "routes/chat.ts:7159 setInterval",
-        "routes/chat.ts:7273 setInterval",
-        "routes/chat.ts:7281 setInterval",
-        "routes/chat.ts:7369 setInterval",
-        "routes/chat.ts:7403 setInterval",
-        "routes/chat.ts:7481 setInterval",
-        "routes/chat.ts:7497 setInterval"
+        "routes/chat.ts:4912 setInterval",
+        "routes/chat.ts:7163 setInterval",
+        "routes/chat.ts:7277 setInterval",
+        "routes/chat.ts:7285 setInterval",
+        "routes/chat.ts:7373 setInterval",
+        "routes/chat.ts:7407 setInterval",
+        "routes/chat.ts:7485 setInterval",
+        "routes/chat.ts:7501 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12298,7 +12399,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5792 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5796 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12320,7 +12421,7 @@
     {
       "key": "index.ts|listenWithRetryOnConflict",
       "sites": [
-        "index.ts:163 for (;;)"
+        "index.ts:164 for (;;)"
       ],
       "reason": "startup bind retry, bounded by maxWaitMs"
     },
@@ -12446,7 +12547,7 @@
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1903 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1904 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -12463,6 +12564,7 @@
         "DELETE /api/assistants/profiles/:id",
         "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
+        "DELETE /api/consent/tool-approvals/:toolName",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
         "DELETE /api/meeting-recordings/speaker-profiles/:id",
@@ -12511,6 +12613,7 @@
         "DELETE /api/assistants/profiles/:id",
         "DELETE /api/auth/passkeys/:id",
         "DELETE /api/calendar/accounts/:id",
+        "DELETE /api/consent/tool-approvals/:toolName",
         "DELETE /api/email/accounts/:id",
         "DELETE /api/meeting-recordings/jobs/:id",
         "DELETE /api/meeting-recordings/speaker-profiles/:id",
@@ -12720,6 +12823,17 @@
       "serverRoutes": [
         "GET /api/auth/settings/tools",
         "PATCH /api/auth/settings/tools"
+      ]
+    },
+    {
+      "path": "/api/browser-profiles",
+      "files": [
+        "apps/web/src/components/settings/BrowserSettings.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "GET /api/browser-profiles",
+        "POST /api/browser-profiles"
       ]
     },
     {
@@ -12983,6 +13097,7 @@
       ],
       "serverPathReference": true,
       "serverRoutes": [
+        "DELETE /api/consent/tool-approvals/:toolName",
         "GET /api/consent/pending/:sessionId",
         "POST /api/consent/:id/approve",
         "POST /api/consent/:id/approve-all",
@@ -12996,6 +13111,7 @@
       ],
       "serverPathReference": true,
       "serverRoutes": [
+        "DELETE /api/consent/tool-approvals/:toolName",
         "GET /api/consent/pending/:sessionId",
         "POST /api/consent/:id/approve-all"
       ]
@@ -13045,6 +13161,19 @@
       "serverRoutes": [
         "GET /api/consent/:id",
         "GET /api/consent/policy"
+      ]
+    },
+    {
+      "path": "/api/consent/tool-approvals",
+      "files": [
+        "apps/web/src/components/settings/ToolApprovalsSettings.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "DELETE /api/consent/tool-approvals",
+        "GET /api/consent/:id",
+        "GET /api/consent/tool-approvals",
+        "POST /api/consent/tool-approvals"
       ]
     },
     {
@@ -13489,6 +13618,16 @@
         "DELETE /api/messenger/bridge-reauth/teams",
         "GET /api/messenger/bridge-reauth/teams",
         "POST /api/messenger/bridge-reauth/teams"
+      ]
+    },
+    {
+      "path": "/api/messenger/bridge-reauth/teams/passkey",
+      "files": [
+        "apps/web/src/components/messenger/teams-passkey.tsx"
+      ],
+      "serverPathReference": true,
+      "serverRoutes": [
+        "POST /api/messenger/bridge-reauth/teams/passkey"
       ]
     },
     {
@@ -14791,6 +14930,7 @@
     {
       "path": "/api/secrets",
       "files": [
+        "apps/web/src/components/messenger/teams-passkey.tsx",
         "apps/web/src/lib/agents-api.ts"
       ],
       "serverPathReference": true,
@@ -14802,6 +14942,7 @@
     {
       "path": "/api/secrets/{}",
       "files": [
+        "apps/web/src/components/messenger/teams-passkey.tsx",
         "apps/web/src/lib/agents-api.ts"
       ],
       "serverPathReference": true,
@@ -15653,6 +15794,16 @@
     }
   ],
   "clientRequestReviews": [
+    {
+      "key": "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings",
+      "count": 1,
+      "reason": "GET uses approvalsUrl for /api/consent/tool-approvals"
+    },
+    {
+      "key": "apps/web/src/components/settings/ToolApprovalsSettings.tsx|ToolApprovalsSettings.changeApprovals",
+      "count": 1,
+      "reason": "POST and DELETE use /api/consent/tool-approvals, with an encoded tool name appended for individual deletion"
+    },
     {
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.closeProviderLoginTerminal",
       "count": 1,

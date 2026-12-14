@@ -277,3 +277,35 @@ test('agent ownership links Jobs and the saved tasks in Agents', async ({ page }
   await expect(page.getByRole('combobox', { name: 'Schedule' })).toHaveText('Weekly (Monday)')
   await expect(page.getByRole('dialog')).toBeInViewport()
 })
+
+for (const width of [390, 1200]) {
+  test(`Jobs pagination stays at the bottom at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+    const items = Array.from({ length: 20 }, (_, i) => ({
+      id: String(i), name: ['Morning briefing', 'Sync calendar', 'Archive reports'][i] ?? `Scheduled task ${i + 1}`,
+      cron_expression: '0 8 * * *', job_type: 'system_job', enabled: true,
+    }))
+    let count = 3
+    await page.route('**/api/jobs**', route => route.fulfill({
+      json: new URL(route.request().url()).pathname.endsWith('/runs') ? []
+        : { items: items.slice(0, count), total: count, page: 1, size: 20 },
+    }))
+    await page.goto('/src/e2e-fixtures/jobs-mobile.html')
+    const next = page.getByRole('button', { name: 'Next', exact: true })
+    await expect(next).toBeInViewport()
+    const bottom = () => next.evaluate(el => el.getBoundingClientRect().bottom)
+    const initial = await bottom()
+    expect(initial).toBeGreaterThan(760)
+    if (width === 1200) await page.screenshot({ path: resolve(__dirname, '../../.jait/shots/jobs-height.png') })
+    count = items.length
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    const last = page.getByTestId('job-row-19')
+    await expect(last).toBeAttached()
+    await expect(last).not.toBeInViewport()
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+    expect(await bottom()).toBe(initial)
+    await expect(page.getByRole('heading', { name: 'Jobs' })).toBeInViewport()
+  })
+}

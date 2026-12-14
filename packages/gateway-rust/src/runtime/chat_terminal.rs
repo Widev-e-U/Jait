@@ -477,7 +477,10 @@ impl ChatTerminals {
             context.session_id.clone(),
             context.project_root.to_string_lossy().into_owned(),
         );
-        {
+        // A prior interactive shell may have changed directories or environment.
+        let fresh =
+            context.origin == crate::security::consent_executor::ExecutionOrigin::AcpTerminal;
+        if !fresh {
             let mut state = self
                 .state
                 .lock()
@@ -508,7 +511,9 @@ impl ChatTerminals {
             .state
             .lock()
             .map_err(|_| "Terminal state is unavailable")?;
-        state.by_session.entry(key).or_insert_with(|| id.clone());
+        if !fresh {
+            state.by_session.entry(key).or_insert_with(|| id.clone());
+        }
         Ok((id, handle, claim))
     }
 

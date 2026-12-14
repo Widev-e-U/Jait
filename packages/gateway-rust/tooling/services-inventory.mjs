@@ -123,6 +123,8 @@ const COMPOSITION_STARTS = [
   ['scheduler.start', 1, 'scheduler'],
   ['jobs.start', 1, 'meetingJobs'],
   ['orchestration.recoverAfterRestart', 1, 'planRunRecovery'],
+  ['personaSelfCheck?.start', 1, 'personaSelfCheck'],
+  ['deps.calendarService?.startTeamsCalendar', 1, 'teamsCalendarAuthorization'],
   ['service.recover', 1, 'teamChatRecovery'],
   ['wakeLoop', 1, 'chatLoopRecovery'],
   ['threadReviewSync.start', 1, 'threadReviewSync'],
@@ -144,6 +146,7 @@ const TIMER_SITES = [
   { key: 'index.ts|main', services: ['previewBrowserUrlRefresh', 'terminalReaper', 'browserReaper'] },
   { key: 'server.ts|createServer', services: ['messengerBridgeStatusProbe'] },
   { key: 'routes/providers.ts|watchProviderLogin.check', reason: 'polls a single provider login until authenticated or the ten-minute deadline' },
+  { key: 'services/persona-self-check.ts|PersonaSelfCheck.start', services: ['personaSelfCheck'] },
   { key: 'services/messenger-service.ts|Connection.scheduleTypingExpiry', reason: 'clears ephemeral typing indicators as they expire while a connection is active' },
   { key: 'providers/jait-provider.ts|JaitProvider.startSandboxMaintenance', services: ['sandboxMaintenance'] },
   { key: 'providers/session-idle.ts|CliSessionIdleTracker.watch', services: ['cliSessionIdleReaper'] },
@@ -217,6 +220,7 @@ export const SERVICES = {
   scheduler: { kind: 'service', hint: /scheduler/i },
   meetingJobs: { kind: 'service', hint: /MeetingWorker/ },
   planRunRecovery: { kind: 'boot-task', hint: /PlanRunStore\(&database\)\s*\.recover_interrupted/ },
+  personaSelfCheck: { kind: 'service', hint: /persona_self_check/i },
   teamChatRecovery: { kind: 'service', hint: /team_chat.*recover/i },
   chatLoopRecovery: { kind: 'service', hint: /chat_loop.*recover/i },
   threadReviewSync: { kind: 'service', hint: /thread_review_sync|review_sync/i },
@@ -245,6 +249,7 @@ export const SERVICES = {
   orchestratorWorktreeSweep: { kind: 'service', hint: /sweep_worktrees|worktree_sweep/i },
   orchestratorLeaseHeartbeat: { kind: 'service', hint: /lease_heartbeat|heartbeat.*lease/i },
   providerUpdateChecks: { kind: 'service', hint: /provider_update|update_check/i },
+  teamsCalendarAuthorization: { kind: 'service', hint: /teams_calendar_authorization/i },
   teamsReauthFlowPoll: { kind: 'flow-poll', hint: /reauth/i },
 };
 

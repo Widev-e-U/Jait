@@ -1,3 +1,4 @@
+import { registerBrowserProfiles, privateBrowserOwner, privateViewerToken } from "./routes/browser-profiles.js";
 import { getInternalChatRequestHeaders } from "./services/internal-chat-request.js";
 import { PersonaSelfCheck } from "./services/persona-self-check.js";
 import { GithubIntakeService } from "./services/github-intake.js";
@@ -322,6 +323,9 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       socket?.broadcastToUser(owner, {
         type: 'messenger.teams-reauth.changed', sessionId: '', timestamp: new Date().toISOString(), payload: {},
       });
+    }, deps.userSecretService, (userId, signal) => {
+      const base = process.env["JAIT_PUBLIC_URL"]?.trim().replace(/\/+$/, "") || `http://localhost:${config.port}`;
+      return deps.calendarService?.startTeamsCalendar(userId, `${base}/api/email/oauth/callback`, signal) ?? null;
     })
     : undefined;
   registerMessengerRoutes(app, config, deps.ws?.messenger, teamsReauth, (owner, message) => {
@@ -618,7 +622,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     registerSecretRoutes(app, config, deps.secretInputService, deps.userSecretService);
   }
   if (deps.emailService) {
-    registerEmailRoutes(app, config, deps.emailService);
+    registerEmailRoutes(app, config, deps.emailService, deps.calendarService);
   }
   if (deps.calendarService) {
     registerCalendarRoutes(app, config, deps.calendarService);
@@ -706,6 +710,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     }
     return { url: url.origin + path };
   });
+  registerBrowserProfiles(app, config);
   registerProjectPreviewRoutes(app, config, deps, access);
   registerDevProxyRoutes(app, config, deps, access);
   registerLiveViewProxyRoutes(app, config, deps, access);
@@ -1158,7 +1163,8 @@ function registerLiveViewProxyRoutes(app: FastifyInstance, config: AppConfig, de
       return;
     }
 
-    const upstream = new WebSocket(`ws://127.0.0.1:${port}/websockify${requestUrl.search}`);
+    const token = privateViewerToken(Number(port));
+    const upstream = new WebSocket(`ws://127.0.0.1:${port}/websockify${token ? `?token=${token}` : requestUrl.search}`);
 
     const closePeer = (
       source: WebSocket,
@@ -1243,6 +1249,8 @@ const EDITABLE_FOCUS_EXPRESSION = `(() => {
 })()`;
 
 function canAccessPreviewPort(port: number, userId: string, deps: ServerDeps, access: ControlAccess, liveView = false): boolean {
+  const owner = privateBrowserOwner(port);
+  if (owner) return liveView && owner === userId;
   for (const preview of deps.previewService?.list() ?? []) {
     if (!["starting", "ready"].includes(preview.status) || !access.session(preview.sessionId, userId)) continue;
     if (liveView && preview.remoteBrowser?.novncPort === port) return true;

@@ -3,6 +3,19 @@ import { createUserNotifyTool } from "./user-notify-tool.js";
 
 const context = { sessionId: "run", threadId: "run", actionId: "call", projectRoot: "/project", requestedBy: "mcp-client" };
 
+it("tells agents when to stay quiet and how to write for someone who has not followed the work", () => {
+  const tool = createUserNotifyTool({ destination: vi.fn(), deliverToChat: vi.fn(), publish: vi.fn() });
+  expect(tool.description).toContain("Stay quiet by default");
+  expect(tool.description).toContain("the user asked for");
+  expect(tool.description).toContain("needs their action");
+  expect(tool.description).toContain("Skip routine progress");
+  expect(tool.description).toContain("know nothing about your current work");
+  const message = tool.parameters.properties.message?.description;
+  expect(message).toContain("everyday language");
+  expect(message).toContain("what changed for the user");
+  expect(message).toContain("linked thread");
+});
+
 it("requires an owned saved-agent chat or thread", async () => {
   const publish = vi.fn();
   const deliverToChat = vi.fn();

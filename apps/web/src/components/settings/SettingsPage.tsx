@@ -1,3 +1,4 @@
+import { BrowserSettings } from './BrowserSettings'
 import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import { subscribeGatewayRefresh } from '@/lib/gateway-events'
 import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
@@ -439,10 +440,11 @@ interface WearStatus {
   }>
 }
 
-type SettingsTab = 'general' | 'voice' | 'api' | 'tools' | 'extensions' | 'skills' | 'email' | 'channels' | 'shortcuts' | 'usage' | 'activity' | 'nodes' | 'changelog'
+type SettingsTab = 'browser' | 'general' | 'voice' | 'api' | 'tools' | 'extensions' | 'skills' | 'email' | 'channels' | 'shortcuts' | 'usage' | 'activity' | 'nodes' | 'changelog'
 
 const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
   general: 'General',
+  browser: 'Browser',
   voice: 'Voice',
   api: 'API',
   tools: 'Tools',
@@ -1409,6 +1411,8 @@ export function SettingsPage({
   // so they stay reachable and never hijack an active search.
   const tabHasMatch = (tab: SettingsTab): boolean => {
     switch (tab) {
+      case 'browser':
+        return matchesSearch('Browser profiles', 'Chromium Chrome extensions Bitwarden passkeys Teams agents private setup')
       case 'general':
         return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showAgentSandboxSection || showChatBehaviorSection || showChatUsageSection
       case 'voice':
@@ -1738,6 +1742,7 @@ const providerAccountsCard = (
               <TabsTrigger value="general" className="shrink-0">General</TabsTrigger>
               <TabsTrigger value="voice" className="shrink-0">Voice</TabsTrigger>
               <TabsTrigger value="api" className="shrink-0">API</TabsTrigger>
+              <TabsTrigger value="browser" className="shrink-0">Browser</TabsTrigger>
               <TabsTrigger value="tools" className="shrink-0">Tools</TabsTrigger>
               <TabsTrigger value="extensions" className="shrink-0">Extensions</TabsTrigger>
               <TabsTrigger value="skills" className="shrink-0">Skills</TabsTrigger>
@@ -1753,6 +1758,7 @@ const providerAccountsCard = (
         </nav>
 
         <div className="mx-auto w-full max-w-5xl flex-1 px-4 pt-2 pb-4 sm:px-6 sm:pt-2 sm:pb-6">
+        <TabsContent value="browser"><BrowserSettings /></TabsContent>
         <TabsContent value="general" className="space-y-6">
           {showUpdateSection && (
             <Card className="space-y-4 p-5">

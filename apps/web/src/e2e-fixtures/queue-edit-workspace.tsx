@@ -100,6 +100,9 @@ function Harness() {
       id: `rail-history-${i}`, role: 'assistant', content: `Follow-up observation ${i + 1}`,
     })),
     { id: 'rail-latest', role: 'user', content: 'Summarize what happened' },
+  ] : goalMode === 'measured' ? [
+    { id: 'user-request', role: 'user', content: 'Fix duplicate messages after reconnecting to chat. Check mobile too.' },
+    { id: 'assistant-reply', role: 'assistant', content: 'I reproduced the duplicate messages. The old connection kept listening after the new one opened.\n\nI fixed the cleanup and ran 18 of 32 tests. Next I’ll replay the reconnect on mobile.' },
   ] : goalMode ? [
     { id: 'user-request', role: 'user', content: 'Investigate the layout' },
     { id: 'assistant-reply', role: 'assistant', content: Array.from({ length: 50 }, (_, index) => `Paragraph ${index}: Checking the chat layout and its floating controls.`).join('\n\n') },
@@ -118,7 +121,13 @@ function Harness() {
     activeProjectDisplayName: null,
     activeProjectRoot: goalProject ? '/fixture-goal' : null,
     activeSessionId: approvalMode || pagedHistory ? 'sample-chat' : 'queue-edit-fixture',
-    sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: { id: 'layout-goal', goal: goalMode !== 'long' ? 'Improve the milestone layout in chat' : 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], ...(goalMode === 'long' ? {} : { milestones: ['Reproduce the layout issue', 'Arrange milestones', 'Check screen sizes', 'Verify chat interactions'], completedMilestones: 1 }), status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
+    sessionMetadata: goalMode && showGoal ? JSON.stringify({ loop: goalMode === 'measured' ? {
+      id: 'measured-goal', goal: 'Fix duplicate messages after reconnecting', status: 'running', iteration: 7, revision: 12, checkedIteration: 6,
+      criteria: ['All 32 regression tests pass.', 'Each message appears once after a mobile reconnect.'],
+      milestones: ['Reproduce duplicates', 'Close the old connection', 'Run regression tests', 'Check mobile', 'Verify message IDs'],
+      completedMilestones: 2, measurement: { workId: 'regression', completed: 18, total: 32, unit: 'tests run', milestone: 2 },
+      summary: '18 of 32 tests passed.', nextMessage: 'Check mobile', evidence: [], updatedAt: new Date().toISOString(),
+    } : { id: 'layout-goal', goal: goalMode !== 'long' ? 'Improve the milestone layout in chat' : 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.', criteria: goalMode === 'long' ? Array.from({ length: 20 }, (_, i) => `Criterion ${i + 1}: Verify the migration preserves authorization boundaries and records deterministic evidence.`) : ['Chat stays in place'], ...(goalMode === 'long' ? {} : { milestones: ['Reproduce the layout issue', 'Arrange milestones', 'Check screen sizes', 'Verify chat interactions'], completedMilestones: 1 }), status: 'running', iteration: 1, revision: 1, checkedIteration: 0, summary: '', nextMessage: '', evidence: [], updatedAt: new Date().toISOString() } }) : null,
     availableFilesForMention: [{ path: 'src/queue-example.ts', name: 'queue-example.ts' }],
     availableSkills: [],
     changedFiles,

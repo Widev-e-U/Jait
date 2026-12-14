@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { ChatLoopSchema, LoopCheckSchema, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
+import { ChatLoopSchema, LoopMeasurementSchema, LoopCheckSchema, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
 import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";
 import type { SessionService } from "./sessions.js";
 import { backgroundCommandMonitor } from "./background-command-monitor.js";
@@ -13,9 +13,16 @@ import {
 type LoopCheckInput = {
   revision: number; outcome: "continue" | "complete" | "waiting";
   summary: string; nextMessage?: string; evidence?: string[]; completedMilestones?: number;
+  measurement?: ChatLoop["measurement"] | null;
   waitForExecution?: ChatLoop["waitForExecution"];
   executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }>;
 };
+function measurementFor(loop: ChatLoop, input: LoopCheckInput, done: number) {
+  const value = input.measurement === undefined ? loop.measurement : input.measurement;
+  if (!value || (value.milestone !== undefined && value.milestone !== done)) return undefined;
+  return value;
+}
+
 export type CheckInput = { command: string; criterion?: number; hidden?: boolean; timeoutSeconds?: number };
 export type GoalOptions = {
   checks?: CheckInput[]; maxTurns?: number; steering?: "review" | "off";
@@ -264,6 +271,14 @@ export class ChatLoopService {
         input.completedMilestones > milestoneCount || (input.completedMilestones === milestoneCount && input.outcome !== "complete"))) {
       throw new Error("Provide a valid completed milestone count. Finishing the last milestone requires outcome=complete.");
     }
+    if (input.measurement != null) {
+      const parsed = LoopMeasurementSchema.safeParse(input.measurement);
+      const current = (input.outcome === "complete" ? undefined : input.completedMilestones) ?? loop.completedMilestones ?? 0;
+      if (!parsed.success || (parsed.data.milestone !== undefined &&
+          (parsed.data.milestone !== current || current >= milestoneCount))) {
+        throw new Error("Provide valid measured counts for the loop or current milestone.");
+      }
+    }
     // Validate sizes before sending any data to a model or changing metadata.
     ChatLoopSchema.parse({ ...loop, summary: input.summary, nextMessage: input.nextMessage ?? "", evidence, waitForExecution: input.waitForExecution });
     return loop;
@@ -273,9 +288,10 @@ export class ChatLoopService {
     const loop = this.validateCheck(sessionId, input, userId);
     if (input.outcome === "complete" && (loop.executionCriteria?.length ?? 0) > 0) throw new Error("Execution criteria require monitored verification");
     if (input.outcome === "complete" && loop.checks?.length) throw new Error("Goals with checks complete only through gateway-run verification");
+    const done = input.outcome === "complete" ? (loop.milestones ?? loop.criteria).length : input.completedMilestones ?? loop.completedMilestones;
     return this.save(sessionId, {
       ...loop, status: input.outcome === "waiting" ? "waiting" : "running",
-      completedMilestones: input.outcome === "complete" ? (loop.milestones ?? loop.criteria).length : input.completedMilestones ?? loop.completedMilestones,
+      completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
       waitForExecution: input.waitForExecution, checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? COMPLETION_NEXT_MESSAGE : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
     }, userId);
   }
@@ -425,12 +441,13 @@ export class ChatLoopService {
     // Progress assessments remain advisory. Only repeated completion evidence can pause retries.
     const unconfirmed = monitor.status === "unavailable" && input.outcome === "complete";
     const stalledChecks = monitor.progress === "stalled" || repeated || unconfirmed ? (loop.stalledChecks ?? 0) + 1 : 0;
+    const done = completionAccepted ? (loop.milestones ?? loop.criteria).length
+      : input.outcome === "continue" ? input.completedMilestones ?? loop.completedMilestones : loop.completedMilestones;
     const rejected = monitor.status === "rejected";
     return this.save(sessionId, {
       ...loop, monitor, stalledChecks, executionEvidence, checkedIteration: loop.iteration,
       ...(gate ? { checkResults: { ...gate, passed: gate.passed && completionAccepted } } : {}),
-      completedMilestones: completionAccepted ? (loop.milestones ?? loop.criteria).length
-        : input.outcome === "continue" ? input.completedMilestones ?? loop.completedMilestones : loop.completedMilestones,
+      completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
       waitForExecution: input.waitForExecution,
       completionRetry: input.outcome !== "complete" ? loop.completionRetry
         : fingerprint ? { fingerprint, ...(repeatedCompletion ? { paused: true as const } : {}) } : undefined,
@@ -523,6 +540,7 @@ function milestoneInstructions(loop: ChatLoop): string[] {
   const done = Math.min(loop.completedMilestones ?? 0, milestones.length);
   return [
     `Milestones: ${JSON.stringify(milestones)}. Completed milestones: ${done} of ${milestones.length}.${milestones[done] ? ` Current milestone: ${JSON.stringify(milestones[done])}.` : ""}`,
+    "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
     "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
   ];
 }

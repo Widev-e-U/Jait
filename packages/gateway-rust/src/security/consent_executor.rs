@@ -53,6 +53,8 @@ pub enum ExecutionOrigin {
     #[default]
     Agent,
     Mcp,
+    /// A foreground-only command on a turn-scoped ACP lease.
+    AcpTerminal,
     User,
     Scheduler,
     Workflow,
@@ -387,6 +389,10 @@ impl ConsentAwareExecutor {
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
         }
+        let per_command = context.origin == ExecutionOrigin::AcpTerminal;
+        if per_command {
+            irreversible.get_or_insert("ACP requires explicit approval for each command");
+        }
         let needs_consent = requires || irreversible.is_some();
         // Consent belongs to the handoff's origin session, not the executing thread.
         // Supervised handoffs never inherit approve-all (TS consent-executor.ts:217).
@@ -395,7 +401,7 @@ impl ConsentAwareExecutor {
             && self
                 .consent
                 .is_approve_all_enabled_for_session(&consent_session_id);
-        if context.runtime_mode == RuntimeMode::FullAccess
+        if (!per_command && context.runtime_mode == RuntimeMode::FullAccess)
             || !needs_consent
             || (irreversible.is_none() && approve_all)
         {
@@ -449,7 +455,13 @@ impl ConsentAwareExecutor {
             decision=consent.wait()=>decision?,
         };
         pending.id = None;
-        if !decision.approved {
+        if !decision.approved
+            || (per_command
+                && !matches!(
+                    decision.decided_via,
+                    DecisionVia::Click | DecisionVia::Voice
+                ))
+        {
             return Ok(ToolResult {
                 ok: false,
                 message: if decision.decided_via == DecisionVia::Timeout {
@@ -467,7 +479,7 @@ impl ConsentAwareExecutor {
         let result = self
             .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
-        if result.ok {
+        if result.ok && !per_command {
             self.trust.record_approval(name).await?;
             // Supervised handoffs do not record approvals for later calls (TS :275-277
             // is unreachable for them because the reference gives the executor an empty
@@ -793,6 +805,39 @@ mod tests {
             cancellation: ProcessCancellation::default(),
             on_output: None,
         };
+        check_terminal_authority(
+            &mut context,
+            &executor,
+            &consent,
+            &mut pending,
+            &allowed,
+            &effect,
+        )
+        .await;
+        // Even full access plus an existing session grant cannot suppress either prompt.
+        consent.enable_approve_all_for_session("session").unwrap();
+        context.origin = ExecutionOrigin::AcpTerminal;
+        context.runtime_mode = RuntimeMode::FullAccess;
+        check_terminal_authority(
+            &mut context,
+            &executor,
+            &consent,
+            &mut pending,
+            &allowed,
+            &effect,
+        )
+        .await;
+    }
+
+    async fn check_terminal_authority(
+        context: &mut ToolExecutionContext,
+        executor: &ConsentAwareExecutor,
+        consent: &ConsentManager,
+        pending: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+        allowed: &AtomicBool,
+        effect: &ToolDelegate,
+    ) {
+        let name = "terminal.run";
         let input = json!({"command":"echo ready"});
         for (admitted, expected) in [(false, "Project moved"), (true, "Host effect ran")] {
             context.action_id = uuid::Uuid::new_v4().to_string();
@@ -805,7 +850,7 @@ mod tests {
                 assert!(consent.approve(&request, None, None).unwrap());
             };
             let execute =
-                executor.execute_with_delegate(name, &input, &context, Default::default(), &effect);
+                executor.execute_with_delegate(name, &input, context, Default::default(), effect);
             let (result, ()) = tokio::join!(execute, approve);
             assert_eq!(result.unwrap(), ToolResult::message(admitted, expected));
         }

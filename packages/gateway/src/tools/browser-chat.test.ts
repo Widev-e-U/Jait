@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createBrowserOpenTool, createBrowserInspectTool, createBrowserNavigateTool } from './browser-tools.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { browserProfiles } from '../services/browser-profiles.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBrowserProfilesTool, createBrowserOpenTool, createBrowserInspectTool, createBrowserNavigateTool } from './browser-tools.js';
 import { createSurfacesStartTool } from './surface-tools.js';
 import { createPreviewOpenTool } from './preview-tools.js';
 import { PreviewService } from '../services/preview.js';
@@ -230,4 +234,63 @@ describe('chat agent browser', () => {
     await expect(tool.execute({ url: 'https://example.com' }, context('chat-a'))).rejects.toThrow(/not shared/);
   });
 
+});
+
+describe('agent profile setup', () => {
+  beforeEach(() => { vi.stubEnv('JAIT_STATE_DIR', mkdtempSync(join(tmpdir(), 'agent-profiles-'))); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  function setup() {
+    const { registry, service, context } = fixture();
+    const requestConsent = vi.fn(async () => ({ requestId: 'test', actionId: 'test', approved: true,
+      decidedVia: 'click' as 'click' | 'auto', decidedAt: new Date().toISOString() }));
+    const tool = createBrowserProfilesTool(registry as any, service, { requestConsent });
+    const chat = { ...context('config'), userId: 'alice' };
+    browserProfiles.update('alice', { action: 'create', name: 'Work' });
+    const id = browserProfiles.read('alice').profiles[0].id;
+    return { registry, service, tool, chat, id, requestConsent };
+  }
+
+  it('only changes defaults with interactive approval for an owned profile', async () => {
+    const { tool, chat, id, requestConsent } = setup();
+    const select = { action: 'select', id, target: 'teams' };
+    expect((await tool.execute(select, { ...chat, userId: 'bob' })).ok).toBe(false);
+    expect((await tool.execute(select, { ...chat, requestedBy: 'scheduler' })).ok).toBe(false);
+    expect(requestConsent).not.toHaveBeenCalled();
+    requestConsent.mockResolvedValueOnce({ requestId: 'test', actionId: 'test', approved: true, decidedVia: 'auto', decidedAt: '' });
+    expect((await tool.execute(select, chat)).ok).toBe(false);
+    expect(browserProfiles.read('alice').teams).toBeNull();
+    expect((await tool.execute(select, chat)).ok).toBe(true);
+    expect(browserProfiles.read('alice').teams).toBe(id);
+    expect((await tool.execute({ ...select, id: null }, chat)).ok).toBe(true);
+    expect(browserProfiles.read('alice').teams).toBeNull();
+  });
+
+  it('cannot attach to or close private setup or open arbitrary internal URLs', async () => {
+    const { tool, chat, id, registry, requestConsent } = setup();
+    const lease = browserProfiles.acquire('alice', 'private', id)!;
+    try {
+      for (const action of ['open', 'close', 'configure']) expect((await tool.execute({ action, id }, chat)).ok).toBe(false);
+      expect(browserProfiles.busy('alice', id)).toBe('private');
+    } finally { lease.release(); }
+    expect((await tool.execute({ action: 'configure', id, page: 'chrome://password-manager/' }, chat)).ok).toBe(false);
+    expect(requestConsent).not.toHaveBeenCalled();
+    expect(registry.startSurface).not.toHaveBeenCalled();
+  });
+
+  it('opens the approved profile once, preserves defaults and respects takeover', async () => {
+    const { tool, chat, id, registry, service } = setup();
+    const open = { action: 'configure', id };
+    expect((await tool.execute(open, chat)).ok).toBe(true);
+    expect(registry.startSurface).toHaveBeenCalledWith('browser', 'browser-config', expect.objectContaining({
+      requireLiveView: true, browserProfile: expect.objectContaining({ owner: 'alice', profileId: id }),
+    }));
+    expect((await tool.execute({ ...open, page: 'settings' }, chat)).ok).toBe(true);
+    expect(registry.startSurface).toHaveBeenCalledTimes(1);
+    expect(browserProfiles.read('alice').agents).toBeNull();
+    service.setSharedWithAgent('config', false);
+    await expect(tool.execute(open, chat)).rejects.toThrow(/not shared/);
+    expect(registry.getSurface('browser-config').navigate).toHaveBeenCalledTimes(2);
+    await service.stop('config');
+  });
 });

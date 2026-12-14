@@ -1,3 +1,4 @@
+import { profileBrowserArgs, profileBrowserScript } from "./profile-browser.js";
 import { createHash } from "node:crypto";
 import { commandSandboxGateway, commandSandboxOwner, commandSandboxOwnerAlive } from "./agent-sandbox-owner.js";
 import { startExecutorBackedBackgroundCommand, startSandboxBackgroundProcess, type SandboxBackgroundExecution } from "./sandbox-background-process.js";
@@ -140,6 +141,9 @@ export interface OsSandboxInfo {
 }
 
 export interface SandboxBrowserOptions {
+  profileKey?: string;
+  setup?: "store" | "settings";
+  viewerToken?: string;
   projectRoot: string;
   novncPort?: number;
   vncPort?: number;
@@ -562,7 +566,12 @@ export class SandboxManager {
       ? ["--add-host", `host.docker.internal:${await resolveHostGatewayValue(this.runProcess)}`]
       : [];
 
-    const containerName = `${BROWSER_SANDBOX_NAME_PREFIX}${Date.now().toString(36)}`;
+    const profile = options.profileKey;
+    if (options.setup && (!profile || !options.viewerToken || cdpPort !== undefined)) {
+      throw new Error("Private setup requires a dedicated profile and viewer.");
+    }
+    const profileArgs = profile ? profileBrowserArgs(profile, options.setup) : [];
+    const containerName = `${BROWSER_SANDBOX_NAME_PREFIX}${profile ?? Date.now().toString(36)}`;
     const createdAt = String(Date.now());
     const cmd = [
       containerBinary(),
@@ -580,12 +589,14 @@ export class SandboxManager {
       ...mountArgs,
       ...(options.stagehandExtensionPath ? ["--mount", `type=bind,src=${options.stagehandExtensionPath},dst=${options.stagehandExtensionPath},readonly`,
         "-e", `JAIT_STAGEHAND_EXTENSION_ORIGIN=${stagehandExtensionOrigin(options.stagehandExtensionPath)}`] : []),
+      ...profileArgs,
+      ...(options.setup ? ["-e", `JAIT_VIEWER_TOKEN=${options.viewerToken}`] : []),
       "-p",
-      `${novncPort}:6080`,
-      "-p",
-      `${vncPort}:5900`,
-      ...(typeof cdpPort === "number" ? ["-p", `${options.stagehandExtensionPath ? "127.0.0.1:" : ""}${cdpPort}:9223`] : []),
+      `${profile ? "127.0.0.1:" : ""}${novncPort}:6080`,
+      ...(profile ? [] : ["-p", `${vncPort}:5900`]),
+      ...(typeof cdpPort === "number" ? ["-p", `${profile || options.stagehandExtensionPath ? "127.0.0.1:" : ""}${cdpPort}:9223`] : []),
       SANDBOX_BROWSER_IMAGE,
+      ...(profile ? ["bash", "-c", profileBrowserScript] : []),
     ];
 
     let result = await this.runProcess(cmd, 30_000);
@@ -622,6 +633,11 @@ export class SandboxManager {
       await this.stopContainer(containerName).catch(() => {});
       throw error;
     }
+  }
+
+  async stopProfileBrowser(containerName: string): Promise<void> {
+    const result = await this.runProcess([containerBinary(), "stop", "--time", "8", containerName], 15_000);
+    if (result.exitCode !== 0 && !/No such container/i.test(result.output)) throw new Error("Could not close the profile browser.");
   }
 
   async stopContainer(containerName: string): Promise<void> {

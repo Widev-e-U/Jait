@@ -14,7 +14,7 @@ export function createCalendarListTool(calendar: CalendarService): ToolDefinitio
   return {
     name: "calendar_list",
     description:
-      "List the calendars available through the user's connected Google Calendar account. This includes calendars shown in Samsung Calendar when Samsung Calendar syncs that Google account.",
+      "List the calendars available through the user's connected Google, Microsoft Teams or Android account.",
     tier: "standard",
     category: "web",
     source: "builtin",

@@ -1,11 +1,15 @@
+import { BrowserProfileRequest } from "../services/browser-profiles.js";
+import type { UserSecretService } from './user-secrets.js';
+import { teamsSignInEmail } from './bridge-status.js';
 import { spawn } from 'node:child_process';
 import type { SurfaceRegistry } from '../surfaces/registry.js';
 import type { BrowserSurface } from '../surfaces/browser.js';
 
-export type TeamsReauthPhase = 'idle' | 'starting' | 'waiting_login' | 'applying' | 'done' | 'error';
+export type TeamsReauthPhase = 'idle' | 'starting' | 'waiting_login' | 'applying' | 'calendar' | 'done' | 'error';
 
 export interface TeamsReauthState {
   phase: TeamsReauthPhase;
+  calendarConnected?: boolean;
   message: string;
   /** noVNC live view of the Teams login; only set while the browser is open. */
   liveViewUrl: string | null;
@@ -23,6 +27,7 @@ const APPLY_TIMEOUT_MS = 90_000;
 const IDLE: TeamsReauthState = { phase: 'idle', message: '', liveViewUrl: null, startedAt: null };
 
 interface Run {
+  calendarAbort?: AbortController;
   state: TeamsReauthState;
   browserId: string;
   timer?: NodeJS.Timeout;
@@ -45,6 +50,8 @@ export class TeamsReauthService {
     private readonly registry: SurfaceRegistry,
     private readonly onApplied: () => void = () => {},
     private readonly onChange: (userId: string) => void = () => {},
+    private readonly vault?: UserSecretService,
+    private readonly startCalendar?: (userId: string, signal: AbortSignal) => { authUrl: string; result: Promise<boolean> } | null,
   ) {}
 
   get(userId: string): TeamsReauthState {
@@ -53,7 +60,7 @@ export class TeamsReauthService {
 
   async start(userId: string, tenant?: { accountId: string; tenantId: string }, signInEmail?: string): Promise<TeamsReauthState> {
     const existing = this.runs.get(userId);
-    if (existing && ['starting', 'waiting_login', 'applying'].includes(existing.state.phase)) {
+    if (existing && ['starting', 'waiting_login', 'applying', 'calendar'].includes(existing.state.phase)) {
       if (existing.tenant?.accountId !== tenant?.accountId || existing.tenant?.tenantId !== tenant?.tenantId) {
         return { phase: 'error', message: 'Another Teams sign-in is already in progress.', liveViewUrl: null, startedAt: existing.state.startedAt };
       }
@@ -82,6 +89,7 @@ export class TeamsReauthService {
 
     try {
       const surface = (await this.registry.startSurface('browser', browserId, {
+        browserProfile: new BrowserProfileRequest(userId, 'teams'),
         sessionId: browserId,
         projectRoot: process.cwd(),
         userId,
@@ -118,6 +126,41 @@ export class TeamsReauthService {
     return this.get(userId);
   }
 
+  async openPasskey(userId: string, startedAt: string, referenceId?: string) {
+    const run = this.runs.get(userId);
+    if (!run || run.state.phase !== 'waiting_login' || run.state.startedAt !== startedAt) return 'closed';
+    const surface = this.registry.getSurface(run.browserId) as BrowserSurface | undefined;
+    if (!surface || surface.state !== 'running') return 'closed';
+    if (referenceId) {
+      const type = 'microsoft-passkey-reference';
+      const reference = this.vault?.list(userId, type).find(item => item.id === referenceId);
+      if (!reference) return 'missing';
+      const email = teamsSignInEmail.safeParse(this.vault?.getValue(userId, type, reference.key));
+      if (!email.success) return 'missing';
+      run.prefill = { email: email.data, deadline: Date.now() + PREFILL_WINDOW_MS };
+      await this.prefillEmail(surface, run);
+      if (this.runs.get(userId) !== run || run.state.phase !== 'waiting_login') return 'closed';
+    }
+    // Only open Microsoft's own chooser. The browser and its passkey provider
+    // handle the challenge, credential selection and user verification.
+    const result = await surface.evaluate(`(() => {
+      if (!['https://login.microsoftonline.com', 'https://login.live.com', 'https://login.microsoft.com'].includes(location.origin)) return 'unavailable';
+      const visible = (selector, labels) => Array.from(document.querySelectorAll(selector)).find(el =>
+        el.getClientRects().length && !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+        (!labels || labels.includes((el.getAttribute('aria-label') || el.innerText || '').trim().toLowerCase())));
+      const controls = 'button, a, [role="button"]';
+      const passkey = visible('#idA_PasskeySignIn, #idA_WebAuthn, [data-test-id="fidoTile"], [data-value="FidoKey"]')
+        || visible(controls, ['face, fingerprint, pin or security key', 'sign in with a passkey', 'use a passkey']);
+      if (passkey) { passkey.click(); return 'opened'; }
+      const options = visible('#idA_PWD_SwitchToCredPicker, #idA_SignInOptions, #signInOptions')
+        || visible(controls, ['sign-in options', 'other ways to sign in']);
+      if (!options) return 'unavailable';
+      options.click();
+      return 'options';
+    })()`, { timeoutMs: 1500, returnByValue: true, signal: AbortSignal.timeout(2000) }).catch(() => undefined);
+    return result?.value === 'opened' || result?.value === 'options' ? result.value : 'unavailable';
+  }
+
   async cancel(userId: string): Promise<TeamsReauthState> {
     const run = this.runs.get(userId);
     if (run) await this.finish(userId, run, { ...IDLE });
@@ -138,6 +181,7 @@ export class TeamsReauthService {
   private async finish(userId: string, run: Run, state: TeamsReauthState): Promise<void> {
     if (run.timer) clearInterval(run.timer);
     run.timer = undefined;
+    run.calendarAbort?.abort();
     run.state = state;
     this.onChange(userId);
     await this.registry.stopSurface(run.browserId, 'teams-reauth-finished').catch(() => {});
@@ -223,13 +267,40 @@ export class TeamsReauthService {
       await this.fail(userId, error instanceof Error ? error.message : 'Übernahme fehlgeschlagen.');
       return;
     }
-    await this.finish(userId, run, {
-      phase: 'done',
-      message: 'Teams ist wieder verbunden.',
-      liveViewUrl: null,
-      startedAt: run.state.startedAt,
-    });
     this.onApplied();
+    if (this.runs.get(userId) !== run || run.state.phase !== 'applying') return;
+    let message = 'Teams is connected.';
+    let calendarConnected: boolean | undefined;
+    // Guest organizations share the home account's mailbox. Only link the home sign-in.
+    if (!run.tenant && this.startCalendar) {
+      const controller = new AbortController();
+      run.calendarAbort = controller;
+      const timer = setTimeout(() => controller.abort(), 5 * 60_000);
+      calendarConnected = false;
+      message = 'Teams is connected. Calendar access was not granted. Sign in again to retry.';
+      try {
+        const connection = this.startCalendar(userId, controller.signal);
+        if (!connection) {
+          message = 'Teams is connected. To sync Calendar, configure Outlook OAuth in Email settings and sign in again.';
+        } else {
+          const browser = this.registry.getSurface(run.browserId) as BrowserSurface;
+          run.state = { ...run.state, phase: 'calendar', message: 'Allow read-only calendar access in Microsoft.' };
+          this.onChange(userId);
+          await browser.navigate(connection.authUrl);
+          calendarConnected = await connection.result;
+          if (calendarConnected) message = 'Teams and Calendar are connected.';
+        }
+      } catch {
+        message = 'Teams is connected. Calendar setup failed. Sign in again to retry.';
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+      }
+    }
+    if (this.runs.get(userId) !== run || this.get(userId).phase === 'idle') return;
+    await this.finish(userId, run, {
+      phase: 'done', message, calendarConnected, liveViewUrl: null, startedAt: run.state.startedAt,
+    });
   }
 
   /** Deletes one Teams account (login) from the bridge. Throws with a user-facing message. */

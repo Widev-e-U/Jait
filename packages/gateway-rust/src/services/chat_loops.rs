@@ -77,6 +77,8 @@ pub struct ChatLoop {
     pub milestones: Option<Vec<Utf16Text>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_milestones: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<LoopMeasurement>,
     pub status: String,
     pub iteration: f64,
     pub revision: f64,
@@ -230,6 +232,44 @@ fn parse_monitor(doc: &JsonDocument, id: usize) -> Option<LoopMonitor> {
         reason: text(doc, get("reason")?, 0, 2000, false)?,
     })
 }
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopMeasurement {
+    work_id: String,
+    unit: String,
+    completed: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    milestone: Option<usize>,
+}
+
+fn measurement(value: &Value) -> Option<LoopMeasurement> {
+    let label = |key: &str, max: usize| {
+        let s = crate::text::js_trim(value[key].as_str()?);
+        (!s.is_empty() && s.encode_utf16().count() <= max).then(|| s.to_owned())
+    };
+    let count = |key: &str| {
+        let n = value[key].as_f64()?;
+        (n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n)).then_some(n as u64)
+    };
+    let completed = count("completed")?;
+    let total = count("total")?;
+    let milestone = match value.get("milestone") {
+        Some(_) => Some(count("milestone").filter(|n| *n < 20)? as usize),
+        None => None,
+    };
+    if total == 0 || completed > total {
+        return None;
+    }
+    Some(LoopMeasurement {
+        work_id: label("workId", 64)?,
+        unit: label("unit", 32)?,
+        completed,
+        total,
+        milestone,
+    })
+}
+
 fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
     let get = |key| field(doc, id, key);
     let status = text(doc, get("status")?, 0, usize::MAX, false)?;
@@ -267,6 +307,12 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         criteria,
         milestones,
         completed_milestones,
+        measurement: match get("measurement") {
+            Some(id) => Some(measurement(
+                &serde_json::from_str(&doc.stringify_value(id)).ok()?,
+            )?),
+            None => None,
+        },
         status,
         iteration: integer(doc, get("iteration")?, 0.0)?,
         revision: integer(doc, get("revision")?, 0.0)?,
@@ -991,7 +1037,7 @@ fn verification_loop(doc: &JsonDocument) -> Option<usize> {
 // Keep the persisted fields private, including hidden check commands. Use the
 // lossless JSON representation so imported values keep their original UTF-16.
 #[derive(Clone, PartialEq, Eq)]
-struct LoopVerification([Option<String>; 10]);
+struct LoopVerification([Option<String>; 11]);
 
 impl LoopVerification {
     fn read(doc: &JsonDocument) -> Self {
@@ -1008,6 +1054,7 @@ impl LoopVerification {
                 "completionRetry",
                 "milestones",
                 "completedMilestones",
+                "measurement",
             ]
             .map(|field| {
                 loop_id
@@ -1104,8 +1151,8 @@ fn update_loop_metadata(
         LoopWrite::Checkpoint {
             check_results: Some(_),
             ..
-        } => &["waitForExecution", "checkResults"],
-        LoopWrite::Checkpoint { .. } => &["waitForExecution"],
+        } => &["waitForExecution", "checkResults", "measurement"],
+        LoopWrite::Checkpoint { .. } => &["waitForExecution", "measurement"],
         _ => &[],
     };
     let mut updated = saved;
@@ -1552,6 +1599,7 @@ impl<'a> ChatLoopService<'a> {
                 milestones: Some(criteria.clone()),
                 criteria,
                 completed_milestones: Some(0),
+                measurement: None,
                 status: "running".into(),
                 iteration: 0.0,
                 revision: old.as_ref().map_or(0.0, |s| s.revision),
@@ -2105,6 +2153,30 @@ impl<'a> ChatLoopService<'a> {
                 })
             })
             .transpose()?;
+        let mut state = state;
+        let current = if outcome == "complete" {
+            state.completed_milestones
+        } else {
+            completed_milestones.or(state.completed_milestones)
+        }
+        .unwrap_or(0);
+        match input.get("measurement") {
+            Some(Value::Null) => state.measurement = None,
+            Some(value) => {
+                let observed = measurement(value)
+                    .filter(|m| {
+                        m.milestone
+                            .is_none_or(|i| i == current && i < state.milestone_count())
+                    })
+                    .ok_or("Provide valid measured counts for the loop or current milestone.")?;
+                state.measurement = Some(observed);
+            }
+            None => {
+                state.measurement = state
+                    .measurement
+                    .filter(|m| m.milestone.is_none_or(|i| i == current))
+            }
+        }
         Ok(ValidatedLoopCheck {
             wait_for_execution,
             state,
@@ -2263,6 +2335,7 @@ impl<'a> ChatLoopService<'a> {
         }
         if outcome == "complete" {
             state.completed_milestones = Some(state.milestone_count());
+            state.measurement = state.measurement.filter(|m| m.milestone.is_none());
         }
         state.status = match outcome {
             "complete" => "completed",
@@ -2415,6 +2488,9 @@ fn milestone_lines(s: &ChatLoop) -> Vec<Utf16Text> {
                 None => String::new(),
             }
         )),
+        Utf16Text::from(
+            "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+        ),
         Utf16Text::from(
             "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
         ),
@@ -3773,6 +3849,21 @@ mod gate_plan_tests {
 mod loop_budget_tests {
     use super::*;
 
+    #[test]
+    fn measurement_bounds_and_round_trip() {
+        let mut state = fixture(None, None);
+        let mut value =
+            json!({"workId":"suite","unit":"tests","completed":18,"total":32,"milestone":1});
+        state.measurement = Some(measurement(&value).unwrap());
+        let doc = JsonDocument::parse(&wire(&state)).unwrap();
+        let saved = parse_at(&doc, doc.root).unwrap().measurement.unwrap();
+        assert_eq!(json!(saved), value);
+        value["completed"] = json!(33);
+        assert!(measurement(&value).is_none());
+        value["total"] = json!(9_007_199_254_740_992_u64);
+        assert!(measurement(&value).is_none());
+    }
+
     fn fixture(max_turns: Option<f64>, steering: Option<&str>) -> ChatLoop {
         ChatLoop {
             id: "loop-1".into(),
@@ -3780,6 +3871,7 @@ mod loop_budget_tests {
             criteria: vec!["criterion one".into(), "criterion two".into()],
             milestones: Some(vec!["first".into(), "second".into()]),
             completed_milestones: Some(1),
+            measurement: None,
             status: "running".into(),
             iteration: 4.0,
             revision: 9.0,

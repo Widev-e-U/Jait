@@ -1,0 +1,115 @@
+.loop-focus {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  color: hsl(var(--muted-foreground));
+  --loop-color: hsl(var(--primary));
+}
+.loop-focus:is([data-status="paused"], [data-status="stopped"], [data-status="waiting"], [data-status="Waiting"]) {
+  --loop-color: hsl(var(--muted-foreground));
+}
+.loop-focus:is([data-status="error"], [data-status="Stalled"]) {
+  --loop-color: hsl(var(--destructive));
+}
+.loop-plan {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .125rem;
+  padding: .375rem;
+  border-radius: var(--radius);
+  text-align: start;
+  transition: background-color var(--motion-feedback) var(--motion-ease-out);
+}
+.loop-plan:hover, .loop-plan[data-state="open"] { background: hsl(var(--muted) / .7); }
+.loop-plan:focus-visible { outline: 2px solid hsl(var(--ring)); }
+.loop-focus .loop-flag { min-width: 44px; min-height: 44px; }
+.loop-heading { display: none; }
+.loop-line, .loop-reading, .loop-count {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  min-width: 0;
+}
+.loop-line { color: hsl(var(--foreground)); }
+.loop-state { color: var(--loop-color); text-transform: capitalize; flex: none; }
+.loop-count { flex: none; gap: .125rem; }
+.loop-reading { flex-wrap: wrap; row-gap: 0; overflow-wrap: anywhere; }
+.loop-reading > :last-child:not(.loop-count) { flex: 1 1 0; }
+.loop-meter {
+  display: flex;
+  height: 4px;
+  margin-top: .25rem;
+  border-radius: 4px;
+  gap: 2px;
+  overflow: hidden;
+}
+.loop-meter > span { flex: 1; border-radius: inherit; }
+.loop-meter[data-measured], .loop-track { background: hsl(var(--border)); }
+.loop-meter[data-measured] > span { flex: 0 0 auto; transition: flex-basis var(--motion-overlay) var(--motion-ease-out); }
+.loop-fill, .loop-current { background: var(--loop-color); }
+.loop-current { opacity: .5; }
+.loop-meter > [data-live] { animation: loop-activity 1.8s ease-in-out infinite; }
+@keyframes loop-activity {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+.loop-focus:not([data-layout="phone"]) .loop-meter {
+  flex-direction: column;
+  width: 4px;
+  height: auto;
+  margin: 0;
+}
+.loop-focus[data-layout="side"] .loop-plan {
+  grid-template-columns: 4px minmax(0, 1fr);
+  column-gap: .75rem;
+  min-height: 52px;
+}
+.loop-focus[data-layout="side"] .loop-meter {
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+.loop-focus[data-layout="gutter"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+  flex: none;
+}
+.loop-focus[data-layout="gutter"] .loop-plan {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  grid-template-columns: 4px minmax(0, 1fr);
+  grid-template-rows: 44px auto auto;
+  column-gap: .75rem;
+  padding: 0 .5rem .75rem;
+}
+.loop-focus[data-layout="gutter"] .loop-flag { grid-column: 2; grid-row: 1; align-self: start; z-index: 1; }
+.loop-focus[data-layout="gutter"] .loop-heading { display: flex; align-items: center; gap: .25rem; grid-column: span 2; padding-inline-end: 3.25rem; }
+.loop-focus[data-layout="gutter"] .loop-meter { grid-column: 1; grid-row: 2 / 4; min-height: 7rem; }
+.loop-focus[data-layout="gutter"] :is(.loop-line, .loop-reading) { display: grid; align-content: start; gap: .375rem; }
+.loop-focus[data-layout="gutter"] .loop-count { display: none; }
+.loop-focus[data-layout="gutter"] .loop-line strong, .loop-focus[data-layout="gutter"] .loop-reading > :last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.loop-focus[data-layout="gutter"] .loop-line strong { font-size: .875rem; line-height: 1.25rem; }
+.loop-focus[data-layout="phone"] { container-type: inline-size; }
+@container (max-width: 21rem) {
+  .loop-plan:has([data-measured]) .loop-next { display: none; }
+}
+.loop-rail {
+  height: min(60%, 14rem);
+  width: 44px;
+  justify-content: center;
+  border-radius: var(--radius);
+}
+.loop-rail:hover { background: hsl(var(--muted) / .7); }
+.loop-rail:focus-visible { outline: 2px solid hsl(var(--ring)); }
+.loop-focus.loop-rail:not([data-layout]) .loop-meter { height: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .loop-plan, .loop-meter[data-measured] > span, .loop-meter > [data-live] { animation: none; transition: none; }
+}

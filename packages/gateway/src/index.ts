@@ -2,6 +2,7 @@ import { getStateDirectory } from "./state-directory.js";
 // Must be the very first import — patches globalThis.crypto before jose loads
 import "./crypto-polyfill.js";
 import { BrowserWorkflowService } from "./services/browser-workflows.js";
+import { privateBrowserContainers } from "./routes/browser-profiles.js";
 import { readTeamWork } from "./services/team-chat.js";
 import { intersectTeamTools, sessionTeamHandoffAuthority, teamProfileToolScope } from "./services/team-handoff-authority.js";
 
@@ -1879,7 +1880,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       const browsers = surfaceRegistry
         .listSurfaces()
         .filter((s) => s.type === "browser" && s.state === "running") as BrowserSurface[];
-      const activeContainers = new Set<string>();
+      const activeContainers = new Set<string>(privateBrowserContainers());
       for (const browser of browsers) {
         const liveView = browser.getLiveViewInfo();
         if (liveView?.containerName) activeContainers.add(liveView.containerName);

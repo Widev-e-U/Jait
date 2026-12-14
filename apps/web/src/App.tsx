@@ -3315,7 +3315,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       setChatPanel('')
       setOpenedAgentChat({ token, sessionId: knownSessionId, agentId })
       setAgentChatRevision(revision => revision + 1)
-      handleMobileChatClick()
+      if (isMobile) handleMobileChatClick()
       // An agent chat later moved into a project has projectId set: route it
       // through the project handler (which hydrates the project surface).
       // handleSelectPersonalSession refuses project sessions, so sending a

@@ -45,6 +45,9 @@ fn loop_view(s: &ChatLoop) -> Value {
     if let Some(max_turns) = s.max_turns {
         value["maxTurns"] = json!(max_turns);
     }
+    if let Some(measurement) = &s.measurement {
+        value["measurement"] = view(json!(measurement));
+    }
     if let Some(steering) = &s.steering {
         value["steering"] = units(steering);
     }
@@ -287,6 +290,17 @@ fn first_difference(a: &Value, b: &Value, path: &str) -> String {
 }
 fn goal() -> Value {
     json!({"op":"goal","user":"owner","input":{"goal":"  Finish work 😀  ","criteria":[" First test "," Second test "]}})
+}
+#[test]
+fn measured_checkpoints_match_reference_across_restart_and_scope_changes() {
+    compare(
+        json!({"steps":[goal(),
+        {"op":"check","user":"owner","input":{"revision":1,"outcome":"continue","summary":"Run","nextMessage":"Review","measurement":{"workId":"suite","unit":"tests","completed":18,"total":32,"milestone":0}}},
+        {"op":"restart"},{"op":"get","user":"owner"},
+        {"op":"check","user":"owner","input":{"revision":2,"outcome":"continue","summary":"Review","nextMessage":"Inspect","completedMilestones":1}},
+        {"op":"check","user":"owner","input":{"revision":3,"outcome":"continue","summary":"Invalid","nextMessage":"Inspect","measurement":{"workId":"suite","unit":"tests","completed":33,"total":32}}},
+        {"op":"get","user":"owner"}]}),
+    );
 }
 #[test]
 fn lifecycle_revisions_completion_and_manual_resumption_match_reference() {

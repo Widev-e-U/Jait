@@ -1,5 +1,26 @@
 # Native Rust gateway
 
+## Live browser checks with an operator adapter
+
+Build the gateway with `node packages/gateway-rust/run.mjs build` and the web UI
+with `bun run build` in `apps/web`. From the repository root, run
+`node tests/e2e/scripts/run-rust-gateway-smoke.mjs --manual` to serve the UI
+and API from the Rust binary with a separate database, project root and HOME.
+Use the printed URL and project path. Configure the intended OpenAI-compatible
+provider and model in this isolated UI. Ctrl+C removes the manual state.
+
+For ACP, add `--operator-acp` with `JAIT_ACP_COMMAND` set to a trusted adapter
+that can run with an empty HOME. `JAIT_ACP_ARGS` accepts a JSON string array.
+Keep credentials out of arguments. `JAIT_ACP_TYPE` is optional. Select the
+provider and model in the UI. The adapter runs on the host.
+
+Only `JAIT_ACP_TERMINAL=1` opts this adapter into Jait's `terminal.run` tool.
+Use a project chat with write access. Ask mode, handoffs and question branches
+are excluded. Each command needs approval and runs in the foreground until it
+finishes or the turn ends. Check the streamed tool events, approval prompt,
+terminal output and final reply for both providers. Automated `--fixture-acp`
+runs use a test adapter and cannot establish live provider compatibility.
+
 ## Chat and thread transcript detail
 
 The chat history summary media type and the thread transcript view page through
