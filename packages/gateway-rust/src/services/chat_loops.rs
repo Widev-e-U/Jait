@@ -190,7 +190,10 @@ fn integer(doc: &JsonDocument, id: usize, minimum: f64) -> Option<f64> {
     let JsonValue::Number(n) = doc.nodes[id] else {
         return None;
     };
-    (n.fract() == 0.0 && (minimum..=9_007_199_254_740_991.0).contains(&n)).then_some(n)
+    // Zod `.int()` rejects magnitudes beyond the JS safe-integer range even
+    // though they are integral doubles; mirror that bound here.
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    (n.is_finite() && n.fract() == 0.0 && n >= minimum && n <= MAX_SAFE_INTEGER).then_some(n)
 }
 fn parse_monitor(doc: &JsonDocument, id: usize) -> Option<LoopMonitor> {
     let get = |key| field(doc, id, key);
@@ -688,13 +691,13 @@ fn build_agent_checks(
                     }
                     Some(n) => {
                         if n.fract() != 0.0 {
-                            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+                            issues.push(json!({"expected":"int","format":"safeint","code":"invalid_type","path":path,"message":"Invalid input: expected int, received number"}));
                         }
                         if n <= 0.0 {
-                            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+                            issues.push(json!({"origin":"number","code":"too_small","minimum":0,"inclusive":false,"path":path,"message":"Too small: expected number to be >0"}));
                         }
                         if n > 3600.0 {
-                            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+                            issues.push(json!({"origin":"number","code":"too_big","maximum":3600,"inclusive":true,"path":path,"message":"Too big: expected number to be <=3600"}));
                         }
                         Some(n)
                     }
@@ -742,13 +745,13 @@ fn normalize_user_check(
     if let Some(n) = timeout {
         let path = vec![json!("timeoutSeconds")];
         if n.fract() != 0.0 {
-            issues.push(json!({"code":"invalid_type","expected":"integer","received":"float","message":"Expected integer, received float","path":path}));
+            issues.push(json!({"expected":"int","format":"safeint","code":"invalid_type","path":path,"message":"Invalid input: expected int, received number"}));
         }
         if n <= 0.0 {
-            issues.push(json!({"code":"too_small","minimum":0,"type":"number","inclusive":false,"exact":false,"message":"Number must be greater than 0","path":path}));
+            issues.push(json!({"origin":"number","code":"too_small","minimum":0,"inclusive":false,"path":path,"message":"Too small: expected number to be >0"}));
         }
         if n > 3600.0 {
-            issues.push(json!({"code":"too_big","maximum":3600,"type":"number","inclusive":true,"exact":false,"message":"Number must be less than or equal to 3600","path":path}));
+            issues.push(json!({"origin":"number","code":"too_big","maximum":3600,"inclusive":true,"path":path,"message":"Too big: expected number to be <=3600"}));
         }
     }
     schema_result(issues)?;
@@ -785,23 +788,26 @@ fn type_name(value: Option<&Value>) -> &'static str {
 }
 fn type_issue(expected: &str, value: Option<&Value>, path: Vec<Value>) -> Value {
     let received = type_name(value);
-    json!({"code":"invalid_type","expected":expected,"received":received,"path":path,
-        "message":if received=="undefined"{"Required".to_owned()}else{format!("Expected {expected}, received {received}")}})
+    json!({"expected":expected,"code":"invalid_type","path":path,
+        "message":format!("Invalid input: expected {expected}, received {received}")})
 }
 fn size_issue(kind: &str, minimum: bool, bound: usize, path: Vec<Value>) -> Value {
-    let relation = if minimum { "at least" } else { "at most" };
     let what = if kind == "string" {
-        format!("String must contain {relation} {bound} character(s)")
+        if minimum {
+            format!("Too small: expected string to have >={bound} characters")
+        } else {
+            format!("Too big: expected string to have <={bound} characters")
+        }
+    } else if minimum {
+        format!("Too small: expected array to have >={bound} items")
     } else {
-        format!("Array must contain {relation} {bound} element(s)")
+        format!("Too big: expected array to have <={bound} items")
     };
-    let mut issue = json!({"code":if minimum{"too_small"}else{"too_big"}});
+    let mut issue = json!({"origin":kind,"code":if minimum{"too_small"}else{"too_big"}});
     issue[if minimum { "minimum" } else { "maximum" }] = json!(bound);
-    issue["type"] = json!(kind);
     issue["inclusive"] = json!(true);
-    issue["exact"] = json!(false);
-    issue["message"] = json!(what);
     issue["path"] = json!(path);
+    issue["message"] = json!(what);
     issue
 }
 fn string_input(
@@ -1177,7 +1183,15 @@ impl<'a> ChatLoopService<'a> {
         Ok(SessionService::new(self.db)
             .get(id, user)
             .map_err(|e| e.to_string())?
-            .and_then(|s| read_chat_loop(s.metadata.as_deref())))
+            .and_then(|s| read_chat_loop(s.metadata.as_deref()))
+            .map(|mut state| {
+                // Older goals use their acceptance criteria as milestones
+                // until saved again (mirrors the reference `get`).
+                if state.milestones.is_none() {
+                    state.milestones = Some(state.criteria.clone());
+                }
+                state
+            }))
     }
     /// Advance continuation bookkeeping for a turn that needs no external review.
     /// A missing result leaves dispatch idle, including when a configured review is due.
@@ -1535,8 +1549,8 @@ impl<'a> ChatLoopService<'a> {
             ChatLoop {
                 id: Utf16Text::from(key),
                 goal,
+                milestones: Some(criteria.clone()),
                 criteria,
-                milestones: Some(milestones),
                 completed_milestones: Some(0),
                 status: "running".into(),
                 iteration: 0.0,
@@ -2200,13 +2214,9 @@ impl<'a> ChatLoopService<'a> {
             {
                 *check_results = Some(gate.persisted_json(accepted));
             }
-            let stopped = monitor.status == "unavailable" || (!accepted && stalled >= 3.0);
+            let stopped = !accepted && stalled >= 3.0;
             let rejected = monitor.status == "rejected";
-            let pause_reason = if monitor.status == "unavailable" {
-                String::from_utf16_lossy(&monitor.reason.0)
-            } else {
-                "Loop paused after three stalled checkpoints. Review the goal and explicitly resume.".into()
-            };
+            let pause_reason = String::from_utf16_lossy(&monitor.reason.0);
             let missing = monitor
                 .criteria_passed
                 .iter()
@@ -2783,6 +2793,18 @@ impl LoopGatePlan {
 }
 
 impl PreparedLoopCheck {
+    /// Map a review aborted mid-flight to the unavailable outcome the
+    /// TypeScript catch-around-review produces. The abort reason (which
+    /// may carry private diagnostic text) is never persisted or returned;
+    /// the commit path turns this monitor into the paused/"unavailable"
+    /// checkpoint, exactly like a reviewer failure.
+    pub fn apply_cancellation(&mut self) {
+        self.monitor.status = "unavailable".into();
+        self.monitor.reason = Utf16Text::from(
+            "System One review unavailable, cancelled, invalid, or too large. Review the checkpoint and resume explicitly to retry.",
+        );
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn gate_plan(&self) -> Result<LoopGatePlan, String> {
         if self.input["outcome"] != "complete" || self.user.as_deref().is_none_or(str::is_empty) {

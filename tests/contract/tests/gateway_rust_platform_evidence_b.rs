@@ -1027,14 +1027,10 @@ mod voice_assistant_tools {
         let effects = session
             .provider(&json!({"type":"conversation.item.input_audio_transcription.completed","transcript":"hey jade"}))
             .expect("transcription accepted");
-        assert_eq!(effects.len(), 2);
-        assert!(matches!(&effects[0], Effect::SaveTranscript(message)
-            if message.role == TranscriptRole::User && message.content == "hey Jait"));
-        assert_eq!(
-            effects[1],
-            Effect::Client(
-                json!({"type":"transcript","role":"user","text":"hey Jait","final":true})
-            )
+        assert_eq!(effects.len(), 1);
+        assert!(
+            matches!(&effects[0], Effect::SaveTranscript { message, publish: true }
+            if message.role == TranscriptRole::User && message.content == "hey Jait")
         );
     }
 

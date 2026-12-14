@@ -1950,6 +1950,9 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
+        // 511 = `getTableColumns` extraction over all 58 exports in
+        // packages/gateway/src/db/schema.ts (drizzle-orm 0.45.4); per-table
+        // column keys and order match the TS extraction exactly.
         assert_eq!(columns.len(), 511);
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
         assert_eq!(extra.len(), 82);

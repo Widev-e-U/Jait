@@ -25,9 +25,9 @@ async function load(){
   if(!built.success)throw Error(built.logs.join('\n'));
   const code=await built.outputs[0].text();
   const path=new URL('../../../.jait/artifacts/gateway-rust/chat-loops/fixtures/'+createHash('sha256').update(code).digest('hex')+'.mjs',import.meta.url);
-  const temp=new URL(`${path.href}.${process.pid}.tmp`);
-  await Bun.write(temp,code);
-  await rename(temp,path);
+  const tmp=new URL(path.href+'.tmp-'+process.pid+'-'+Math.random().toString(36).slice(2));
+  await Bun.write(tmp,code);
+  await rename(tmp,path);
   return import(path.href);
  })();
 }
