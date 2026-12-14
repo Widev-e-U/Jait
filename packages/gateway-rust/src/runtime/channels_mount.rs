@@ -1383,22 +1383,18 @@ impl McpBearerAuth {
             .and_then(|grants| grants.lookup(token))
             .ok_or_else(denied)?;
         let session = grant.scope.chat_session.as_str();
-        if grant.revoked.is_cancelled()
-            || headers
-                .get_all("x-jait-session-id")
-                .iter()
-                .any(|value| value.to_str().ok() != Some(session))
+        if headers
+            .get_all("x-jait-session-id")
+            .iter()
+            .any(|value| value.to_str().ok() != Some(session))
             || query.get("sessionId").is_some_and(|id| id != session)
         {
             return Err(denied());
         }
-        let scope = grant.scope.clone();
-        let allowed = self
-            .auth
-            .with_database(move |db| super::tools_mount::paired_mcp_scope_is_current(db, &scope))
+        if !super::tools_mount::paired_mcp_grant_is_current(&self.auth, &grant)
             .await
-            .map_err(|_| internal_error())?;
-        if !allowed || grant.revoked.is_cancelled() {
+            .map_err(|_| internal_error())?
+        {
             return Err(denied());
         }
         Ok(crate::routes::mcp_server::McpToolContext {

@@ -333,7 +333,7 @@ fn paired_attachment_project(
 }
 
 /// Revalidate the paired provider's original binding using persisted authority.
-pub(crate) fn paired_mcp_scope_is_current(
+fn paired_mcp_scope_is_current(
     db: &rusqlite::Connection,
     scope: &crate::providers::paired_mcp::Scope,
 ) -> rusqlite::Result<bool> {
@@ -371,6 +371,23 @@ pub(crate) fn paired_mcp_scope_is_current(
                 && project.node == scope.node
         }),
     )
+}
+
+/// Check persisted provider authority and lease revocation together. Callers must
+/// run this again after any consent wait, before dispatching a paired effect.
+pub(crate) async fn paired_mcp_grant_is_current(
+    auth: &AuthState,
+    grant: &crate::providers::paired_mcp::Grant,
+) -> Result<bool, String> {
+    if grant.revoked.is_cancelled() {
+        return Ok(false);
+    }
+    let scope = grant.scope.clone();
+    let current = auth
+        .with_database(move |db| paired_mcp_scope_is_current(db, &scope))
+        .await
+        .map_err(|_| "Could not verify paired provider authority".to_owned())?;
+    Ok(current && !grant.revoked.is_cancelled())
 }
 
 fn enforce_paired_attachment_authority(
