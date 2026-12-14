@@ -92,8 +92,18 @@ pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(
             " AND id NOT IN (SELECT message_id FROM rust_chat_fork_messages WHERE session_id=?1)",
         );
     }
-    sql.push(')');
-    let foreign: bool = db.query_row(&sql, params![session, prefix], |row| row.get(0))?;
+    // A caller-chosen message ID alone must never admit foreign model history.
+    sql.push_str(
+        " AND NOT (role='assistant' AND EXISTS (
+        SELECT 1 FROM session_events e WHERE e.session_id=?1 AND e.type=?3
+        AND json_extract(e.payload,'$.id')=messages.id
+        AND json_extract(e.payload,'$.content')=messages.content)))",
+    );
+    let foreign: bool = db.query_row(
+        &sql,
+        params![session, prefix, super::chat_store::INVITED_REPLY],
+        |row| row.get(0),
+    )?;
     if foreign {
         return Err("Existing non-native model history requires an explicit importer".into());
     }

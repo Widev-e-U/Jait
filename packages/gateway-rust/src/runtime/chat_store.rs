@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const EVENT_TYPE: &str = "rust.chat.message";
+pub(super) const INVITED_REPLY: &str = "rust.chat.invited";
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_EVENTS: usize = 512;
 pub(super) const STREAM_EVENT_TYPE: &str = "rust.chat.stream";
@@ -36,8 +37,8 @@ const FORK_MODEL_ROWS: &str = "FROM rust_chat_fork_messages f
 
 fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usize, usize), Error> {
     let (mut count, mut bytes): (i64, i64) = db.query_row(
-        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-        params![session, EVENT_TYPE],
+        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type IN (?,?)",
+        params![session, EVENT_TYPE, INVITED_REPLY],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if has_fork {
@@ -54,6 +55,59 @@ fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usiz
         usize::try_from(count).map_err(|_| "Invalid stored history count")?,
         usize::try_from(bytes).map_err(|_| "Invalid stored history size")?,
     ))
+}
+
+/// The caller owns the message transaction. A model record identifies the native
+/// assistant row even after a restart. The adjacent stream record drives replay.
+pub(super) fn record_invited_reply(
+    tx: &rusqlite::Transaction<'_>,
+    owner: &str,
+    session: &str,
+    id: &str,
+    content: &str,
+    persona: &Value,
+) -> Result<super::chat_events::Frame, Error> {
+    require_owner(tx, owner, session)?;
+    let history = json!({"id":id,"content":content}).to_string();
+    let data =
+        json!({"type":"invited_reply","id":id,"content":content,"persona":persona}).to_string();
+    let (count, bytes) = history_usage(tx, session, has_fork_messages(tx)?)?;
+    if count >= MAX_HISTORY_EVENTS
+        || bytes.saturating_add(history.len()) > MAX_HISTORY_BYTES
+        || history.len() > MAX_EVENT_BYTES
+    {
+        return Err("Insufficient history space for invited reply".into());
+    }
+    // Leave room for the active turn's terminal frame.
+    let (count, bytes): (i64,i64) = tx.query_row(
+        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+        params![session, STREAM_EVENT_TYPE], |row| Ok((row.get(0)?,row.get(1)?)),
+    )?;
+    if data.len() > MAX_STREAM_EVENT_BYTES
+        || count >= MAX_STREAM_EVENTS - 1
+        || bytes > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 - data.len() as i64
+    {
+        return Err("Insufficient stream space for invited reply".into());
+    }
+    let log_id: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(log_id),0)+2 FROM session_events WHERE session_id=?",
+        [session],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO session_events(session_id,log_id,type,payload,created_at)
+                VALUES(?1,?2-1,?3,?4,?5),(?1,?2,?6,?7,?5)",
+        params![
+            session,
+            log_id,
+            INVITED_REPLY,
+            history,
+            chrono::Utc::now().timestamp_millis(),
+            STREAM_EVENT_TYPE,
+            data
+        ],
+    )?;
+    Ok(super::chat_events::Frame { log_id, data })
 }
 
 pub(crate) fn synthetic_request_frame(notice: Option<&str>) -> Value {
@@ -413,21 +467,31 @@ impl SqliteTurnStore {
                               OR (json_extract(payload,'$.type')='activity' AND json_extract(payload,'$.kind')='plan'))
                        ORDER BY log_id DESC LIMIT 96
                      ), history AS (
-                       SELECT log_id,type,payload FROM session_events WHERE session_id=?1 AND type=?2
+                       SELECT log_id,type,payload FROM session_events WHERE session_id=?1 AND type IN (?2,?4)
                        UNION ALL SELECT log_id,type,payload FROM provider_frames
                      )
                      SELECT log_id,type,payload,length(CAST(payload AS BLOB)) FROM history ORDER BY log_id"
                 )?;
-                let mut rows = statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE])?;
+                let mut rows = statement.query(params![session, EVENT_TYPE, STREAM_EVENT_TYPE, INVITED_REPLY])?;
                 let mut provider = super::chat_recovery::ProviderHistory::default();
                 let mut has_request = false;
+                let mut replies = Vec::new();
                 while let Some(row) = rows.next()? {
                     let length: i64 = row.get(3)?;
                     if !(0..=MAX_EVENT_BYTES as i64).contains(&length) {
                         return Err("Stored turn event exceeds migration runtime limits".into());
                     }
                     let value: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
-                    if row.get::<_, String>(1)? == STREAM_EVENT_TYPE {
+                    let kind: String = row.get(1)?;
+                    if kind == INVITED_REPLY {
+                        // A notification arriving during a tool call belongs after its results.
+                        replies.push(TurnEvent::Assistant {
+                            content: value["content"].as_str().ok_or("Missing invited reply")?.to_owned(),
+                            thinking: String::new(), tool_calls: vec![],
+                        });
+                        continue;
+                    }
+                    if kind == STREAM_EVENT_TYPE {
                         if has_request {
                             provider.observe(row.get(0)?, &value);
                         }
@@ -439,6 +503,7 @@ impl SqliteTurnStore {
                     let event = serde_json::from_value(value["event"].clone())?;
                     if matches!(event, TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }) {
                         provider.finish_turn(&mut events);
+                        events.append(&mut replies);
                         has_request = true;
                     }
                     if !matches!(event, TurnEvent::SyntheticUser { .. }) {
@@ -446,6 +511,7 @@ impl SqliteTurnStore {
                     }
                 }
                 provider.finish_turn(&mut events);
+                        events.append(&mut replies);
             }
             tx.commit()?;
             Ok(events)
@@ -1842,6 +1908,64 @@ mod tests {
         }).await.unwrap();
         assert!(bytes <= MAX_STREAM_BYTES);
         auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invited_reply_survives_restart_after_the_active_tool_sequence() {
+        let path = artifact_database();
+        let auth = open(&path);
+        let adapter = store(&auth);
+        let user = TurnEvent::User {
+            content: "inspect".into(),
+        };
+        let call = TurnEvent::Assistant {
+            content: String::new(),
+            thinking: String::new(),
+            tool_calls: vec![OpenAiToolCall {
+                id: "call".into(),
+                kind: "function".into(),
+                function: OpenAiFunction {
+                    name: "file.read".into(),
+                    arguments: "{}".into(),
+                },
+            }],
+        };
+        let result = TurnEvent::Tool {
+            tool_call_id: "call".into(),
+            name: "file.read".into(),
+            result: ToolResult::message(true, "ok"),
+        };
+        adapter.append(user.clone()).await.unwrap();
+        adapter.append(call.clone()).await.unwrap();
+        auth.with_database(|db| {
+            let tx = db.unchecked_transaction()?;
+            let id = "thread-briefing:review";
+            let persona = json!({"id":"helper"});
+            tx.execute("INSERT INTO messages(id,session_id,role,content,persona,created_at) VALUES(?,'session','assistant','ready',?,'2026-10-21T00:00:00Z')",params![id,persona.to_string()])?;
+            assert!(require_native_history(&tx,"session").is_err());
+            assert!(record_invited_reply(&tx,"other","session",id,"ready",&persona).is_err());
+            record_invited_reply(&tx,"owner","session",id,"ready",&persona)?;
+            require_native_history(&tx,"session")?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        adapter.append(result.clone()).await.unwrap();
+        let next = TurnEvent::User {
+            content: "continue".into(),
+        };
+        adapter.append(next.clone()).await.unwrap();
+        auth.shutdown().await.unwrap();
+        let reopened = open(&path);
+        let reply = TurnEvent::Assistant {
+            content: "ready".into(),
+            thinking: String::new(),
+            tool_calls: vec![],
+        };
+        assert_eq!(
+            store(&reopened).load().await.unwrap(),
+            vec![user, call, result, reply, next]
+        );
+        reopened.shutdown().await.unwrap();
     }
 
     #[tokio::test]

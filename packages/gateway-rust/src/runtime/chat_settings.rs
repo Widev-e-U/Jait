@@ -77,6 +77,7 @@ pub struct SettingsChatFactory {
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     email: Option<super::chat_tools::EmailToolMount>,
+    notifications: Option<super::team_chat_mount::notify::Publisher>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -184,12 +185,28 @@ impl SettingsChatFactory {
             messenger: None,
             calendar: None,
             email: None,
+            notifications: None,
             loops: None,
         }
     }
 
     pub(crate) fn with_acp_mcp(mut self, grants: super::acp_mcp::Grants) -> Self {
         self.acp_mcp = Some(grants);
+        self
+    }
+
+    pub(crate) fn with_notifications(
+        mut self,
+        chat_events: Arc<super::chat_events::EventBus>,
+        events: crate::routes::repositories::RepositoryEventSink,
+        send: super::chat_completion::UserNotificationSink,
+    ) -> Self {
+        self.notifications = Some(super::team_chat_mount::notify::Publisher {
+            chat_events,
+            db: self.auth.worker(),
+            events,
+            send,
+        });
         self
     }
 
@@ -322,6 +339,9 @@ impl SettingsChatFactory {
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                 decision_db: Some(self.auth.worker()),
+                notify: self.notifications.clone().map(|publisher| {
+                    publisher.bind(selection.persona_binding.clone(), selection.handoff.clone())
+                }),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 email: self.email.clone(),
@@ -700,6 +720,9 @@ impl ChatFactory for SettingsChatFactory {
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     decision_db: Some(self.auth.worker()),
+                    notify: self.notifications.clone().map(|publisher| {
+                        publisher.bind(selection.persona_binding.clone(), selection.handoff.clone())
+                    }),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     email: self.email.clone(),

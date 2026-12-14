@@ -5,6 +5,7 @@
 //! `persona_agents`; delivery fan-out creates idle `agent_threads` rows owned by the caller. The
 //! Node delivery dispatcher (which starts those threads) is part of the execution runtime and is
 //! not mounted here, so a posted message is recorded and routed but no agent turn runs yet.
+pub(crate) mod notify;
 pub mod persona_self_check;
 use crate::routes::auth::{self, AuthState, response};
 use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};

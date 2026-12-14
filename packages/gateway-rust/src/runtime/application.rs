@@ -1368,6 +1368,7 @@ impl Application {
         let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
             .ok()
             .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
+        let chat_events = super::chat_events::EventBus::new();
         let mut persona_factory = None;
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1386,6 +1387,14 @@ impl Application {
                     .with_messenger(messenger_bridge.clone())
                     .with_calendar(calendar_tools.clone())
                     .with_email(email_tools.clone())
+                    .with_notifications(
+                        chat_events.clone(),
+                        repository_events.clone(),
+                        super::chat_completion::user_notification_sink(
+                            ws_hub.clone(),
+                            mobile_push.clone(),
+                        ),
+                    )
                     .with_saved_loops(
                         repository_events.clone(),
                         {
@@ -1467,6 +1476,7 @@ impl Application {
                             state_dir.clone(),
                         ));
                     }
+                    chat.events = chat_events;
                     chat.turn_skills = turn_skills.clone();
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
@@ -1475,10 +1485,6 @@ impl Application {
                         .and_then(|routes| routes.claim.clone());
                     chat.completion = Some(super::chat_completion::completion_sink(
                         auth.worker(),
-                        ws_hub.clone(),
-                        mobile_push.clone(),
-                    ));
-                    chat.thread_completion = Some(super::chat_completion::user_notification_sink(
                         ws_hub.clone(),
                         mobile_push.clone(),
                     ));

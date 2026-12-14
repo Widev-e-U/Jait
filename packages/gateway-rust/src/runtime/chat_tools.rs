@@ -613,35 +613,45 @@ pub(crate) fn enforce_turn_authority(
     default_root: std::path::PathBuf,
     selection: &crate::routes::chat::TurnSelection,
 ) {
-    let Some(binding) = selection.persona_binding.clone() else {
-        return enforce_session_authority(executor, auth, default_root);
-    };
     let project = session_effect_authority(auth.clone(), default_root);
-    let admitted = selection.handoff.clone();
     Arc::get_mut(executor)
         .expect("new executor must be uniquely owned")
-        .set_effect_authority(Arc::new(move |ctx| {
-            let check = project(ctx);
-            let auth = auth.clone();
-            let owner = ctx.user_id.clone();
-            let session = ctx.session_id.clone();
-            let binding = binding.clone();
-            let grant = admitted.clone();
-            Box::pin(async move {
-                check.await?;
-                if auth
-                    .with_database(move |db| {
-                        Ok(binding.current(db, &owner, &session, grant.as_ref())?)
-                    })
-                    .await
-                    .unwrap_or(false)
-                {
-                    Ok(())
-                } else {
-                    Err("Agent permissions changed during this turn".to_owned())
-                }
-            })
-        }));
+        .set_effect_authority(turn_effect_authority(auth, project, Some(selection)));
+}
+
+/// Keep the caller's project checks, including any pinned project ID, when
+/// rechecking the saved agent after consent on a provider tool request.
+pub(crate) fn turn_effect_authority(
+    auth: crate::routes::auth::AuthState,
+    project: crate::security::consent_executor::EffectAuthority,
+    selection: Option<&crate::routes::chat::TurnSelection>,
+) -> crate::security::consent_executor::EffectAuthority {
+    let Some(binding) = selection.and_then(|s| s.persona_binding.clone()) else {
+        return project;
+    };
+    let admitted = selection.and_then(|s| s.handoff.clone());
+    Arc::new(move |ctx| {
+        let check = project(ctx);
+        let auth = auth.clone();
+        let owner = ctx.user_id.clone();
+        let session = ctx.session_id.clone();
+        let binding = binding.clone();
+        let grant = admitted.clone();
+        Box::pin(async move {
+            check.await?;
+            if auth
+                .with_database(move |db| {
+                    Ok(binding.current(db, &owner, &session, grant.as_ref())?)
+                })
+                .await
+                .unwrap_or(false)
+            {
+                Ok(())
+            } else {
+                Err("Agent permissions changed during this turn".to_owned())
+            }
+        })
+    })
 }
 
 pub(crate) fn session_effect_authority(
@@ -732,6 +742,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub disabled_tools: HashSet<String>,
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
+    pub notify: Option<super::team_chat_mount::notify::Bound>,
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
@@ -780,6 +791,7 @@ pub(crate) fn project_tools_with_terminals(
         terminals,
         proposal_db,
         decision_db,
+        notify,
         messenger,
         calendar,
         email,
@@ -843,6 +855,12 @@ pub(crate) fn project_tools_with_terminals(
                 .iter()
                 .map(|definition| turn_tool(definition, "")),
         );
+    }
+    if notify.is_some() {
+        turn_tools.push(turn_tool(
+            &super::team_chat_mount::notify::definition(),
+            "user.notify",
+        ));
     }
     let question_context = crate::tools::user_ask::AskContext {
         session_id: session_id.to_owned(),
@@ -992,6 +1010,12 @@ pub(crate) fn project_tools_with_terminals(
                             }
                         }));
                     }
+                }
+                if let Some(notify)=notify {
+                    registry.register(super::team_chat_mount::notify::definition(), Rc::new(move |_,input,ctx|{
+                        let notify=notify.clone(); let execution=ctx.capabilities.execution().clone();let input=input.value();
+                        Box::pin(async move {Ok(rendered_result(notify.execute(input,execution).await))})
+                    }));
                 }
                 if let Some(database) = decision_db {
                     registry.register(
@@ -1214,6 +1238,12 @@ pub(crate) fn project_tools_with_terminals(
             ConsentLevel::None,
             Risk::Low,
             "Read an existing project skill or stage a change for owner review",
+        ),
+        permission(
+            "user.notify",
+            ConsentLevel::None,
+            Risk::Low,
+            "Send a saved agent update to the owner",
         ),
         permission(
             "user.ask",

@@ -142,6 +142,12 @@ impl Model {
         self.requests.lock().unwrap().push(body);
         let event = if exhaust_rounds {
             tool_call_for(&call_id, "fixture_unavailable_tool", json!({}))
+        } else if last["role"] == "tool" && last["tool_call_id"] == "notify_first" {
+            tool_call_for(
+                "notify_retry",
+                "user_notify",
+                json!({"message":"Replacement text", "completion":true}),
+            )
         } else if last["role"] == "tool" {
             text_event("Note written.")
         } else {
@@ -175,6 +181,11 @@ impl Model {
                     text_event("Background completion handled.")
                 }
                 content if content.contains("steer please") => text_event("Steered answer."),
+                content if content.contains("send the explicit result") => tool_call_for(
+                    "notify_first",
+                    "user_notify",
+                    json!({"message":"Review is ready", "completion":true}),
+                ),
                 content if content.contains("follow up please") => {
                     text_event("Follow-up answered.")
                 }
@@ -3196,32 +3207,93 @@ async fn busy_chat_send_queues_and_the_finished_turn_starts_it_through_the_binar
 }
 
 #[tokio::test]
-async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_runner() {
-    let (model_base, model_task) = serve_model(Model::default()).await;
+async fn persona_thread_finishes_quietly_without_user_notify() {
+    let (url, server) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &url).await;
+    let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+    let mut progress = WsClient::connect(base, &owner).await;
+    let (status, body) = post_json(
+        &client,
+        base,
+        &owner,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message":"follow up please"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    progress
+        .activities_before_status(&thread, "completed")
+        .await;
+    let mut socket = WsClient::connect(base, &owner).await;
+    socket
+        .send(
+            json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}}),
+        )
+        .await;
+    let snapshot = socket.until("notification.snapshot", WAIT).await.unwrap();
+    assert_eq!(snapshot["payload"]["deliveries"], json!([]));
+    server.abort();
+}
+
+#[tokio::test]
+async fn persona_notification_survives_reconnect_and_is_owned_by_the_runner() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
     let gateway = Gateway::start();
     let client = client();
     let base = &gateway.base;
     let owner = register(&client, base).await;
     configure_model(&client, base, &owner, &model_base).await;
-    let (thread, _) = new_thread(&client, base, &owner, &gateway.directory).await;
+    save_helper_with_tools(&client, base, &owner, json!(["user.notify"])).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let (status,created)=post_json(&client,base,&owner,"/api/threads",json!({"title":"thread turn","providerId":"jait","sessionId":session,"personaAgentId":"helper"})).await;
+    assert_eq!(status, 201, "{created}");
+    let thread = created["id"].as_str().unwrap();
+    let mut progress = WsClient::connect(base, &owner).await;
     let stranger = register_stranger(&client, base, &owner).await;
     let mut socket = WsClient::connect(base, &owner).await;
     let mut stranger_socket = WsClient::connect(base, &stranger).await;
     let subscribe =
         json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}});
+    let (_, chat) = post_json(
+        &client,
+        base,
+        &owner,
+        "/api/persona-agents/helper/chat",
+        json!({}),
+    )
+    .await;
+    let direct = chat["sessionId"].as_str().unwrap();
+    let url = format!("{base}/api/sessions/{direct}/events");
+    assert_eq!(
+        client
+            .get(&url)
+            .bearer_auth(&stranger)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let mut replies = client.get(&url).bearer_auth(&owner).send().await.unwrap();
+    assert_eq!(replies.status(), 200);
     let mut previous_id = None;
 
-    for _ in 0..2 {
+    for run in 1..=2 {
         let (status, body) = post_json(
             &client,
             base,
             &owner,
             &format!("/api/threads/{thread}/start"),
-            json!({"message":"follow up please"}),
+            json!({"message":"send the explicit result"}),
         )
         .await;
         assert_eq!(status, 200, "{body}");
-        let activities = socket.activities_before_status(&thread, "completed").await;
+        let activities = progress.activities_before_status(thread, "completed").await;
         let started_at = activities
             .iter()
             .find(|activity| activity["activity"]["payload"]["role"] == "user")
@@ -3230,11 +3302,43 @@ async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_r
             .unwrap();
         let id = format!("thread-complete:{thread}:{started_at}");
         assert_ne!(previous_id.as_deref(), Some(id.as_str()));
-        let live = socket.until("notification", WAIT).await.unwrap();
+        let live = socket
+            .until("notification", WAIT)
+            .await
+            .unwrap_or_else(|| panic!("{}", model.tool_results()));
+        let reply = read_invited_reply(&mut replies).await;
+        assert_eq!(reply["id"], format!("thread-briefing:{id}"));
+        assert_eq!(reply["content"], "Review is ready");
+        assert_eq!(reply["persona"]["id"], "helper");
+        assert_eq!(reply["persona"]["sourceThreadId"], thread);
+        assert!(reply.get("replay").is_none());
+        if run == 1 {
+            replies = client
+                .get(&url)
+                .bearer_auth(&owner)
+                .header("Last-Event-ID", "0")
+                .send()
+                .await
+                .unwrap();
+            let mut replay = read_invited_reply(&mut replies).await;
+            assert_eq!(
+                replay.as_object_mut().unwrap().remove("replay"),
+                Some(json!(true))
+            );
+            assert_eq!(replay, reply);
+        }
+        let messages = session_messages(&client, base, &owner, direct).await;
+        assert_eq!(
+            messages.matches("Review is ready").count(),
+            run,
+            "{messages}"
+        );
+        assert!(!messages.contains("Replacement text"));
+        assert!(model.tool_results().to_string().contains("already posted"));
         let expected = json!({
-            "id": id, "synchronized": true, "kind": "completion", "includeToast": true,
-            "link": format!("/threads?threadId={thread}"), "title": "Thread finished",
-            "body": "thread turn", "level": "success",
+            "id": id, "synchronized": true, "includeToast": true,
+            "link": format!("/chat?sessionId={direct}"), "title": "Helper",
+            "body": "Review is ready", "agentId":"helper", "agentName":"Helper", "agentAvatar":"Nova"
         });
         assert_eq!(live["sessionId"], "");
         assert_eq!(live["payload"], expected);
@@ -3285,6 +3389,19 @@ async fn thread_completion_notification_survives_reconnect_and_is_owned_by_the_r
         );
         previous_id = Some(id);
     }
+    let (status, events) = chat_send(&client, base, &owner, direct, "follow up please").await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let requests = model.requests.lock().unwrap();
+    let messages = requests.last().unwrap()["messages"].as_array().unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m["role"] == "assistant" && m["content"] == "Review is ready")
+            .count(),
+        2,
+        "{messages:?}"
+    );
     model_task.abort();
 }
 
@@ -5505,6 +5622,28 @@ async fn web_shaped_acp_turn_runs_the_registered_provider_through_the_binary() {
     assert_eq!(body["error"], "MESSAGE_ID_ALREADY_EXISTS", "{body}");
 }
 
+async fn read_invited_reply(response: &mut reqwest::Response) -> Value {
+    tokio::time::timeout(WAIT, async {
+        let mut pending = Vec::new();
+        while let Some(chunk) = response.chunk().await.unwrap() {
+            pending.extend_from_slice(&chunk);
+            while let Some(end) = pending.windows(2).position(|bytes| bytes == b"\n\n") {
+                let events = stream_events(std::str::from_utf8(&pending[..end]).unwrap());
+                pending.drain(..end + 2);
+                if let Some(reply) = events
+                    .into_iter()
+                    .find(|event| event["type"] == "invited_reply")
+                {
+                    return reply;
+                }
+            }
+        }
+        panic!("Chat stream ended before invited reply")
+    })
+    .await
+    .expect("invited reply")
+}
+
 async fn read_chat_sse_turn(mut response: reqwest::Response) -> Vec<Value> {
     let mut events = Vec::new();
     let mut pending = Vec::new();
@@ -5925,9 +6064,17 @@ async fn persona_self_check_starts_a_supervised_owned_turn_on_restart() {
 }
 
 async fn save_helper(client: &reqwest::Client, base: &str, token: &str) -> Value {
+    save_helper_with_tools(client, base, token, json!(["file.read"])).await
+}
+async fn save_helper_with_tools(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    tools: Value,
+) -> Value {
     let (status,profile)=send_json(client.put(format!("{}/api/persona-agents/helper",base)).bearer_auth(token).json(&json!({
         "name":"Helper", "persona":"Review the weekly agenda", "avatar":"Nova", "providerId":"jait", "model":"test-model",
-        "requiresApproval":false,"paused":false,"repositoryIds":[],"skillIds":[],"allowedTools":["file.read"],
+        "requiresApproval":false,"paused":false,"repositoryIds":[],"skillIds":[],"allowedTools":tools,
         "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":[]
     }))).await;
     assert_eq!(status, 200, "{profile}");
@@ -6023,6 +6170,58 @@ async fn persona_direct_selection_restricts_tools_until_explicit_deselection() {
         !requests[2]["messages"]
             .to_string()
             .contains("Review the weekly agenda")
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn persona_direct_notification_points_back_to_this_chat_without_a_second_delivery() {
+    let model = Model::default();
+    let (url, server) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    configure_model(&client, base, &owner, &url).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    save_helper_with_tools(&client, base, &owner, json!(["user.notify"])).await;
+    let response = client.post(format!("{base}/api/chat")).bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"personaAgentId":"helper","content":"send the explicit result"}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let stream = response.text().await.unwrap();
+    assert!(stream.contains("Note written."), "{stream}");
+    {
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let tools = requests[0]["tools"].to_string();
+        assert!(tools.contains("Stay quiet by default."), "{tools}");
+        for request in &requests[1..] {
+            let result = request["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(result["role"], "tool");
+            let content = result["content"].as_str().unwrap();
+            assert!(
+                content.contains("Reply here to update the user."),
+                "{content}"
+            );
+            assert!(
+                content.contains(&format!("/chat?sessionId={session}")),
+                "{content}"
+            );
+        }
+    }
+    let mut socket = WsClient::connect(base, &owner).await;
+    socket
+        .send(
+            json!({"type":"resource.subscribe","payload":{"resource":"root:/chat-notifications"}}),
+        )
+        .await;
+    let snapshot = socket.until("notification.snapshot", WAIT).await.unwrap();
+    assert!(
+        !snapshot["payload"]["deliveries"]
+            .to_string()
+            .contains("user-notification:"),
+        "{snapshot}"
     );
     server.abort();
 }

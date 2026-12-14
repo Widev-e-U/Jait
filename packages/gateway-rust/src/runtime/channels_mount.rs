@@ -1757,6 +1757,14 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 None
             };
+            let turn = ctx.question_resume.as_ref().map(|scope| &scope.selection);
+            if turn
+                .and_then(|s| s.handoff.as_ref())
+                .and_then(|grant| grant.allowed_tools.as_ref())
+                .is_some_and(|tools| !tools.iter().any(|tool| tool == name))
+            {
+                return Err(format!("Unknown tool: {name}"));
+            }
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
                 &session_id,
@@ -1771,7 +1779,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     allowed_tools: allowed_tools.as_ref(),
                     terminals: self.chat_terminals.clone(),
                     questions: Some(self.questions.clone()),
-                    question_resume: ctx.question_resume,
+                    question_resume: ctx.question_resume.clone(),
                     ..Default::default()
                 },
             )?;
@@ -1783,11 +1791,17 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         grant.clone(),
                     ));
             } else {
-                super::chat_tools::enforce_session_authority(
-                    &mut executor,
+                let project = super::chat_tools::session_effect_authority(
                     self.auth.clone(),
                     self.project_root.clone(),
                 );
+                std::sync::Arc::get_mut(&mut executor)
+                    .expect("new MCP executor")
+                    .set_effect_authority(super::chat_tools::turn_effect_authority(
+                        self.auth.clone(),
+                        project,
+                        turn,
+                    ));
             }
             let context = crate::security::consent_executor::ToolExecutionContext {
                 user_id,
