@@ -37,7 +37,14 @@ if (!existsSync(binary)) throw new Error(`Rust gateway binary not found at ${bin
 if (!existsSync(join(webDir, 'index.html'))) throw new Error(`Built web UI not found at ${webDir}; build it first (apps/web build script)`)
 
 const extra = process.argv.slice(2)
+const fixture = extra.includes('--fixture-acp')
+if (fixture && extra.includes('--manual')) throw new Error('ACP fixture requires an automated run')
+if (fixture) extra.splice(extra.indexOf('--fixture-acp'), 1)
 const { manual, adapter } = smokeOptions(extra, process.env)
+if (fixture) {
+  adapter.JAIT_ACP_COMMAND = process.execPath
+  adapter.JAIT_ACP_ARGS = JSON.stringify([join(here, 'rust-acp-fixture.mjs')])
+}
 
 const port = Number(process.env.JAIT_RUST_SMOKE_PORT || 18123)
 const origin = `http://127.0.0.1:${port}`
@@ -123,6 +130,7 @@ try {
         stdio: 'inherit',
         env: {
           ...process.env,
+          JAIT_RUST_ACP_FIXTURE: fixture ? '1' : '',
           FRONTEND_URL: origin,
           API_URL: origin,
           JAIT_RUST_SMOKE_PROJECT_ROOT: projectRoot,

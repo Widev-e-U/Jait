@@ -313,3 +313,61 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await modelClosed
   }
 })
+
+// Run with run-rust-gateway-smoke.mjs --fixture-acp rust-gateway-smoke.spec.ts
+// The adapter only echoes decisions. No real provider or shell is involved.
+test('Rust gateway browser smoke: ACP permission decisions reach the adapter', async ({ page, request }) => {
+  test.skip(process.env.JAIT_RUST_ACP_FIXTURE !== '1' || !SMOKE_PROJECT_ROOT, 'Requires the isolated ACP fixture')
+  test.setTimeout(90_000)
+  const token = await registerAgentTestUser(request, API_URL, `rust-acp-${Date.now()}`, PASSWORD)
+  const headers = { Authorization: `Bearer ${token}` }
+  const settings = await request.patch(`${API_URL}/api/auth/settings`, {
+    headers, data: { api_keys: { JAIT_CHAT_PROVIDER: 'acp' }, default_chat_runtime_mode: 'supervised' },
+  })
+  expect(settings.ok()).toBeTruthy()
+  const session = await request.post(`${API_URL}/api/sessions`, { headers, data: {} })
+  expect(session.ok()).toBeTruthy()
+  const { id } = await session.json()
+  const events: string[] = []
+  let pending: string | undefined
+  let authenticated = false
+  let text = ''
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).host !== new URL(API_URL).host) return
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload.toString())
+      if (frame.type === 'session.created' && frame.payload?.authenticated) authenticated = true
+      if (frame.sessionId !== id) return
+      if (frame.type === 'consent.required') {
+        pending = frame.payload.id
+        events.push(frame.payload.toolName)
+      }
+      if (frame.type === 'consent.resolved') {
+        events.push(pending && pending === frame.payload.requestId ? String(frame.payload.approved) : 'unmatched')
+        pending = undefined
+      }
+      if (frame.type === 'message.delta') text += frame.payload.content
+      if (frame.type === 'message.complete') {
+        events.push(text)
+        text = ''
+      }
+    })
+  })
+  await page.addInitScript(savedToken => window.localStorage.setItem('jait-auth-token', savedToken), token)
+  await page.goto(`/chat?sessionId=${id}`)
+  await dismissFirstProjectSetup(page)
+  await expect.poll(() => authenticated).toBe(true)
+  for (const approve of [false, true]) {
+    events.length = 0
+    await page.locator('[role="textbox"][contenteditable="true"]').fill('Inspect the fixture')
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    const approval = page.getByRole('region', { name: 'Tool approval' })
+    await expect(approval).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => events).toEqual(['Inspect smoke fixture'])
+    expect(text).toBe('')
+    await approval.getByRole('button', { name: approve ? 'Approve once' : 'Reject', exact: true }).click()
+    const reply = `Fixture decision ${approve ? 'approved' : 'rejected'}`
+    await expect.poll(() => events).toEqual(['Inspect smoke fixture', String(approve), reply])
+    await expect(page.getByText(reply, { exact: true }).first()).toBeVisible()
+  }
+})
