@@ -9,11 +9,12 @@
  * This is a GLOBAL session — not tied to any project.
  */
 
-import { WebSocketServer, WebSocket } from "ws";
+import { WebSocketServer, WebSocket, type ClientOptions } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { JAIT_PAGE_IDS, VOICE_TRANSCRIPT_MESSAGE_PREFIX, getPersonalChatNodeId, type VoiceWorkspaceContext, type VoiceClientMessage, type VoiceServerMessage, type VoiceTranscriptIdentity } from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
+import { isToolDisabled } from "../tools/tool-names.js";
 import { getVoiceToolSchemas, executeVoiceTool, type VoiceToolDeps, type VoiceAgentSelection, type BackgroundTask, BackgroundTaskManager } from "./tools.js";
 import type { ProviderAuthStatus } from "../providers/contracts.js";
 import type { WsControlPlane } from "../ws.js";
@@ -22,6 +23,8 @@ import { generateSessionTitle } from "../services/session-title.js";
 import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
 
 const LIVE_CHAT_PLACEHOLDER = "GPT Live";
+
+type VoiceResponseInstruction = { instructions: string; tool_choice: "none" };
 
 type RealtimeTurnDetection =
   | {
@@ -54,6 +57,7 @@ export interface VoiceAssistantServiceDeps extends VoiceToolDeps {
   verifyToken: (token: string) => Promise<{ id: string; username: string } | null>;
   /** Look up per-user API keys from their settings. */
   getUserApiKeys?: (userId: string) => Record<string, string>;
+  connectRealtime?: (url: string, options: ClientOptions) => WebSocket;
 }
 
 export class VoiceAssistantService {
@@ -106,11 +110,8 @@ export class VoiceAssistantService {
 
     let openaiWs: WebSocket;
     try {
-      openaiWs = new WebSocket(openaiUrl, {
-        headers: {
-          "Authorization": `Bearer ${apiKey}`,
-        },
-      });
+      const options = { headers: { Authorization: `Bearer ${apiKey}` } };
+      openaiWs = this.deps.connectRealtime?.(openaiUrl, options) ?? new WebSocket(openaiUrl, options);
     } catch (err) {
       send(clientWs, { type: "error", message: `Failed to connect to OpenAI: ${err}` });
       clientWs.close(4003, "OpenAI connection failed");
@@ -122,14 +123,15 @@ export class VoiceAssistantService {
     let userSpeaking = false;
     let heardUserSpeech = false;
     const audioItems = new Map<string, { contentIndex: number; bytes: number }>();
-    const requestResponse = (response?: { instructions: string; tool_choice: "none" }) => {
+    const requestResponse = (response?: VoiceResponseInstruction) => {
       responseInProgress = true;
       openaiWs.send(JSON.stringify({ type: "response.create", response }));
     };
     let pendingToolResponse = false;
     let suppressAssistantAudio = false;
     const timing: VoiceTiming = {};
-    const pendingAnnouncements: string[] = [];
+    const pendingAnnouncements: Array<string | VoiceResponseInstruction> = [];
+    const callLifetime = new AbortController();
     // Per-connection holder so `select_project` persists across tool calls.
     const projectContext: { activeProjectId?: string } = {};
 
@@ -161,6 +163,19 @@ export class VoiceAssistantService {
         originChatId = workspace?.sessionId ?? undefined;
       }
       return session;
+    };
+    const getToolSessionId = () => {
+      if (chatId) return chatId;
+      const session = createChat();
+      if (!session) return undefined;
+      ws?.broadcastToUser(user.id, {
+        type: "chat.created",
+        sessionId: session.id,
+        timestamp: session.lastActiveAt,
+        payload: { session, projectId: session.projectId },
+      });
+      send(clientWs, { type: "chat.session", sessionId: session.id });
+      return session.id;
     };
     const saveMessage = (role: "user" | "assistant", text: string, message = transcriptIdentity(), handoffProvider?: string) => {
       const content = text.trim();
@@ -218,9 +233,13 @@ export class VoiceAssistantService {
     };
 
     const flushNextAnnouncement = () => {
-      if (responseInProgress || userSpeaking) return;
+      if (!openaiReady || openaiWs.readyState !== WebSocket.OPEN || responseInProgress || userSpeaking) return;
       const nextAnnouncement = pendingAnnouncements.shift();
       if (!nextAnnouncement) return;
+      if (typeof nextAnnouncement !== "string") {
+        requestResponse(nextAnnouncement);
+        return;
+      }
       openaiWs.send(JSON.stringify({
         type: "conversation.item.create",
         item: {
@@ -252,7 +271,8 @@ export class VoiceAssistantService {
     // ── OpenAI → Gateway → Browser ───────────────────────────
     const voiceToolNames = new Map<string, string>();
     openaiWs.on("open", () => {
-      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, userApiKeys, voiceToolNames)));
+      const disabledTools = new Set(this.deps.userService?.getSettings(user.id).disabledTools);
+      openaiWs.send(JSON.stringify(this.buildSessionUpdate(user.username, userApiKeys, voiceToolNames, disabledTools)));
     });
 
     openaiWs.on("message", async (raw) => {
@@ -370,13 +390,31 @@ export class VoiceAssistantService {
             } catch {}
           }
 
+          const approvalNotice: VoiceResponseInstruction = {
+            instructions: "In one short sentence in the user's language, tell them that this action needs approval in the GPT Live chat in Jait. Say you are waiting for approval before you can do it.",
+            tool_choice: "none",
+          };
+          const runTool = this.deps.toolExecutor;
           const connectionDeps: VoiceToolDeps = {
             ...this.deps,
+            toolExecutor: runTool && ((name, args, context) => {
+              if (callLifetime.signal.aborted) return Promise.resolve({ ok: false, message: "The live call has ended." });
+              const disabledTools = new Set(this.deps.userService?.getSettings(user.id).disabledTools);
+              if (isToolDisabled(name, disabledTools)) return Promise.resolve({ ok: false, message: `${name} is disabled in Settings.` });
+              const sessionId = getToolSessionId();
+              if (!sessionId) return Promise.resolve({ ok: false, message: "Jait could not open a chat for this tool call." });
+              return runTool(name, args, { ...context, sessionId, signal: callLifetime.signal }, {
+                onApprovalRequired: () => {
+                  pendingAnnouncements.unshift(approvalNotice);
+                  flushNextAnnouncement();
+                },
+              });
+            }),
             userApiKeys,
             userId: user.id,
             clientIp: getClientIp(req),
             sessionId: chatId ?? `voice-${user.id}`,
-            actionId: `voice-${Date.now()}`,
+            actionId: uuidv7(),
             projectContext,
             projectRoot,
             backgroundTasks,
@@ -418,10 +456,15 @@ export class VoiceAssistantService {
             if (fillerTimer) clearTimeout(fillerTimer);
             const queuedFiller = pendingAnnouncements.indexOf(fillerText);
             if (queuedFiller >= 0) pendingAnnouncements.splice(queuedFiller, 1);
+            const queuedApproval = pendingAnnouncements.indexOf(approvalNotice);
+            if (queuedApproval >= 0) pendingAnnouncements.splice(queuedApproval, 1);
           }
+
+          if (callLifetime.signal.aborted) break;
 
           // ── Handle stop_voice: say goodbye then close ──
           if (result === "__STOP_VOICE__") {
+            callLifetime.abort();
             send(clientWs, { type: "tool_call", name: fnName, status: "completed", result: "Ending session." });
             send(clientWs, { type: "status", status: "disconnected" });
             // Give the client a moment to process, then close
@@ -539,6 +582,7 @@ export class VoiceAssistantService {
     });
 
     openaiWs.on("close", (code, reason) => {
+      callLifetime.abort();
       console.log(`[voice-assistant] OpenAI disconnected: ${code} ${reason}`);
       send(clientWs, { type: "error", message: "OpenAI session ended" });
       clientWs.close(1000, "OpenAI disconnected");
@@ -667,6 +711,7 @@ export class VoiceAssistantService {
         }
 
         case "stop":
+          callLifetime.abort();
           openaiWs.send(JSON.stringify({ type: "input_audio_buffer.clear" }));
           openaiWs.close(1000, "User ended session");
           break;
@@ -675,6 +720,7 @@ export class VoiceAssistantService {
 
     // ── Cleanup ──────────────────────────────────────────────
     clientWs.on("close", () => {
+      callLifetime.abort();
       console.log(`[voice-assistant] ${user.username} disconnected`);
       const running = backgroundTasks.list().filter((t) => t.status === "running");
       if (running.length > 0) {
@@ -736,6 +782,7 @@ export class VoiceAssistantService {
     username: string,
     settings: Record<string, string> = {},
     voiceToolNames?: Map<string, string>,
+    disabledTools?: Set<string>,
   ) {
     const format = { type: "audio/pcm", rate: 24000 };
     const sttPrompt = settings.STT_PROMPT?.trim() || this.deps.config.realtimeSttPrompt;
@@ -759,7 +806,7 @@ export class VoiceAssistantService {
             voice: settings.OPENAI_REALTIME_VOICE?.trim() || this.deps.config.realtimeVoice,
           },
         },
-        tools: getVoiceToolSchemas(this.deps.toolRegistry, voiceToolNames),
+        tools: getVoiceToolSchemas(this.deps.toolRegistry, voiceToolNames, disabledTools),
         tool_choice: "auto",
       },
     };
@@ -816,6 +863,7 @@ Always respond in the same language the user is using.
 - A wake word is an address. Begin with the user's request as on any other turn. Skip opening greetings, memory checks, and status updates unless requested.
 
 # Home Assistant
+- When Jait asks for tool approval, wait for the pending call to finish. If the user rejects it or the request expires, explain the result and let them decide whether to try again.
 - For smart-home control or state requests, use the Home Assistant tools directly. For a clear room or device request, call homeassistant_assist immediately with the complete request in the user's language. Pass the language code when known. Home Assistant resolves configured areas, devices and aliases.
 - If an action lacks its target or another necessary detail, ask one focused question before acting. For "turn on the light", ask "Which light or room?". Treat a short answer as a continuation of that action. For "in my bedroom", call homeassistant_assist with "Turn on the bedroom lights". Use the same approach for other devices and actions.
 - Confirm success only when Home Assistant reports it. If targets could not be resolved, ask for the configured room or device name. If Assist explicitly reports that the command is unsupported, use homeassistant_states, homeassistant_services and homeassistant_call_service only when the exact target and action are established. Treat a timeout as an unknown outcome and check the device state before repeating an action. Apply a whole-home action only when explicitly requested. Report failures or partial results plainly and keep confirmations short.

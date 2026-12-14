@@ -20,6 +20,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ToolSettings } from './ToolSettings'
+import { ToolApprovalsSettings } from './ToolApprovalsSettings'
 import { ExtensionSettings } from './ExtensionSettings'
 import { SkillSettings } from './SkillSettings'
 import { ChannelSettings } from './ChannelSettings'
@@ -1381,6 +1382,7 @@ export function SettingsPage({
   const showToolsSection = matchesSearch(
     'tools permissions mcp core standard external toggle meta terminal filesystem os agent browser web surfaces scheduler memory voice screen gateway',
   )
+  const showToolApprovalsSection = matchesSearch('tools permissions saved tool approvals approve forever always allow home assistant')
   const showActivitySection = matchesSearch(
     'activity recent messages terminal sessions feed history',
   )
@@ -1420,7 +1422,7 @@ export function SettingsPage({
       case 'api':
         return filteredApiFields.length > 0 || showJaitBackendSection || showProviderAccountsSection
       case 'tools':
-        return showToolsSection
+        return showToolsSection || showToolApprovalsSection
       case 'extensions':
         return showExtensionsSection
       case 'skills':
@@ -2547,7 +2549,9 @@ const providerAccountsCard = (
         </TabsContent>
 
         <TabsContent value="tools" className="space-y-6">
-      {showToolsSection ? <ToolSettings token={token} /> : emptyState}
+      {showToolApprovalsSection && <ToolApprovalsSettings token={token} />}
+      {showToolsSection && <ToolSettings token={token} />}
+      {!showToolApprovalsSection && !showToolsSection && emptyState}
         </TabsContent>
 
         <TabsContent value="extensions" className="space-y-6">

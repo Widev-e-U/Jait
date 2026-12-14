@@ -1,4 +1,4 @@
-import { ActionCard, useConsentQueue, type ConsentRequestInfo } from './action-card'
+import { ActionCard, FOREVER_APPROVAL_HELP, useConsentQueue, type ConsentChoice, type ConsentRequestInfo } from './action-card'
 import { ShieldAlert, ChevronRight, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -79,7 +79,7 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
   const { queue, approve, reject, approvePendingForRequest } = controller
   const [approvingAll, setApprovingAll] = useState(false)
   const [selectedId, setSelectedId] = useState<string>()
-  const [decision, setDecision] = useState<'approve' | 'reject'>()
+  const [decision, setDecision] = useState<ConsentChoice>()
   const [failedRequestId, setFailedRequestId] = useState<string>()
   const reviewTitle = useRef<HTMLDivElement>(null)
 
@@ -100,11 +100,11 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
     setApprovingAll(false)
   }
 
-  const handleDecision = async (choice: 'approve' | 'reject') => {
+  const handleDecision = async (choice: ConsentChoice) => {
     if (!first || approvingAll || decision) return
     setDecision(choice)
     setFailedRequestId(undefined)
-    const ok = await (choice === 'approve' ? approve(first.id) : reject(first.id))
+    const ok = await (choice === 'reject' ? reject(first.id) : approve(first.id, choice === 'approve-forever' ? 'forever' : 'once'))
     if (!ok) setFailedRequestId(first.id)
     setDecision(undefined)
   }
@@ -154,7 +154,7 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
               </button>
             )}
           </div>
-          <div className="flex flex-[1_0_auto] flex-wrap items-center justify-end gap-1.5">
+          <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center justify-end gap-1.5">
             {sessionId && (
               <TooltipHint content="Approve pending requests and switch this chat to Full access">
                 <button
@@ -176,6 +176,14 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
               className={`${actionClass} bg-green-700 text-white hover:bg-green-800 dark:bg-green-600 dark:hover:bg-green-500`}>
               {decision === 'approve' ? 'Approving…' : 'Approve once'}
             </button>
+            {first.canApproveForever && (
+              <TooltipHint content={FOREVER_APPROVAL_HELP}>
+                <button type="button" disabled={busy} onClick={() => handleDecision('approve-forever')}
+                  className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
+                  {decision === 'approve-forever' ? 'Saving…' : 'Approve forever'}
+                </button>
+              </TooltipHint>
+            )}
           </div>
         </div>
         {teamMessage && (

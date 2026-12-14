@@ -1969,4 +1969,15 @@ export const migrations: Migration[] = [
       db.exec("ALTER TABLE user_settings ADD COLUMN default_agent_sandbox INTEGER NOT NULL DEFAULT 0");
     },
   },
+  {
+    id: 97, name: "consent_tool_approvals",
+    run(db) {
+      db.exec(`CREATE TABLE consent_tool_approvals (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        tool_name TEXT NOT NULL,
+        approved_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, tool_name)
+      )`);
+    },
+  },
 ];

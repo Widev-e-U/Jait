@@ -247,6 +247,13 @@ export const consentSessionApprovals = sqliteTable("consent_session_approvals", 
 });
 
 
+// ─── Account-Level Tool Approvals ──────────────────────────────────
+export const consentToolApprovals = sqliteTable("consent_tool_approvals", {
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  toolName: text("tool_name").notNull(),
+  approvedAt: text("approved_at").notNull(),
+}, (table) => [primaryKey({ columns: [table.userId, table.toolName] })]);
+
 // ─── Memories ───────────────────────────────────────────────────────
 export const memories = sqliteTable(
   "memories",

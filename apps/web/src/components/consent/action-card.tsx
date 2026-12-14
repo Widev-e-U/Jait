@@ -3,6 +3,7 @@ import { ShieldCheck, ShieldX, Clock, Terminal, FileText, Info } from 'lucide-re
 import { getApiUrl } from '@/lib/gateway-url'
 import { subscribeGatewayEvents } from '@/lib/gateway-events'
 import { getAuthToken } from '@/lib/auth-token'
+import { TooltipHint } from '@/components/ui/tooltip'
 
 const GATEWAY = getApiUrl()
 
@@ -25,7 +26,11 @@ export interface ConsentRequestInfo {
   createdAt: string
   expiresAt: string
   status: 'pending' | 'approved' | 'rejected' | 'timeout'
+  canApproveForever?: boolean
 }
+
+export type ConsentChoice = 'approve' | 'approve-forever' | 'reject'
+export const FOREVER_APPROVAL_HELP = 'Allow future calls to this tool in your chats and live calls. Manage approvals in Settings → Tools.'
 
 export interface ConsentPolicyInfo {
   activeProfileName: string | null
@@ -59,14 +64,15 @@ function consentFetch(url: string, init: RequestInit = {}): Promise<Response> {
 // Keep the request visible when the gateway rejects a decision.
 export async function submitConsentDecision(
   requestId: string,
-  decision: 'approve' | 'reject',
+  decision: ConsentChoice,
   setQueue: (update: (previous: ConsentRequestInfo[]) => ConsentRequestInfo[]) => void,
   reason?: string,
 ): Promise<boolean> {
-  const init: RequestInit = decision === 'reject'
-    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }
-    : { method: 'POST' }
-  const res = await consentFetch(`${GATEWAY}/api/consent/${requestId}/${decision}`, init)
+  const action = decision === 'reject' ? 'reject' : 'approve'
+  const body = decision === 'reject' ? { reason } : { scope: decision === 'approve-forever' ? 'forever' : 'once' }
+  const res = await consentFetch(`${GATEWAY}/api/consent/${requestId}/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
   if (!res.ok) return false
   setQueue((previous) => previous.filter((request) => request.id !== requestId))
   return true
@@ -152,9 +158,9 @@ export function useConsentQueue(sessionId?: string | null, enabled = true) {
     })
   }, [enabled, updateQueue])
 
-  const approve = useCallback(async (requestId: string) => {
+  const approve = useCallback(async (requestId: string, scope: 'once' | 'forever' = 'once') => {
     try {
-      return await submitConsentDecision(requestId, 'approve', updateQueue)
+      return await submitConsentDecision(requestId, scope === 'forever' ? 'approve-forever' : 'approve', updateQueue)
     } catch {
       return false
     }
@@ -328,23 +334,31 @@ function PreviewBlock({ preview, toolName }: { preview: Record<string, unknown>;
 
 export interface ActionCardProps {
   request: ConsentRequestInfo
-  onApprove: (requestId: string) => void
-  onReject: (requestId: string, reason?: string) => void
+  onApprove: (requestId: string, scope?: 'once' | 'forever') => Promise<boolean>
+  onReject: (requestId: string, reason?: string) => Promise<boolean>
   compact?: boolean
 }
 
 export function ActionCard({ request, onApprove, onReject, compact = false }: ActionCardProps) {
   const [deciding, setDeciding] = useState(false)
+  const [failed, setFailed] = useState(false)
 
-  const handleApprove = async () => {
+  const handleDecision = async (choice: ConsentChoice) => {
     setDeciding(true)
-    onApprove(request.id)
+    setFailed(false)
+    const ok = await (choice === 'reject' ? onReject(request.id) : onApprove(request.id, choice === 'approve-forever' ? 'forever' : 'once'))
+    setFailed(!ok)
+    setDeciding(false)
   }
-
-  const handleReject = async () => {
-    setDeciding(true)
-    onReject(request.id)
-  }
+  const foreverButton = request.canApproveForever && (
+    <TooltipHint content={FOREVER_APPROVAL_HELP}>
+      <button type="button" onClick={() => void handleDecision('approve-forever')} disabled={deciding}
+        className="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">
+        Approve forever
+      </button>
+    </TooltipHint>
+  )
+  const error = failed && <p role="alert" className="text-xs text-destructive">Couldn’t save your decision. Try again.</p>
 
   if (compact) {
     return (
@@ -361,9 +375,9 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
         <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <RiskBadge risk={request.risk} />
           <ConsentLevelBadge level={request.policy.consentLevel} />
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
             <button
-              onClick={handleReject}
+              onClick={() => void handleDecision('reject')}
               disabled={deciding}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-muted text-muted-foreground hover:bg-muted/70 hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
@@ -371,15 +385,17 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
               Reject
             </button>
             <button
-              onClick={handleApprove}
+              onClick={() => void handleDecision('approve')}
               disabled={deciding}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-green-600 text-white hover:bg-green-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              Approve
+              Approve once
             </button>
+            {foreverButton}
           </div>
         </div>
+        {error}
       </div>
     )
   }
@@ -402,19 +418,15 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
         <p className="text-sm text-foreground">{request.summary}</p>
         <div className="space-y-1">
           <p className="text-xs text-muted-foreground">{request.policy.description}</p>
-          {!request.policy.knownTool && (
-            <p className="text-xs text-red-600 dark:text-red-400">
-              Unknown tool: blocked behind dangerous consent until added to the active profile.
-            </p>
-          )}
         </div>
         <PreviewBlock preview={request.preview} toolName={request.toolName} />
       </div>
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-muted/20">
+      <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 border-t bg-muted/20">
+        {error}
         <button
-          onClick={handleReject}
+          onClick={() => void handleDecision('reject')}
           disabled={deciding}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 disabled:opacity-50 transition-colors"
         >
@@ -422,13 +434,14 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
           Reject
         </button>
         <button
-          onClick={handleApprove}
+          onClick={() => void handleDecision('approve')}
           disabled={deciding}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-green-500/10 text-green-600 dark:text-green-400 hover:bg-green-500/20 disabled:opacity-50 transition-colors"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
-          Approve
+          Approve once
         </button>
+        {foreverButton}
       </div>
     </div>
   )

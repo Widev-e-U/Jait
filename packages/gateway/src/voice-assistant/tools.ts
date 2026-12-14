@@ -21,6 +21,8 @@ import type { ProviderRegistry } from "../providers/registry.js";
 import type { AppConfig } from "../config.js";
 import { planVoiceEscalation } from "./router.js";
 import { buildVoiceCatalogue } from "./tier-catalog.js";
+import { isToolDisabled } from "../tools/tool-names.js";
+import type { ExecuteOptions } from "../security/consent-executor.js";
 import { hostname, platform, cpus, totalmem, freemem } from "node:os";
 
 export interface BackgroundTask {
@@ -110,7 +112,7 @@ export interface VoiceToolDeps {
   memoryService?: MemoryService;
   toolRegistry?: ToolRegistry;
   providerRegistry?: ProviderRegistry;
-  toolExecutor?: (name: string, input: unknown, ctx: ToolContext) => Promise<ToolResult>;
+  toolExecutor?: (name: string, input: unknown, ctx: ToolContext, options?: ExecuteOptions) => Promise<ToolResult>;
   /** Per-connection user API keys (from user settings). */
   userApiKeys?: Record<string, string>;
   /** Client IP from the voice WebSocket request, used only for coarse location lookup. */
@@ -1166,11 +1168,13 @@ const toolMap = new Map<string, VoiceTool>(ALL_TOOLS.map((t) => [t.schema.name, 
 export function getVoiceToolSchemas(
   registry?: ToolRegistry,
   canonicalNames?: Map<string, string>,
+  disabledTools?: Set<string>,
 ): RealtimeToolDef[] {
   const schemas = ALL_TOOLS.map((tool) => tool.schema);
   for (const { name } of schemas) canonicalNames?.set(name, name);
 
-  const registryTools = registry?.list().filter((tool) => tool.tier !== "external" && !toolMap.has(tool.name)) ?? [];
+  const registryTools = registry?.list().filter((tool) => tool.tier !== "external" && !toolMap.has(tool.name)
+    && !isToolDisabled(tool.name, disabledTools)) ?? [];
   // Reserve original names before assigning aliases so the registry order cannot
   // make an alias shadow an existing tool.
   const reservedNames = new Set([...toolMap.keys(), ...registryTools.map((tool) => tool.name)]);

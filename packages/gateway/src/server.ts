@@ -600,6 +600,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       config, access,
       activeProfileName: deps.activeToolProfileName,
       permissions: deps.toolPermissions,
+      toolRegistry: deps.toolRegistry,
       originSessionOf: (sessionId) => orchestration?.originSessionOfWorkflowSession(sessionId) ?? null,
       onSwitchToFullAccess: (sessionId, userId) => {
         if (deps.sessionService?.getById(sessionId, userId)) {

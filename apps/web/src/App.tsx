@@ -215,6 +215,7 @@ import {
 const ThreadsPage = lazyContent(() => import('@/components/manager/threads-page').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
 const ParallelChatPanel = lazyContent(() => import('@/components/app-shell/parallel-chat-panel').then(({ ParallelChatPanel }) => ({ default: ParallelChatPanel })))
 const AgentsPage = lazyContent(() => import('@/components/manager/agents-page').then(({ AgentsPage }) => ({ default: AgentsPage })))
+const ChatAgentSidePanel = lazyContent(() => import('@/components/manager/chat-agent-side-panel').then(({ ChatAgentSidePanel }) => ({ default: ChatAgentSidePanel })))
 const DetachedTabView = lazyContent(() => import('@/components/project/detached-tab-view').then(({ DetachedTabView }) => ({ default: DetachedTabView })))
 
 const API_URL = getApiUrl()
@@ -912,6 +913,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const activeChatAgent = activeSessionId
     ? agentControl.members.find(agent => agent.chatSessionId === activeSessionId || agent.id === openedAgentId)
     : undefined
+  const [openAgentPanelId, setOpenAgentPanelId] = useState<string | null>(null)
   const chatPersonaAgentId = activeChatAgent?.id
   const composerRuntimeMode: RuntimeMode = activeChatAgent ? 'full-access' : chatProviderRuntimeMode
   const sendTarget = activeChatAgent ? 'agent' : selectedSendTarget
@@ -4423,7 +4425,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             const error = typeof err.error === 'string' ? err.error : null
             throw new Error(details || error || `Failed to steer: ${response.statusText}`)
           }
-          toast.success('Steering — applies at the next step')
         } catch (err) {
           // Nothing will ever resolve the parked entry: pull it back out and
           // keep the text as a normal queued message so nothing is lost.
@@ -4765,7 +4766,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         // The pending copy now owns the message; drop the plain queued entry so
         // it cannot also be drained as a separate turn.
         dequeueMessage(id)
-        toast.success('Steering — applies at the next step')
       })().catch((err) => {
         discardPendingSteer(steerId)
         toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message stayed queued'))
@@ -4794,7 +4794,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       }
       // The gateway broadcasts the reordered queue and starts the selected
       // message after the interrupted turn has finished persisting.
-      toast.success('Stopped; selected message will run next')
     })().catch(err => {
       suppressNextChatNotificationRef.current = false
       toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to stop and steer'))
@@ -4974,7 +4973,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         .steerThread(thread.id, item.fullContent)
         .then(() => {
           dequeueManagerMessage(thread.id, id)
-          toast.success('Steered with queued message')
         })
         .catch((err) => {
           toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer with queued message'))
@@ -5042,7 +5040,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       }
       try {
         await agentsApi.steerThread(thread.id, promptWithUploads)
-        toast.success('Steered the running thread')
       } catch (err) {
         queueAsFallback()
         toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message queued instead'))
@@ -5593,6 +5590,16 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     },
   })
   const primaryChatPanelCollapsed = chatCollapsed || primaryChatPanelHidden
+  const showAgentSidePanel = Boolean(
+    activeChatAgent
+    && openAgentPanelId === activeChatAgent.id
+    && !activeTeamRoomId
+    && !primaryChatPanelCollapsed,
+  )
+  const handleToggleAgentPanel = useCallback(() => {
+    if (!activeChatAgent) return
+    setOpenAgentPanelId((current) => (current === activeChatAgent.id ? null : activeChatAgent.id))
+  }, [activeChatAgent])
   // An open team room owns the primary panel; keeping the previous chat marked
   // open would also make the sidebar ignore clicks that switch back to it.
   const openChatSessionIds = useMemo(
@@ -6374,6 +6381,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         teamActivity={!showDesktopHeader && shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         chatAgent={activeChatAgent}
+                        agentPanelOpen={showAgentSidePanel}
+                        onToggleAgentPanel={activeChatAgent ? handleToggleAgentPanel : undefined}
                         agentActiveThreads={chatAgentActiveThreads}
                         onOpenAgentThread={(threadId) => { automation.setSelectedThreadId(threadId); setCurrentView('threads') }}
                         newChatContext={
@@ -6553,6 +6562,53 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                           </LazyContent>
                         )
                       })}
+                      {showAgentSidePanel && activeChatAgent && (
+                        <LazyContent
+                          key={`agent-panel-${activeChatAgent.id}`}
+                          name="Agent details"
+                          variant="section"
+                          className={isMobile ? 'absolute inset-0 z-40 bg-background' : 'w-[min(560px,50%)] shrink-0 border-l bg-background'}
+                        >
+                          <ChatAgentSidePanel
+                            agentId={activeChatAgent.id}
+                            fallbackAgent={activeChatAgent}
+                            token={token}
+                            running={isLoading || chatAgentActiveThreads.some((thread) => thread.status === 'running')}
+                            isMobile={isMobile}
+                            repositories={automation.repositories}
+                            availableSkills={availableSkills}
+                            threads={managerThreads}
+                            onClose={() => setOpenAgentPanelId(null)}
+                            onOpenThread={(threadId) => {
+                              automation.setSelectedThreadId(threadId)
+                              setCurrentView('threads')
+                            }}
+                            onRefreshThreads={() => { void automation.refresh() }}
+                            onOpenSettings={(settingsTab) => {
+                              window.localStorage.setItem('jait.settings.activeTab', settingsTab)
+                              setCurrentView('settings')
+                            }}
+                            onRefreshSkills={refreshSkills}
+                            onFocusChat={() => {
+                              if (isMobile) setOpenAgentPanelId(null)
+                              promptInputRef.current?.focus()
+                            }}
+                            onPrepareBuilderChat={(kind, agentName) => {
+                              const prompt = kind === 'skill'
+                                ? `Help me create a reusable skill for ${agentName}. Ask what I need it to do, which tools or sources it should use, and when to use it. Then create or import the skill, and help me test it.`
+                                : `Help me set up a task for ${agentName}. Ask what outcome I want, which skills it needs, and whether it should run on a schedule. Help me turn it into clear instructions and save it as a task.`
+                              setInputValue(prompt)
+                              if (isMobile) setOpenAgentPanelId(null)
+                              promptInputRef.current?.focus()
+                            }}
+                            onAgentDeleted={() => {
+                              setOpenAgentPanelId(null)
+                              setAgentChatRevision((revision) => revision + 1)
+                              startChatDraft(null)
+                            }}
+                          />
+                        </LazyContent>
+                      )}
                     </>
                   )}
               </div>

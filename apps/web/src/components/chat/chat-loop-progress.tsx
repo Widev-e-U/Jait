@@ -14,13 +14,17 @@ type View = 'Milestones' | 'Finish conditions'
 
 function Meter({ progress }: { progress: Progress }) {
   const { active, measured, reading, ratio, steps, done } = progress
-  return <span className="loop-meter" data-measured={!!measured || undefined} role="progressbar" aria-label={measured?.unit ?? 'Milestones'}
+  return <span className="loop-meter" role="progressbar" aria-label={measured?.unit ?? 'Milestones'}
     aria-valuemin={0} aria-valuemax={measured?.total ?? steps.length} aria-valuenow={measured?.completed ?? done}
     aria-valuetext={reading ?? `${done} of ${steps.length} milestones complete`}>
-    {ratio !== undefined ? <span className="loop-fill" key={measured?.workId}
-      style={{ flexBasis: `${ratio * 100}%` }} data-live={active || undefined} />
-      : steps.map((_, i) => <span key={i} className={i < done ? 'loop-fill' : i === done ? 'loop-current' : 'loop-track'}
-        data-live={(active && i === done) || undefined} />)}
+    {steps.map((_, i) => {
+      const current = i === done
+      const partial = current && ratio !== undefined
+      return <span key={i} className={i < done ? 'loop-fill' : current && !partial ? 'loop-current' : 'loop-track'}
+        data-live={(active && current) || undefined}>
+        {partial && <span className="loop-fill" key={measured?.workId} style={{ flexBasis: `${ratio * 100}%` }} />}
+      </span>
+    })}
   </span>
 }
 

@@ -113,3 +113,33 @@ for (const width of [390, 1280]) {
     await capture('done')
   })
 }
+
+test('A GPT Live request can approve the Home Assistant tool forever', async ({ page }) => {
+  const request = {
+    id: 'voice-request', sessionId: 'sample-chat', toolName: 'homeassistant.assist',
+    summary: 'Send “Turn off the bedroom light” to Home Assistant', preview: {},
+    risk: 'medium', status: 'pending', canApproveForever: true,
+  }
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.routeWebSocket(/\/ws(?:[/?]|$)/, () => {})
+  await page.route('**/api/consent/pending/sample-chat', route => route.fulfill({ json: { requests: [request] } }))
+  await page.route('**/api/consent/voice-request/approve', route => {
+    expect(route.request().postDataJSON()).toEqual({ scope: 'forever' })
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html?compact')
+  await page.evaluate(() => import('/src/e2e-fixtures/composer-approval.tsx'))
+  const approval = page.getByRole('region', { name: 'Tool approval' })
+  await expect(approval.getByText(request.summary)).toBeVisible()
+  await expect(approval.getByRole('button', { name: 'Approve once' })).toBeVisible()
+  const forever = approval.getByRole('button', { name: 'Approve forever' })
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => approval.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    const buttonBounds = await forever.boundingBox()
+    expect(buttonBounds!.x + buttonBounds!.width).toBeLessThanOrEqual(width)
+  }
+  await approval.screenshot({ path: path.join(shots, 'gpt-live-tool-approval.png'), animations: 'disabled' })
+  await forever.click()
+  await expect(approval).toHaveCount(0)
+})

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 507,
+  "inventory_total": 512,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. After the 2026-12-11 reconciliation every inventoried path has a ledger row; absent and partial rows award no verified credit. Implementation and review are tracked per component.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -4193,7 +4193,7 @@
     {
       "reference": "packages/gateway/src/services/calendar/service.ts",
       "reference_sha256": "5d90f52f72430e9d2b77a245134e800426d34a95258b202be55f17b6bc16ffe9",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/calendar/service.rs",
         "packages/gateway-rust/src/services/calendar/mod.rs"
@@ -4209,12 +4209,12 @@
       "review": "Opt-in bounded-worker calendar account service; real TypeScript differential checks for ownership, encrypted credentials, OAuth state, device snapshots, token refresh, event aggregation and partial failures. ISO date input boundary documented. Callback expiry without a later connection start, exact ten-minute boundary and rejected-state consumption now have independent Rust assertions and copied native pass/mutation/restore proof; full source-bound gate remains required.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
     },
     {
       "reference": "packages/gateway/src/services/calendar/types.ts",
       "reference_sha256": "f3b217bae2b14d34671ce6e923686f3c7ae1014501643c925b86f99afbd6141e",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/calendar/types.rs"
       ],
@@ -4229,7 +4229,7 @@
       "review": "Every declared calendar DTO/provider union, optional/null/error distinctions and exact JSON names/numbers. Three focused compiler/roundtrip/public-entry checks plus two native checks. Type-only source: no additional engine/production activation claim.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
     },
     {
       "reference": "packages/gateway/src/services/chat-loops.ts",
@@ -5633,6 +5633,18 @@
       "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
     },
     {
+      "reference": "packages/gateway/src/services/persona-self-check.ts",
+      "reference_sha256": "fcbcc23f39a60213fc9c8a0724a6479b5da2a258122e0e92ff6b48d793a9114f",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New reference service recorded for migration. No native parity review yet.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Port startup and periodic persona decisions, scoped work and update dispatch, cancellation, and stale decision checks."
+    },
+    {
       "reference": "packages/gateway/src/services/plans.ts",
       "reference_sha256": "9a931e3ef0734feebd856342f7b2d3be5711472fd76709ab21540ed1bf131c55",
       "status": "implemented",
@@ -6977,7 +6989,7 @@
     {
       "reference": "packages/gateway/src/tools/calendar-tools.ts",
       "reference_sha256": "35aa8def2f7afff6615ddf3bce77351d4024160df0e25052c0d41cc5feb6a198",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/tools/calendar.rs",
         "packages/gateway-rust/src/tools/calendar-metadata.json",
@@ -6994,7 +7006,7 @@
       "review": "Native calendar list/events tools with exact metadata, context-owned identity, argument forwarding, previews, account projection, service errors, real native service integration and restored ownership/preview mutations.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
     },
     {
       "reference": "packages/gateway/src/tools/catalog-tools.ts",
@@ -9203,6 +9215,54 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "No native implementation; component remains unported."
+    },
+    {
+      "reference": "packages/gateway/src/routes/browser-profiles.ts",
+      "reference_sha256": "54682d9f353d9a412a0a798a388e60988d39434ff2fd15b36ecedfa8c9c8f33e",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native behavior against the new reference."
+    },
+    {
+      "reference": "packages/gateway/src/security/profile-browser.ts",
+      "reference_sha256": "da2c3b6e367fddbf315bd363cbfa4010522e6e414207acddb627a502bbcd5b09",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native behavior against the new reference."
+    },
+    {
+      "reference": "packages/gateway/src/services/browser-profiles.ts",
+      "reference_sha256": "9cacf091f0c8a84a3f3fd261033a658420e18d78b4ebba615b539a522dfb2c37",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native behavior against the new reference."
+    },
+    {
+      "reference": "packages/gateway/src/services/calendar/microsoft.ts",
+      "reference_sha256": "1d8315b58ca8b65c6364747ee18ef1a0a046c8e3ee913fe4eef419fdd1eb13da",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native behavior against the new reference."
     }
   ],
   "updated_at": "2026-12-11T22:07:27Z"

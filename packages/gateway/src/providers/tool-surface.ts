@@ -116,7 +116,6 @@ Jait's tools are provided to this provider over MCP; call them exactly as this p
 - If Jait tools appear as direct functions (possibly namespaced, e.g. \`mcp__${JAIT_CORE_MCP_SERVER_NAME}__jait_terminal\`), call them by the name shown. Canonical Jait names in these instructions (like \`jait.terminal\`, \`jait.catalog\`, \`todo\`) refer to those tools.
 - If this provider only exposes MCP tools inside a Code Mode \`execute\` tool (a JavaScript sandbox) after \`search(...)\` discovery, first call \`search({ query: "<capability>", limit: 20 })\` inside \`execute\`, then await the exact returned path. Core tools would be ${formatCoreCodeModeMapping()}; every other Jait tool is \`tools.${JAIT_DEFERRED_MCP_SERVER_NAME}.<tool>\` with dots replaced by underscores.
 - Never decide a Jait capability is unavailable until you have discovered it with this provider's mechanism (\`tools.search\`, the sandbox \`search\`, or the tool list). Discovery never grants authorization.
-- Always use Jait's terminal tool for shell commands and prefer Jait tools over provider-native equivalents, so actions stay visible and consent-controlled.
 </providerToolCalling>`;
 }
 

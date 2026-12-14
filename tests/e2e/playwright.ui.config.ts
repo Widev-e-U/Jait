@@ -90,6 +90,7 @@ export default defineConfig({
     'conversation-open-stability.spec.ts',
     'conversation-viewport-layout.spec.ts',
     'settings-api-footer-layout.spec.ts',
+    'tool-approval-settings.spec.ts',
     'voice-settings.spec.ts',
   ],
   workers: process.env.PLAYWRIGHT_WORKERS ? Number(process.env.PLAYWRIGHT_WORKERS) : 2,
