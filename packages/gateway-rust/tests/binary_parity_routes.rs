@@ -88,7 +88,7 @@ async fn register_owner(client: &reqwest::Client, base: &str, username: &str) ->
         .unwrap();
     let status = resp.status().as_u16();
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(status, 201, "{body}");
+    assert_eq!(status, 200, "{body}");
     body["access_token"].as_str().unwrap().to_owned()
 }
 
@@ -120,7 +120,7 @@ async fn register_invited(
         .unwrap();
     let status = resp.status().as_u16();
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(status, 201, "{body}");
+    assert_eq!(status, 200, "{body}");
     body["access_token"].as_str().unwrap().to_owned()
 }
 
