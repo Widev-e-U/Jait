@@ -33,7 +33,7 @@ pub fn encode_mcp_tool_name(name: &str) -> String {
     name.replace('.', "_")
 }
 
-pub fn list_tools_for_mcp<C>(
+pub fn list_tools_for_mcp<C: Clone>(
     registry: &ToolRegistry<C>,
     tool_set: McpToolSet,
     disabled: &HashSet<String>,
@@ -62,43 +62,56 @@ pub fn list_tools_for_mcp<C>(
 
 /// Resolve the tool a client means by the name it was shown in `tools/list`.
 ///
+pub(crate) fn resolve_advertised_name<T>(
+    name: &str,
+    direct: Option<T>,
+    advertised: impl FnOnce() -> Vec<T>,
+    canonical_name: impl Fn(&T) -> &str,
+) -> Result<Option<T>, Vec<String>> {
+    if direct.is_some() {
+        return Ok(direct);
+    }
+    // A canonical name may contain both dots and underscores. A shared alias
+    // cannot identify a tool without its exact registered name.
+    let matches: Vec<_> = advertised()
+        .into_iter()
+        .filter(|tool| encode_mcp_tool_name(canonical_name(tool)) == name)
+        .collect();
+    if matches.len() > 1 {
+        return Err(matches
+            .iter()
+            .map(|tool| canonical_name(tool).to_owned())
+            .collect());
+    }
+    Ok(matches.into_iter().next())
+}
+
 /// Exact dotted and raw lookups keep historical precedence; when both miss,
 /// advertised tools in `tool_set` are matched by encoded name and ambiguous
 /// collisions are refused rather than guessed.
-pub fn resolve_mcp_tool<C>(
+pub fn resolve_mcp_tool<C: Clone>(
     registry: &ToolRegistry<C>,
     raw_name: &str,
     tool_set: McpToolSet,
     disabled: &HashSet<String>,
 ) -> ResolveMcpTool<C> {
-    if let Some(tool) = registry
+    let direct = registry
         .get(&raw_name.replace('_', "."))
-        .or_else(|| registry.get(raw_name))
-    {
-        return ResolveMcpTool::Resolved(tool);
-    }
-    let advertised: Vec<Rc<RegisteredTool<C>>> = list_tools_for_mcp(registry, tool_set, disabled)
-        .into_iter()
-        .filter(|candidate| {
-            candidate.definition["name"]
-                .as_str()
-                .is_some_and(|name| encode_mcp_tool_name(name) == raw_name)
-        })
-        .collect();
-    match advertised.len() {
-        1 => ResolveMcpTool::Resolved(advertised.into_iter().next().unwrap()),
-        n if n > 1 => ResolveMcpTool::Ambiguous(
-            advertised
-                .into_iter()
-                .filter_map(|candidate| candidate.definition["name"].as_str().map(str::to_owned))
-                .collect(),
-        ),
-        _ => ResolveMcpTool::Missing,
+        .or_else(|| registry.get(raw_name));
+    match resolve_advertised_name(
+        raw_name,
+        direct,
+        || list_tools_for_mcp(registry, tool_set, disabled),
+        |tool| tool.definition["name"].as_str().unwrap_or_default(),
+    ) {
+        Ok(Some(tool)) => ResolveMcpTool::Resolved(tool),
+        Ok(None) => ResolveMcpTool::Missing,
+        Err(names) => ResolveMcpTool::Ambiguous(names),
     }
 }
 
 /// Presentation lookup. Execution still applies the route's scope and consent checks.
-pub fn find_registered_mcp_tool_name<C>(
+pub fn find_registered_mcp_tool_name<C: Clone>(
     registry: &ToolRegistry<C>,
     reference: &JaitMcpToolReference,
     disabled: &HashSet<String>,

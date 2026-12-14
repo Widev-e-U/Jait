@@ -32,6 +32,7 @@
 //! Nothing here logs request bodies, bearer tokens or session secrets: reject
 //! paths carry fixed strings only.
 
+use crate::tools::mcp_tool_names::{encode_mcp_tool_name, resolve_advertised_name};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -136,7 +137,7 @@ impl McpToolDescriptor {
 
     /// MCP name projection: internal dotted names become underscore names.
     pub fn mcp_name(&self) -> String {
-        self.name.replace('.', "_")
+        encode_mcp_tool_name(&self.name)
     }
 
     /// Port of the `tools/list` row builder.
@@ -402,30 +403,6 @@ pub fn internal_tool_name(source: &dyn McpToolSource, mcp_name: &str) -> Option<
     source.get(&dotted).or_else(|| source.get(mcp_name))
 }
 
-fn resolve_mcp_tool<T>(
-    name: &str,
-    direct: Option<T>,
-    advertised: impl FnOnce() -> Vec<T>,
-    canonical_name: impl Fn(&T) -> &str,
-) -> Result<Option<T>, Vec<String>> {
-    if direct.is_some() {
-        return Ok(direct);
-    }
-    // A canonical name may contain both dots and underscores. A shared alias
-    // cannot identify a tool without its exact registered name.
-    let matches: Vec<_> = advertised()
-        .into_iter()
-        .filter(|tool| canonical_name(tool).replace('.', "_") == name)
-        .collect();
-    if matches.len() > 1 {
-        return Err(matches
-            .iter()
-            .map(|tool| canonical_name(tool).to_owned())
-            .collect());
-    }
-    Ok(matches.into_iter().next())
-}
-
 /// Resolve the name displayed on ACP tool cards from the registered tool names.
 pub fn find_registered_mcp_tool_name(tools: &[String], server: Option<&str>, name: &str) -> String {
     use crate::tools::registry::MCP_EXPOSED_CORE_TOOL_NAMES;
@@ -448,7 +425,7 @@ pub fn find_registered_mcp_tool_name(tools: &[String], server: Option<&str>, nam
             })
             .collect()
     };
-    resolve_mcp_tool(name, direct, advertised, |tool| tool.as_str())
+    resolve_advertised_name(name, direct, advertised, |tool| tool.as_str())
         .ok()
         .flatten()
         .map_or_else(|| name.to_owned(), String::clone)
@@ -583,7 +560,7 @@ async fn tools_call(
         .find(|tool| tool.name == dotted)
         .or_else(|| descriptors.iter().find(|tool| tool.name == mcp_name))
         .cloned();
-    let resolved = resolve_mcp_tool(
+    let resolved = resolve_advertised_name(
         mcp_name,
         direct,
         || {
