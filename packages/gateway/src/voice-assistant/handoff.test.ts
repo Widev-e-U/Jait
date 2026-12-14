@@ -81,6 +81,7 @@ describe("Realtime voice gateway", () => {
     const service = new VoiceAssistantService({
       config: { ...loadConfig(), openaiApiKey: "test-key" },
       verifyToken: async () => ({ id: "user", username: "Alice" }),
+      sessionService: { create: () => ({ id: "live-chat" }) } as unknown as SessionService,
       toolRegistry,
       toolExecutor,
     });
@@ -101,8 +102,8 @@ describe("Realtime voice gateway", () => {
     const args = { text: "Turn on the bedroom lights", language: "en" };
     emit({ type: "response.function_call_arguments.done", name: "homeassistant_assist", call_id: "call-ha", arguments: JSON.stringify(args) });
     expect(toolExecutor).toHaveBeenCalledExactlyOnceWith("homeassistant.assist", args, expect.objectContaining({
-      userId: "user", requestedBy: "voice-assistant",
-    }));
+      userId: "user", requestedBy: "voice-assistant", sessionId: "live-chat", signal: expect.any(AbortSignal),
+    }), expect.objectContaining({ onApprovalRequired: expect.any(Function) }));
     await vi.waitFor(() => expect(upstream.sent).toContainEqual({
       type: "conversation.item.create",
       item: { type: "function_call_output", call_id: "call-ha", output: "Turned on the bedroom lights." },
