@@ -571,14 +571,24 @@ async fn tools_call(
         return error(id, -32602, "Invalid params: arguments must be an object");
     }
 
+    let descriptors = match source.list_for_context(ctx).await {
+        Ok(tools) => tools,
+        Err(_) => return error(id, -32603, "Could not load tool settings"),
+    };
+    let dotted = mcp_name.replace('_', ".");
+    let direct = descriptors
+        .iter()
+        .find(|tool| tool.name == dotted)
+        .or_else(|| descriptors.iter().find(|tool| tool.name == mcp_name))
+        .cloned();
     let resolved = resolve_mcp_tool(
         mcp_name,
-        internal_tool_name(source, mcp_name),
+        direct,
         || {
-            source
-                .list()
-                .into_iter()
+            descriptors
+                .iter()
                 .filter(|tool| tool_set.admits(tool))
+                .cloned()
                 .collect()
         },
         |tool| &tool.name,
@@ -1180,6 +1190,7 @@ mod tests {
 
     struct FakeTools {
         tools: Vec<McpToolDescriptor>,
+        hidden_in_context: Vec<String>,
         calls: StdMutex<Vec<(String, Value)>>,
         fail: bool,
         fail_list: bool,
@@ -1189,6 +1200,7 @@ mod tests {
         fn with(tools: Vec<McpToolDescriptor>) -> Self {
             Self {
                 tools,
+                hidden_in_context: Vec::new(),
                 calls: StdMutex::new(Vec::new()),
                 fail: false,
                 fail_list: false,
@@ -1213,7 +1225,12 @@ mod tests {
                 if self.fail_list {
                     Err("private settings error".into())
                 } else {
-                    Ok(self.list())
+                    Ok(self
+                        .tools
+                        .iter()
+                        .filter(|tool| !self.hidden_in_context.contains(&tool.name))
+                        .cloned()
+                        .collect())
                 }
             })
         }
@@ -1434,6 +1451,47 @@ mod tests {
         assert_eq!(response["error"]["code"], -32603);
         assert!(response.get("result").is_none());
         assert!(!response.to_string().contains("private settings error"));
+    }
+
+    #[tokio::test]
+    async fn tools_call_fails_closed_if_caller_policy_cannot_be_loaded() {
+        let mut fake = FakeTools::with(vec![McpToolDescriptor::new("fs.read")]);
+        fake.fail_list = true;
+        let response = handle_request(
+            &call_request("fs_read"),
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &session_ctx(),
+            ToolSet::All,
+        )
+        .await;
+        assert_eq!(response["error"]["code"], -32603);
+        assert!(response.get("result").is_none());
+        assert!(!response.to_string().contains("private settings error"));
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn tools_call_rejects_context_hidden_tool_as_unknown_tool() {
+        let mut fake = FakeTools::with(vec![
+            McpToolDescriptor::new("user.ask"),
+            McpToolDescriptor::new("terminal.run"),
+        ]);
+        fake.hidden_in_context.push("terminal.run".into());
+        let response = handle_request(
+            &call_request("terminal_run"),
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &session_ctx(),
+            ToolSet::All,
+        )
+        .await;
+        assert_eq!(response["result"]["isError"], json!(true));
+        assert_eq!(
+            response["result"]["content"][0]["text"],
+            json!("Unknown tool: terminal.run")
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

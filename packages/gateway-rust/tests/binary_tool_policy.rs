@@ -1416,6 +1416,11 @@ sys.stdin.readline()
         command
             .env("JAIT_ACP_COMMAND", "/usr/bin/python3")
             .env("JAIT_ACP_ARGS", json!([script]).to_string());
+        // An operator opt-in alone cannot grant shell access outside a project.
+        // The Moved scenario exercises the converse (project without opt-in).
+        if scenario == AcpQuestion::Attached {
+            command.env("JAIT_ACP_TERMINAL", "1");
+        }
         if scenario == AcpQuestion::Moved {
             command.stderr(std::fs::File::create(directory.join("gateway.stderr")).unwrap());
         }
@@ -1524,6 +1529,28 @@ sys.stdin.readline()
             .json()
             .await
             .unwrap();
+        // Check dispatch on both tool sets, even when discovery hides terminal.run.
+        let denied: Value = client
+            .post(endpoint)
+            .header("Authorization", authorization)
+            .json(
+                &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                    "name":"terminal_run","arguments":{"command":"echo unreachable"}
+                }}),
+            )
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(denied["result"]["isError"], true);
+        assert_eq!(
+            denied["result"]["content"][0]["text"],
+            "Unknown tool: terminal.run"
+        );
         for tool in tools["result"]["tools"].as_array().unwrap() {
             assert_eq!(tool["name"], "user_ask");
             assert!(callable.replace((endpoint, authorization)).is_none());

@@ -307,6 +307,7 @@ fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static st
     Ok(identities)
 }
 pub(crate) struct Pending {
+    individual_only: bool,
     request: SharedRequest,
     send: Option<watch::Sender<Answer>>,
     timer: AbortHandle,
@@ -633,6 +634,22 @@ impl ConsentManager {
     /// Register immediately, before observers run, like the JS Promise executor.
     /// `Err` means the request could not be constructed (invalid expiry).
     pub fn request_consent(&self, input: RequestConsent) -> Result<ConsentHandle, String> {
+        self.enqueue_consent(input, false)
+    }
+
+    /// Set the approval scope before publishing the request to any observer.
+    pub(crate) fn request_individual_consent(
+        &self,
+        input: RequestConsent,
+    ) -> Result<ConsentHandle, String> {
+        self.enqueue_consent(input, true)
+    }
+
+    fn enqueue_consent(
+        &self,
+        input: RequestConsent,
+        individual_only: bool,
+    ) -> Result<ConsentHandle, String> {
         let timeout = input
             .timeout_ms
             .unwrap_or(self.inner.options.default_timeout_ms);
@@ -684,6 +701,7 @@ impl ConsentManager {
             })
             .abort_handle();
             state.pending.insert(Pending {
+                individual_only,
                 request: request.clone(),
                 send: Some(send),
                 timer,
@@ -713,6 +731,12 @@ impl ConsentManager {
             .map(|e| e.request.clone())
     }
     pub fn list_pending(&self, session: Option<&str>) -> Vec<SharedRequest> {
+        self.pending_requests(session, false)
+    }
+    pub(crate) fn batch_candidates(&self, session: &str) -> Vec<SharedRequest> {
+        self.pending_requests(Some(session), true)
+    }
+    fn pending_requests(&self, session: Option<&str>, batch_only: bool) -> Vec<SharedRequest> {
         self.inner
             .state
             .lock()
@@ -720,6 +744,7 @@ impl ConsentManager {
             .pending
             .entries
             .values()
+            .filter(|e| !batch_only || !e.individual_only)
             .filter(|e| {
                 session
                     .filter(|s| !s.is_empty())
@@ -931,7 +956,8 @@ impl ConsentManager {
             };
             next_cursor = index + 1; // index is strictly below the boundary.
             scanned += 1;
-            if Instant::now() >= state.pending.entries[&index].deadline {
+            let pending = &state.pending.entries[&index];
+            if pending.individual_only || Instant::now() >= pending.deadline {
                 continue;
             }
             let request = state.pending.entries[&index].request.snapshot();
@@ -1005,7 +1031,8 @@ impl ConsentManager {
             };
             scanned += 1;
             let request = state.pending.entries[&index].request.snapshot();
-            if Instant::now() >= state.pending.entries[&index].deadline {
+            let pending = &state.pending.entries[&index];
+            if pending.individual_only || Instant::now() >= pending.deadline {
                 state
                     .pending
                     .scan_after
@@ -1924,6 +1951,38 @@ mod clock_failure_tests {
                 )
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn individual_consent_survives_both_batch_paths() {
+        let manager = ConsentManager::default();
+        let mut protected = manager
+            .request_individual_consent(cancellation_request())
+            .unwrap();
+        for window in [true, false] {
+            let mut ordinary = manager.request_consent(cancellation_request()).unwrap();
+            assert_eq!(manager.list_pending(Some("session")).len(), 2);
+            let candidates = manager.batch_candidates("session");
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].snapshot().id, ordinary.id);
+            let time = manager.prepare_decision_time().unwrap();
+            let claims = if window {
+                manager
+                    .claim_batch_window("session", 0, manager.batch_boundary(), 8, None, time)
+                    .unwrap()
+                    .2
+            } else {
+                manager
+                    .claim_batch_for_session("session", 8, None, time)
+                    .unwrap()
+            };
+            assert_eq!(claims.len(), 1);
+            assert_eq!(claims[0].0, ordinary.id);
+            assert!(finalize_decision_batch(claims).is_empty());
+            assert!(ordinary.wait().await.unwrap().approved);
+        }
+        assert!(manager.approve(&protected.id, None, None).unwrap());
+        assert!(protected.wait().await.unwrap().approved);
     }
 
     #[tokio::test]
