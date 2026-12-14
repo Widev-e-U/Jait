@@ -243,7 +243,10 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     const { id: sessionId } = await sessionResponse.json() as { id: string }
 
     let gatewaySocketAuthenticated = false
-    let sessionApprovals = 0
+    const events: string[] = []
+    const replies: string[] = []
+    let reply = ''
+    let pendingConsent: string | undefined
     page.on('websocket', socket => {
       if (new URL(socket.url()).host !== new URL(API_URL).host) return
       socket.on('framereceived', ({ payload }) => {
@@ -251,8 +254,26 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
         if (frame.type === 'session.created' && frame.payload?.authenticated === true) {
           gatewaySocketAuthenticated = true
         }
-        if (frame.type === 'consent.required' && frame.sessionId === sessionId) {
-          sessionApprovals += 1
+        if (frame.sessionId !== sessionId) return
+        const data = frame.payload
+        if (frame.type === 'tool.call') events.push('call')
+        if (frame.type === 'consent.required') {
+          pendingConsent = data.id
+          events.push('requested')
+        }
+        if (frame.type === 'consent.resolved') {
+          events.push(pendingConsent && data.requestId === pendingConsent && data.approved === true ? 'approved' : 'unexpected decision')
+          pendingConsent = undefined
+        }
+        if (frame.type === 'terminal.execution' && !events.includes('terminal')) events.push('terminal')
+        if (frame.type === 'message.delta' && data.content) {
+          if (!reply) events.push('streaming')
+          reply += data.content
+        }
+        if (frame.type === 'message.complete') {
+          replies.push(reply)
+          reply = ''
+          events.push('complete')
         }
       })
     })
@@ -268,7 +289,7 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(approveOnce).toBeVisible({ timeout: 25_000 })
     const note = resolve(projectRoot, 'smoke-note.txt')
     await expect(readFile(note, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect.poll(() => sessionApprovals).toBe(1)
+    await expect.poll(() => events).toEqual(['call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toBeVisible({ timeout: 25_000 })
     expect(await readFile(note, 'utf8')).toBe('written by the smoke model\n')
@@ -278,10 +299,15 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(approveOnce).toBeVisible({ timeout: 25_000 })
     const terminalNote = resolve(projectRoot, 'terminal-smoke.txt')
     await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect.poll(() => sessionApprovals).toBe(2)
+    const fileTurn = ['call', 'requested', 'approved', 'streaming', 'complete']
+    await expect.poll(() => events).toEqual([...fileTurn, 'call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toHaveCount(2, { timeout: 25_000 })
     expect(await readFile(terminalNote, 'utf8')).toBe('terminal-smoke-ok\n')
+    await expect.poll(() => events).toEqual([
+      ...fileTurn, 'call', 'requested', 'approved', 'terminal', 'streaming', 'complete',
+    ])
+    for (const text of replies) expect(text).toMatch(/^The tool finished\./)
   } finally {
     model.kill()
     await modelClosed
