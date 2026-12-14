@@ -66,5 +66,30 @@
         }
       }
     }
+  },
+  {
+    "name": "homeassistant.assist",
+    "description": "Send a complete smart-home request to Home Assistant Assist. It can control and query devices using their configured names, areas and aliases. Ask for the missing target before submitting an ambiguous action.",
+    "tier": "standard",
+    "category": "network",
+    "source": "builtin",
+    "risk": "medium",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Complete device command or query, e.g. 'Turn on the bedroom lights'.",
+          "maxLength": 2000
+        },
+        "language": {
+          "type": "string",
+          "description": "Language code of the sentence, e.g. 'en' or 'de'. Defaults to Home Assistant's language."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
   }
 ]
