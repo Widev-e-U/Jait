@@ -331,10 +331,11 @@ impl SettingsChatFactory {
                 question_resume: None,
             },
         )?;
-        super::chat_tools::enforce_session_authority(
+        super::chat_tools::enforce_turn_authority(
             &mut executor,
             self.auth.clone(),
             self.project_root.clone(),
+            selection,
         );
         drop(tools);
         let mcp = self.acp_mcp.as_ref().map(|grants| {
@@ -370,12 +371,40 @@ impl SettingsChatFactory {
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
+                persona_context: selection.persona_context.clone(),
                 question_branch,
+                decision_only: false,
                 mcp,
                 steering: std::sync::Mutex::new(Some(steering_input)),
             }),
             tools: executor,
         })
+    }
+
+    pub(crate) async fn ask_self_check(
+        &self,
+        question: super::team_chat_mount::persona_self_check::decision::SupervisedQuestion,
+    ) -> Result<String, String> {
+        let unavailable = "The agent provider is unavailable for supervised decisions.";
+        let adapter = self
+            .providers
+            .as_ref()
+            .and_then(|registry| registry.get_for_user(&question.provider, &question.owner))
+            .ok_or(unavailable)?;
+        let definition = self
+            .acp_definitions
+            .iter()
+            .find(|d| d.config.id == question.provider)
+            .ok_or(unavailable)?;
+        if !adapter.info()["modes"]
+            .as_array()
+            .is_some_and(|modes| modes.iter().any(|mode| mode == "supervised"))
+            || adapter.check_availability().await.is_err()
+        {
+            return Err(unavailable.into());
+        }
+        super::team_chat_mount::persona_self_check::cli::ask(definition.config.clone(), question)
+            .await
     }
 
     /// A provider the owner can use on this gateway, chosen by its id. It must be an ACP agent the
@@ -680,13 +709,13 @@ impl ChatFactory for SettingsChatFactory {
                     question_resume: None,
                 },
             )?;
-            super::chat_tools::enforce_session_authority(
+            super::chat_tools::enforce_turn_authority(
                 &mut executor,
                 self.auth.clone(),
                 self.project_root.clone(),
+                &selection,
             );
-            // Loop tools are mounted for every chat, as in the reference registry,
-            // so a fresh chat can create its first goal (with checks) by tool call.
+            // Agent chats cannot discover or execute goal-loop tools.
             let mut system = system_prompt(selection.response_style.as_deref(), read_only);
             if tools.iter().any(|tool| tool.name == "decision.evaluate")
                 && crate::services::system_one::resolve_system_one(Some(&api_keys)).is_some()
@@ -694,7 +723,13 @@ impl ChatFactory for SettingsChatFactory {
                 system.push_str("\n\n");
                 system.push_str(crate::services::system_one::SYSTEM_ONE_PROMPT);
             }
-            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops {
+            if let Some(context) = &selection.persona_context {
+                system.push_str("\n\n");
+                system.push_str(context);
+            }
+            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
+                && selection.persona_context.is_none()
+            {
                 tools.extend(
                     loop_tools::metadata()
                         .as_array()

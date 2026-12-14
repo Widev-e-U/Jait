@@ -542,6 +542,22 @@ impl<'a> SessionService<'a> {
         )?;
         Ok(())
     }
+    pub(crate) fn update_chat_persona(
+        &self,
+        id: &str,
+        owner: &str,
+        selected: &Value,
+    ) -> rusqlite::Result<()> {
+        let mut metadata = self
+            .metadata(id, Some(owner))?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        raw_property(
+            &mut metadata,
+            "chatPersonaAgentId",
+            raw_json(&selected.to_string()),
+        )?;
+        self.write_metadata(id, &metadata, Some(owner))
+    }
     pub fn update_chat_selection(
         &self,
         id: &str,

@@ -2,6 +2,8 @@
 //! session admission and native persistence; it does not activate a provider.
 #[path = "chat_loop_dispatch.rs"]
 pub(crate) mod loops;
+#[path = "chat_persona.rs"]
+mod persona;
 #[path = "chat_question_dispatch.rs"]
 pub(crate) mod question_dispatch;
 #[path = "chat_terminal_dispatch.rs"]
@@ -90,6 +92,11 @@ pub struct PreparedChat {
 /// accepts). None of them can supply a URL, credential, tool, root, ownership or execution mode.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct TurnSelection {
+    #[serde(skip)]
+    pub(crate) persona_context: Option<String>,
+    /// Immutable profile and delivery key for post-consent checks. Never client supplied.
+    #[serde(skip)]
+    pub(crate) persona_binding: Option<team_handoff_authority::PersonaBinding>,
     /// An explicitly selected provider. `None` allows the configured gateway default.
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -189,6 +196,7 @@ impl SteeringSender {
 }
 
 struct ActiveTurn {
+    persona: Option<String>,
     owner: String,
     thread: bool,
     stream_turn_id: Option<String>,
@@ -199,6 +207,7 @@ struct ActiveTurn {
 }
 #[derive(Default)]
 struct ActiveState {
+    resuming: Mutex<HashSet<(String, String)>>,
     closed: AtomicBool,
     // Entries exist only while at least one snapshot for that session is in flight.
     database_owner: Option<Arc<dyn Send + Sync>>,
@@ -209,6 +218,14 @@ struct ActiveState {
     // Guarded by turns when admitting or releasing a lease.
     queue_waiters: Mutex<HashMap<String, (String, tokio::runtime::Handle)>>,
 }
+// Reserve only during admission. The persisted running thread takes over on success.
+struct PersonaResume(Arc<ActiveState>, (String, String));
+impl Drop for PersonaResume {
+    fn drop(&mut self) {
+        self.0.resuming.lock().unwrap().remove(&self.1);
+    }
+}
+
 // Lease transitions and snapshot registration are serialized by `turns`.
 // The snapshots mutex is always acquired after `turns` when both are needed.
 impl ActiveState {
@@ -266,6 +283,7 @@ pub type SessionEventSink = Arc<dyn Fn(&str, &str, &str, Value) + Send + Sync>;
 
 #[derive(Clone)]
 pub struct ChatRoutes {
+    pub(crate) self_checks: crate::runtime::team_chat_mount::persona_self_check::sweep::Control,
     pub(crate) auth: AuthState,
     factory: Arc<dyn ChatFactory>,
     manager: SessionTurnManager,
@@ -413,6 +431,7 @@ impl ChatRoutes {
             return Err("Chat fallback project root must be absolute".into());
         }
         Ok(Self {
+            self_checks: Default::default(),
             auth,
             factory,
             manager,
@@ -458,6 +477,74 @@ impl ChatRoutes {
             routes: self.clone(),
             session: session.to_owned(),
         }))
+    }
+
+    pub(crate) async fn start_self_check(
+        &self,
+        user: AuthUser,
+        id: String,
+        message: String,
+    ) -> bool {
+        admit_thread_turn(
+            self.clone(),
+            user,
+            id,
+            ThreadAction::Start,
+            json!({"message":message}),
+            None,
+            None,
+        )
+        .await
+        .status()
+        .is_success()
+    }
+
+    pub(crate) fn persona_sessions(&self, owner: &str, agent: &str) -> Vec<String> {
+        self.active
+            .turns
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, turn)| {
+                !turn.thread && turn.owner == owner && turn.persona.as_deref() == Some(agent)
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    async fn reserve_resume(
+        &self,
+        owner: &str,
+        agent: &str,
+        thread: &str,
+    ) -> Result<PersonaResume, Box<Response>> {
+        let busy = || {
+            Box::new(response(
+                409,
+                json!({"error":"This agent already has running work"}),
+            ))
+        };
+        let key = (owner.to_owned(), agent.to_owned());
+        if !self.active.resuming.lock().unwrap().insert(key.clone()) {
+            return Err(busy());
+        }
+        let guard = PersonaResume(self.active.clone(), key.clone());
+        let id = thread.to_owned();
+        let running = self.auth.with_database(move |db| {
+            Ok::<_,DbError>(db.query_row("SELECT EXISTS(SELECT 1 FROM agent_threads WHERE user_id=?1 AND persona_agent_id=?2 AND id<>?3 AND status='running')",rusqlite::params![key.0,key.1,id],|row| row.get::<_,bool>(0))?)
+        }).await.map_err(|_| Box::new(auth::internal_error()))?;
+        if running || self.persona_active(owner, agent) {
+            return Err(busy());
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn persona_active(&self, owner: &str, agent: &str) -> bool {
+        self.active.turns.lock().map_or(true, |turns| {
+            turns
+                .values()
+                .any(|turn| turn.owner == owner && turn.persona.as_deref() == Some(agent))
+        })
     }
 
     pub(crate) fn turn_active(&self, session: &str) -> bool {
@@ -568,6 +655,7 @@ impl ChatRoutes {
     }
     /// Stop admission and signal active turns even when no async cleanup is polled.
     pub(crate) fn close(&self) {
+        self.self_checks.close();
         self.active.closed.store(true, Ordering::Release);
         self.active.admission_changed.notify_waiters();
         self.events.close_all();
@@ -618,7 +706,7 @@ impl ChatRoutes {
         let active = self.active.turns.lock().unwrap();
         for turn in active
             .values()
-            .filter(|turn| turn.thread && turn.owner == owner)
+            .filter(|turn| (turn.thread || turn.persona.is_some()) && turn.owner == owner)
         {
             turn.cancellation.cancel();
         }
@@ -693,6 +781,7 @@ impl ChatRoutes {
         active.insert(
             session.into(),
             ActiveTurn {
+                persona: None,
                 owner: owner.into(),
                 thread,
                 stream_turn_id: None,
@@ -757,6 +846,15 @@ struct TurnLease {
     done: watch::Sender<bool>,
 }
 impl TurnLease {
+    // Keep the admitted binding even if the user switches the session's persona mid-turn.
+    fn bind_persona(&self, id: String) {
+        let mut turns = self.routes.active.turns.lock().unwrap();
+        turns
+            .get_mut(&self.session)
+            .expect("admitted chat lease")
+            .persona = Some(id);
+    }
+
     fn start_streaming(
         &self,
         admission: Admission,
@@ -820,6 +918,8 @@ impl Drop for TurnLease {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChatBody {
+    #[serde(skip)]
+    persona_request: Option<Value>,
     #[serde(rename = "sessionId", alias = "session_id")]
     session_id: String,
     #[serde(alias = "message", default)]
@@ -912,7 +1012,14 @@ async fn local_turn_session(
     state: &ChatRoutes,
     owner: &str,
     session: &str,
-) -> Result<SessionRecord, Box<Response>> {
+    thread: bool,
+) -> Result<
+    (
+        SessionRecord,
+        Option<crate::services::team_chat::PersonaAgentProfile>,
+    ),
+    Box<Response>,
+> {
     let owner = owner.to_owned();
     let session = session.to_owned();
     match state
@@ -925,12 +1032,17 @@ async fn local_turn_session(
                 return Ok(None);
             };
             let local = local_execution_allowed(db, &owner, session.project_id.as_deref())?;
-            Ok(Some((session, local)))
+            let profile = if local && !thread {
+                crate::runtime::team_chat_mount::profile_for_session(db, &owner, &session.id)
+            } else {
+                None
+            };
+            Ok(Some((session, local, profile)))
         })
         .await
     {
-        Ok(Some((session, true))) => Ok(session),
-        Ok(Some((_, false))) => Err(Box::new(response(
+        Ok(Some((session, true, profile))) => Ok((session, profile)),
+        Ok(Some((_, false, _))) => Err(Box::new(response(
             503,
             json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
         ))),
@@ -943,10 +1055,9 @@ async fn local_turn_session(
 }
 // These fields carry semantics the native turn does not implement yet. Reject their presence,
 // including null or empty values: omission can select a server default while an explicit value can
-// express provider or security intent. Persona, attachment and queue-drain options stay here until
+// express provider or security intent. Attachment and queue-drain options stay here until
 // the native turn can apply them.
 const UNSUPPORTED_CHAT_OPTIONS: &[&str] = &[
-    "personaAgentId",
     "attachments",
     "_queuedDrain",
     "_queuedMessageId",
@@ -972,8 +1083,20 @@ fn parse_chat_request(mut value: Value) -> Result<ChatBody, Box<Response>> {
             }),
         )));
     }
+    let persona_request = persona::take_request(&mut value)?;
+    // A named profile overrides the web client's runtime choice. Discard the
+    // hint before parsing. Only a verified server grant can set executor mode.
+    if matches!(persona_request.as_ref(), Some(Value::String(_)))
+        && value["runtimeMode"] == "full-access"
+    {
+        value
+            .as_object_mut()
+            .expect("named profile requires an object")
+            .remove("runtimeMode");
+    }
     let choices = chat_selection(&mut value)?;
     let mut body: ChatBody = serde_json::from_value(value).map_err(|_| invalid_chat_request())?;
+    body.persona_request = persona_request;
     body.selection = choices.selection;
     body.display_segments = choices.display_segments;
     body.queued_message_id = choices.queued_message_id;
@@ -1085,6 +1208,8 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             response_style,
             ask_mode,
             operator_acp: false,
+            persona_context: None,
+            persona_binding: None,
             handoff: None,
         },
         display_segments,
@@ -1148,7 +1273,7 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         Ok(user) => user,
         Err(error) => return *error,
     };
-    let input = match body(&state, request).await.and_then(parse_chat_request) {
+    let mut input = match body(&state, request).await.and_then(parse_chat_request) {
         Ok(input) => input,
         Err(error) => return *error,
     };
@@ -1235,7 +1360,11 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
         // A send during a chat turn joins the session's queue, as Node's does. A thread turn or a
         // device change still refuses with CHAT_BUSY.
         Err(AdmitError::Busy { chat_turn: true }) => {
-            return state.queue_send(&user.id, &input).await;
+            let persona = match persona::resolve(&state, &user.id, &mut input, None).await {
+                Ok((_, id)) => id,
+                Err(error) => return *error,
+            };
+            return state.queue_send(&user.id, &input, persona).await;
         }
         Err(error) => return error.response(),
     };
@@ -1249,12 +1378,15 @@ async fn chat(State(state): State<ChatRoutes>, request: Request) -> Response {
 
 /// How a turn was admitted. A direct send is checked against the queue and claims its entry before
 /// it runs. A queue drain has already taken its entry out of the queue.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Admission {
     Direct,
     Synthetic,
     Drained,
-    Recovery { attempts: i64 },
+    Recovery {
+        attempts: i64,
+        expected_persona: Option<Value>,
+    },
 }
 
 /// What a direct send did to the queue when it claimed its place to run.
@@ -1280,16 +1412,27 @@ enum Queueing {
 async fn start_turn(
     state: &ChatRoutes,
     user: AuthUser,
-    input: ChatBody,
+    mut input: ChatBody,
     lease: TurnLease,
     admission: Admission,
 ) -> Response {
     let client_id = client_message_id(&input);
     let owner = user.id.clone();
-    let session = match local_turn_session(state, &user.id, &input.session_id).await {
-        Ok(session) => session,
+    let (session, persona) = match persona::resolve(state, &owner, &mut input, Some(&lease)).await {
+        Ok(result) => result,
         Err(error) => return *error,
     };
+    // Never replay an interrupted profile turn as an unrestricted chat, or
+    // under another agent selected while the gateway was offline. Old records
+    // without a marker still resolve the current owner-scoped selection.
+    if let Admission::Recovery {
+        expected_persona: Some(expected),
+        ..
+    } = &admission
+        && expected != &json!(persona)
+    {
+        return response(409, json!({"error":"PERSONA_CONFLICT"}));
+    }
     let project_root = session
         .project_path
         .as_ref()
@@ -1327,12 +1470,15 @@ async fn start_turn(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
-    let selection = match serde_json::to_string(&input.selection) {
+    let selection = match serde_json::to_value(&input.selection).and_then(|mut saved| {
+        saved["expectedPersona"] = json!(persona);
+        serde_json::to_string(&saved)
+    }) {
         Ok(selection) => selection,
         Err(_) => return auth::internal_error(),
     };
-    let attempts = match admission {
-        Admission::Recovery { attempts } => attempts,
+    let attempts = match &admission {
+        Admission::Recovery { attempts, .. } => *attempts,
         _ => 0,
     };
     let display_segments = input.display_segments.clone();
@@ -1406,6 +1552,7 @@ async fn start_turn(
                 &input.session_id,
                 input.queued_message_id.as_deref(),
                 &input.content,
+                persona.as_deref(),
             )
             .await
         {
@@ -1418,6 +1565,20 @@ async fn start_turn(
                 return skipped_queued_send(input.queued_message_id.as_deref().unwrap_or_default());
             }
             Err(()) => return auth::internal_error(),
+        }
+    }
+    if let Some(selected) = input.persona_request.take() {
+        let sid = input.session_id.clone();
+        let user = owner.clone();
+        if state
+            .auth
+            .with_database(move |db| {
+                Ok(SessionService::new(db).update_chat_persona(&sid, &user, &selected)?)
+            })
+            .await
+            .is_err()
+        {
+            return auth::internal_error();
         }
     }
     // Keep the previous failure visible if preparation or capacity checks fail.
@@ -1490,6 +1651,7 @@ async fn start_turn(
                     &drain.auth,
                     &context.user_id,
                     &session_id,
+                    persona.as_deref(),
                     &task,
                     &cancellation,
                 ),
@@ -1714,7 +1876,7 @@ impl ChatRoutes {
     /// Keeps a send that arrived during a chat turn in the session's queue, and answers it the way
     /// Node does: an event stream with a `queued` event and `done`, status 202. A send that names an
     /// entry joins that entry, and so does a send with the same text as a queued entry.
-    async fn queue_send(&self, owner: &str, input: &ChatBody) -> Response {
+    async fn queue_send(&self, owner: &str, input: &ChatBody, persona: Option<String>) -> Response {
         let session_db = input.session_id.clone();
         let content_db = input.content.clone();
         let queued_db = input.queued_message_id.clone();
@@ -1743,9 +1905,9 @@ impl ChatRoutes {
                             .is_some_and(|id| chat_queue::id_of(entry) == Some(id))
                     })
                     .or_else(|| {
-                        queue
-                            .iter()
-                            .find(|entry| chat_queue::same_text(entry, &content_db))
+                        queue.iter().find(|entry| {
+                            chat_queue::same_send(entry, &content_db, persona.as_deref())
+                        })
                     })
                     .cloned();
                 if let Some(entry) = existing {
@@ -1755,12 +1917,13 @@ impl ChatRoutes {
                         created: false,
                     });
                 }
-                let entry = chat_queue::new_entry(
+                let mut entry = chat_queue::new_entry(
                     queued_db.as_deref(),
                     &content_db,
                     &selection,
                     segments.as_ref(),
                 );
+                entry["personaAgentId"] = json!(persona);
                 queue.push(entry.clone());
                 chat_queue::store(db, &session_db, &queue, &consumed)?;
                 Ok(Queueing::Joined {
@@ -1810,7 +1973,9 @@ impl ChatRoutes {
         session: &str,
         queued: Option<&str>,
         content: &str,
+        persona: Option<&str>,
     ) -> Result<Claim, ()> {
+        let persona = persona.map(str::to_owned);
         let (session_db, queued_db, content_db) = (
             session.to_owned(),
             queued.map(str::to_owned),
@@ -1827,7 +1992,7 @@ impl ChatRoutes {
                 }
                 let mut kept = Vec::new();
                 for entry in chat_queue::without_consumed(stored.clone(), &consumed) {
-                    if chat_queue::same_text(&entry, &content_db) {
+                    if chat_queue::same_send(&entry, &content_db, persona.as_deref()) {
                         if let Some(id) = chat_queue::id_of(&entry) {
                             chat_queue::remember(&mut consumed, id);
                         }
@@ -2088,11 +2253,14 @@ fn queued_request(session: &str, entry: &Value) -> Option<ChatBody> {
     }
     let mut value = json!({"sessionId": session, "content": content});
     for key in QUEUED_OPTIONS {
-        let Some(option) = entry.get(*key).filter(|option| !option.is_null()) else {
+        let Some(option) = entry
+            .get(*key)
+            .filter(|option| *key == "personaAgentId" || !option.is_null())
+        else {
             continue;
         };
         // An empty list is the same as no list, and the normal response style is the default.
-        let empty = option.as_array().is_some_and(Vec::is_empty);
+        let empty = *key != "personaAgentId" && option.as_array().is_some_and(Vec::is_empty);
         if empty || (*key == "responseStyle" && option.as_str() == Some("normal")) {
             continue;
         }
@@ -2149,6 +2317,19 @@ async fn check_thread_halt(
     owner: &str,
     action: ThreadAction,
 ) -> Result<(), Box<Response>> {
+    let action = match action {
+        ThreadAction::Start => "start-thread",
+        ThreadAction::Send => "send-message",
+        ThreadAction::Resume => "resume-thread",
+        ThreadAction::Steer => "steer-thread",
+    };
+    check_agent_halt(state, owner, action).await
+}
+async fn check_agent_halt(
+    state: &ChatRoutes,
+    owner: &str,
+    action: &str,
+) -> Result<(), Box<Response>> {
     let owner = owner.to_owned();
     let control = state
         .auth
@@ -2161,12 +2342,6 @@ async fn check_thread_halt(
         .await
         .map_err(|_| Box::new(auth::internal_error()))?;
     if control.halted {
-        let action = match action {
-            ThreadAction::Start => "start-thread",
-            ThreadAction::Send => "send-message",
-            ThreadAction::Resume => "resume-thread",
-            ThreadAction::Steer => "steer-thread",
-        };
         return Err(Box::new(response(
             409,
             json!(crate::services::agent_control::agent_halted_body(
@@ -2366,6 +2541,9 @@ async fn write_thread_status(
         if changed == 0 {
             return Ok(None);
         }
+        if matches!(status,"completed"|"error"|"interrupted") {
+            crate::runtime::team_chat_mount::persona_self_check::live::finish(&transaction,&owner,&id,status,error.as_deref())?;
+        }
         if let Some(selection) = &selection_update {
             transaction.execute(
                 &format!(
@@ -2472,7 +2650,11 @@ impl ChatRoutes {
         let Ok(lease) = self.try_admit(&candidate.owner.id, &candidate.session_id, false) else {
             return;
         };
-        let Ok(selection) = serde_json::from_str(&candidate.selection) else {
+        let Ok(saved) = serde_json::from_str::<Value>(&candidate.selection) else {
+            return;
+        };
+        let expected_persona = saved.get("expectedPersona").cloned();
+        let Ok(selection) = serde_json::from_value(saved) else {
             return;
         };
         let attempts = candidate.attempts + 1;
@@ -2492,6 +2674,7 @@ impl ChatRoutes {
             self,
             owner,
             ChatBody {
+                persona_request: None,
                 session_id,
                 content: RECOVERY_PROMPT.to_owned(),
                 selection,
@@ -2505,7 +2688,10 @@ impl ChatRoutes {
                 question_scope: None,
             },
             lease,
-            Admission::Recovery { attempts },
+            Admission::Recovery {
+                attempts,
+                expected_persona,
+            },
         )
         .await;
         // The stream is still persisted and available to reconnecting subscribers.
@@ -3219,7 +3405,7 @@ async fn admit_thread_turn(
     } else {
         parse_session_turn_selection(&body)
     };
-    let closure_selection = requested_selection.clone();
+    let mut closure_selection = requested_selection.clone();
     let (owner, lookup) = (user.id.clone(), id.clone());
     let row = state
         .auth
@@ -3264,6 +3450,25 @@ async fn admit_thread_turn(
             else {
                 return Ok::<_, DbError>(None);
             };
+            let profile = persona
+                .as_deref()
+                .filter(|id| !id.trim().is_empty())
+                .and_then(|agent| crate::runtime::team_chat_mount::chat_profile(db, &owner, agent));
+            if action == ThreadAction::Resume
+                && let Some(profile) = &profile
+                && !profile.provider_id.is_empty()
+            {
+                let provider = closure_selection
+                    .provider_id
+                    .get_or_insert_with(|| profile.provider_id.clone());
+                closure_selection.model.get_or_insert_with(|| {
+                    if provider == &profile.provider_id {
+                        profile.model.clone()
+                    } else {
+                        None
+                    }
+                });
+            }
             let stored = StoredTurnSelection {
                 provider_id: stored_provider.as_deref(),
                 model: stored_model.as_deref(),
@@ -3280,7 +3485,22 @@ async fn admit_thread_turn(
                 provider_changed,
                 &closure_selection,
             );
-            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
+            let mut handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
+            let mut persona_context = None;
+            if let Some(agent) = persona.as_deref().filter(|id| !id.trim().is_empty()) {
+                handoff = team_handoff_authority::restrict_profile(
+                    db,
+                    &owner,
+                    agent,
+                    session.as_deref().unwrap_or(&lookup),
+                    handoff,
+                )?;
+                if let Some(profile) = profile {
+                    persona_context = Some(crate::runtime::team_chat_mount::chat_context(
+                        db, &owner, &lookup, &profile,
+                    )?);
+                }
+            }
             let selection = TurnSelection {
                 provider: turn_provider_key(effective_provider.as_deref()).map(str::to_owned),
                 model: effective_model_value.clone(),
@@ -3288,6 +3508,15 @@ async fn admit_thread_turn(
                 response_style: None,
                 ask_mode: false,
                 operator_acp: false,
+                persona_context,
+                persona_binding: persona
+                    .as_ref()
+                    .filter(|id| !id.trim().is_empty())
+                    .map(|agent| team_handoff_authority::PersonaBinding {
+                        agent: agent.clone(),
+                        delivery: lookup.clone(),
+                        thread: true,
+                    }),
                 handoff: handoff.clone(),
             };
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
@@ -3330,6 +3559,44 @@ async fn admit_thread_turn(
         Ok(Some(row)) => row,
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
+    };
+    let status = status.unwrap_or_default();
+    if action == ThreadAction::Resume {
+        if !matches!(status.as_str(), "error" | "interrupted")
+            || matches!(pr_state.as_deref(), Some("merged" | "closed"))
+        {
+            return response(
+                409,
+                json!({"error":"Only stopped or failed work can be resumed"}),
+            );
+        }
+    } else if action == ThreadAction::Steer {
+        if status != "running" {
+            return response(
+                409,
+                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
+            );
+        }
+    } else if status == "running" {
+        return response(409, json!({"error":"A turn is already in progress"}));
+    }
+    if let Err(error) = check_thread_halt(&state, &user.id, action).await {
+        return *error;
+    }
+    let _reservation = if action == ThreadAction::Resume
+        && let Some(agent) = persona_agent_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+    {
+        if selection.persona_context.is_none() {
+            return response(404, json!({"error":"Agent profile not found"}));
+        }
+        match state.reserve_resume(&user.id, agent, &id).await {
+            Ok(reservation) => Some(reservation),
+            Err(error) => return *error,
+        }
+    } else {
+        None
     };
     let remote_node = execution_node
         .as_deref()
@@ -3377,29 +3644,6 @@ async fn admit_thread_turn(
                 Ok::<_, DbError>(())
             })
             .await;
-    }
-    let status = status.unwrap_or_default();
-    if action == ThreadAction::Resume {
-        if !matches!(status.as_str(), "error" | "interrupted")
-            || matches!(pr_state.as_deref(), Some("merged" | "closed"))
-        {
-            return response(
-                409,
-                json!({"error":"Only stopped or failed work can be resumed"}),
-            );
-        }
-    } else if action == ThreadAction::Steer {
-        if status != "running" {
-            return response(
-                409,
-                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
-            );
-        }
-    } else if status == "running" {
-        return response(409, json!({"error":"A turn is already in progress"}));
-    }
-    if let Err(error) = check_thread_halt(&state, &user.id, action).await {
-        return *error;
     }
     if selection_changed && remote_node.is_some() {
         // Startup currently accepts the stored selection only. Refuse a switch
@@ -3555,7 +3799,7 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    let session = match local_turn_session(&state, &user.id, &session_id).await {
+    let (session, _) = match local_turn_session(&state, &user.id, &session_id, true).await {
         Ok(session) => session,
         Err(error) => return *error,
     };

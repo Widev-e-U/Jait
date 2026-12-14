@@ -40,7 +40,9 @@ pub struct AcpModel {
     pub reasoning_effort: Option<String>,
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
+    pub persona_context: Option<String>,
     pub(crate) question_branch: bool,
+    pub(crate) decision_only: bool,
     pub(crate) steering: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<AcpSteeringMessage>>>,
     pub(crate) mcp: Option<(
         super::acp_mcp::Grants,
@@ -291,9 +293,11 @@ impl TurnProvider for AcpModel {
                     name,
                 )
             }));
-            let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
-                grants.issue(owner.clone(), self.session_id.clone(), scope.clone())
-            });
+            let mcp_lease = self.mcp.as_ref().filter(|_| !self.decision_only).and_then(
+                |(grants, owner, scope)| {
+                    grants.issue(owner.clone(), self.session_id.clone(), scope.clone())
+                },
+            );
             let mcp_servers = mcp_lease
                 .as_ref()
                 .map_or_else(Vec::new, |lease| lease.servers());
@@ -368,7 +372,19 @@ impl TurnProvider for AcpModel {
                 }
             };
             let turn_id = uuid::Uuid::new_v4().to_string();
-            let text = prompt_text(&body, self.response_style.as_deref(), self.question_branch);
+            let text = if self.decision_only {
+                body["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                let prompt =
+                    prompt_text(&body, self.response_style.as_deref(), self.question_branch);
+                match &self.persona_context {
+                    Some(context) => format!("{context}\n\n{prompt}"),
+                    None => prompt,
+                }
+            };
             let steering = self
                 .steering
                 .lock()
@@ -392,6 +408,7 @@ impl TurnProvider for AcpModel {
             let mut content = String::new();
             let mut thinking = String::new();
             let mut waiting = FuturesUnordered::new();
+            let mut rejected = false;
             let mut interrupted = false;
             loop {
                 tokio::select! {
@@ -421,6 +438,14 @@ impl TurnProvider for AcpModel {
                     }
                     event = owned.recv() => {
                         let Some(event) = event else { break };
+                        if self.decision_only && matches!(&event.event,
+                            AcpOwnerEvent::Approval(_) | AcpOwnerEvent::Update(AcpEvent::Provider(
+                            MappedEvent::ToolStart{..} | MappedEvent::ToolOutput{..} | MappedEvent::ToolResult{..}))) {
+                            rejected = true;
+                            interrupted = true;
+                            owner.cancel();
+                            continue;
+                        }
                         match event.event {
                             AcpOwnerEvent::Update(update) => {
                                 if interrupted {
@@ -497,6 +522,9 @@ impl TurnProvider for AcpModel {
             }
             waiting.clear();
             let settled = owner.settle().await.map_err(failure)?;
+            if rejected {
+                return Err(failure("Tool use during a self-check decision"));
+            }
             if interrupted {
                 return Ok(ParsedStream {
                     content_text: content,
@@ -592,7 +620,9 @@ mod tests {
             model: None,
             reasoning_effort: None,
             response_style: None,
+            persona_context: None,
             question_branch: false,
+            decision_only: false,
             steering: std::sync::Mutex::new(None),
         };
         let entered = Arc::new(tokio::sync::Semaphore::new(0));

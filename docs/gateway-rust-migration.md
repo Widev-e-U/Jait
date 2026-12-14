@@ -3050,9 +3050,51 @@ Rust ACP owner delivers a decision, the runner persists the same
 checks the transition back to `running` during the same prompt, owner-only
 activity delivery, and rejection of a late decision after stopping the thread.
 
-Persona-attributed direct chat remains an open parity gap. The TypeScript
-`getPersonaChatRuntime` counts active streams belonging to the caller and
-attributed to the persona. The Rust chat route currently rejects
-`personaAgentId` in `UNSUPPORTED_CHAT_OPTIONS`. The web client sends that
-option from the Agents page, so chat activity must be added to the profile
-runtime projection when Rust supports that send path.
+The TypeScript `getPersonaChatRuntime` counts active streams belonging to the
+caller and attributed to the persona. The Rust self-check now checks admitted
+turns by owner and profile across sessions. The candidate profile list counts
+these chats separately from threads and reports pending consent as waiting.
+`routes/threads.ts` also checks active chats and other running threads before
+resume. Rust holds a reservation per owner and agent during resume admission.
+See `persona_resume_rejects_busy_agent_before_mutation_and_releases_reservation`
+and the live profile assertion in the direct selection binary test. Verification
+is pending.
+
+Paired tool credentials include the thread's agent ID. A changed binding,
+missing or paused profile, new handoff or new tool limit prevents reuse.
+This preserves the admission restriction because the paired adapter cannot
+apply a native tool list. See `paired_mcp_authority_denies_an_ambiguous_binding_or_halted_owner`.
+
+#### Saved agent selection and tool restrictions under verification
+
+`apps/web/src/hooks/useChat.ts` sends `personaAgentId` on chat requests. The
+reference `packages/gateway/src/routes/chat.ts` distinguishes omission (use
+the session binding), null (clear it), and an owned profile ID. It snapshots
+the agent on queue entries and protects team assignments. The Rust route
+resolves the profile again at drain time. Queue data cannot supply a grant.
+
+`packages/gateway/src/index.ts` intersects the profile and team tool lists
+and excludes goal-loop tools for agents. The candidate uses the same profile
+list expansion from `services/team-handoff-authority.ts`, retains the original
+consent session and treats an empty intersection as denying all tools.
+It keeps guarded direct chats and uses supervision for restricted profiles.
+The reference can select full access and suppress approval prompts. Rust
+ignores the web client's `full-access` hint for a named profile because the
+reference route overrides that field when resolving the profile. A client hint
+cannot grant access. Rust still refuses full access on ordinary chat requests
+and restricted handoffs on adapters that cannot enforce the tool list.
+Before dispatch the chat executor checks the admitted owner, profile, thread
+binding and grant again, including after consent. It refuses changed grants
+and paused or deleted profiles. See `persona_authority_expires_on_pause_scope_change_or_removal`
+and `persona_direct_selection_restricts_tools_until_explicit_deselection`. These differences
+remain open for replacement review. See the `persona_selection_` route tests
+and `persona_scope_intersects_grants_and_cannot_borrow_a_foreign_profile`.
+
+The reference filters skills by the active profile in `routes/chat.ts` before
+building the prompt. Rust also checks that the same agent is still selected
+and enabled after ranking, before reading skill files. New chat restart records
+store the expected agent ID or an explicit null. Recovery resolves permissions
+again and refuses a different identity. Records predating this marker use the
+current session selection. Profile-only restrictions route consent to the owned
+chat session monitored by `read_thread_runtime`. An inherited team grant keeps
+its original consent destination.

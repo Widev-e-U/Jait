@@ -219,6 +219,9 @@ impl Model {
                     "terminal_run",
                     json!({"command": TERMINAL_SECRET_COMMAND}),
                 ),
+                content if content.contains("This is a periodic self-check.") => {
+                    text_event("No update needed.")
+                }
                 _ => text_event("Unexpected request."),
             }
         };
@@ -276,6 +279,12 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
             let model = model.clone();
             async move {
                 if body["stream"] == false {
+                    if body["messages"][0]["content"].as_str().is_some_and(|policy| policy.starts_with("Decide as the saved agent")) {
+                        model.summary_requests.lock().unwrap().push(body);
+                        return axum::response::IntoResponse::into_response(axum::Json(json!({
+                            "choices":[{"message":{"role":"assistant","content":"update"}}]
+                        })));
+                    }
                     let summary = body["messages"][1]["content"]
                         .as_str()
                         .is_some_and(|text| text.starts_with("User request:\nfollow up please\n"));
@@ -5857,4 +5866,163 @@ async fn acp_completion_notification_uses_the_owners_jait_backend_default() {
             .contains("Assistant response:\nACP answered.")
     );
     model_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persona_self_check_starts_a_supervised_owned_turn_on_restart() {
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::new();
+    let token = register(&client, &gateway.base).await;
+    let model = Model::default();
+    let (url, server) = serve_model(model.clone()).await;
+    configure_model(&client, &gateway.base, &token, &url).await;
+    let profile = save_helper(&client, &gateway.base, &token).await;
+    gateway.restart();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let (id, session) = loop {
+        use rusqlite::OptionalExtension;
+        let bound=db.query_row("SELECT t.id,s.id FROM agent_threads t JOIN sessions s ON s.id=t.session_id AND s.user_id=t.user_id JOIN persona_agents p ON p.user_id=t.user_id AND p.id=t.persona_agent_id WHERE p.id='helper' AND t.runtime_mode='supervised' AND json_extract(s.metadata,'$.selfCheckThreadId')=t.id",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional().unwrap();
+        if let Some(pair) = bound {
+            break pair;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no supervised thread, decisions: {:?}",
+            model.summary_requests.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_ne!(profile["chatSessionId"], session);
+    wait_for_status(&client, &gateway.base, &token, &id, "completed").await;
+    assert!(
+        session_messages(&client, &gateway.base, &token, &session)
+            .await
+            .contains("No update needed.")
+    );
+    assert!(
+        model.summary_requests.lock().unwrap()[0]
+            .to_string()
+            .contains("Review the weekly agenda")
+    );
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let tools = requests[0]["tools"].to_string();
+    assert!(
+        !tools.contains("file_write") && !tools.contains("terminal_run"),
+        "{tools}"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM agent_threads WHERE persona_agent_id='helper'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    server.abort();
+}
+
+async fn save_helper(client: &reqwest::Client, base: &str, token: &str) -> Value {
+    let (status,profile)=send_json(client.put(format!("{}/api/persona-agents/helper",base)).bearer_auth(token).json(&json!({
+        "name":"Helper", "persona":"Review the weekly agenda", "avatar":"Nova", "providerId":"jait", "model":"test-model",
+        "requiresApproval":false,"paused":false,"repositoryIds":[],"skillIds":[],"allowedTools":["file.read"],
+        "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":[]
+    }))).await;
+    assert_eq!(status, 200, "{profile}");
+    profile
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persona_direct_selection_restricts_tools_until_explicit_deselection() {
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let token = register(&client, base).await;
+    let gate = Arc::new(ModelTurnGate::default());
+    let model = Model {
+        turn_gate: Some(gate.clone()),
+        ..Model::default()
+    };
+    let (url, server) = serve_model(model.clone()).await;
+    configure_model(&client, base, &token, &url).await;
+    let session = new_chat_session(&client, base, &token, &gateway.directory).await;
+    save_helper(&client, base, &token).await;
+    let send = |body: Value| {
+        client
+            .post(format!("{base}/api/chat"))
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+    };
+    let missing=send(json!({"sessionId":session,"content":"follow up please","personaAgentId":"unknown","runtimeMode":"full-access"})).await.unwrap();
+    assert_eq!(missing.status(), 404);
+    assert!(model.requests.lock().unwrap().is_empty());
+    for options in [
+        json!({"personaAgentId":" helper ","runtimeMode":"full-access"}),
+        json!({}),
+        json!({"personaAgentId":null}),
+    ] {
+        let mut body = options;
+        body["sessionId"] = json!(session);
+        let response = if body["personaAgentId"].is_string() {
+            body["content"] = json!("follow up please and wait for the goal change");
+            let (response, ()) = tokio::join!(send(body), async {
+                tokio::time::timeout(WAIT, gate.received.notified())
+                    .await
+                    .unwrap();
+                let (status, profiles) = send_json(
+                    client
+                        .get(format!("{base}/api/persona-agents"))
+                        .bearer_auth(&token),
+                )
+                .await;
+                gate.release.notify_one();
+                assert_eq!(status, 200);
+                let helper = profiles["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["id"] == "helper")
+                    .unwrap();
+                assert_eq!(helper["activeTasks"], 1);
+                assert_eq!(helper["liveState"], "running");
+            });
+            response.unwrap()
+        } else {
+            body["content"] = json!("follow up please");
+            send(body).await.unwrap()
+        };
+        assert_eq!(response.status(), 200);
+        let stream = response.text().await.unwrap();
+        assert!(stream.contains("Follow-up answered."), "{stream}");
+    }
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[..2] {
+        assert!(
+            request["messages"]
+                .to_string()
+                .contains("Review the weekly agenda")
+        );
+        let tools = request["tools"].to_string();
+        assert!(tools.contains("file_read"), "{tools}");
+        for denied in [
+            "file_write",
+            "terminal_run",
+            "loop_goal",
+            "loop_check",
+            "loop_status",
+        ] {
+            assert!(!tools.contains(denied), "{tools}");
+        }
+    }
+    assert!(requests[2]["tools"].to_string().contains("file_write"));
+    assert!(
+        !requests[2]["messages"]
+            .to_string()
+            .contains("Review the weekly agenda")
+    );
+    server.abort();
 }

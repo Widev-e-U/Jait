@@ -5,6 +5,7 @@
 //! `persona_agents`; delivery fan-out creates idle `agent_threads` rows owned by the caller. The
 //! Node delivery dispatcher (which starts those threads) is part of the execution runtime and is
 //! not mounted here, so a posted message is recorded and routed but no agent turn runs yet.
+pub mod persona_self_check;
 use crate::routes::auth::{self, AuthState, response};
 use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};
 use crate::services::json_state::SessionStateService;
@@ -263,6 +264,9 @@ impl TeamChatStore for SqlStore<'_> {
 struct SqlDirectory<'a>(&'a Connection);
 
 impl AgentDirectory for SqlDirectory<'_> {
+    fn persona_text(&self, user: &str, id: &str) -> Option<String> {
+        self.0.query_row("SELECT json_extract(data,'$.persona') FROM persona_agents WHERE user_id=?1 AND id=?2 AND json_valid(data)",params![user,id],|row| row.get::<_,Option<String>>(0)).ok().flatten()
+    }
     fn list_persona_agents(&self, user_id: &str) -> Vec<PersonaAgentProfile> {
         let Ok(mut statement) = self
             .0
@@ -285,6 +289,9 @@ impl AgentDirectory for SqlDirectory<'_> {
                 serde_json::from_value(value).ok()
             })
             .collect()
+    }
+    fn agent_chat_session(&self, user_id: &str, agent_id: &str) -> Option<String> {
+        self.0.query_row("SELECT json_extract(data, '$.chatSessionId') FROM persona_agents WHERE user_id=?1 AND id=?2 AND json_valid(data)",params![user_id,agent_id],|row| row.get(0)).optional().ok().flatten().flatten()
     }
     fn thread_by_id(&self, thread_id: &str) -> Option<ThreadRef> {
         self.0
@@ -401,6 +408,16 @@ fn profile_chat(
     agent_id: &str,
 ) -> rusqlite::Result<Option<SessionRecord>> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let result = profile_chat_in(&tx, user_id, agent_id)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn profile_chat_in(
+    tx: &Transaction<'_>,
+    user_id: &str,
+    agent_id: &str,
+) -> rusqlite::Result<Option<SessionRecord>> {
     let data: Option<String> = tx
         .query_row(
             "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
@@ -416,7 +433,7 @@ fn profile_chat(
         return Ok(None);
     };
 
-    let sessions = SessionService::new(&tx);
+    let sessions = SessionService::new(tx);
     if let Some(session_id) = profile["chatSessionId"].as_str()
         && let Some(session) = sessions.get(session_id, Some(user_id))?
         && session.status.as_deref() == Some("active")
@@ -437,7 +454,7 @@ fn profile_chat(
         ),
         ..CreateSession::default()
     })?;
-    SessionStateService::new(&tx).set(
+    SessionStateService::new(tx).set(
         &session.id,
         &[("chat.providerRuntimeMode".into(), json!("full-access"))]
             .into_iter()
@@ -466,7 +483,6 @@ fn profile_chat(
         "UPDATE persona_agents SET data=?3, updated_at=?4 WHERE id=?1 AND user_id=?2",
         params![agent_id, user_id, profile.to_string(), now],
     )?;
-    tx.commit()?;
     Ok(Some(session))
 }
 
@@ -491,6 +507,29 @@ async fn open_profile_chat(
         Ok(None) => response(404, json!({"error": "Agent profile not found"})),
         Err(_) => response(500, json!({"error": "Database operation failed"})),
     }
+}
+
+pub(crate) fn chat_profile(db: &Connection, user: &str, id: &str) -> Option<PersonaAgentProfile> {
+    SqlDirectory(db)
+        .list_persona_agents(user)
+        .into_iter()
+        .find(|p| p.id == id)
+}
+pub(crate) fn chat_context(
+    db: &Connection,
+    user: &str,
+    session: &str,
+    profile: &PersonaAgentProfile,
+) -> rusqlite::Result<String> {
+    TeamChatService::new(
+        &mut SqlStore(db),
+        &SqlSessions(db),
+        &SqlDirectory(db),
+        &mut SqlDirectory(db),
+    )
+    .context(user, session, Some(profile))
+    .map_err(|_| rusqlite::Error::InvalidQuery)?
+    .ok_or(rusqlite::Error::InvalidQuery)
 }
 
 pub(crate) fn profile_for_session(

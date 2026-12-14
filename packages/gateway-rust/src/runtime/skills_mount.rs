@@ -243,18 +243,25 @@ fn profile_allows_skill(profile: Option<&PersonaAgentProfile>, id: &str) -> bool
     })
 }
 
+// A removed or reassigned persona is not an unrestricted chat. Check both
+// before ranking and after the asynchronous model response.
+fn same_skill_profile(expected: Option<&str>, current: Option<&PersonaAgentProfile>) -> bool {
+    current.is_none_or(|profile| !profile.paused) && current.map(|p| p.id.as_str()) == expected
+}
+
 impl TurnSkills {
     pub(crate) async fn load(
         &self,
         auth: &AuthState,
         owner: &str,
         session: &str,
+        expected: Option<&str>,
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
         tokio::select! { biased;
             _ = cancellation.wait_cancelled() => None,
-            block = self.load_for_session(auth, owner, session, message, cancellation) => block,
+            block = self.load_for_session(auth, owner, session, expected, message, cancellation) => block,
         }
     }
 
@@ -263,6 +270,7 @@ impl TurnSkills {
         auth: &AuthState,
         owner: &str,
         session: &str,
+        expected: Option<&str>,
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
@@ -278,6 +286,9 @@ impl TurnSkills {
             })
             .await
             .ok()?;
+        if !same_skill_profile(expected, profile.as_ref()) {
+            return None;
+        }
         let live = self.live.clone();
         let candidates: Vec<_> = tokio::task::spawn_blocking(move || {
             Some(
@@ -346,6 +357,9 @@ impl TurnSkills {
             })
             .await
             .ok()?;
+        if !same_skill_profile(expected, profile.as_ref()) {
+            return None;
+        }
         let live = self.live.clone();
         let reader = self.reader.clone();
         let cancellation = cancellation.clone();
@@ -567,4 +581,21 @@ pub(crate) fn composed_skill_routes(
         }),
     };
     (routes, turn_skills)
+}
+
+#[cfg(test)]
+mod persona_skill_tests {
+    use super::*;
+    #[test]
+    fn persona_skill_ranking_rejects_removed_reassigned_and_paused_agents() {
+        let mut profile: PersonaAgentProfile =
+            serde_json::from_value(json!({"id":"a","name":"A","usesAllSkills":true})).unwrap();
+        assert!(same_skill_profile(None, None));
+        assert!(same_skill_profile(Some("a"), Some(&profile)));
+        assert!(!same_skill_profile(Some("a"), None));
+        assert!(!same_skill_profile(None, Some(&profile)));
+        assert!(!same_skill_profile(Some("b"), Some(&profile)));
+        profile.paused = true;
+        assert!(!same_skill_profile(Some("a"), Some(&profile)));
+    }
 }

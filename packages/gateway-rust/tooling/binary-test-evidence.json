@@ -7487,6 +7487,15 @@
       ]
     },
     {
+      "name": "personaSelfCheck",
+      "tests": [
+        {
+          "file": "tests/binary_thread_turns.rs",
+          "name": "persona_self_check_starts_a_supervised_owned_turn_on_restart"
+        }
+      ]
+    },
+    {
       "name": "teamChatRecovery",
       "tests": [
         {

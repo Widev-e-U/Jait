@@ -394,10 +394,32 @@ pub(crate) fn paired_mcp_scope(
     use rusqlite::OptionalExtension;
     // Re-resolve the selection for every grant check. A missing account must
     // never fall back to a device's default credentials.
-    let Some(provider_id) = db.query_row(
-        "SELECT provider_id FROM agent_threads WHERE id=?1 AND user_id=?2 AND provider_id IS NOT NULL",
-        [thread, owner], |row| row.get::<_, String>(0),
-    ).optional()? else {return Ok(None)};
+    let Some((provider_id, persona_agent_id)) = db
+        .query_row(
+            "SELECT provider_id, NULLIF(persona_agent_id, '') FROM agent_threads
+         WHERE id=?1 AND user_id=?2 AND provider_id IS NOT NULL",
+            [thread, owner],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    // A paired provider cannot enforce a handoff tool list. Recheck on every
+    // use, including after consent, in case permissions changed after startup.
+    use crate::services::team_handoff_authority::{PersonaBinding, for_thread};
+    if let Some(agent) = &persona_agent_id {
+        let binding = PersonaBinding {
+            agent: agent.clone(),
+            delivery: thread.to_owned(),
+            thread: true,
+        };
+        if !binding.current(db, owner, chat_session, None)? {
+            return Ok(None);
+        }
+    } else if for_thread(db, owner, thread)?.is_some() {
+        return Ok(None);
+    }
     let Some(kind) = crate::providers::paired_mcp::provider_type(&provider_id) else {
         return Ok(None);
     };
@@ -423,6 +445,7 @@ pub(crate) fn paired_mcp_scope(
             chat_session: chat_session.to_owned(),
             provider_session: provider_session.to_owned(),
             provider_id,
+            persona_agent_id,
             project: project.project,
             project_root: project.root,
             node: project.node,
@@ -746,6 +769,27 @@ mod paired_authority_tests {
         let resolve = || {
             paired_mcp_scope(&db, "owner", "thread", "chat", "node", "provider-session").unwrap()
         };
+        db.execute_batch(
+            r#"
+            INSERT INTO persona_agents VALUES('helper','owner','{"name":"Helper"}','now');
+            UPDATE agent_threads SET persona_agent_id='helper';
+        "#,
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        let bound = resolve().unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &bound).unwrap());
+        for profile in [r#"{"paused":true}"#, r#"{"allowedTools":["file.read"]}"#] {
+            db.execute("UPDATE persona_agents SET data=?1", [profile])
+                .unwrap();
+            assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
+            assert!(resolve().is_none());
+        }
+        db.execute("DELETE FROM persona_agents", []).unwrap();
+        assert!(resolve().is_none());
+        db.execute("UPDATE agent_threads SET persona_agent_id=NULL", [])
+            .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
         db.execute("UPDATE agent_threads SET provider_id=?1", [account])
             .unwrap();
         assert!(resolve().is_none());

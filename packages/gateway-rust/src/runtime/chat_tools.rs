@@ -607,6 +607,43 @@ pub(crate) fn enforce_session_authority(
         .set_effect_authority(session_effect_authority(auth, default_root));
 }
 
+pub(crate) fn enforce_turn_authority(
+    executor: &mut Arc<ConsentAwareExecutor>,
+    auth: crate::routes::auth::AuthState,
+    default_root: std::path::PathBuf,
+    selection: &crate::routes::chat::TurnSelection,
+) {
+    let Some(binding) = selection.persona_binding.clone() else {
+        return enforce_session_authority(executor, auth, default_root);
+    };
+    let project = session_effect_authority(auth.clone(), default_root);
+    let admitted = selection.handoff.clone();
+    Arc::get_mut(executor)
+        .expect("new executor must be uniquely owned")
+        .set_effect_authority(Arc::new(move |ctx| {
+            let check = project(ctx);
+            let auth = auth.clone();
+            let owner = ctx.user_id.clone();
+            let session = ctx.session_id.clone();
+            let binding = binding.clone();
+            let grant = admitted.clone();
+            Box::pin(async move {
+                check.await?;
+                if auth
+                    .with_database(move |db| {
+                        Ok(binding.current(db, &owner, &session, grant.as_ref())?)
+                    })
+                    .await
+                    .unwrap_or(false)
+                {
+                    Ok(())
+                } else {
+                    Err("Agent permissions changed during this turn".to_owned())
+                }
+            })
+        }));
+}
+
 pub(crate) fn session_effect_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,

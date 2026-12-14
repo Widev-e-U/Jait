@@ -101,6 +101,7 @@ pub struct ThreadRoutes {
     events: Option<ThreadEventSink>,
     lifecycle: Option<ThreadLifecycleSink>,
     cancel_turn: Option<TurnCancel>,
+    persona_chat: Option<super::chat::ChatRoutes>,
     ws_hub: Option<Arc<Mutex<Option<Arc<WsHub>>>>>,
     pr_runner: Option<ThreadPrRunner>,
     paired_mcp: Option<crate::providers::paired_mcp::Grants>,
@@ -124,6 +125,7 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            persona_chat: None,
             ws_hub: None,
             pr_runner: None,
             paired_mcp: None,
@@ -139,6 +141,7 @@ impl ThreadRoutes {
             events: None,
             lifecycle: None,
             cancel_turn: None,
+            persona_chat: None,
             ws_hub: None,
             pr_runner: None,
             paired_mcp: None,
@@ -172,6 +175,11 @@ impl ThreadRoutes {
     /// Publishes committed thread mutations to the owning account.
     pub fn with_thread_lifecycle(mut self, sink: ThreadLifecycleSink) -> Self {
         self.lifecycle = Some(sink);
+        self
+    }
+
+    pub(crate) fn with_persona_chat(mut self, chat: Option<super::chat::ChatRoutes>) -> Self {
+        self.persona_chat = chat;
         self
     }
 
@@ -836,6 +844,7 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
     };
     let user_id = user.id;
     let consent = state.consent.clone();
+    let chat = state.persona_chat.clone();
     let agents = match run(&state, move |conn| {
         let mut profiles = conn.prepare(
             "SELECT id, user_id, data, updated_at FROM persona_agents WHERE user_id = ?1 \
@@ -855,9 +864,19 @@ async fn list_persona_agents(State(state): State<ThreadRoutes>, request: Request
                 agent["id"].as_str(),
                 agent["chatThreadId"].as_str(),
             ])?;
-            let mut active_tasks = 0;
+            // Use the live turn binding. The profile's saved chatSessionId may be stale.
+            let sessions = chat
+                .as_ref()
+                .zip(agent["id"].as_str())
+                .map(|(chat, id)| chat.persona_sessions(&user_id, id))
+                .unwrap_or_default();
+            let mut active_tasks = sessions.len();
             let mut newest = None;
-            let mut waiting = false;
+            let mut waiting = consent.as_ref().is_some_and(|queue| {
+                sessions
+                    .iter()
+                    .any(|id| !queue.list_pending(Some(id)).is_empty())
+            });
             let mut queued = false;
             while let Some(thread) = associated.next()? {
                 let session_id = thread.get::<_, Option<String>>(1)?;
@@ -1681,6 +1700,13 @@ async fn stop_thread(
             return Ok(None);
         }
         crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &now_iso())?;
+        crate::runtime::team_chat_mount::persona_self_check::live::finish(
+            &tx,
+            &owner_lookup,
+            &lookup,
+            "interrupted",
+            None,
+        )?;
         let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
         tx.commit()?;
         Ok(Some(payload))

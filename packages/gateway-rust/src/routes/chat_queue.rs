@@ -52,13 +52,13 @@ pub(crate) fn id_of(entry: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
-/// A plain send matches trimmed text only when the entry has no uploads or persona.
+#[cfg(test)]
 pub(crate) fn same_text(entry: &Value, content: &str) -> bool {
+    same_send(entry, content, None)
+}
+pub(crate) fn same_send(entry: &Value, content: &str, persona: Option<&str>) -> bool {
     !has_attachments(entry)
-        && entry
-            .get("personaAgentId")
-            .and_then(Value::as_str)
-            .is_none()
+        && entry.get("personaAgentId").and_then(Value::as_str) == persona
         && entry
             .get("content")
             .and_then(Value::as_str)
@@ -275,6 +275,8 @@ mod tests {
             response_style: Some("caveman".into()),
             ask_mode: true,
             operator_acp: false,
+            persona_context: None,
+            persona_binding: None,
             handoff: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);

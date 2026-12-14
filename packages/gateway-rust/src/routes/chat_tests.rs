@@ -391,7 +391,6 @@ async fn web_chat_payload_and_legacy_aliases_preserve_content() {
 async fn web_options_are_explicitly_rejected_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     for (option, value) in [
-        ("personaAgentId", json!("agent")),
         ("attachments", json!([])),
         ("_queuedDrain", json!(true)),
         ("_queuedMessageId", json!("queue")),
@@ -1281,6 +1280,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             response_style: Some("caveman".into()),
             ask_mode: false,
             operator_acp: false,
+            persona_context: None,
+            persona_binding: None,
             handoff: None,
         }
     );
@@ -1380,7 +1381,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
         .unwrap();
     let first = fixture
         .routes
-        .claim_send("session", Some("q-x"), "same")
+        .claim_send("session", Some("q-x"), "same", None)
         .await
         .unwrap();
     assert!(
@@ -1388,7 +1389,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     );
     let again = fixture
         .routes
-        .claim_send("session", Some("q-x"), "anything")
+        .claim_send("session", Some("q-x"), "anything", None)
         .await
         .unwrap();
     assert!(matches!(again, Claim::Consumed));
@@ -2851,6 +2852,7 @@ async fn seed_selected_thread(fixture: &Fixture, status: &str) {
     fixture
         .auth
         .with_database(move |db| {
+            db.execute(r#"INSERT INTO persona_agents VALUES('agent-1','owner','{"name":"Helper","persona":"Review the calendar."}','now')"#,[])?;
             db.execute(
                 "INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,model,reasoning_effort,runtime_mode,persona_agent_id,status,provider_session_id,created_at,updated_at) VALUES ('thread','owner','session','test','configured-provider','configured-model','high','supervised','agent-1',?1,'dead-session','now','now')",
                 rusqlite::params![status],
@@ -2932,8 +2934,24 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
         )
     );
     let last_selection = fixture.factory.selections.lock().unwrap().last().cloned();
+    let mut selected = last_selection.unwrap();
+    assert!(
+        selected
+            .persona_context
+            .take()
+            .unwrap()
+            .contains("Review the calendar.")
+    );
     assert_eq!(
-        last_selection.as_ref(),
+        selected.persona_binding.take().unwrap(),
+        team_handoff_authority::PersonaBinding {
+            agent: "agent-1".into(),
+            delivery: "thread".into(),
+            thread: true
+        }
+    );
+    assert_eq!(
+        Some(&selected),
         Some(&TurnSelection {
             provider: Some("other-configured-provider".into()),
             model: Some("other-configured-model".into()),
@@ -2941,6 +2959,8 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             response_style: None,
             ask_mode: false,
             operator_acp: false,
+            persona_context: None,
+            persona_binding: None,
             handoff: None,
         })
     );
@@ -3056,5 +3076,319 @@ async fn thread_send_switch_while_running_refuses_without_mutating() {
             Some("running".into()),
         )
     );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn persona_self_check_tracks_selected_chat_until_halt_even_after_reselection() {
+    let fixture = Fixture::new(true, 1, ChatLimits::default()).await;
+    fixture.auth.with_database(|db| {
+        db.execute_batch(r#"INSERT INTO persona_agents VALUES('james','owner','{"name":"James","chatSessionId":"different"}','now');
+            UPDATE sessions SET metadata='{"chatPersonaAgentId":"james"}' WHERE id='session'"#)?;
+        Ok(())
+    }).await.unwrap();
+    let stream = fixture
+        .post("/api/chat")
+        .json(&json!({"session_id":"session","message":"hi"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute("UPDATE sessions SET metadata='{}' WHERE id='session'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(fixture.routes.persona_active("owner", "james"));
+    assert!(!fixture.routes.persona_active("other", "james"));
+    assert!(!fixture.routes.persona_active("owner", "other-agent"));
+    let foreign = fixture.routes.admit("other", "foreign", false).unwrap();
+    foreign.bind_persona("james".into());
+    assert_eq!(
+        fixture
+            .post("/api/agent-control/halt")
+            .json(&json!({"reason":"test"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fixture.routes.persona_active("owner", "james") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("halt must release agent activity");
+    assert!(!foreign.cancellation.is_cancelled());
+    drop(foreign);
+    drop(stream);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn persona_self_check_legacy_binding_respects_pause_and_explicit_null() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture.auth.with_database(|db| {
+        db.execute_batch(r#"INSERT INTO persona_agents VALUES('james','owner','{"name":"James","paused":true,"chatSessionId":"session"}','now')"#)?;
+        Ok(())
+    }).await.unwrap();
+    let send = || {
+        fixture
+            .post("/api/chat")
+            .json(&json!({"session_id":"session","message":"hi"}))
+            .send()
+    };
+    let paused = send().await.unwrap();
+    assert_eq!(paused.status(), 409);
+    assert_eq!(
+        paused.json::<Value>().await.unwrap()["error"],
+        "AGENT_PAUSED"
+    );
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute_batch(
+                r#"UPDATE sessions SET metadata='{"chatPersonaAgentId":null}' WHERE id='session'"#,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let ordinary = send().await.unwrap();
+    assert_eq!(ordinary.status(), 200);
+    ordinary.text().await.unwrap();
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn persona_selection_validates_owner_and_persists_only_admitted_choices() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture.auth.with_database(|db| {
+        db.execute_batch(r#"INSERT INTO persona_agents VALUES('james','owner','{"name":"James","providerId":"jait","model":"configured-model","persona":"Review the calendar.","allowedTools":["file.read"]}','now');
+        INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES('other','other','unused','now','now');
+        INSERT INTO persona_agents VALUES('foreign-agent','other','{"name":"Other"}','now');
+        UPDATE sessions SET metadata='{"keep":true}' WHERE id='session'"#)?;Ok(())
+    }).await.unwrap();
+    let send = |id: Value| {
+        fixture.post("/api/chat").json(&json!({"sessionId":"session","content":"hi","personaAgentId":id,"provider":"configured-provider","model":"other-configured-model"})).send()
+    };
+    for (id, status, code) in [
+        (json!("  "), 400, "VALIDATION_ERROR"),
+        (json!(false), 400, "VALIDATION_ERROR"),
+        (json!("foreign-agent"), 404, "NOT_FOUND"),
+    ] {
+        let response = send(id).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], code);
+    }
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    for (id, expected) in [
+        (json!(" james "), json!("james")),
+        (Value::Null, Value::Null),
+    ] {
+        let response = send(id).await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.text().await.unwrap();
+        let metadata = fixture
+            .auth
+            .with_database(|db| {
+                Ok(db.query_row(
+                    "SELECT metadata FROM sessions WHERE id='session'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let stored: Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(stored["keep"], true);
+        assert_eq!(stored.get("chatPersonaAgentId"), Some(&expected));
+    }
+    let selections = fixture.factory.selections.lock().unwrap().clone();
+    assert_eq!(selections[0].model.as_deref(), Some("configured-model"));
+    assert_eq!(selections[0].provider.as_deref(), Some("jait"));
+    assert!(
+        selections[0]
+            .persona_context
+            .as_ref()
+            .unwrap()
+            .contains("You are James. Review the calendar.")
+    );
+    let scope = selections[0].handoff.as_ref().unwrap();
+    assert!(scope.requires_supervision());
+    assert_eq!(scope.consent_session_id, "session");
+    let tools = scope.allowed_tools.as_ref().unwrap();
+    assert!(tools.iter().any(|name| name == "file.read"));
+    assert!(!tools.iter().any(|name| name == "file.write"));
+    assert!(selections[1].handoff.is_none());
+    assert!(selections[1].persona_context.is_none());
+    assert_eq!(
+        selections[1].provider.as_deref(),
+        Some("configured-provider")
+    );
+    fixture.auth.with_database(|db|{db.execute_batch(r#"UPDATE sessions SET metadata='{"teamWork":{"agentId":"james"},"chatPersonaAgentId":"james"}' WHERE id='session'"#)?;Ok(())}).await.unwrap();
+    let conflict = send(Value::Null).await.unwrap();
+    assert_eq!(conflict.status(), 409);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["error"],
+        "PERSONA_CONFLICT"
+    );
+    fixture.finish().await;
+}
+
+#[test]
+fn persona_selection_queue_distinguishes_omission_null_and_named_agents() {
+    let plain = json!({"content":"same"});
+    assert_eq!(
+        queued_request("session", &plain).unwrap().persona_request,
+        None
+    );
+    for value in [Value::Null, json!("james")] {
+        let entry = json!({"content":"same","personaAgentId":value});
+        assert!(super::chat_queue::same_send(&entry, "same", value.as_str()));
+        assert!(!super::chat_queue::same_send(&entry, "same", Some("other")));
+        assert_eq!(
+            queued_request("session", &entry).unwrap().persona_request,
+            Some(value)
+        );
+    }
+    assert!(queued_request("session", &json!({"content":"same","personaAgentId":[]})).is_none());
+}
+
+#[tokio::test]
+async fn persona_resume_rejects_busy_agent_before_mutation_and_releases_reservation() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    let initial = selected_thread_row(&fixture).await;
+    let direct = fixture
+        .routes
+        .admit("owner", "another-chat", false)
+        .unwrap();
+    direct.bind_persona("agent-1".into());
+    assert_eq!(
+        fixture.routes.persona_sessions("owner", "agent-1"),
+        ["another-chat"]
+    );
+    assert!(
+        fixture
+            .routes
+            .persona_sessions("other", "agent-1")
+            .is_empty()
+    );
+    let resume = || {
+        fixture
+            .post("/api/threads/thread/resume")
+            .json(&json!({}))
+            .send()
+    };
+    let refused = resume().await.unwrap();
+    assert_eq!(refused.status(), 409);
+    assert_eq!(
+        refused.json::<Value>().await.unwrap()["error"],
+        "This agent already has running work"
+    );
+    drop(direct);
+    let reservation = fixture
+        .routes
+        .reserve_resume("owner", "agent-1", "thread")
+        .await
+        .unwrap();
+    assert_eq!(resume().await.unwrap().status(), 409);
+    drop(reservation);
+    assert_eq!(selected_thread_row(&fixture).await, initial);
+    fixture.auth.with_database(|db| {
+        db.execute("INSERT INTO agent_threads (id,user_id,title,persona_agent_id,status,created_at,updated_at,provider_id) VALUES ('another','owner','other','agent-1','running','now','now','jait')",[])?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(resume().await.unwrap().status(), 409);
+    assert_eq!(selected_thread_row(&fixture).await, initial);
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "DELETE FROM persona_agents WHERE id='agent-1' AND user_id='owner'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(resume().await.unwrap().status(), 404);
+    assert_eq!(selected_thread_row(&fixture).await, initial);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn persona_recovery_rejects_an_agent_that_no_longer_resolves() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    let input = parse_chat_request(json!({"sessionId":"session","content":"resume"})).unwrap();
+    let lease = fixture.routes.admit("owner", "session", false).unwrap();
+    let result = start_turn(
+        &fixture.routes,
+        AuthUser {
+            id: "owner".into(),
+            username: "owner".into(),
+        },
+        input,
+        lease,
+        Admission::Recovery {
+            attempts: 1,
+            expected_persona: Some(json!("gone")),
+        },
+    )
+    .await;
+    assert_eq!(result.status(), 409);
+    assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 0);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn persona_thread_without_handoff_uses_its_owned_chat_for_consent() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    fixture.auth.with_database(|db| {
+        db.execute_batch(r#"UPDATE persona_agents SET data='{"name":"Helper","providerId":"jait","allowedTools":["file.read"]}' WHERE id='agent-1';
+        UPDATE agent_threads SET provider_id='jait', provider_session_id=NULL WHERE id='thread';"#)?;
+        Ok(())
+    }).await.unwrap();
+    let response = fixture
+        .post("/api/threads/thread/resume")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        response.status().is_success(),
+        "{}",
+        response.text().await.unwrap()
+    );
+    wait_for_thread_completed(&fixture).await;
+    let selection = fixture
+        .factory
+        .selections
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    let grant = selection.handoff.unwrap();
+    assert_eq!(grant.consent_session_id, "session");
+    let binding = selection.persona_binding.unwrap();
+    assert_eq!(binding.delivery, "thread");
+    fixture
+        .auth
+        .with_database(move |db| {
+            assert!(binding.current(db, "owner", "session", Some(&grant))?);
+            assert!(!binding.current(db, "owner", "thread", Some(&grant))?);
+            Ok(())
+        })
+        .await
+        .unwrap();
     fixture.finish().await;
 }

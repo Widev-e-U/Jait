@@ -106,6 +106,7 @@ async fn continue_chat(
          to collect the result before continuing. Treat the answer as user input; cancellation grants no permission."
     );
     let input = ChatBody {
+        persona_request: None,
         session_id: question.session_id.clone(),
         content: String::new(),
         selection: question.resume.selection.clone(),

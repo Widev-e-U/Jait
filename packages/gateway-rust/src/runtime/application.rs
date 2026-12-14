@@ -509,6 +509,7 @@ pub struct Application {
     gateway: Gateway,
     auth: AuthState,
     chat: Option<ChatOwner>,
+    persona_factory: Option<Arc<super::chat_settings::SettingsChatFactory>>,
     loop_wakeups: Option<crate::routes::chat::loops::WakeReceiver>,
     terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
     _database_owner: Arc<DatabaseOwner>,
@@ -1053,6 +1054,8 @@ impl Application {
             let mut database = db::open_database(&database_path)?;
             db::migrate_database(&database)?;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            super::team_chat_mount::persona_self_check::live::recover_unstarted(&mut database,&now)
+                .map_err(|error|format!("Agent self-check recovery failed: {error}"))?;
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
             crate::services::plan_runs::PlanRunStore(&database)
@@ -1365,37 +1368,42 @@ impl Application {
         let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
             .ok()
             .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
+        let mut persona_factory = None;
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
-            (None, true) => Some(Arc::new(
-                super::chat_settings::SettingsChatFactory::new(
-                    auth.clone(),
-                    consent.clone(),
-                    config.project_root.clone(),
-                )
-                .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
-                .with_acp_mcp(acp_mcp.clone())
-                .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
-                .with_model_fetchers(model_fetchers.clone())
-                .with_questions(questions.clone())
-                .with_messenger(messenger_bridge.clone())
-                .with_calendar(calendar_tools.clone())
-                .with_email(email_tools.clone())
-                .with_saved_loops(
-                    repository_events.clone(),
-                    {
-                        let wake = loop_wake.clone();
-                        Arc::new(move |session: &str| {
-                            let _ = wake.send(session.to_owned());
-                            Ok(())
-                        })
-                    },
-                    state_dir.clone(),
-                    terminal_monitor.clone(),
-                )
-                // Only Unix builds attach a local terminal runtime to the routes.
-                .with_terminals(chat_terminals.clone()),
-            ) as Arc<dyn ChatFactory>),
+            (None, true) => {
+                let settings = Arc::new(
+                    super::chat_settings::SettingsChatFactory::new(
+                        auth.clone(),
+                        consent.clone(),
+                        config.project_root.clone(),
+                    )
+                    .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
+                    .with_acp_mcp(acp_mcp.clone())
+                    .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
+                    .with_model_fetchers(model_fetchers.clone())
+                    .with_questions(questions.clone())
+                    .with_messenger(messenger_bridge.clone())
+                    .with_calendar(calendar_tools.clone())
+                    .with_email(email_tools.clone())
+                    .with_saved_loops(
+                        repository_events.clone(),
+                        {
+                            let wake = loop_wake.clone();
+                            Arc::new(move |session: &str| {
+                                let _ = wake.send(session.to_owned());
+                                Ok(())
+                            })
+                        },
+                        state_dir.clone(),
+                        terminal_monitor.clone(),
+                    )
+                    // Only Unix builds attach a local terminal runtime to the routes.
+                    .with_terminals(chat_terminals.clone()),
+                );
+                persona_factory = Some(settings.clone());
+                Some(settings as Arc<dyn ChatFactory>)
+            }
             (None, false) => None,
         };
         let thread_events: crate::routes::threads::ThreadEventSink = {
@@ -1712,6 +1720,7 @@ impl Application {
                 })
                 .with_thread_lifecycle(owner_events.clone())
                 .with_turn_cancel(turn_cancel.clone())
+                .with_persona_chat(chat.clone())
                 .with_ws_hub(ws_hub.clone())
                 .with_pr_runner({
                     let git_routes = git_routes.clone();
@@ -1855,6 +1864,7 @@ impl Application {
                         grants.revoke_owner(owner);
                     }
                     if let Some(chat) = &halt_chat {
+                        chat.self_checks.halt(owner);
                         chat.cancel_owner_threads(owner);
                     }
                     if halt_plans.is_some() {
@@ -2243,6 +2253,7 @@ impl Application {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
+                persona_factory,
                 chat: chat.map(|routes| ChatOwner(Arc::new(routes))),
                 loop_wakeups: settings_chat.then_some(loop_wakeups),
                 terminal_monitor,
@@ -2666,6 +2677,16 @@ impl Application {
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
         let shutdown_chat = chat.as_ref().map(|owner| owner.0.clone());
+        let persona_task=shutdown_chat.clone().zip(self.persona_factory).map(|(chat,factory)|{
+            use super::team_chat_mount::persona_self_check::{sweep::Sweep,live};
+            let control=chat.self_checks.clone();
+            let stopped=scheduler_stop.clone();
+            tokio::spawn(async move {
+                let worker=live::run(chat,factory,Sweep::with_control(control.clone()));
+                tokio::pin!(worker);
+                tokio::select!{ _=&mut worker=>{}, _=stopped.wait_cancelled()=>{control.close();worker.await;} }
+            })
+        });
         let session_recovery = shutdown_chat.as_ref().map(|worker| {
             let worker = worker.clone();
             let stopped = scheduler_stop.clone();
@@ -2770,6 +2791,10 @@ impl Application {
         let _ = (&mut background_sweeps.task).await;
         let _ = (&mut sandbox_maintenance.task).await;
         let _ = startup_recovery.await;
+        if let Some(task) = persona_task {
+            task.await
+                .map_err(|_| ApplicationError::from("Agent self-check task failed".to_owned()))?;
+        }
         if let Some(loop_worker) = loop_worker {
             let _ = loop_worker.await;
         }
