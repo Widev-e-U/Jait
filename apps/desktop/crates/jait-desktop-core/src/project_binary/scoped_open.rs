@@ -1,17 +1,21 @@
 //! Open a file beneath a project root without following symbolic links.
 
+use super::{FileSnapshot, OpenedProjectFile};
 use std::{
     ffi::{CStr, CString},
     fs::{File, OpenOptions},
     io,
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
     },
     path::{Component, Path},
 };
 
-pub(super) fn open_scoped(root: &Path, relative_path: &Path) -> io::Result<File> {
+pub(super) fn open_scoped(root: &Path, relative_path: &Path) -> io::Result<OpenedProjectFile> {
     let root_relative = root.strip_prefix("/").map_err(|_| invalid_path())?;
     if relative_path.as_os_str().is_empty()
         || !relative_path
@@ -36,11 +40,12 @@ pub(super) fn open_scoped(root: &Path, relative_path: &Path) -> io::Result<File>
             libc::O_RDONLY | libc::O_DIRECTORY,
         )?
     };
-    open_beneath(
+    let file = open_beneath(
         &project_root,
         relative_path,
         libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY,
-    )
+    )?;
+    Ok(OpenedProjectFile { file })
 }
 
 fn invalid_path() -> io::Error {
@@ -99,4 +104,26 @@ fn open_at(directory: &File, path: &CStr, flags: i32) -> i32 {
             flags | libc::O_NOFOLLOW_ANY,
         )
     }
+}
+
+pub(super) fn snapshot(file: &File) -> Result<FileSnapshot, String> {
+    let info = file.metadata().map_err(|error| error.to_string())?;
+    if !info.is_file() || info.nlink() != 1 {
+        return Err("Choose a regular file within the active project.".into());
+    }
+    let revision = format!(
+        "{}:{}:{}:{}:{}:{}:{}:{}",
+        info.dev(),
+        info.ino(),
+        info.nlink(),
+        info.len(),
+        info.mtime(),
+        info.mtime_nsec(),
+        info.ctime(),
+        info.ctime_nsec()
+    );
+    Ok(FileSnapshot {
+        size: info.len(),
+        revision,
+    })
 }
