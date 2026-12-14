@@ -241,23 +241,22 @@ fn read_file_path(raw: Option<&Value>) -> Option<String> {
     }
 }
 
-fn read_integer(
+fn validate_integer(
     issues: &mut Vec<PlanGraphIssue>,
     task_id: &str,
     raw: Option<&Value>,
-    fallback: i64,
     min: i64,
     max: i64,
     code: &str,
     label: &str,
-) -> i64 {
+) {
     let Some(val) = raw else {
-        return fallback;
+        return;
     };
     if let Some(n) = val.as_i64()
         && (min..=max).contains(&n)
     {
-        return n;
+        return;
     }
     add_issue(
         issues,
@@ -265,7 +264,6 @@ fn read_integer(
         Some(task_id),
         format!("{label} must be an integer from {min} to {max}"),
     );
-    fallback
 }
 
 fn read_json_schema(raw: &Value) -> Result<(), String> {
@@ -428,11 +426,10 @@ fn validate_check(
                 return;
             }
             if let Some(ts) = obj.get("timeoutSeconds") {
-                read_integer(
+                validate_integer(
                     issues,
                     task_id,
                     Some(ts),
-                    1,
                     1,
                     MAX_GATE_TIMEOUT_SECONDS,
                     "invalid_verification",
@@ -1157,31 +1154,28 @@ pub fn validate_plan_graph(
             &writes,
             worker_kind,
         );
-        read_integer(
+        validate_integer(
             &mut issues,
             id,
             obj.get("maxAttempts"),
-            2,
             1,
             5,
             "invalid_attempts",
             "maxAttempts",
         );
-        read_integer(
+        validate_integer(
             &mut issues,
             id,
             obj.get("timeoutSeconds"),
-            1800,
             1,
             86_400,
             "invalid_timeout",
             "timeoutSeconds",
         );
-        read_integer(
+        validate_integer(
             &mut issues,
             id,
             obj.get("priority"),
-            0,
             -10,
             10,
             "invalid_priority",

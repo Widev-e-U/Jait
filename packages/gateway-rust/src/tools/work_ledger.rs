@@ -112,7 +112,7 @@ pub fn is_execution_poll(tool_name: &str, args: Option<&Value>) -> bool {
         return true;
     };
     match obj.get("action") {
-        None | Some(Value::Null) => true,
+        None => true,
         Some(Value::String(action)) => action == "inspect",
         Some(_) => false,
     }
@@ -498,6 +498,11 @@ mod tests {
             "terminal.execution",
             Some(&json!({"action": "cancel"}))
         ));
+
+        for name in POLL_TOOLS {
+            assert!(is_execution_poll(name, Some(&json!({}))));
+            assert!(!is_execution_poll(name, Some(&json!({"action": null}))));
+        }
 
         let mut ledger = WorkLedger::new();
         // Fast synchronous completion does not clutter the ledger.
