@@ -1630,6 +1630,32 @@ impl<'a> TeamChatService<'a> {
         })
     }
 
+    fn is_direct_profile_chat(&self, user_id: &str, session_id: &str) -> bool {
+        if session_id.is_empty()
+            || self.work_for_session(user_id, session_id, None).is_some()
+            || self.sessions.get_by_id(user_id, session_id).is_none()
+        {
+            return false;
+        }
+        let Some(profile) = self.profile_for_session(user_id, session_id) else {
+            return false;
+        };
+        if self
+            .profiles
+            .agent_chat_session(user_id, &profile.id)
+            .as_deref()
+            == Some(session_id)
+        {
+            return true;
+        }
+        self.sessions
+            .metadata(user_id, session_id)
+            .and_then(|metadata| serde_json::from_str::<Value>(&metadata).ok())
+            .is_some_and(|metadata| {
+                metadata["chatPersonaAgentId"].as_str() == Some(profile.id.as_str())
+            })
+    }
+
     pub fn context(
         &mut self,
         user_id: &str,
@@ -1668,9 +1694,6 @@ impl<'a> TeamChatService<'a> {
             "Your persistent identity is independent of your work conversations.".to_string(),
             "Do not introduce yourself by name or state your own name unprompted in this chat, in a thread, or in a team-room post: the interface already shows who you are, so the user does not need to be told. Mention your name only when the user asks who you are or what your name is, or when signing content written for outside Jait. Answer the request directly instead of opening with a self-introduction.".to_string(),
         ];
-        if room.is_none() && !members.iter().any(|member| member.id != agent.id) {
-            return Ok(Some(identity.join("\n")));
-        }
         let member_values: Vec<Value> = members
             .iter()
             .map(|member| {
@@ -1686,6 +1709,28 @@ impl<'a> TeamChatService<'a> {
                 Value::Object(object)
             })
             .collect();
+        if self.is_direct_profile_chat(user_id, session_id) {
+            let mut lines = Vec::from(identity);
+            lines.push("This is your direct chat with the user: a one-to-one conversation, not a team chat. Talking here never creates a team chat.".into());
+            lines.push("Reply directly in this chat. To update the user from a work thread, post one concise result with user.notify there; it appears in this chat. Finishing a thread sends no automatic notification.".into());
+            if member_values.len() > 1 {
+                lines.push(format!("Your team: {}", Value::Array(member_values)));
+            }
+            lines.push(match room {
+                Some(room) => format!("An existing team chat for this team is available if the user asks for team work: {}. If asked to relay a message, use team.chat action=send with this roomId. In supervised mode Jait asks the user to approve the message. Do not create team rooms from this direct chat.", room.id),
+                None => "If the user asks for team work, ask them to open or create a team chat in the Team Chats panel on the Agents page.".into(),
+            });
+            return Ok(Some(lines.join("\n")));
+        }
+        if room.is_none() && !members.iter().any(|member| member.id != agent.id) {
+            let mut lines = Vec::from(identity);
+            lines.push(
+                "You are a single saved agent without a team; there is no team chat to create."
+                    .into(),
+            );
+            lines.push("Post user-facing updates from your threads with user.notify; they appear in your direct chat with the user. Finishing a thread sends no automatic notification.".into());
+            return Ok(Some(lines.join("\n")));
+        }
         let leads_work = agent.id == root_agent_id
             || self
                 .agents(user_id)
