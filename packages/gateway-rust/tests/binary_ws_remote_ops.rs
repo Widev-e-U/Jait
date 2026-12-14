@@ -256,6 +256,10 @@ async fn ws_browser_snapshot_ui_command_and_architecture_render_result_through_t
 }
 
 async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
+    connect_node_with_providers(base, node_cred, &["claude"]).await
+}
+
+async fn connect_node_with_providers(base: &str, node_cred: &str, providers: &[&str]) -> WsStream {
     let mut paired_ws = ws_connect(base, Some(node_cred)).await;
     assert_eq!(
         ws_recv_json(&mut paired_ws).await["payload"]["authenticated"],
@@ -270,7 +274,7 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
                 "name": "Remote Node 1",
                 "platform": "linux",
                 "role": "remote",
-                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude"] }
+                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": providers }
             }
         }),
     )
@@ -283,7 +287,7 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
                 "id": "remote-node-1",
                 "name": "Remote Node 1",
                 "platform": "linux",
-                "providers": ["claude"],
+                "providers": providers,
                 "confirmRegistration": true
             }
         }),
@@ -1834,7 +1838,7 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
         .unwrap();
     let (token, owner, _) = register_owner_and_foreign(&http, &gw.base).await;
     let credential = issue_node_credential(&gw.base, &token).await;
-    let mut device = connect_registered_node(&gw.base, &credential).await;
+    let mut device = connect_node_with_providers(&gw.base, &credential, &["claude", "codex"]).await;
     let mut browser = ws_connect(&gw.base, Some(&token)).await;
     assert_eq!(
         ws_recv_json(&mut browser).await["payload"]["authenticated"],
@@ -1845,12 +1849,21 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
     let db = rusqlite::Connection::open(&gw.db_path).unwrap();
     db.execute("INSERT INTO projects (id,user_id,title,root_path,node_id,created_at,last_active_at,status) VALUES ('paired-project',?1,'Paired','/remote/work','remote-node-1','old','old','active')",[&owner]).unwrap();
     db.execute("INSERT INTO sessions (id,user_id,project_id,project_path,created_at,last_active_at,status) VALUES ('paired-chat',?1,'paired-project','/remote/work','old','old','active')",[&owner]).unwrap();
+    let account = "codex-019f7eb3-bc14-784a-ad1d-e24718b934d6";
+    db.execute("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at) VALUES (?1,?2,'codex','remote-node-1','Work','old','old')",[account,&owner]).unwrap();
     for (thread, action, status) in [
+        ("account", "start", "idle"),
+        ("moved", "resume", "interrupted"),
         ("start", "start", "idle"),
         ("resume", "resume", "interrupted"),
         ("reclaimed", "resume", "interrupted"),
     ] {
-        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at) VALUES (?1,?2,'paired-chat','Work','claude','remote-node-1','/remote/work',?3,'old','old')",rusqlite::params![thread,owner,status]).unwrap();
+        let (provider, kind) = if matches!(thread, "account" | "moved") {
+            (account, "codex")
+        } else {
+            ("claude", "claude")
+        };
+        db.execute("INSERT INTO agent_threads (id,user_id,session_id,title,provider_id,execution_node_id,working_directory,status,created_at,updated_at) VALUES (?1,?2,'paired-chat','Work',?4,'remote-node-1','/remote/work',?3,'old','old')",rusqlite::params![thread,owner,status,provider]).unwrap();
         let mut pending = tokio::spawn(
             http.post(format!("{}/api/threads/{thread}/{action}", gw.base))
                 .bearer_auth(&token)
@@ -1864,6 +1877,8 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
         };
         let payload = &start["payload"];
         assert_eq!(payload["op"], "start-session");
+        assert_eq!(payload["providerId"], provider);
+        assert_eq!(payload["providerType"], kind);
         assert_eq!(payload["workingDirectory"], "/remote/work");
         let servers = payload["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 2);
@@ -1908,7 +1923,14 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
                 .status(),
             401
         );
-        if action == "resume" {
+        if thread == "moved" {
+            db.execute(
+                "UPDATE provider_accounts SET node_id='gateway' WHERE id=?1",
+                [account],
+            )
+            .unwrap();
+            assert_eq!(initialize().send().await.unwrap().status(), 401);
+        } else if action == "resume" {
             db.execute(
                 "UPDATE agent_threads SET provider_session_id='replacement' WHERE id=?1",
                 [thread],
@@ -1937,6 +1959,9 @@ async fn paired_start_and_resume_recheck_the_admitted_session() {
             assert_eq!(initialize().send().await.unwrap().status(), 401);
             ws_send(&mut device,json!({"type":"provider.op-response","payload":{"requestId":stop["payload"]["requestId"],"result":{"stopped":true}}})).await;
             assert_eq!(pending.await.unwrap().unwrap().status(), 503);
+            if thread == "moved" {
+                continue;
+            }
             let current: String = db
                 .query_row(
                     "SELECT provider_session_id FROM agent_threads WHERE id=?1",

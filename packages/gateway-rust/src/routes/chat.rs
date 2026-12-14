@@ -2890,15 +2890,16 @@ impl RemoteStart {
             return Ok(None);
         };
         // Read execution options from the owned row in the admission transaction.
-        // A provider account or a subdirectory needs a separate authority check.
+        let Some(kind) = crate::providers::paired_mcp::provider_type(&self.provider) else {
+            return Ok(None);
+        };
         let params = db.query_row(
             "SELECT model, reasoning_effort, runtime_mode FROM agent_threads
              WHERE id=?1 AND user_id=?2 AND session_id=?3 AND execution_node_id=?4
-               AND provider_session_id IS ?5 AND status=?6 AND provider_id=?7 AND working_directory=?8
-               AND NOT EXISTS (SELECT 1 FROM provider_accounts WHERE id=?7)",
+               AND provider_session_id IS ?5 AND status=?6 AND provider_id=?7 AND working_directory=?8",
             rusqlite::params![binding.thread_id,binding.owner,chat,binding.node,self.previous_session,self.previous_status,self.provider,scope.project_root],
             |row| {
-                let mut params=json!({"providerId":self.provider,"providerType":self.provider,"workingDirectory":scope.project_root,
+                let mut params=json!({"providerId":self.provider,"providerType":kind,"workingDirectory":scope.project_root,
                     "mode":if row.get::<_,Option<String>>(2)?.as_deref()==Some("full-access") {"full-access"} else {"supervised"}});
                 for (i,key) in ["model","reasoningEffort"].iter().enumerate() {
                     if let Some(value) = row.get::<_,Option<String>>(i)? {params[*key]=json!(value);}
@@ -3030,10 +3031,16 @@ async fn send_bound_remote_thread(
             let grant = pending.grant().ok_or(FilesystemRequestError::Unavailable)?;
             let check = dispatch_check.clone();
             let auth = state.auth.clone();
+            let provider_hub = hub.clone();
             let authorized: crate::ws::ProviderDispatchCheck = Arc::new(move || {
                 let (auth, grant, check) = (auth.clone(), grant.clone(), check.clone());
+                let provider_hub = provider_hub.clone();
                 Box::pin(async move {
                     check().await
+                        && crate::providers::paired_mcp::provider_type(&grant.scope.provider_id)
+                            .is_some_and(|kind| {
+                                provider_hub.has_paired_provider(&grant.scope.node, kind)
+                            })
                         && crate::runtime::tools_mount::paired_mcp_grant_is_current(&auth, &grant)
                             .await
                             .unwrap_or(false)
@@ -3431,7 +3438,6 @@ async fn admit_thread_turn(
                 || repository_device
                     .as_deref()
                     .is_some_and(|device| device != node)
-                || !matches!(provider, "claude" | "codex")
                 || !session_id.as_deref().is_some_and(valid_session)
             {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
@@ -3462,7 +3468,8 @@ async fn admit_thread_turn(
             .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
         {
             if let Some(start) = &startup
-                && !hub.has_paired_provider(node, &start.provider)
+                && !crate::providers::paired_mcp::provider_type(&start.provider)
+                    .is_some_and(|kind| hub.has_paired_provider(node, kind))
             {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
             }
