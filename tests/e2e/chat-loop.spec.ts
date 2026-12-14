@@ -192,10 +192,15 @@ for (const width of [320, 390, 768, 900, 1440]) {
       expect((await rail.boundingBox())!.height).toBeGreaterThan(100)
     }
     const box = (await meter.boundingBox())!
-    const fill = (await meter.locator('span').boundingBox())!
+    const segments = meter.locator(':scope > span')
+    await expect(segments).toHaveCount(5)
+    const current = segments.nth(2)
+    await expect(current).toHaveAttribute('data-live', 'true')
+    const segment = (await current.boundingBox())!
+    const fill = (await current.locator('.loop-fill').boundingBox())!
     const horizontal = width < 768
     expect(box.width > box.height).toBe(horizontal)
-    expect(horizontal ? fill.width / box.width : fill.height / box.height).toBeCloseTo(18 / 32, 1)
+    expect(horizontal ? fill.width / segment.width : fill.height / segment.height).toBeCloseTo(18 / 32, 1)
     const bounds = (await card.boundingBox())!
     if (width === 1440) {
       expect(bounds.x + bounds.width).toBeLessThanOrEqual((await page.getByTestId('chat-composer').boundingBox())!.x)

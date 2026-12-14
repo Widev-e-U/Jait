@@ -46,8 +46,8 @@
   overflow: hidden;
 }
 .loop-meter > span { flex: 1; border-radius: inherit; }
-.loop-meter[data-measured], .loop-track { background: hsl(var(--border)); }
-.loop-meter[data-measured] > span { flex: 0 0 auto; transition: flex-basis var(--motion-overlay) var(--motion-ease-out); }
+.loop-track { display: flex; flex-direction: inherit; overflow: hidden; background: hsl(var(--border)); }
+.loop-track > .loop-fill { border-radius: inherit; transition: flex-basis var(--motion-overlay) var(--motion-ease-out); }
 .loop-fill, .loop-current { background: var(--loop-color); }
 .loop-current { opacity: .5; }
 .loop-meter > [data-live] { animation: loop-activity 1.8s ease-in-out infinite; }
@@ -111,5 +111,5 @@
 .loop-rail:focus-visible { outline: 2px solid hsl(var(--ring)); }
 .loop-focus.loop-rail:not([data-layout]) .loop-meter { height: 100%; }
 @media (prefers-reduced-motion: reduce) {
-  .loop-plan, .loop-meter[data-measured] > span, .loop-meter > [data-live] { animation: none; transition: none; }
+  .loop-plan, .loop-track > .loop-fill, .loop-meter > [data-live] { animation: none; transition: none; }
 }
