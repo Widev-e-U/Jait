@@ -90,6 +90,8 @@ async fn compare(call: Value) {
         manager: manager.clone(),
         claim: None,
         batch_claim: None,
+        owns_workflow_session: None,
+        origin_workflows: None,
         lane: BlockingLane::new(NonZeroU16::new(1).unwrap()),
         owns_session: Arc::new(move |s, u| {
             if ownership["accessError"] == true {
@@ -294,6 +296,8 @@ async fn native_origin_deleted_user_and_closed_lane_deny_before_consent_effects(
         manager: manager.clone(),
         claim: None,
         batch_claim: None,
+        owns_workflow_session: None,
+        origin_workflows: None,
         lane,
         owns_session: Arc::new(move |_, _| {
             reads.fetch_add(1, Ordering::SeqCst);
