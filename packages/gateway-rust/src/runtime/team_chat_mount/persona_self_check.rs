@@ -249,10 +249,11 @@ impl Snapshot {
                 return Ok(Some(dispatch));
             }
             Some(Action::Update) => {
-                "Check the sources allowed by your profile. If there is a timely, useful and unsent update, save it in this thread and send it once with user.notify. If nothing merits the user's attention, end the thread quietly and do not call user.notify."
+                use crate::services::team_chat::THREAD_NOTIFICATION_RULE;
+                format!("Check the sources allowed by your profile. {THREAD_NOTIFICATION_RULE} If an update qualifies, save the details in this thread and send the user one self-contained summary. Otherwise do not call user.notify.")
             }
             Some(Action::Work) => {
-                "Continue only the next step on unfinished work already requested by the user. Review the existing work and stop quietly if there is no actionable step."
+                "Continue only the next step on unfinished work already requested by the user. Review the existing work and stop quietly if there is no actionable step.".to_owned()
             }
         };
         let id = crate::db::identifiers::uuidv7().to_string();
@@ -373,7 +374,8 @@ mod tests {
         else {
             panic!("missing thread")
         };
-        assert!(message.contains("user.notify"));
+        assert!(message.contains(crate::services::team_chat::THREAD_NOTIFICATION_RULE));
+        assert!(message.contains("Otherwise do not call user.notify."));
         let grant = crate::services::team_handoff_authority::for_thread(&db, "owner", &id)
             .unwrap()
             .unwrap();
