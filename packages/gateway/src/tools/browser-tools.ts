@@ -1,3 +1,4 @@
+import { BrowserProfileRequest, browserProfiles, profileChanges, ProfileConflict } from "../services/browser-profiles.js";
 import type { ConsentManager } from "../security/consent-manager.js";
 import { z } from "zod";
 import { StagehandBrowserIntelligence, extractionFieldsSchema, type BrowserIntelligence } from "../services/browser-intelligence.js";
@@ -192,10 +193,17 @@ async function ensureBrowserSurface(
   collaboration?: BrowserCollaborationService,
   allowStart = false,
   requireLiveView = false,
+  setupProfile?: BrowserProfileRequest,
 ): Promise<BrowserSurface> {
   const previewSession = resolveActivePreviewSession(collaboration, context);
   assertPreviewBrowserSelection(previewSession, browserId);
 
+  if (setupProfile) {
+    const existing = browserId && registry.getSurface(browserId);
+    if (!browserId || previewSession || (existing && existing.state !== "error") || browserStarts.get(registry)?.has(browserId)) {
+      throw new ProfileConflict("Close the current chat browser before configuring another profile.");
+    }
+  }
   if (previewSession?.browserId) {
     let preview = registry.getSurface(previewSession.browserId);
     if (allowStart && previewSession.origin === "agent" && context.sessionId &&
@@ -225,6 +233,7 @@ async function ensureBrowserSurface(
     let starting = pending.get(id);
     if (!starting) {
       starting = registry.startSurface("browser", id, {
+        ...(context.userId ? { browserProfile: setupProfile ?? new BrowserProfileRequest(context.userId, "agents") } : {}),
         sessionId: context.sessionId, projectRoot: context.projectRoot, userId: context.userId,
         ...(requireLiveView ? { requireLiveView: true } : {}),
       });
@@ -340,6 +349,111 @@ export function createBrowserNavigateTool(
         message: `Navigated to ${snapshot.url}`,
         data: buildSnapshotPayload(surface.id, snapshot, session),
       };
+    },
+  };
+}
+
+const setupPages = {
+  extensions: "chrome://extensions/",
+  settings: "chrome://settings/",
+  store: "https://chromewebstore.google.com/category/extensions",
+};
+const agentProfileAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("list") }).strict(),
+  z.object({ action: z.literal("configure"), id: z.string().uuid(), page: z.enum(["extensions", "settings", "store"]).default("extensions") }).strict(),
+  ...profileChanges,
+]);
+
+export function createBrowserProfilesTool(
+  registry: SurfaceRegistry,
+  collaboration?: BrowserCollaborationService,
+  consent?: Pick<ConsentManager, "requestConsent">,
+): ToolDefinition {
+  const configured = new WeakMap<BrowserSurface, BrowserProfileRequest>();
+  return {
+    name: "browser.profiles", page: "settings", tier: "standard", category: "browser", source: "builtin",
+    description: "List, create, rename or select persistent Chromium profiles for agents and Teams. Configure a profile in the visible chat browser with approval, without changing defaults. Use browser tools to adjust settings or install extensions, browser.handoff for sign-in or native prompts, then browser.close to release it. Never request vault secrets. Private Settings sessions are inaccessible.",
+    parameters: {
+      type: "object", required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["list", "create", "rename", "select", "configure"] },
+        id: { type: ["string", "null"], description: "Profile ID from list. For select, null restores fresh browsers." },
+        name: { type: "string", description: "Name for create or rename." },
+        target: { type: "string", enum: ["agents", "teams"], description: "Default to change with select." },
+        page: { type: "string", enum: ["extensions", "settings", "store"], description: "Page for configure. Defaults to extensions." },
+      },
+    },
+    async execute(input, context) {
+      const owner = context.userId;
+      if (!owner || !context.sessionId?.trim() || context.requestedBy === "scheduler" || context.signal?.aborted) {
+        return { ok: false, message: "Browser profiles require an active signed-in chat." };
+      }
+      const parsed = agentProfileAction.safeParse(input);
+      if (!parsed.success) {
+        return { ok: false, message: "Invalid browser profile action or arguments." };
+      }
+      const change = parsed.data;
+      const inventory = () => {
+        const state = browserProfiles.read(owner);
+        return { ...state, profiles: state.profiles.map(p => ({ ...p, busy: browserProfiles.busy(owner, p.id) })) };
+      };
+      const state = inventory();
+      if (change.action === "list") return { ok: true, message: "Browser profiles", data: state };
+      const profile = state.profiles.find(p => "id" in change && p.id === change.id);
+      if ("id" in change && change.id && !profile) return { ok: false, message: "Profile not found." };
+      if (!consent) return { ok: false, message: "Interactive approval is unavailable." };
+      const browserId = `browser-${context.sessionId}`;
+      const current = registry.getSurface(browserId) as BrowserSurface | undefined;
+      const previous = current && configured.get(current);
+      const reuse = change.action === "configure" && current?.state === "running" && previous?.owner === owner && previous.profileId === change.id;
+      if (change.action === "configure") {
+        if (!collaboration?.attachAgentBrowser) return { ok: false, message: "A visible chat browser is required." };
+        if (!reuse && profile?.busy) return { ok: false, message: "This profile is busy. Finish private setup or close its browser first." };
+        if (!reuse && (resolveActivePreviewSession(collaboration, context) || (current && current.state !== "error"))) {
+          return { ok: false, message: "Close the existing chat browser before configuring this profile." };
+        }
+        collaboration.assertAgentControl(browserId);
+      }
+      const summary = change.action === "configure"
+        ? `Let this chat control “${profile?.name}” including saved sign-ins and extensions until the browser closes?`
+        : change.action === "select" ? `Use ${profile ? `“${profile.name}” with its saved sign-ins` : "a fresh browser"} for future ${change.target} sessions?`
+        : change.action === "create" ? `Create browser profile “${change.name}”?` : `Rename “${profile?.name}” to “${change.name}”?`;
+      const decision = await consent.requestConsent({
+        actionId: context.actionId, toolName: "browser.profiles", summary, preview: { ...change, profile: profile?.name },
+        risk: "high", policy: { consentLevel: "dangerous", description: summary, knownTool: true, source: "profile" },
+        sessionId: context.consentSessionId ?? context.sessionId, signal: context.signal,
+      });
+      if (!decision.approved || !["click", "voice"].includes(decision.decidedVia) || context.signal?.aborted) {
+        return { ok: false, message: "Browser profile action was not approved." };
+      }
+      try {
+        if (change.action !== "configure") {
+          browserProfiles.update(owner, change);
+          return { ok: true, message: "Browser profiles updated.", data: inventory() };
+        }
+        if (!collaboration) throw new ProfileConflict("Chat browser unavailable.");
+        const request = new BrowserProfileRequest(owner, "agents", change.id);
+        const browser = reuse ? current : await ensureBrowserSurface(registry, context, browserId, collaboration, true, true, request);
+        if (!browser || browser !== registry.getSurface(browserId) || browser.state !== "running" || browser.sessionId !== context.sessionId) {
+          return { ok: false, message: "The chat browser changed. Try again." };
+        }
+        configured.set(browser, request);
+        const lost = new AbortController();
+        const unsubscribe = collaboration.onBrowserControlLost?.(id => { if (id === browserId) lost.abort(); });
+        const signal = context.signal ? AbortSignal.any([context.signal, lost.signal]) : lost.signal;
+        try {
+          collaboration.assertAgentControl(browserId);
+          signal.throwIfAborted();
+          const snapshot = await browser.navigate(setupPages[change.page], signal);
+          signal.throwIfAborted();
+          collaboration.assertAgentControl(browserId);
+          return { ok: true, message: "Profile open in the chat browser. Close it when finished.",
+            data: buildSnapshotPayload(browserId, snapshot, resolveBrowserSessionMetadata(collaboration, browserId)) };
+        } finally { unsubscribe?.(); }
+      } catch (error) {
+        if (error instanceof ProfileConflict) return { ok: false, message: error.message };
+        throw error;
+      }
     },
   };
 }

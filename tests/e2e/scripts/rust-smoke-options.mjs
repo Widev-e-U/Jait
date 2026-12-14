@@ -15,6 +15,7 @@ export function smokeOptions(args, env) {
     throw new Error('JAIT_ACP_ARGS must be a JSON array of strings without NUL characters')
   }
   return { manual, adapter: {
+    ...(env.JAIT_ACP_TERMINAL === '1' ? { JAIT_ACP_TERMINAL: '1' } : {}),
     JAIT_ACP_COMMAND: command,
     JAIT_ACP_ARGS: JSON.stringify(argv),
     ...(type ? { JAIT_ACP_TYPE: type } : {}),

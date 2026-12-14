@@ -84,6 +84,7 @@ describe("saved-agent self-checks", () => {
     expect(thread).toMatchObject({ personaAgentId: profile.id, providerId: profile.providerId, model: profile.model });
     expect(threads.handoffAuthority(owner, thread.id)?.runtimeMode).toBe("supervised");
     expect(threads.handoffAuthority("other", thread.id)).toBeUndefined();
+    expect(startThread.mock.calls[0]?.[2]).toContain("Stay quiet by default");
     expect(startThread.mock.calls[0]?.[2]).toContain("do not call user.notify");
     await runner.sweep();
     expect(startThread).toHaveBeenCalledTimes(1);

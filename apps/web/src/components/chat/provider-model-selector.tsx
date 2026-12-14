@@ -1240,7 +1240,7 @@ export function ProviderModelSelector({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="max-w-32 truncate text-foreground/90">{currentProvider.label}</span>
           <span className="h-3 w-px shrink-0 bg-border" aria-hidden="true" />
-          <span className="max-w-36 truncate font-mono text-[11px] font-normal opacity-75">{displayModelLabel}</span>
+          <span className="max-w-36 translate-y-px truncate font-mono text-[11px] font-normal opacity-75">{displayModelLabel}</span>
         </span>
       )}
       {!compact && reasoningLabel && !separateEffortControl && (

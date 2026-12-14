@@ -295,7 +295,12 @@ impl TurnProvider for AcpModel {
             }));
             let mcp_lease = self.mcp.as_ref().filter(|_| !self.decision_only).and_then(
                 |(grants, owner, scope)| {
-                    grants.issue(owner.clone(), self.session_id.clone(), scope.clone())
+                    grants.issue(
+                        owner.clone(),
+                        self.session_id.clone(),
+                        scope.clone(),
+                        self.question_branch,
+                    )
                 },
             );
             let mcp_servers = mcp_lease

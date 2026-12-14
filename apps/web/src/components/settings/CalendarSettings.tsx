@@ -107,7 +107,7 @@ export function CalendarSettings({ token }: { token: string | null }) {
       <div>
         <h2 className="flex items-center gap-2 text-base font-medium">
           <CalendarDays className="h-4 w-4" />
-          Google Calendar
+          Calendars
           {configured && <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -122,7 +122,7 @@ export function CalendarSettings({ token }: { token: string | null }) {
               <div key={account.id} className="flex items-center justify-between gap-3 rounded-md border p-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{account.email}</p>
-                  <p className="text-xs text-muted-foreground">Google Calendar · read-only</p>
+                  <p className="text-xs text-muted-foreground">{account.provider === 'microsoft' ? 'Microsoft Teams' : account.provider === 'android' ? 'Android' : 'Google Calendar'} · read-only</p>
                 </div>
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => void disconnect(account)}>
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Disconnect

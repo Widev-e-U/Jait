@@ -9,7 +9,10 @@ const DEFAULT_MAX_CONTAINER_LIVE_VIEW_STARTS = 1;
 let activeContainerLiveViewStarts = 0;
 const waitingContainerLiveViewStarts: Array<() => void> = [];
 
+type ProfileLease = { key: string; release: () => void };
+
 export interface LiveViewSession {
+  profile?: ProfileLease;
   kind: "host" | "container";
   display: string;
   vncPort: number;
@@ -26,6 +29,7 @@ export interface LiveViewSession {
  * and the websocket URL the frontend can connect to.
  */
 export async function startLiveView(options?: {
+  profile?: ProfileLease;
   projectRoot?: string;
   preferContainer?: boolean;
   displayNumber?: number;
@@ -72,6 +76,7 @@ function readMaxContainerLiveViewStarts(): number {
 }
 
 async function startContainerLiveView(options?: {
+  profile?: ProfileLease;
   projectRoot?: string;
 }): Promise<LiveViewSession> {
   const projectRoot = options?.projectRoot ?? process.cwd();
@@ -83,6 +88,7 @@ async function startContainerLiveView(options?: {
   const sandboxManager = new SandboxManager();
   const session = await sandboxManager.startBrowserSandbox({
     projectRoot,
+    profileKey: options?.profile?.key,
     mountMode: "none",
     networkEnabled: true,
     hostGateway: true,
@@ -92,6 +98,7 @@ async function startContainerLiveView(options?: {
     stagehandExtensionPath: resolveStagehandExtensionPath(),
   });
   return {
+    profile: options?.profile,
     kind: "container",
     display: `container:${session.containerName}`,
     vncPort: session.vncPort,
@@ -198,7 +205,10 @@ async function spawnChecked(command: string, args: string[]): Promise<ChildProce
 
 export async function stopLiveView(session: LiveViewSession): Promise<void> {
   if (session.kind === "container" && session.containerName) {
-    await new SandboxManager().stopContainer(session.containerName).catch(() => {});
+    if (session.profile) {
+      await new SandboxManager().stopProfileBrowser(session.containerName);
+      session.profile.release();
+    } else await new SandboxManager().stopContainer(session.containerName).catch(() => {});
     return;
   }
   for (const proc of [...session.processes].reverse()) {

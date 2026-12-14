@@ -236,7 +236,7 @@ export function JobsPage() {
   const systemJobCount = jobs.filter(j => j.job_type === 'system_job').length
 
   return (
-    <div className="container mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
+    <div className="container mx-auto flex h-full max-w-6xl flex-col px-3 py-4 sm:px-4 sm:py-6">
       {/* Header */}
       <div className="ui-workspace-header mb-4 flex items-center justify-between gap-3 pb-2">
         <div className="min-w-0">
@@ -333,7 +333,7 @@ export function JobsPage() {
       )}
 
       {/* Pagination */}
-      {totalJobs > 0 && <div className="mt-6 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      {totalJobs > 0 && <div className="mt-3 flex shrink-0 flex-col gap-3 border-t pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="text-sm text-muted-foreground">
           Showing {pageStart}–{pageEnd} of {totalJobs}
         </div>

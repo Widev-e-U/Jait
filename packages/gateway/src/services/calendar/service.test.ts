@@ -172,3 +172,60 @@ it("preserves the OAuth expiry boundary and rejects a repeated callback", async 
     vi.useRealTimers();
   }
 });
+
+describe('Teams calendar', () => {
+  beforeEach(() => {
+    vi.stubEnv('OUTLOOK_OAUTH_CLIENT_ID', 'app');
+    vi.stubEnv('OUTLOOK_OAUTH_CLIENT_SECRET', 'secret');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  function start() {
+    const controller = new AbortController();
+    const connection = service.startTeamsCalendar('u1', 'https://jait.test/api/email/oauth/callback', controller.signal)!;
+    const url = new URL(connection.authUrl);
+    expect(url.searchParams.get('scope')).toBe('offline_access User.Read Calendars.Read');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    return { controller, state: url.searchParams.get('state')!, result: connection.result };
+  }
+  it('discards denied and cancelled authorizations', async () => {
+    const denied = start();
+    expect(await service.completeTeamsCalendar(denied.state)).toBe(false);
+    expect(await denied.result).toBe(false);
+    const aborted = start();
+    aborted.controller.abort();
+    expect(await service.completeTeamsCalendar(aborted.state, 'late')).toBe(false);
+    expect(await aborted.result).toBe(false);
+    expect(service.listAccounts('u1')).toEqual([]);
+  });
+  it('links once per user, refreshes access and reads updated occurrences', async () => {
+    const event = { id: '1', subject: 'Design', start: { dateTime: '2026-12-14T08:00:00.0000000' },
+      end: { dateTime: '2026-12-14T09:00:00.0000000' }, isAllDay: false };
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/token')) return Response.json({ access_token: 'access', refresh_token: 'refresh', expires_in: 30 });
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer access' });
+      if (url.includes('/me?')) return Response.json({ mail: 'Sam@example.com' });
+      if (url.includes('/calendar?')) return Response.json({ id: 'primary' });
+      if (url.endsWith('?page=2')) return Response.json({ value: [event] });
+      return Response.json({ value: [{ ...event, isCancelled: true }], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/calendarView?page=2' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    for (let i = 0; i < 2; i++) {
+      const { state, result } = start();
+      expect(await service.completeTeamsCalendar(state, 'code')).toBe(true);
+      expect(await result).toBe(true);
+      expect(await service.completeTeamsCalendar(state, 'code')).toBe(false);
+    }
+    expect(service.listAccounts('u1')).toMatchObject([{ provider: 'microsoft', email: 'sam@example.com' }]);
+    const id = service.listAccounts('u1')[0]!.id;
+    await expect(service.listEvents('u2', id)).rejects.toThrow('not found');
+    expect((await service.listEvents('u1', id)).events).toMatchObject([{ title: 'Design', start: '2026-12-14T08:00:00.000Z' }]);
+    expect(fetchMock.mock.calls.some(([, init]) => String(init.body).includes('grant_type=refresh_token'))).toBe(true);
+    event.subject = 'Updated';
+    expect((await service.listEvents('u1', id)).events[0]?.title).toBe('Updated');
+    expect(service.disconnect('u1', id)).toBe(true);
+    expect(service.listAccounts('u1')).toEqual([]);
+  });
+});

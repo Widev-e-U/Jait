@@ -156,6 +156,7 @@ for (const width of [1440, 390, 320]) {
       let json: unknown = {}
       if (pathname === '/api/persona-agents') json = { agents: agents.map(agent => agent.id === 'nova' && agentRequests ? { ...agent, chatSessionId: directChat.id } : agent) }
       else if (pathname === '/api/persona-agents/nova/chat') { agentRequests++; json = { sessionId: directChat.id, projectId: null } }
+      else if (pathname === '/api/sessions/agent-chats') json = { sessions: [directChat] }
       else if (pathname === '/api/sessions/investigate') json = parentChat
       else if (pathname === '/api/sessions/investigate/messages') json = parentChatSnapshot
       else if (pathname === '/api/sessions/investigate/events') {
@@ -242,6 +243,16 @@ for (const width of [1440, 390, 320]) {
     await expect(personalChats.getByText(directChat.name, { exact: true })).toHaveCount(0)
     await chatList.getByRole('button', { name: 'Design team', exact: true }).click()
     await expect(teamComposer).toHaveText('Design notes for tomorrow')
+    // Reopen the cached direct chat from a room without dismissing the desktop sidebar.
+    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
+    await chatList.getByRole('button', { name: 'Nova', exact: true }).click()
+    await expect(page.getByText('Hello from Nova', { exact: true })).toBeVisible()
+    expect(agentRequests).toBe(1)
+    if (mobile) await expect(page.getByRole('dialog', { name: 'Navigation' })).toHaveAttribute('inert', '')
+    else {
+      await expect(chatList).toBeVisible()
+      await page.screenshot({ path: path.join(shotsDir, 'reopened-agent-chat.png'), animations: 'disabled' })
+    }
     await page.goto('/agents?panel=team-chats&teamRoom=design')
     await expect(page.getByRole('heading', { name: 'Design team', exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(page).toHaveURL(/\/\?panel=team-chats&teamRoom=design$/)

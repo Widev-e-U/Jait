@@ -72,6 +72,24 @@ describe('Teams sign-in browser startup', () => {
     return { service: new TeamsReauthService(registry as never), registry, navigate, evaluate };
   }
 
+  it.each([true, false])('opens calendar authorization after Teams connects and preserves chat (access=%s)', async granted => {
+    vi.useFakeTimers();
+    const { registry, navigate } = setup(['https://teams.microsoft.com/']);
+    vi.stubEnv('JAIT_TEAMS_APPLY_CMD', 'node -e "process.stdin.resume()"');
+    registry.getSurface().networkLog.mockResolvedValue({ nextSeq: 1, entries: [entry()] });
+    const startCalendar = vi.fn(() => ({ authUrl: 'https://login.microsoftonline.com/authorize', result: Promise.resolve(granted) }));
+    const applied = vi.fn();
+    const service = new TeamsReauthService(registry as never, applied, undefined, undefined, startCalendar);
+    await service.start('owner');
+    expect(startCalendar).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2500);
+    await vi.waitFor(() => expect(service.get('owner')).toMatchObject({ phase: 'done', calendarConnected: granted }));
+    expect(applied).toHaveBeenCalledOnce();
+    expect(startCalendar).toHaveBeenCalledWith('owner', expect.any(AbortSignal));
+    expect(navigate).toHaveBeenLastCalledWith('https://login.microsoftonline.com/authorize');
+    expect(registry.stopSurface).toHaveBeenLastCalledWith(expect.any(String), 'teams-reauth-finished');
+  });
+
   it('retries an unexpected DuckDuckGo page before showing the sign-in view', async () => {
     const { service, navigate } = setup(['https://duckduckgo.com/', 'https://login.microsoftonline.com/common/login']);
     const state = await service.start('user');
@@ -89,6 +107,51 @@ describe('Teams sign-in browser startup', () => {
     expect(state.liveViewUrl).toBeNull();
     expect(navigate).toHaveBeenCalledTimes(2);
     expect(registry.stopSurface).toHaveBeenCalledWith('teams-reauth-user', 'teams-reauth-finished');
+  });
+
+  it('opens the passkey chooser only in the current owner’s Microsoft login', async () => {
+    const { service, evaluate } = setup(['https://teams.microsoft.com/']);
+    const location = { origin: 'https://login.microsoftonline.com.example.org' };
+    const click = vi.fn();
+    const document = { querySelectorAll: vi.fn(() => [{ click, getClientRects: () => [{}], getAttribute: () => null }]) };
+    evaluate.mockImplementation(async expression => ({ value: runInNewContext(expression, { location, document }) }));
+    const { startedAt } = await service.start('user');
+    try {
+      expect(await service.openPasskey('other', startedAt!)).toBe('closed');
+      expect(await service.openPasskey('user', 'stale')).toBe('closed');
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(await service.openPasskey('user', startedAt!)).toBe('unavailable');
+      expect(document.querySelectorAll).not.toHaveBeenCalled();
+      location.origin = 'https://login.microsoftonline.com';
+      expect(await service.openPasskey('user', startedAt!)).toBe('opened');
+      expect(click).toHaveBeenCalledOnce();
+      document.querySelectorAll.mockReturnValueOnce([]);
+      expect(await service.openPasskey('user', startedAt!)).toBe('options');
+    } finally {
+      await service.cancel('user');
+    }
+  });
+
+  it('resolves only the signed-in user’s saved Microsoft email and keeps it out of the result', async () => {
+    const { registry, evaluate } = setup(['https://teams.microsoft.com/']);
+    const vault = {
+      list: vi.fn(() => [{ id: 'my-account', key: 'random' }]),
+      getValue: vi.fn(() => 'sam@example.com'),
+    };
+    const service = new TeamsReauthService(registry as never, undefined, undefined, vault as never);
+    const { startedAt } = await service.start('user');
+    try {
+      expect(await service.openPasskey('user', startedAt!, 'another-account')).toBe('missing');
+      expect(vault.getValue).not.toHaveBeenCalled();
+      evaluate.mockResolvedValueOnce({ value: true }).mockResolvedValueOnce({ value: 'options' });
+      expect(await service.openPasskey('user', startedAt!, 'my-account')).toBe('options');
+      expect(vault.list).toHaveBeenCalledWith('user', 'microsoft-passkey-reference');
+      expect(vault.getValue).toHaveBeenCalledWith('user', 'microsoft-passkey-reference', 'random');
+      expect(evaluate.mock.calls[0]?.[0]).toContain('sam@example.com');
+      expect(JSON.stringify(service.get('user'))).not.toContain('sam@example.com');
+    } finally {
+      await service.cancel('user');
+    }
   });
 
   it('fills the Microsoft email field once after a delayed redirect', async () => {

@@ -3,6 +3,17 @@ import { describe, expect, it } from "vitest";
 import { clickWithVisibleCursor, readBrowserClickReview, type CursorPage } from "./browser-cursor.cjs";
 
 describe.skipIf(process.env["JAIT_BROWSER_INTEGRATION"] !== "1")("agent browser cursor", () => {
+  it("can click controls when Chromium requires Trusted Types", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+        <input id="toggle" type="checkbox">`);
+      await clickWithVisibleCursor(page as unknown as CursorPage, "#toggle");
+      expect(await page.isChecked("#toggle")).toBe(true);
+    } finally { await browser.close(); }
+  });
+
   it("ignores user pointer movement during and after an agent click", async () => {
     const browser = await chromium.launch({ headless: true });
     try {

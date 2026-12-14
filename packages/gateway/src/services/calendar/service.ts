@@ -1,3 +1,5 @@
+import { envClientCredentials } from "../email/oauth.js";
+import { authorizeMicrosoft, microsoftEmail, microsoftEvents, microsoftTokens, teamsCalendar } from "./microsoft.js";
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { JaitDB } from "../../db/connection.js";
@@ -41,6 +43,53 @@ export class CalendarService {
     private readonly db: JaitDB,
     private readonly secrets: UserSecretService,
   ) {}
+
+  private readonly teamsPending = new Map<string, (code?: string) => Promise<boolean>>();
+
+  private microsoftCredentials(userId: string | null) {
+    const clientId = this.secrets.getValue(userId, EMAIL_APP_SECRET_TYPE, "outlook-client-id");
+    const clientSecret = this.secrets.getValue(userId, EMAIL_APP_SECRET_TYPE, "outlook-client-secret");
+    return clientId && clientSecret ? { clientId, clientSecret } : envClientCredentials("outlook");
+  }
+
+  startTeamsCalendar(userId: string, redirectUri: string, signal: AbortSignal) {
+    const credentials = this.microsoftCredentials(userId);
+    if (!credentials || signal.aborted) return null;
+    const state = `teams-calendar.${randomBytes(24).toString("base64url")}`;
+    const { verifier, challenge } = createCalendarPkce();
+    const result = new Promise<boolean>((resolve) => {
+      const cancel = () => {
+        this.teamsPending.delete(state);
+        resolve(false);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      this.teamsPending.set(state, async (code) => {
+        let connected = false;
+        try {
+          if (!code) return false;
+          const tokens = await microsoftTokens(credentials, { code, redirect_uri: redirectUri, code_verifier: verifier });
+          const email = await microsoftEmail(tokens.accessToken);
+          if (signal.aborted) return false;
+          const account = this.upsertAccount(userId, email, "microsoft");
+          this.storeTokens(account.id, userId, tokens);
+          connected = true;
+          return true;
+        } catch {
+          return false;
+        } finally {
+          signal.removeEventListener("abort", cancel);
+          resolve(connected);
+        }
+      });
+    });
+    return { authUrl: authorizeMicrosoft(credentials.clientId, redirectUri, state, challenge), result };
+  }
+
+  async completeTeamsCalendar(state: string, code?: string) {
+    const complete = this.teamsPending.get(state);
+    this.teamsPending.delete(state);
+    return complete ? complete(code) : false;
+  }
 
   resolveCredentials(userId: string | null): CalendarOAuthCredentials | null {
     const ownClientId = this.secrets.getValue(userId, APP_SECRET_TYPE, "google-client-id");
@@ -187,7 +236,7 @@ export class CalendarService {
       return account;
     }
     const account = this.listAccounts(userId)[0];
-    if (!account) throw new Error("No calendar account connected. Connect Google Calendar first.");
+    if (!account) throw new Error("No calendar account connected. Connect a calendar first.");
     return account;
   }
 
@@ -209,6 +258,7 @@ export class CalendarService {
     if (account.provider === "android") {
       return { account, calendars: this.loadDeviceSnapshot(account.id).calendars };
     }
+    if (account.provider === "microsoft") return { account, calendars: [teamsCalendar] };
     const accessToken = await this.validAccessToken(account);
     return { account, calendars: await this.client.listCalendars(accessToken) };
   }
@@ -241,6 +291,10 @@ export class CalendarService {
     if (timeMax <= timeMin) throw new Error("timeMax must be after timeMin.");
     const limit = Math.max(1, Math.min(options.limit ?? 50, 250));
 
+    if (account.provider === "microsoft") {
+      if (options.calendarId && options.calendarId !== teamsCalendar.id) throw new Error("Calendar not found.");
+      return { account, events: await microsoftEvents(accessToken, timeMin, timeMax, limit, options.query) };
+    }
     const calendars = await this.client.listCalendars(accessToken);
     const targets = options.calendarId
       ? calendars.filter((calendar) => calendar.id === options.calendarId)
@@ -261,14 +315,14 @@ export class CalendarService {
     return { account, events };
   }
 
-  private upsertAccount(userId: string | null, email: string): CalendarAccount {
+  private upsertAccount(userId: string | null, email: string, provider: "google" | "microsoft" = "google"): CalendarAccount {
     const now = new Date().toISOString();
     const existing = this.db
       .select()
       .from(calendarAccounts)
       .where(and(
         userId ? eq(calendarAccounts.userId, userId) : isNull(calendarAccounts.userId),
-        eq(calendarAccounts.provider, "google"),
+        eq(calendarAccounts.provider, provider),
         eq(calendarAccounts.email, email),
       ))
       .get();
@@ -282,7 +336,7 @@ export class CalendarService {
     const row = {
       id: uuidv7(),
       userId,
-      provider: "google",
+      provider,
       email,
       displayName: email,
       status: "connected",
@@ -319,6 +373,15 @@ export class CalendarService {
     if (!tokens) throw new Error("No stored credentials for this calendar account. Reconnect it.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
     if (!tokens.refreshToken) throw new Error("Calendar access expired. Reconnect the account.");
+    if (account.provider === "microsoft") {
+      const credentials = this.microsoftCredentials(account.userId);
+      if (!credentials) throw new Error("Microsoft calendar OAuth is not configured.");
+      const refreshed = await microsoftTokens(credentials, { refresh_token: tokens.refreshToken });
+      if (this.loadTokens(account.id, account.userId)?.refreshToken === tokens.refreshToken) {
+        this.storeTokens(account.id, account.userId, refreshed);
+      }
+      return refreshed.accessToken;
+    }
     const credentials = this.resolveCredentials(account.userId);
     if (!credentials) throw new Error("Google Calendar OAuth credentials are not configured.");
     const refreshed = await refreshCalendarTokens({ credentials, refreshToken: tokens.refreshToken });
@@ -359,7 +422,7 @@ function rowToAccount(row: typeof calendarAccounts.$inferSelect): CalendarAccoun
   return {
     id: row.id,
     userId: row.userId,
-    provider: row.provider === "android" ? "android" : "google",
+    provider: row.provider === "android" || row.provider === "microsoft" ? row.provider : "google",
     email: row.email,
     displayName: row.displayName,
     status: row.status === "error" ? "error" : "connected",

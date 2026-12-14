@@ -1,3 +1,4 @@
+import { browserProfiles, BrowserProfileRequest } from "../services/browser-profiles.js";
 import type {
   Surface,
   SurfaceStartInput,
@@ -17,7 +18,6 @@ import { fileURLToPath } from "node:url";
 declare const window: any;
 declare const document: any;
 declare const CSS: any;
-declare const Element: any;
 
 export interface BrowserInteractiveElement {
   role?: string;
@@ -1423,12 +1423,16 @@ async function startOptionalLiveView(
   input: SurfaceStartInput,
   requireLiveView: boolean,
 ): Promise<Awaited<ReturnType<typeof import("../services/live-view-manager.js").startLiveView>> | null> {
-  const enableLiveView = requireLiveView || process.env["BROWSER_LIVE_VIEW"] !== "false";
+  const request = input.browserProfile;
+  const profile = request instanceof BrowserProfileRequest && request.owner === input.userId
+    ? browserProfiles.acquire(request.owner, request.use, request.profileId) : undefined;
+  const enableLiveView = profile || requireLiveView || process.env["BROWSER_LIVE_VIEW"] !== "false";
   if (!enableLiveView) return null;
 
-  const { startLiveView } = await import("../services/live-view-manager.js");
   try {
+    const { startLiveView } = await import("../services/live-view-manager.js");
     const liveViewSession = await startLiveView({
+      profile,
       projectRoot: input.projectRoot,
       preferContainer: true,
     });
@@ -1437,6 +1441,7 @@ async function startOptionalLiveView(
     }
     return liveViewSession;
   } catch (err) {
+    profile?.release();
     if (err instanceof Error) throw err;
     throw new Error(String(err));
   }
@@ -1464,7 +1469,7 @@ async function createNodeBridgePlaywrightDriver(
     cwd: process.cwd(),
     env: {
       ...process.env,
-      BROWSER_COMPACT_VIEW: liveViewSession?.kind === "container" ? "true" : "false",
+      BROWSER_COMPACT_VIEW: liveViewSession?.kind === "container" && !liveViewSession.profile ? "true" : "false",
       ...(liveViewSession?.kind === "container" && liveViewSession.cdpUrl
         ? { BROWSER_CDP_URL: liveViewSession.cdpUrl }
         : {}),

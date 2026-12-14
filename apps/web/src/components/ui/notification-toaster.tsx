@@ -63,7 +63,7 @@ export function NotificationToaster() {
       className={isWeb ? 'quiet-inbox-alerts' : undefined}
       style={isWeb ? { '--width': '314px' } as React.CSSProperties : undefined}
       offset={{ top, bottom: bottomOffset, right: 16 }}
-      mobileOffset={{ top: `calc(${top}px + env(safe-area-inset-top))`, bottom: bottomOffset, right: 16, left: 16 }}
+      mobileOffset={{ top: `calc(${isWeb ? 56 : top}px + env(safe-area-inset-top))`, bottom: bottomOffset, right: 16, left: 16 }}
       toastOptions={{
         classNames: {
           toast: '!rounded-lg !border !border-border !bg-popover !text-popover-foreground !shadow-lg',

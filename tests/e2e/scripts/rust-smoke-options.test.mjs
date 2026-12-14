@@ -24,3 +24,9 @@ test('invalid arguments fail without echoing their contents', () => {
       error => error.message.includes('JAIT_ACP_ARGS') && !error.message.includes('private'))
   }
 })
+test('terminal permission requires exact opt-in and an operator adapter', () => {
+  const enabled = { ...env, JAIT_ACP_TERMINAL: '1' }
+  assert.deepEqual(smokeOptions(['--manual'], enabled).adapter, {})
+  assert.equal(smokeOptions(flags, enabled).adapter.JAIT_ACP_TERMINAL, '1')
+  assert.equal(smokeOptions(flags, { ...env, JAIT_ACP_TERMINAL: 'true' }).adapter.JAIT_ACP_TERMINAL, undefined)
+})

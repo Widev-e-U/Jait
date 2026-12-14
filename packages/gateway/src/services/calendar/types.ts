@@ -1,4 +1,4 @@
-export type CalendarProvider = "google" | "android";
+export type CalendarProvider = "google" | "microsoft" | "android";
 
 export interface CalendarAccount {
   id: string;

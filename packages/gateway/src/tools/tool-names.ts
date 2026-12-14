@@ -87,6 +87,7 @@ export const ToolName = {
   WebFetch: "web.fetch",
   WebSearch: "web.search",
 
+  BrowserProfiles: "browser.profiles",
   BrowserOpen: "browser.open",
   BrowserClose: "browser.close",
   BrowserRestart: "browser.restart",

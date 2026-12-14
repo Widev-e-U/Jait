@@ -1459,6 +1459,7 @@ impl McpBearerAuth {
             session_id: Some(grant.session),
             project_root: Some(grant.scope.project_root.clone()),
             question_resume: Some(grant.scope),
+            acp_terminal: grant.terminal,
             acp_revoked: Some(grant.revoked),
             ..Default::default()
         })
@@ -1635,9 +1636,21 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     ctx.paired_grant.is_none()
                         || tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD
                 })
-                .filter(|tool| ctx.acp_revoked.is_none() || super::acp_mcp::admits_tool(&tool.name))
+                .filter(|tool| {
+                    ctx.acp_revoked.is_none()
+                        || super::acp_mcp::admits_tool(
+                            &tool.name,
+                            ctx.acp_terminal && self.chat_terminals.is_some(),
+                        )
+                })
                 .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled))
-                .cloned()
+                .map(|tool| {
+                    let mut descriptor = tool.clone();
+                    if ctx.acp_revoked.is_some() {
+                        super::acp_mcp::scope_descriptor(&mut descriptor);
+                    }
+                    descriptor
+                })
                 .collect())
         })
     }
@@ -1652,7 +1665,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolOutcome, String>> {
         Box::pin(async move {
             if self.get(name).is_none()
-                || (ctx.acp_revoked.is_some() && !super::acp_mcp::admits_tool(name))
+                || (ctx.acp_revoked.is_some()
+                    && !super::acp_mcp::admits_tool(
+                        name,
+                        ctx.acp_terminal && self.chat_terminals.is_some(),
+                    ))
             {
                 return Err(format!("Unknown tool: {name}"));
             }
@@ -1706,6 +1723,20 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     return Err("Session project root is invalid".into());
                 }
                 (user_id, session_id, project_root)
+            };
+            let acp_terminal = ctx.acp_revoked.is_some() && name == "terminal.run";
+            let pinned_project = if acp_terminal {
+                if !super::acp_mcp::valid_command(&args) {
+                    return Err("ACP terminal requests require only a single-line command".into());
+                }
+                Some(
+                    ctx.question_resume
+                        .as_ref()
+                        .and_then(|scope| scope.project_id.clone())
+                        .ok_or("Missing ACP project")?,
+                )
+            } else {
+                None
             };
             // While the session awaits a user's answer, other actions stay paused.
             if !matches!(name, "context.read" | "tools.search" | "jait.catalog")
@@ -1791,9 +1822,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         grant.clone(),
                     ));
             } else {
-                let project = super::chat_tools::session_effect_authority(
+                let project = super::chat_tools::project_session_authority(
                     self.auth.clone(),
                     self.project_root.clone(),
+                    pinned_project,
                 );
                 std::sync::Arc::get_mut(&mut executor)
                     .expect("new MCP executor")
@@ -1803,14 +1835,22 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         turn,
                     ));
             }
+            use crate::security::consent_executor::ExecutionOrigin;
             let context = crate::security::consent_executor::ToolExecutionContext {
                 user_id,
                 session_id,
                 action_id: ctx.action_id,
                 project_root,
-                origin: crate::security::consent_executor::ExecutionOrigin::Mcp,
+                origin: if acp_terminal {
+                    ExecutionOrigin::AcpTerminal
+                } else {
+                    ExecutionOrigin::Mcp
+                },
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
-                cancellation: paired.map(|grant| grant.revoked).unwrap_or_default(),
+                cancellation: paired
+                    .map(|grant| grant.revoked)
+                    .or_else(|| ctx.acp_revoked.clone())
+                    .unwrap_or_default(),
                 on_output: None,
             };
             let execution = executor.execute(
@@ -1819,7 +1859,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 &context,
                 crate::security::consent_executor::ExecuteOptions::default(),
             );
-            let result = if let Some(revoked) = ctx.acp_revoked {
+            // Let the executor interrupt and settle the PTY before returning.
+            let result = if acp_terminal {
+                execution.await?
+            } else if let Some(revoked) = ctx.acp_revoked {
                 tokio::select! {
                     biased;
                     _ = revoked.wait_cancelled() => return Err("The ACP turn ended".into()),

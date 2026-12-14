@@ -42,6 +42,7 @@ if (fixture && extra.includes('--manual')) throw new Error('ACP fixture requires
 if (fixture) extra.splice(extra.indexOf('--fixture-acp'), 1)
 const { manual, adapter } = smokeOptions(extra, process.env)
 if (fixture) {
+  adapter.JAIT_ACP_TERMINAL = '1'
   adapter.JAIT_ACP_COMMAND = process.execPath
   adapter.JAIT_ACP_ARGS = JSON.stringify([join(here, 'rust-acp-fixture.mjs')])
 }
