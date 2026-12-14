@@ -156,7 +156,7 @@ pub struct BrowserProfileState {
     pub profiles: BrowserProfiles,
     launcher: Arc<dyn ProfileBrowserLauncher>,
     viewers: Mutex<HashMap<u16, ViewerRecord>>,
-    sessions: Mutex<HashMap<String, ActiveSetupSession>>,
+    sessions: Arc<Mutex<HashMap<String, ActiveSetupSession>>>,
     opening: Mutex<HashSet<String>>,
 }
 
@@ -166,9 +166,18 @@ impl BrowserProfileState {
             profiles,
             launcher,
             viewers: Mutex::new(HashMap::new()),
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
             opening: Mutex::new(HashSet::new()),
         }
+    }
+
+    // Check owner and credential from the same setup, even across port reuse.
+    pub(crate) fn viewer_credentials(&self, port: u16) -> Option<(String, String)> {
+        self.viewers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&port)
+            .map(|v| (v.owner.clone(), v.token.clone()))
     }
 
     pub fn private_browser_owner(&self, port: u16) -> Option<String> {
@@ -207,23 +216,39 @@ impl BrowserProfileState {
         let Some(session) = removed else {
             return Ok(());
         };
-        // Expiry runs inside the timer itself. Aborting it would cancel cleanup.
-        if Some(session.timeout_handle.id()) != tokio::task::try_id() {
-            session.timeout_handle.abort();
-        }
-        self.viewers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&session.port);
-        // Keep the profile leased until stop finishes, even if the client disconnects.
+        // Keep session, viewer and lease until stop succeeds, so a failed stop
+        // leaves the profile busy and closable again. The spawn keeps cleanup
+        // running even if the client disconnects.
         let launcher = self.launcher.clone();
-        tokio::spawn(async move {
-            let result = launcher.stop(session.container_name).await;
-            session.lease.release();
+        let sessions = self.sessions.clone();
+        let owner_owned = owner.to_owned();
+        let port = session.port;
+        let result = tokio::spawn(async move {
+            let result = launcher.stop(session.container_name.clone()).await;
+            match &result {
+                Ok(()) => {
+                    // Expiry runs inside the timer itself. Aborting it would cancel cleanup.
+                    if Some(session.timeout_handle.id()) != tokio::task::try_id() {
+                        session.timeout_handle.abort();
+                    }
+                    session.lease.release();
+                }
+                Err(_) => {
+                    let mut sessions = sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    sessions.entry(owner_owned).or_insert_with(|| session);
+                }
+            }
             result
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        if result.is_ok() {
+            let mut viewers = self.viewers.lock().unwrap_or_else(|e| e.into_inner());
+            if viewers.get(&port).is_some_and(|v| v.owner == owner) {
+                viewers.remove(&port);
+            }
+        }
+        result
     }
 
     pub async fn shutdown(&self) {
@@ -611,6 +636,83 @@ mod tests {
         timer.await.unwrap();
         assert!(launcher.0.load(Ordering::SeqCst));
         assert!(state.private_viewer_token(6080).is_none());
+        assert!(state.profiles.busy("alice", &id).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    struct FlakyStop {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ProfileBrowserLauncher for FlakyStop {
+        fn start(
+            &self,
+            _: StartProfileBrowserRequest,
+        ) -> BoxFuture<'static, Result<StartedProfileBrowser, String>> {
+            unreachable!()
+        }
+        fn stop(&self, _name: String) -> BoxFuture<'static, Result<(), String>> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if call == 0 {
+                    Err("stop failed".into())
+                } else {
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_stop_keeps_session_viewer_and_lease_until_retry_succeeds() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable/profile-failed-stop")
+            .join(Uuid::new_v4().to_string());
+        let profiles = BrowserProfiles::new(&root);
+        profiles
+            .update(
+                "alice",
+                ProfileChange::Create {
+                    name: "Private".into(),
+                },
+            )
+            .unwrap();
+        let id = profiles.read("alice").unwrap().profiles[0].id.clone();
+        let lease = Arc::new(
+            profiles
+                .acquire("alice", ProfileUse::Private, Some(&id))
+                .unwrap()
+                .unwrap(),
+        );
+        let launcher = Arc::new(FlakyStop {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let state = Arc::new(BrowserProfileState::new(profiles, launcher.clone()));
+        state.viewers.lock().unwrap().insert(
+            6081,
+            ViewerRecord {
+                owner: "alice".into(),
+                token: "test".into(),
+                container_name: "private".into(),
+            },
+        );
+        let timer = tokio::spawn(async {});
+        state.sessions.lock().unwrap().insert(
+            "alice".into(),
+            ActiveSetupSession {
+                id: id.clone(),
+                port: 6081,
+                container_name: "private".into(),
+                lease,
+                timeout_handle: timer.abort_handle(),
+            },
+        );
+        assert!(state.close_session("alice", None).await.is_err());
+        assert_eq!(state.private_viewer_token(6081).as_deref(), Some("test"));
+        assert!(state.profiles.busy("alice", &id).is_some());
+        state.close_session("alice", None).await.unwrap();
+        assert_eq!(launcher.calls.load(Ordering::SeqCst), 2);
+        assert!(state.private_viewer_token(6081).is_none());
         assert!(state.profiles.busy("alice", &id).is_none());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -301,6 +301,7 @@ async fn upgrade_live_view(
     port_param: String,
     request: Request,
 ) -> Response<Body> {
+    let owner = user_id.to_owned();
     let Some(target) = live_ports.live_target(user_id, &port_param) else {
         return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
     };
@@ -313,7 +314,15 @@ async fn upgrade_live_view(
             match target {
                 LiveViewTarget::Loopback(port) => {
                     let upstream = format!("ws://127.0.0.1:{port}/websockify");
-                    relay_opaque_ws(io, upstream, 16 << 20, stop, None::<fn() -> bool>).await;
+                    relay_opaque_ws(io, upstream, 16 << 20, stop, Some(move || {
+                        matches!(live_ports.live_target(&owner, &port_param), Some(LiveViewTarget::Loopback(_)))
+                    })).await;
+                }
+                LiveViewTarget::PrivateProfile { port, token } => {
+                    let upstream = format!("ws://127.0.0.1:{port}/websockify?token={token}");
+                    relay_opaque_ws(io, upstream, 16 << 20, stop, Some(move || {
+                        matches!(live_ports.live_target(&owner, &port_param), Some(LiveViewTarget::PrivateProfile { token: current, .. }) if current == token)
+                    })).await;
                 }
                 #[cfg(unix)]
                 LiveViewTarget::Managed(access) => relay_managed_rfb(io, access, stop).await,

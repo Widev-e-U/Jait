@@ -134,8 +134,19 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
     let fail_once = scratch.join("fail-once");
     std::fs::write(&fail_once, "1").unwrap();
 
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        accept_hdr_async, connect_async,
+        tungstenite::{
+            Message,
+            client::IntoClientRequest,
+            handshake::server::{Request, Response},
+        },
+    };
+    let viewer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = viewer.local_addr().unwrap().port();
     let start_cmd = format!(
-        "if [ -f '{}' ]; then rm -f '{}'; exit 1; fi; printf '%s' \"$JAIT_VIEWER_TOKEN\" > '{}'; printf '{{\"containerName\":\"test-profile-box\",\"novncPort\":45120}}'",
+        "if [ -f '{}' ]; then rm -f '{}'; exit 1; fi; printf '%s' \"$JAIT_VIEWER_TOKEN\" > '{}'; printf '{{\"containerName\":\"test-profile-box\",\"novncPort\":{port}}}'",
         fail_once.display(),
         fail_once.display(),
         token_file.display()
@@ -297,10 +308,50 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
         opened["setup"],
         json!({
             "id": id,
-            "source": "/noVNC/vnc_lite.html?path=api/live-view/45120/websockify",
+            "source": format!("/noVNC/vnc_lite.html?path=api/live-view/{port}/websockify"),
         })
     );
     assert_eq!(opened["profiles"][0]["busy"], "private");
+
+    let request = |auth: &str| {
+        let mut req = format!(
+            "{}/api/live-view/{port}/websockify?token={auth}",
+            gateway.base.replacen("http", "ws", 1)
+        )
+        .into_client_request()
+        .unwrap();
+        req.headers_mut()
+            .insert("origin", gateway.base.parse().unwrap());
+        req
+    };
+    assert!(
+        matches!(connect_async(request(&bob)).await, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 403)
+    );
+    let server = tokio::spawn(async move {
+        let (socket, _) = viewer.accept().await.unwrap();
+        let mut peer = accept_hdr_async(socket, |req: &Request, response: Response| {
+            assert!(req.uri().path() == "/websockify");
+            assert!(req.uri().query() == Some(format!("token={viewer_token}").as_str()));
+            Ok(response)
+        })
+        .await
+        .unwrap();
+        let frame = peer.next().await.unwrap().unwrap();
+        peer.send(frame).await.unwrap();
+        // Leave the upstream open to prove the gateway revokes the existing relay.
+        let _ = peer.next().await;
+    });
+    let (mut socket, _) = connect_async(request(&alice)).await.unwrap();
+    let frame = Message::Binary(b"RFB 003.008\n".to_vec().into());
+    socket.send(frame.clone()).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        frame
+    );
 
     // Concurrent open rejected with 409.
     assert_eq!(
@@ -341,6 +392,13 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
         .await
         .unwrap();
     assert_eq!(closed["setup"], Value::Null);
+    assert!(
+        matches!(connect_async(request(&alice)).await, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 403)
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(closed["profiles"][0].get("busy").is_none());
     assert_eq!(
         std::fs::read_to_string(&stop_file).unwrap(),
