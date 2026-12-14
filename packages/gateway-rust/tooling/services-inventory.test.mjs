@@ -36,7 +36,11 @@ test('finds setInterval, self re-arming timers, literal loops and index.ts start
 
 test('the reviewed inventory covers every background site in the real gateway source', () => {
   const { services, excluded } = backgroundInventory(walkGatewaySource(gatewaySrc));
-  assert.equal(services.length, 36);
+  assert.equal(services.length, 37);
+  const selfCheck = services.find((s) => s.name === 'personaSelfCheck');
+  assert.equal(selfCheck.nodeSites.length, 2);
+  assert.match(selfCheck.nodeSites[0], /^server\.ts:\d+ personaSelfCheck\?\.start$/);
+  assert.match(selfCheck.nodeSites[1], /^services\/persona-self-check\.ts:\d+ setInterval$/);
   for (const name of ['orchestratorWorktreeSweep', 'orchestratorLeaseHeartbeat']) {
     assert.match(services.find((service) => service.name === name).nodeSites[0], /^services\/orchestration\/orchestrator\.ts:\d+ setInterval$/);
   }
