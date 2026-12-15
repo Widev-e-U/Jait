@@ -1,41 +1,75 @@
-//! Owner-scoped plan run inspection shared by the API and tool registry.
+//! Owner-scoped plan run controls shared by the API and consent-aware tool registry.
 use super::plan_integration::{IntegrationError, IntegrationView, PlanIntegration};
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
+    execution::process_runner::ProcessCancellation,
     security::{consent_manager::ConsentManager, control_access::owns_workflow_consent_session},
     services::{
-        plan_runs::{AttemptHistory, IntegrationRepository, PlanRunStore},
+        agent_control::DEFAULT_HALTED_MESSAGE,
+        plan_runs::{
+            AttemptHistory, CancelRun, InspectionDecision, IntegrationRepository, PlanRunStore,
+            ResumeRun,
+        },
         plan_templates::CATALOG_JSON,
+        plan_worker::{PlanRunEvents, PlanWorker},
     },
+    text::js_trim,
 };
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 pub(crate) fn definitions() -> &'static [Value] {
     static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("plan-inspection-tools.json"))
+        serde_json::from_str(include_str!("plan-run-tools.json"))
             .expect("embedded plan inspection tool definitions")
     });
     &DEFINITIONS
 }
 
 #[derive(Clone)]
-pub(crate) struct PlanRunInspection {
+pub(crate) struct PlanRunTools {
     db: DatabaseWorker,
     consent: ConsentManager,
     integration: PlanIntegration,
+    worker: Option<PlanWorker>,
+    events: PlanRunEvents,
 }
 
-impl PlanRunInspection {
+const INTERNAL_ERROR: &str = "Internal Server Error";
+const INVALID_DECISIONS: &str = "Invalid inspection decisions";
+
+pub(crate) struct PlanRunMutationError {
+    pub(crate) status: u16,
+    pub(crate) message: String,
+}
+
+impl PlanRunMutationError {
+    fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+
+    fn cancelled() -> Self {
+        Self::new(409, "Tool execution cancelled")
+    }
+}
+
+impl PlanRunTools {
     pub(crate) fn new(
         db: DatabaseWorker,
         consent: ConsentManager,
         integration: PlanIntegration,
+        worker: Option<PlanWorker>,
+        events: PlanRunEvents,
     ) -> Self {
         Self {
             db,
             consent,
             integration,
+            worker,
+            events,
         }
     }
 
@@ -100,8 +134,106 @@ impl PlanRunInspection {
         }
     }
 
-    pub(crate) async fn execute(&self, name: &str, input: Value, owner: String) -> Value {
-        const INTERNAL_ERROR: &str = "Internal Server Error";
+    pub(crate) async fn cancel(
+        &self,
+        owner: String,
+        run: String,
+        reason: Option<String>,
+        cancellation: ProcessCancellation,
+    ) -> Result<Value, PlanRunMutationError> {
+        let worker = self.worker.clone();
+        let events = self.events.clone();
+        let result = self
+            .db
+            .run(move |db| {
+                if cancellation.is_cancelled() {
+                    return Ok(None);
+                }
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let store = PlanRunStore(db);
+                let result = match reason {
+                    Some(reason) => store.cancel_with_reason(&owner, &run, &now, &reason)?,
+                    None => store.cancel(&owner, &run, &now)?,
+                };
+                if let CancelRun::Found { run: view, changed } = &result {
+                    if *changed {
+                        events(&owner, &run, view["planId"].as_str());
+                    }
+                    if let Some(worker) = worker {
+                        worker.cancel_run(&owner, &run);
+                    }
+                }
+                Ok(Some(result))
+            })
+            .await
+            .map_err(|_| PlanRunMutationError::new(500, INTERNAL_ERROR))?;
+        match result {
+            Some(CancelRun::Found { run, .. }) => Ok(run),
+            Some(CancelRun::Missing) => Err(PlanRunMutationError::new(404, "run not found")),
+            Some(CancelRun::Final(status)) => Err(PlanRunMutationError::new(
+                409,
+                format!("run is {status} and cannot be cancelled"),
+            )),
+            None => Err(PlanRunMutationError::cancelled()),
+        }
+    }
+
+    pub(crate) async fn resume(
+        &self,
+        owner: String,
+        run: String,
+        decisions: Vec<InspectionDecision>,
+        cancellation: ProcessCancellation,
+    ) -> Result<Value, PlanRunMutationError> {
+        if decisions.len() > 200 || !decisions.iter().all(InspectionDecision::valid) {
+            return Err(PlanRunMutationError::new(400, INVALID_DECISIONS));
+        }
+        let worker = self
+            .worker
+            .clone()
+            .ok_or_else(|| PlanRunMutationError::new(501, "Native plan workers are unavailable"))?;
+        let events = self.events.clone();
+        let result = self
+            .db
+            .run(move |db| {
+                if cancellation.is_cancelled() {
+                    return Ok(Err(PlanRunMutationError::cancelled()));
+                }
+                if !worker.accepting() {
+                    return Ok(Err(PlanRunMutationError::new(
+                        503,
+                        "Native plan worker is shutting down",
+                    )));
+                }
+                let result = PlanRunStore(db).resume_text_run(&owner, &run, &decisions)?;
+                if let ResumeRun::Resumed(view) = &result {
+                    events(&owner, &run, view["planId"].as_str());
+                    worker.wake();
+                }
+                Ok(Ok(result))
+            })
+            .await
+            .map_err(|_| PlanRunMutationError::new(500, INTERNAL_ERROR))??;
+        match result {
+            ResumeRun::Resumed(run) => Ok(run),
+            ResumeRun::Missing => Err(PlanRunMutationError::new(404, "run not found")),
+            ResumeRun::Halted => Err(PlanRunMutationError::new(409, DEFAULT_HALTED_MESSAGE)),
+            ResumeRun::Conflict(error) => Err(PlanRunMutationError::new(409, error)),
+            ResumeRun::Unsupported => Err(PlanRunMutationError::new(
+                501,
+                "Native resume supports runs created by the text-only worker",
+            )),
+            ResumeRun::Full => Err(PlanRunMutationError::new(503, "The plan run queue is full")),
+        }
+    }
+
+    pub(crate) async fn execute(
+        &self,
+        name: &str,
+        input: Value,
+        owner: String,
+        cancellation: ProcessCancellation,
+    ) -> Value {
         let in_result =
             |message, data: Value| json!({"ok": true, "message": message, "data": data});
         let failure = |message: &str| json!({"ok": false, "message": message});
@@ -132,8 +264,17 @@ impl PlanRunInspection {
         let Some(run) = read_id("runId") else {
             return failure("A valid runId is required");
         };
-        let expected = if name == "plan.run.attempts" { 2 } else { 1 };
-        if args.len() != expected {
+        let extra = match name {
+            "plan.run.attempts" => Some("taskId"),
+            "plan.run.cancel" => Some("reason"),
+            "plan.run.resume" => Some("decisions"),
+            _ => None,
+        };
+        if args
+            .keys()
+            .any(|key| key != "runId" && Some(key.as_str()) != extra)
+            || (name == "plan.run.attempts" && !args.contains_key("taskId"))
+        {
             return failure("Invalid plan run arguments");
         }
         match name {
@@ -165,7 +306,48 @@ impl PlanRunInspection {
                 Err(IntegrationError::Conflict(message)) => failure(&message),
                 Err(IntegrationError::Git) => failure(INTERNAL_ERROR),
             },
-            _ => failure("Unknown plan inspection tool"),
+            "plan.run.cancel" => {
+                let reason =
+                    match args.get("reason") {
+                        None => "cancelled from chat",
+                        Some(reason) => {
+                            let Some(reason) = reason.as_str().map(js_trim).filter(|s| {
+                                (1..=500).contains(&s.encode_utf16().take(501).count())
+                            }) else {
+                                return failure("Invalid cancellation reason");
+                            };
+                            reason
+                        }
+                    };
+                match self
+                    .cancel(owner, run, Some(reason.into()), cancellation)
+                    .await
+                {
+                    Ok(view) => in_result("Plan run cancelled", view),
+                    Err(error) => failure(&error.message),
+                }
+            }
+            "plan.run.resume" => {
+                let decisions = match args.get("decisions") {
+                    None => Vec::new(),
+                    Some(decisions) => {
+                        let Ok(decisions) =
+                            serde_json::from_value::<Vec<InspectionDecision>>(decisions.clone())
+                        else {
+                            return failure(INVALID_DECISIONS);
+                        };
+                        if !decisions.iter().all(InspectionDecision::valid_tool_input) {
+                            return failure(INVALID_DECISIONS);
+                        }
+                        decisions
+                    }
+                };
+                match self.resume(owner, run, decisions, cancellation).await {
+                    Ok(view) => in_result("Plan run resumed", view),
+                    Err(error) => failure(&error.message),
+                }
+            }
+            _ => failure("Unknown plan run tool"),
         }
     }
 }

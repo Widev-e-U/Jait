@@ -47,5 +47,46 @@
       "properties": { "runId": { "type": "string", "description": "Plan run ID" }, "taskId": { "type": "string", "description": "Task ID within the run" } },
       "required": ["runId", "taskId"]
     }
+  },
+  {
+    "name": "plan.run.cancel",
+    "description": "Cancel a plan run. Running workers are stopped, command gates are stopped, and any late results are ignored. Changes already integrated stay on the run's branch.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": { "runId": { "type": "string", "description": "Plan run ID" }, "reason": { "type": "string", "description": "Why the run is cancelled" } },
+      "required": ["runId"]
+    }
+  },
+  {
+    "name": "plan.run.resume",
+    "description": "Resume a paused or interrupted plan run. Each interrupted task needs a decision made after you inspected its workspace: retry it or fail it, with a note of what you checked. Nothing restarts without a decision.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "description": "Plan run ID" },
+        "decisions": {
+          "type": "array",
+          "description": "One decision for each interrupted task",
+          "items": {
+            "type": "object",
+            "properties": {
+              "taskId": { "type": "string" },
+              "decision": { "type": "string", "enum": ["retry", "fail"] },
+              "note": { "type": "string", "description": "What you inspected before deciding, 1-500 characters" }
+            },
+            "required": ["taskId", "decision", "note"]
+          }
+        }
+      },
+      "required": ["runId"]
+    }
   }
 ]

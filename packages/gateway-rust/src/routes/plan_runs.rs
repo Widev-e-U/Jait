@@ -1,12 +1,11 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
-use crate::runtime::plan_tools::PlanRunInspection;
+use crate::runtime::plan_tools::PlanRunTools;
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
     plan_runs::{
-        AttemptHistory, CancelRun, CreateRun, InspectionDecision, IntegrationRepository,
-        PlanRunStore, ResumeRun,
+        AttemptHistory, CreateRun, InspectionDecision, IntegrationRepository, PlanRunStore,
     },
     plan_templates,
     plan_worker::{PlanRunEvents, PlanWorker},
@@ -27,7 +26,7 @@ pub struct PlanRunRoutes {
     pub worker: Option<PlanWorker>,
     pub(crate) events: PlanRunEvents,
     pub(crate) integration: PlanIntegration,
-    pub(crate) inspection: PlanRunInspection,
+    pub(crate) tools: PlanRunTools,
 }
 
 impl PlanRunRoutes {
@@ -78,38 +77,13 @@ async fn resume(
     let Ok(Json(body)) = body else {
         return response(400, json!({"error":"Invalid inspection decisions"}));
     };
-    if body.decisions.len() > 200 || !body.decisions.iter().all(InspectionDecision::valid) {
-        return response(400, json!({"error":"Invalid inspection decisions"}));
-    }
-    let Some(worker) = state.worker else {
-        return response(501, json!({"error":"Native plan workers are unavailable"}));
-    };
-    let result = state
-        .auth
-        .with_database(move |db| {
-            if !worker.accepting() {
-                return Ok(None);
-            }
-            let result = PlanRunStore(db).resume_text_run(&user.id, &run, &body.decisions)?;
-            if let ResumeRun::Resumed(view) = &result {
-                (state.events)(&user.id, &run, view["planId"].as_str());
-                worker.wake();
-            }
-            Ok(Some(result))
-        })
-        .await;
-    match result {
-        Ok(Some(ResumeRun::Resumed(run))) => response(200, json!({"run":run})),
-        Ok(Some(ResumeRun::Missing)) => response(404, json!({"error":"run not found"})),
-        Ok(Some(ResumeRun::Halted)) => response(409, json!({"error":DEFAULT_HALTED_MESSAGE})),
-        Ok(Some(ResumeRun::Conflict(error))) => response(409, json!({"error":error})),
-        Ok(Some(ResumeRun::Unsupported)) => response(
-            501,
-            json!({"error":"Native resume supports runs created by the text-only worker"}),
-        ),
-        Ok(Some(ResumeRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
-        Ok(None) => response(503, json!({"error":"Native plan worker is shutting down"})),
-        Err(_) => internal_error(),
+    match state
+        .tools
+        .resume(user.id, run, body.decisions, Default::default())
+        .await
+    {
+        Ok(run) => response(200, json!({"run":run})),
+        Err(error) => response(error.status, json!({"error":error.message})),
     }
 }
 
@@ -290,7 +264,7 @@ async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Respons
         Ok(user) => user,
         Err(response) => return *response,
     };
-    match state.inspection.list(user.id).await {
+    match state.tools.list(user.id).await {
         Ok(runs) => response(200, json!({"runs":runs})),
         Err(_) => internal_error(),
     }
@@ -305,7 +279,7 @@ async fn get_run(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    match state.inspection.get(user.id, id).await {
+    match state.tools.get(user.id, id).await {
         Ok(Some(run)) => response(200, json!({"run":run})),
         Ok(None) => response(404, json!({"error":"run not found"})),
         Err(_) => internal_error(),
@@ -321,7 +295,7 @@ async fn integration(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    match state.inspection.integration(user.id, id).await {
+    match state.tools.integration(user.id, id).await {
         Ok(Some(integration)) => response(200, json!({"integration":integration})),
         Ok(None) => response(404, json!({"error":"run not found"})),
         Err(IntegrationError::Unavailable) => response(
@@ -517,7 +491,7 @@ async fn attempts(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    match state.inspection.attempts(user.id, run, task).await {
+    match state.tools.attempts(user.id, run, task).await {
         Ok(AttemptHistory::Found(attempts)) => response(200, json!({"attempts":attempts})),
         Ok(AttemptHistory::RunMissing) => response(404, json!({"error":"run not found"})),
         Ok(AttemptHistory::TaskMissing) => response(404, json!({"error":"task not found"})),
@@ -534,30 +508,12 @@ async fn cancel(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let worker = state.worker;
     match state
-        .auth
-        .with_database(move |db| {
-            let result = PlanRunStore(db).cancel(&user.id, &id, &now)?;
-            if let CancelRun::Found { run, changed } = &result {
-                if *changed {
-                    (state.events)(&user.id, &id, run["planId"].as_str());
-                }
-                if let Some(worker) = worker {
-                    worker.cancel_run(&user.id, &id);
-                }
-            }
-            Ok(result)
-        })
+        .tools
+        .cancel(user.id, id, None, Default::default())
         .await
     {
-        Ok(CancelRun::Found { run, .. }) => response(200, json!({"run":run})),
-        Ok(CancelRun::Missing) => response(404, json!({"error":"run not found"})),
-        Ok(CancelRun::Final(status)) => response(
-            409,
-            json!({"error":format!("run is {status} and cannot be cancelled")}),
-        ),
-        Err(_) => internal_error(),
+        Ok(run) => response(200, json!({"run":run})),
+        Err(error) => response(error.status, json!({"error":error.message})),
     }
 }

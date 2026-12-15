@@ -643,7 +643,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
-    pub plan_inspection: Option<super::plan_tools::PlanRunInspection>,
+    pub plan_tools: Option<super::plan_tools::PlanRunTools>,
     pub floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
@@ -1030,7 +1030,7 @@ pub(crate) fn project_tools_with_terminals(
         messenger,
         calendar,
         browser_tools,
-        plan_inspection,
+        plan_tools,
         floorplan,
         team_tools,
         homeassistant,
@@ -1106,7 +1106,7 @@ pub(crate) fn project_tools_with_terminals(
                 .map(|definition| turn_tool(definition, "")),
         );
     }
-    if plan_inspection.is_some() {
+    if plan_tools.is_some() {
         turn_tools.extend(
             super::plan_tools::definitions()
                 .iter()
@@ -1388,15 +1388,17 @@ pub(crate) fn project_tools_with_terminals(
                         }));
                     }
                 }
-                if let Some(inspection) = plan_inspection {
+                if let Some(plan_tools) = plan_tools {
                     for definition in super::plan_tools::definitions() {
-                        let inspection = inspection.clone();
+                        let plan_tools = plan_tools.clone();
                         registry.register(definition.clone(), Rc::new(move |definition, input, ctx| {
-                            let inspection = inspection.clone();
+                            let plan_tools = plan_tools.clone();
                             let name = definition["name"].as_str().unwrap_or_default().to_owned();
-                            let owner = ctx.capabilities.execution().user_id.clone();
+                            let execution = ctx.capabilities.execution();
+                            let owner = execution.user_id.clone();
+                            let cancellation = execution.cancellation.clone();
                             let input = input.value();
-                            Box::pin(async move { Ok(rendered_result(inspection.execute(&name, input, owner).await)) })
+                            Box::pin(async move { Ok(rendered_result(plan_tools.execute(&name, input, owner, cancellation).await)) })
                         }));
                     }
                 }

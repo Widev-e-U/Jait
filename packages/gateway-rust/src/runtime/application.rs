@@ -1296,10 +1296,37 @@ impl Application {
         let floorplan = Arc::new(crate::services::floorplan::FloorplanService::from_env(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateway/skills/floorplan"),
         ));
-        let plan_inspection = super::plan_tools::PlanRunInspection::new(
+        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, run_id, plan_id| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(
+                        owner,
+                        serde_json::json!({
+                            "type": "plan.run.changed",
+                            "sessionId": "",
+                            "timestamp": crate::security::protocols::now_iso8601(),
+                            "payload": {"runId": run_id, "planId": plan_id},
+                        }),
+                    );
+                }
+            })
+        };
+        let plan_worker = settings_chat.then(|| {
+            crate::services::plan_worker::PlanWorker::new(
+                auth.worker(),
+                plan_run_events.clone(),
+                consent.clone(),
+            )
+        });
+        let plan_tools = super::plan_tools::PlanRunTools::new(
             auth.worker(),
             consent.clone(),
             plan_integration.clone(),
+            plan_worker.clone(),
+            plan_run_events.clone(),
         );
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
@@ -1429,7 +1456,7 @@ impl Application {
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
-                .with_plan_inspection(plan_inspection.clone())
+                .with_plan_tools(plan_tools.clone())
                 .with_floorplan(floorplan.clone())
                 .with_team_tools(team_tools.clone())
                 .with_homeassistant(homeassistant.clone())
@@ -1664,31 +1691,6 @@ impl Application {
             return Err(error.into());
         }
         let meetings = meeting_routes.worker();
-        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, run_id, plan_id| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(
-                        owner,
-                        serde_json::json!({
-                            "type": "plan.run.changed",
-                            "sessionId": "",
-                            "timestamp": crate::security::protocols::now_iso8601(),
-                            "payload": {"runId": run_id, "planId": plan_id},
-                        }),
-                    );
-                }
-            })
-        };
-        let plan_worker = settings_chat.then(|| {
-            crate::services::plan_worker::PlanWorker::new(
-                auth.worker(),
-                plan_run_events.clone(),
-                consent.clone(),
-            )
-        });
         let git_routes = GitRoutes::new(auth.clone())
             .with_device_inventory(Arc::downgrade(&ws_hub))
             .with_authority(super::git_mount::git_authority(
@@ -1752,7 +1754,7 @@ impl Application {
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
-            plan_inspection: plan_inspection.clone(),
+            plan_tools: plan_tools.clone(),
             floorplan: floorplan.clone(),
             homeassistant,
             messenger: messenger_bridge.clone(),
@@ -1848,7 +1850,7 @@ impl Application {
                 worker: plan_worker.clone(),
                 events: plan_run_events.clone(),
                 integration: plan_integration,
-                inspection: plan_inspection,
+                tools: plan_tools,
             }.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes {

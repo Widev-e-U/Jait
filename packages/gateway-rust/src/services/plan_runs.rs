@@ -211,8 +211,12 @@ enum InspectionAction {
 }
 
 impl InspectionDecision {
+    pub(crate) fn valid_tool_input(&self) -> bool {
+        self.valid() && self.task_id.encode_utf16().take(201).count() <= 200
+    }
+
     pub fn valid(&self) -> bool {
-        !self.task_id.is_empty() && (1..=500).contains(&self.note.chars().count())
+        !self.task_id.is_empty() && (1..=500).contains(&self.note.encode_utf16().count())
     }
 }
 
@@ -1383,6 +1387,16 @@ impl PlanRunStore<'_> {
     }
 
     pub fn cancel(&self, owner: &str, run: &str, now: &str) -> rusqlite::Result<CancelRun> {
+        self.cancel_with_reason(owner, run, now, CANCEL_REASON)
+    }
+
+    pub(crate) fn cancel_with_reason(
+        &self,
+        owner: &str,
+        run: &str,
+        now: &str,
+        reason: &str,
+    ) -> rusqlite::Result<CancelRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let status: Option<String> = tx
             .query_row(
@@ -1401,7 +1415,7 @@ impl PlanRunStore<'_> {
                          WHERE t.run_id = a.run_id AND t.task_id = a.task_id
                            AND t.current_attempt_id = a.id AND t.state IN ('running', 'verifying')
                      )",
-                    params![run, CANCEL_REASON, now],
+                    params![run, reason, now],
                 )?;
                 tx.execute(
                     "UPDATE orchestration_task_runs
@@ -1412,7 +1426,7 @@ impl PlanRunStore<'_> {
                 tx.execute(
                     "UPDATE orchestration_runs SET status = 'cancelled', error = ?3, finished_at = ?4, updated_at = ?4
                      WHERE user_id = ?1 AND id = ?2",
-                    params![owner, run, CANCEL_REASON, now],
+                    params![owner, run, reason, now],
                 )?;
             }
             Some("cancelled") => {}

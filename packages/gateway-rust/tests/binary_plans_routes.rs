@@ -219,6 +219,79 @@ async fn inspect_plan_tool(
         .unwrap()
 }
 
+async fn approve_plan_tool(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    token: &str,
+    session: &str,
+    name: &str,
+    input: Value,
+    expected_status: Option<&str>,
+) -> Value {
+    let run = input["runId"].as_str().unwrap().to_owned();
+    let action = inspect_plan_tool(gateway, client, token, session, name, input);
+    tokio::pin!(action);
+    let approve = async {
+        let pending = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let body: Value = client
+                    .get(format!("{}/api/consent/pending", gateway.base))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(request) =
+                    body["requests"].as_array().unwrap().iter().find(|request| {
+                        request["toolName"] == name && request["sessionId"] == session
+                    })
+                {
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("plan control must request consent");
+        if let Some(status) = expected_status {
+            let view: Value = client
+                .get(format!("{}/api/plan-runs/{run}", gateway.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(
+                view["run"]["status"], status,
+                "run changed before consent: {view}"
+            );
+        }
+        client
+            .post(format!("{}/api/consent/{pending}/approve", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    };
+    tokio::select! {
+        biased;
+        () = approve => {}
+        result = &mut action => panic!("Plan control returned before approval: {result}"),
+    }
+    action.await
+}
+
 #[tokio::test]
 async fn plan_template_catalog_requires_authentication_through_the_binary() {
     let gateway = Gateway::start();
@@ -2214,10 +2287,39 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         assert_eq!(event["payload"], held_changed);
     }
     let cancel = format!("{held_run}/cancel");
-    assert_eq!(call(M::POST, cancel.clone(), &other, None).await.0, 404);
-    let (status, run) = call(M::POST, cancel, &owner, None).await;
+    assert_eq!(call(M::POST, cancel, &other, None).await.0, 404);
+    let owner_session = plan_tool_session(&gateway, &client, &owner).await;
+    let other_session = plan_tool_session(&gateway, &client, &other).await;
+    let control = json!({"runId":held_run.rsplit('/').next().unwrap(),"reason":"  Stopping the fixture worker  "});
+    let denied = approve_plan_tool(
+        &gateway,
+        &client,
+        &other,
+        &other_session,
+        "plan.run.cancel",
+        control.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["message"], "run not found");
+    let stopped = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &owner_session,
+        "plan.run.cancel",
+        control,
+        Some("running"),
+    )
+    .await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    assert_eq!(stopped["data"]["status"], "cancelled");
+    assert_eq!(stopped["data"]["error"], "Stopping the fixture worker");
+    let (status, run) = call(M::GET, held_run.clone(), &owner, None).await;
     assert_eq!(status, 200, "{run}");
     assert_eq!(run["run"]["status"], "cancelled");
+    assert_eq!(run["run"]["error"], "Stopping the fixture worker");
     let cancelled = owner_socket
         .until("plan.run.changed", Duration::from_secs(5))
         .await
@@ -2599,10 +2701,30 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     );
     assert!(received.try_recv().is_err());
 
-    let (status, resumed) = call(M::POST, resume, &owner, Some(json!({
-        "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
-    }))).await;
-    assert_eq!(status, 200, "{resumed}");
+    let run_id = crash_run.rsplit('/').next().unwrap();
+    let without_decisions = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &owner_session,
+        "plan.run.resume",
+        json!({"runId":run_id}),
+        Some("interrupted"),
+    )
+    .await;
+    assert_eq!(without_decisions["ok"], false, "{without_decisions}");
+    assert!(
+        without_decisions["message"]
+            .as_str()
+            .unwrap()
+            .contains("crash")
+    );
+    assert!(received.try_recv().is_err());
+    let resumed = approve_plan_tool(&gateway, &client, &owner, &owner_session, "plan.run.resume", json!({
+        "runId":run_id, "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
+    }), Some("interrupted")).await;
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(resumed["data"]["paused"], false);
     let retried = tokio::time::timeout(Duration::from_secs(5), received.recv())
         .await
         .unwrap()
