@@ -1,3 +1,4 @@
+import { HistoryToolGroup } from './history-tool-group'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { formatTerminalCommandNotice } from './terminal-command-notice'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
@@ -9,7 +10,7 @@ import { MessageContent as AIMessageContent } from '@/components/ai-elements/mes
 import { Reasoning } from '@/components/chat/reasoning'
 import { collectCodexSubAgents, type CodexSubAgentActivity } from '@/lib/codex-sub-agents'
 import { CodexSubAgentCards } from './codex-sub-agent-cards'
-import { AgentToolCallWrapper, ToolCallGroup, getTopLevelToolCalls, type ToolCallInfo } from '@/components/chat/tool-call-card'
+import { AgentToolCallWrapper, ToolCallGroup, getTopLevelToolCalls, hasInlineSecretPromptForCalls, type ToolCallInfo } from '@/components/chat/tool-call-card'
 import type { ProviderId } from '@/lib/agents-api'
 import type { MessageSegment } from '@/hooks/useChat'
 
@@ -197,6 +198,8 @@ export function AssistantBody({
   const hasText = segments.some((s) => s.type === 'text' && typeof s.content === 'string' && s.content.trim())
 
   const visibleToolCalls = coalesceQuestionCalls(toolCalls ?? [])
+  const groupIndices = segments.flatMap((seg, i) => seg.type === 'toolGroup' ? [i] : [])
+  const eagerStart = groupIndices[groupIndices.length - 3] ?? 0
   const renderedCallIds = new Set(segments.flatMap(seg => seg.type === 'toolGroup' && Array.isArray(seg.callIds) ? seg.callIds : []))
   const subAgents = collectCodexSubAgents(visibleToolCalls.filter(call => renderedCallIds.has(call.callId)))
 
@@ -226,6 +229,12 @@ export function AssistantBody({
               onOpenPath={onOpenPath}
             />
           ) : null
+          if (node) {
+            const defer = i < eagerStart
+              && calls.every(call => (call.status === 'success' || call.status === 'error') && call.approvalState !== 'pending')
+              && !hasInlineSecretPromptForCalls(calls, renderInlineSecretPrompt)
+            node = <HistoryToolGroup defer={defer}>{node}</HistoryToolGroup>
+          }
         } else if (seg.type === 'thinking') {
           node = seg.content.trim() ? (
             <Reasoning

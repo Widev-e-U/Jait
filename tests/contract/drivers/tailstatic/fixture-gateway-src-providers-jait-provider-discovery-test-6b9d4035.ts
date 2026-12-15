@@ -44,29 +44,7 @@ export async function run(name: string): Promise<unknown> {
 case "tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_6_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({ ...(await importOriginal<typeof import("../tools/index.js")>()), runAgentLoop: runAgentLoopMock }));
-const { JaitProvider, prepareJaitThreadSandboxToolInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const invalid = ["not", "an object"];
-    __jait_capture(0, (prepareJaitThreadSandboxToolInput("execute", invalid)), (invalid));
-    __jait_captureType(1, (prepareJaitThreadSandboxToolInput("execute", null)));
-  
-})();
-
-} finally {
-
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_14_3": {
-const runAgentLoopMock = vi.hoisted(() => vi.fn());
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({ ...(await importOriginal<typeof import("../tools/index.js")>()), runAgentLoop: runAgentLoopMock }));
-const { JaitProvider, prepareJaitThreadSandboxToolInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const { JaitProvider } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
 /*__jait_scope_open__*/{
 
 try {
@@ -92,7 +70,7 @@ await (async()=>{
     __jait_capture(2, (activated.at(-1)));
     __jait_capture(3, (activated));
     __jait_capture(4, (activated));
-  
+
 })();
 
 } finally {

@@ -53,20 +53,19 @@ fn handoff_preserves_prior_state_and_evidence_with_consistent_provider_budgets()
         assert!(input.contains("CONTEXT CHECKPOINT COMPACTION"));
         assert!(!input.contains("Use this EXACT format"));
         assert_eq!(request["stream"], false);
-        // The checkpoint budget is the salvaged-handoff cap, independent of the
-        // model context window. Backends that reject it retry at the 2048 floor
-        // (see checkpoint_budget_retries_at_the_conservative_floor_when_rejected),
-        // so a single 8192 request is the expected first attempt on both wires.
-        assert_eq!(
-            if backend == "ollama" {
-                &request["options"]["num_predict"]
-            } else {
-                &request["max_tokens"]
-            },
-            8192
-        );
+        // A small context window must leave room for the input and reserve 10%.
+        assert_eq!(result["requests"].as_array().unwrap().len(), 1);
+        let budget = if backend == "ollama" {
+            &request["options"]["num_predict"]
+        } else {
+            &request["max_tokens"]
+        }
+        .as_u64()
+        .unwrap();
+        let input_tokens = result["inputTokens"][0].as_u64().unwrap();
+        assert!(input_tokens > 0 && budget >= 256);
+        assert_eq!(input_tokens + budget, 1800);
         if backend == "ollama" {
-            // The window still bounds prompt context; only the output cap is fixed.
             assert_eq!(request["options"]["num_ctx"], 2000);
         }
     }
@@ -189,7 +188,7 @@ fn truncated_summary_is_kept_with_disclosure_and_the_superseded_checkpoint() {
 fn checkpoint_budget_retries_at_the_conservative_floor_when_rejected() {
     for backend in ["ollama", "openai"] {
         let result = observe(
-            json!({"op":"compaction.summary", "backend":backend, "rejectBudget":2048, "summary":"Verified; next check rollback.", "history":[{"role":"system", "content":"[conversation-summary]scope-expires-at-18:00[/conversation-summary]"}, {"role":"user", "content":"Verify rollback"}]}),
+            json!({"op":"compaction.summary", "backend":backend, "contextWindow":32_000, "rejectBudget":2048, "summary":"Verified; next check rollback.", "history":[{"role":"system", "content":"[conversation-summary]scope-expires-at-18:00[/conversation-summary]"}, {"role":"user", "content":"Verify rollback"}]}),
         );
         let requests = result["requests"].as_array().unwrap();
         let budgets: Vec<&Value> = requests

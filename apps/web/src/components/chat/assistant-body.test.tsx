@@ -73,3 +73,20 @@ describe('AssistantBody provider retry notice', () => {
     expect(markup).toContain('data-provider-retry')
   })
 })
+
+describe('AssistantBody long tool history', () => {
+  it('only defers older finished groups, keeping approvals, live calls and the newest three ready', () => {
+    const calls = Array.from({ length: 7 }, (_, i) => ({
+      callId: `call-${i}`, tool: 'file.read', args: { path: `${i}.ts` }, startedAt: 1,
+      status: i === 1 ? 'running' as const : 'success' as const,
+      approvalState: i === 2 ? 'pending' as const : undefined,
+    }))
+    const segments = calls.map(({ callId }) => ({ type: 'toolGroup' as const, callIds: [callId] }))
+    const markup = renderToStaticMarkup(
+      <AssistantBody segments={segments} toolCalls={calls}
+        renderInlineSecretPrompt={call => call.callId === 'call-3' ? <span>Enter secret</span> : null} />,
+    )
+    expect(markup.match(/Show earlier tool calls/g)).toHaveLength(1)
+    expect(markup).toContain('Enter secret')
+  })
+})

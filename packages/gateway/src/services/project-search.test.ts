@@ -322,3 +322,19 @@ describe("project search root validation", () => {
     expect(result.matches[0]?.file.endsWith("src/app.ts")).toBe(true);
   });
 });
+
+it("bounds per-file matches when ripgrep is missing and ignored files are included", async () => {
+  const root = await createProject();
+  await writeProjectFile(root, "src/large.ts", "needle\n".repeat(60));
+  const result = await searchProject({ root, query: "needle", include: "src/**", includeIgnoredFiles: true,
+    mode: "content", limit: 100 }, { rgCommand: join(root, "missing-rg") });
+  if (result.mode !== "content") throw new Error("unexpected mode");
+  expect(result.matches).toHaveLength(50);
+  expect(result.limited).toBe(true);
+});
+
+it("ranks a whole folder name above a substring and ignores empty queries", () => {
+  const paths = ["promodels/item.ts", "model/item.ts"];
+  expect(rankProjectFilePaths(paths, "model", 2).map(item => item.relativePath)).toEqual([...paths].reverse());
+  expect(rankProjectFilePaths(paths, "  ", 2)).toEqual([]);
+});

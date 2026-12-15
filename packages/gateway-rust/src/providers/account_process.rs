@@ -1,0 +1,558 @@
+//! A local saved provider account has a different authority from a gateway
+//! command. Its HOME is a verified directory descriptor. Never run the command
+//! directly when that descriptor cannot be bound into the child namespace.
+use super::provider_isolation::AgentIsolationKind;
+#[cfg(target_os = "linux")]
+use super::provider_isolation::{resolve_agent_spawn_spec, unique_scope_key};
+use crate::{
+    execution::process_runner::ProcessCancellation, services::provider_accounts::AccountHomeLease,
+};
+use std::{
+    io,
+    process::{ExitStatus, Stdio},
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    process::{Child, Command},
+    sync::{OwnedSemaphorePermit, Semaphore, oneshot},
+};
+
+pub(crate) const WORKSPACE: &str = "/work";
+const UNAVAILABLE: &str = "Isolated account execution is unavailable on this gateway";
+const FENCED: &str = "Provider account is no longer active";
+// One permit follows every process including probes. Account deletion closes
+// admission first and then waits for every permit, including cancelled requests.
+const PERMITS: u32 = 64;
+
+#[derive(Clone)]
+pub(crate) struct AccountScope(Arc<State>);
+struct State {
+    home: Mutex<Option<AccountHomeLease>>,
+    permits: Arc<Semaphore>,
+    closing: ProcessCancellation,
+}
+
+impl AccountScope {
+    pub(crate) fn new(home: AccountHomeLease) -> Self {
+        Self(Arc::new(State {
+            home: Mutex::new(Some(home)),
+            permits: Arc::new(Semaphore::new(PERMITS as usize)),
+            closing: ProcessCancellation::default(),
+        }))
+    }
+    pub(crate) fn verify(&self) -> Result<(), String> {
+        let home = self.0.home.lock().map_err(|_| FENCED)?;
+        if self.0.closing.is_cancelled() {
+            return Err(FENCED.into());
+        }
+        home.as_ref().ok_or(FENCED)?.verify()
+    }
+    pub(crate) async fn quiesce(&self) -> Result<(), String> {
+        self.0.closing.cancel();
+        let _all = self
+            .0
+            .permits
+            .acquire_many(PERMITS)
+            .await
+            .map_err(|_| FENCED)?;
+        self.0.home.lock().map_err(|_| FENCED)?.take();
+        Ok(())
+    }
+    /// Login methods come from the agent. They may invoke a program inside the
+    /// namespace but cannot cause any additional host file to be mounted.
+    pub(crate) fn prepare_auth(
+        &self,
+        command: &str,
+        args: &[String],
+        env: &super::provider_auth::AuthEnvironment,
+        kind: AgentIsolationKind,
+    ) -> Result<Prepared, String> {
+        let path = std::path::Path::new(command);
+        if path.is_absolute()
+            && !["/usr", "/bin", "/sbin"]
+                .iter()
+                .any(|root| path.starts_with(root))
+        {
+            return Err(UNAVAILABLE.into());
+        }
+        let env = env
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_ref()?.clone())))
+            .collect::<Vec<_>>();
+        self.prepare(command, args, &env, kind)
+    }
+    pub(crate) fn prepare(
+        &self,
+        command: &str,
+        args: &[String],
+        env: &[(String, String)],
+        kind: AgentIsolationKind,
+    ) -> Result<Prepared, String> {
+        self.prepare_invocation(command, Some(args), env, kind)
+    }
+
+    // None checks executable access inside the namespace without running the
+    // provider. Some(&[]) launches the provider with no arguments.
+    fn prepare_invocation(
+        &self,
+        command: &str,
+        args: Option<&[String]>,
+        env: &[(String, String)],
+        kind: AgentIsolationKind,
+    ) -> Result<Prepared, String> {
+        self.verify()?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (command, args, env, kind);
+            Err(UNAVAILABLE.into())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let permit = self
+                .0
+                .permits
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| "Provider account is busy")?;
+            let home = self.0.home.lock().map_err(|_| FENCED)?;
+            if self.0.closing.is_cancelled() {
+                return Err(FENCED.into());
+            }
+            let dir = home.as_ref().ok_or(FENCED)?.directory()?;
+            let (command, scope_unit, lifetime) =
+                linux::command(command, args, env, kind, dir).map_err(|_| UNAVAILABLE)?;
+            Ok(Prepared {
+                command,
+                scope_unit,
+                guard: Guard {
+                    permit,
+                    closing: self.0.closing.clone(),
+                    lifetime,
+                },
+            })
+        }
+    }
+    /// A valid directory by itself says nothing about kernel support for
+    /// user namespaces. Probe the actual launch path, without starting an agent.
+    pub(crate) async fn available(&self, executable: &str) -> Result<(), String> {
+        let Prepared {
+            mut command, guard, ..
+        } = self.prepare_invocation(executable, None, &[], AgentIsolationKind::Probe)?;
+        let child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| UNAVAILABLE)?;
+        drop(command);
+        let mut child = guard.supervise(child);
+        match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+            Ok(Ok(status)) if status.success() => self.verify(),
+            _ => Err(UNAVAILABLE.into()),
+        }
+    }
+}
+
+pub(crate) struct Prepared {
+    pub(crate) command: Command,
+    pub(crate) scope_unit: Option<String>,
+    pub(crate) guard: Guard,
+}
+
+pub(crate) struct Guard {
+    permit: OwnedSemaphorePermit,
+    closing: ProcessCancellation,
+    #[cfg(target_os = "linux")]
+    lifetime: tokio::net::UnixStream,
+}
+
+impl Guard {
+    pub(crate) fn closing(&self) -> ProcessCancellation {
+        self.closing.clone()
+    }
+    pub(crate) async fn finish(self, reaped: bool) {
+        // bwrap's PID-namespace init retains the sync descriptor until its
+        // process tree exits. A failed wait cannot authorize deleting HOME.
+        #[cfg(target_os = "linux")]
+        let drained = {
+            let mut lifetime = self.lifetime;
+            tokio::io::copy(&mut lifetime, &mut tokio::io::sink())
+                .await
+                .is_ok()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let drained = true;
+        if !drained || !reaped {
+            self.closing.cancel();
+            self.permit.forget();
+        }
+    }
+
+    /// Transfer the permit to a reaper separate from the caller. Dropping a
+    /// stream, aborting a model probe, or cancelling deletion cannot orphan it.
+    pub(crate) fn supervise(self, mut child: Child) -> AccountChild {
+        let stop = ProcessCancellation::default();
+        let cancelled = stop.clone();
+        let (sender, finished) = oneshot::channel();
+        tokio::spawn(async move {
+            let status = tokio::select! {
+                status=child.wait()=>status,
+                _=async {tokio::select!{_=cancelled.wait_cancelled()=>{}, _=self.closing.wait_cancelled()=>{}}}=>{
+                    #[cfg(unix)]
+                    if let Some(pid)=child.id(){
+                        // SAFETY: this child owns a separate group and has not been reaped.
+                        unsafe {libc::kill(-(pid as libc::pid_t),libc::SIGKILL);}
+                    }
+                    let _=child.start_kill();
+                    child.wait().await
+                }
+            };
+            self.finish(status.is_ok()).await;
+            let _ = sender.send(status);
+        });
+        AccountChild {
+            stop,
+            finished,
+            status: None,
+        }
+    }
+}
+
+pub(crate) struct AccountChild {
+    stop: ProcessCancellation,
+    finished: oneshot::Receiver<io::Result<ExitStatus>>,
+    status: Option<ExitStatus>,
+}
+impl Drop for AccountChild {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+impl AccountChild {
+    pub(crate) fn stop(&self) {
+        self.stop.cancel()
+    }
+    pub(crate) async fn wait(&mut self) -> io::Result<ExitStatus> {
+        if let Some(status) = self.status {
+            return Ok(status);
+        }
+        let status = (&mut self.finished)
+            .await
+            .map_err(|_| io::Error::other(UNAVAILABLE))??;
+        self.status = Some(status);
+        Ok(status)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::{
+        collections::BTreeMap,
+        fs::File,
+        io::{Seek, Write},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::net::UnixStream,
+        },
+        path::Path,
+    };
+    const BWRAP: &str = "/usr/bin/bwrap";
+    const HOME: &str = "/home/agent";
+    const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+    fn environment(configured: &[(String, String)]) -> io::Result<File> {
+        let mut env = BTreeMap::new();
+        for (k, v) in configured {
+            if k.is_empty() || k.contains(['=', '\0']) || v.contains('\0') {
+                return Err(io::Error::other(UNAVAILABLE));
+            }
+            if k != "JAIT_ACP_PROVIDERS" {
+                env.insert(k.as_str(), v.as_str());
+            }
+        }
+        // Child-local paths are independent of host account pathnames. No
+        // inherited gateway environment or paths supplied by an HTTP client.
+        for (key, value) in [
+            ("HOME", HOME),
+            ("USERPROFILE", HOME),
+            ("XDG_CONFIG_HOME", "/home/agent/.config"),
+            ("XDG_CACHE_HOME", "/home/agent/.cache"),
+            ("XDG_DATA_HOME", "/home/agent/.local/share"),
+            ("NPM_CONFIG_CACHE", "/home/agent/.npm"),
+            ("TMPDIR", "/tmp"),
+            ("PATH", PATH),
+        ] {
+            env.insert(key, value);
+        }
+        if env.contains_key("CODEX_HOME") {
+            env.insert("CODEX_HOME", HOME);
+        }
+        if env.contains_key("CLAUDE_CONFIG_DIR") {
+            env.insert("CLAUDE_CONFIG_DIR", "/home/agent/.claude");
+        }
+        // --args consumes a NUL-delimited descriptor. Credentials must not
+        // appear in ps output, logs, or the environment of the host wrapper.
+        // SAFETY: constant NUL-terminated name, no borrowed input retained.
+        let fd = unsafe { libc::memfd_create(c"jait-account-env".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: memfd_create returned a new, owned descriptor.
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        for (key, value) in env {
+            file.write_all(b"--setenv\0")?;
+            file.write_all(key.as_bytes())?;
+            file.write_all(&[0])?;
+            file.write_all(value.as_bytes())?;
+            file.write_all(&[0])?;
+        }
+        file.rewind()?;
+        Ok(file)
+    }
+
+    pub(super) fn command(
+        executable: &str,
+        args: Option<&[String]>,
+        env: &[(String, String)],
+        kind: AgentIsolationKind,
+        home: File,
+    ) -> io::Result<(Command, Option<String>, tokio::net::UnixStream)> {
+        let (parent, init) = UnixStream::pair()?;
+        parent.set_nonblocking(true)?;
+        let lifetime = tokio::net::UnixStream::from_std(parent)?;
+        let options = environment(env)?;
+        let mut flags: Vec<String> = [
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--die-with-parent",
+            "--clearenv",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            WORKSPACE,
+            "--chdir",
+            WORKSPACE,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        for path in [
+            "/usr",
+            "/bin",
+            "/lib",
+            "/lib64",
+            "/sbin",
+            "/etc/alternatives",
+            "/etc/ssl",
+            "/etc/ca-certificates",
+            "/etc/nsswitch.conf",
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/ld.so.cache",
+            "/etc/localtime",
+        ] {
+            flags.extend(["--ro-bind-try".into(), path.into(), path.into()]);
+        }
+        // Only the operator's configured executable is exposed outside the
+        // system roots. The project remains available through Jait's scoped MCP.
+        let path = Path::new(executable);
+        let mut program = executable.to_owned();
+        if path.is_absolute()
+            && !["/usr", "/bin", "/sbin"]
+                .iter()
+                .any(|root| path.starts_with(root))
+        {
+            if !path.is_file() {
+                return Err(io::Error::other(UNAVAILABLE));
+            }
+            program = "/opt/jait-provider/agent".into();
+            flags.extend(["--ro-bind".into(), executable.into(), program.clone()]);
+        } else if !path.is_absolute() && path.components().count() != 1 {
+            return Err(io::Error::other(UNAVAILABLE));
+        }
+        flags.extend([
+            "--bind-fd".into(),
+            home.as_raw_fd().to_string(),
+            HOME.into(),
+            "--sync-fd".into(),
+            init.as_raw_fd().to_string(),
+            "--args".into(),
+            options.as_raw_fd().to_string(),
+            "--".into(),
+        ]);
+        if let Some(args) = args {
+            flags.push(program);
+            flags.extend_from_slice(args);
+        } else {
+            // Pass paths as positional arguments only. Shell builtins, aliases
+            // and directories cannot satisfy an exec-style availability check.
+            flags.extend([
+                "/bin/sh".into(),
+                "-c".into(),
+                r#"for file do if [ -f "$file" ] && [ -x "$file" ]; then exit 0; fi; done; exit 1"#
+                    .into(),
+                "jait-provider-check".into(),
+            ]);
+            if path.is_absolute() {
+                flags.push(program);
+            } else {
+                flags.extend(PATH.split(':').map(|dir| format!("{dir}/{program}")));
+            }
+        }
+        let spec = resolve_agent_spawn_spec(BWRAP, &flags, &unique_scope_key("account"), kind);
+        let mut cmd = Command::new(spec.command);
+        cmd.env_clear()
+            .current_dir("/")
+            .args(spec.args)
+            .kill_on_drop(true);
+        // A terminal becomes a session leader itself when attaching its PTY.
+        if kind != AgentIsolationKind::Terminal {
+            cmd.process_group(0);
+        }
+        if spec.scope_unit.is_some() {
+            for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+        }
+        // SAFETY: descriptors remain owned by the command through fork. Only
+        // async-signal-safe fcntl is used in the child, never in the parent.
+        unsafe {
+            cmd.pre_exec(move || {
+                for fd in [home.as_raw_fd(), init.as_raw_fd(), options.as_raw_fd()] {
+                    if fd < 3 || libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        Ok((cmd, spec.scope_unit, lifetime))
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::{io::Read, time::Duration};
+        use tokio::time::timeout;
+
+        #[test]
+        fn acp_account_environment_rebases_all_credential_paths_and_excludes_registry() {
+            let mut env = environment(&[
+                ("HOME".into(), "/host/owner".into()),
+                ("CODEX_HOME".into(), "/host/codex".into()),
+                ("CLAUDE_CONFIG_DIR".into(), "/host/claude".into()),
+                ("NPM_CONFIG_CACHE".into(), "/host/cache".into()),
+                ("JAIT_ACP_PROVIDERS".into(), "other-provider".into()),
+                ("REQUIRED".into(), "for-agent".into()),
+            ])
+            .unwrap();
+            let mut data = String::new();
+            env.read_to_string(&mut data).unwrap();
+            assert!(data.contains("--setenv\0HOME\0/home/agent\0"));
+            assert!(data.contains("--setenv\0CODEX_HOME\0/home/agent\0"));
+            assert!(data.contains("--setenv\0REQUIRED\0for-agent\0"));
+            assert!(!data.contains("/host/") && !data.contains("other-provider"));
+            assert!(environment(&[("BAD".into(), "bad\0--bind".into())]).is_err());
+        }
+
+        #[tokio::test]
+        async fn acp_account_launch_keeps_credentials_out_of_wrapper_arguments() {
+            let (command, _, _lifetime) = command(
+                "/usr/bin/true",
+                Some(&[]),
+                &[("API_KEY".into(), "fixture-private".into())],
+                AgentIsolationKind::Probe,
+                File::open(".").unwrap(),
+            )
+            .unwrap();
+            let args = command
+                .as_std()
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect::<Vec<_>>();
+            for option in [
+                "--bind-fd",
+                "--sync-fd",
+                "--args",
+                "--unshare-pid",
+                "--die-with-parent",
+                "--clearenv",
+            ] {
+                assert!(args.iter().any(|arg| arg == option));
+            }
+            assert!(!args.iter().any(|arg| arg.contains("fixture-private")));
+            assert!(!command.as_std().get_envs().any(|(key, _)| key == "API_KEY"));
+        }
+
+        #[tokio::test]
+        async fn acp_account_probe_checks_files_without_executing_the_provider() {
+            for (name, installed) in [
+                ("true", true),
+                ("/usr/bin/false", true),
+                ("/usr/bin", false),
+                ("not-installed-jait-provider", false),
+                ("missing; exit 0", false),
+            ] {
+                let (probe, _, _lifetime) = command(
+                    name,
+                    None,
+                    &[],
+                    AgentIsolationKind::Probe,
+                    File::open(".").unwrap(),
+                )
+                .unwrap();
+                // Exercise the exact inner check even on builders that deny namespaces.
+                let mut args = probe.as_std().get_args().skip_while(|a| *a != "/bin/sh");
+                let status = Command::new(args.next().unwrap())
+                    .args(args)
+                    .env_clear()
+                    .status()
+                    .await
+                    .unwrap();
+                assert_eq!(status.success(), installed, "{name}");
+            }
+        }
+
+        #[tokio::test]
+        async fn acp_account_deletion_waits_for_direct_child_and_namespace_lifetime() {
+            let permits = Arc::new(Semaphore::new(1));
+            let closing = ProcessCancellation::default();
+            let (lifetime, init) = tokio::net::UnixStream::pair().unwrap();
+            let guard = Guard {
+                permit: permits.clone().try_acquire_owned().unwrap(),
+                closing: closing.clone(),
+                lifetime,
+            };
+            let child = Command::new("/bin/sleep")
+                .arg("30")
+                .process_group(0)
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut child = guard.supervise(child);
+            closing.cancel();
+            assert!(
+                timeout(Duration::from_millis(40), child.wait())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(permits.available_permits(), 0);
+            drop(init);
+            let status = timeout(Duration::from_secs(5), child.wait())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!status.success());
+            assert_eq!(status, child.wait().await.unwrap());
+            assert_eq!(permits.available_permits(), 1);
+        }
+    }
+}

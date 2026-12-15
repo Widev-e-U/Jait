@@ -1403,7 +1403,7 @@ export function SettingsPage({
   const showAgentSandboxSection = matchesSearch(
     'agent shell sandbox docker podman container isolation security default run commands',
   )
-  const showChatUsageSection = matchesSearch('chat usage statistics token consumption estimated cost average graph history month year')
+  const showChatUsageSection = matchesSearch('chat usage statistics token consumption estimated cost average graph history week month year provider model filters')
   const showChatBehaviorSection = matchesSearch(
     'chat streaming behavior default action steer queue thread interrupt while agent running busy message submit enter',
   )

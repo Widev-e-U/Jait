@@ -622,8 +622,12 @@ export class DatabaseRetentionService {
          AND NOT EXISTS (SELECT 1 FROM agent_thread_activities
                          WHERE rowid = ? AND kind IN (${searchablePlaceholders()}))`,
     );
-    return rows.reduce((changed, row) =>
-      changed + changeCount(remove.run(row.rowId, row.rowId, ...SEARCHABLE_ACTIVITY_KINDS)), 0);
+    // Bun includes FTS shadow-table writes in changes. A rowid can match
+    // at most one indexed activity, and a guarded no-op must still count zero.
+    return rows.reduce((changed, row) => {
+      const result = remove.run(row.rowId, row.rowId, ...SEARCHABLE_ACTIVITY_KINDS);
+      return changed + (changeCount(result) > 0 ? 1 : 0);
+    }, 0);
   }
 
   private compactContextFlowBatch(

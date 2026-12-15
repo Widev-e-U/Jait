@@ -112,6 +112,29 @@ describe("JaitProvider context flow", () => {
 });
 
 describe("JaitProvider command sandboxing", () => {
+  it("retries a failed stop once and ignores steering for retired turns", async () => {
+    const stopContainer = vi.fn(async () => {}).mockRejectedValueOnce(new Error("busy"));
+    const provider = new JaitProvider({ config: { openaiModel: "test", openaiBaseUrl: "https://example.test/v1" } as any, threadService: { getById: () => undefined } as any,
+      sandboxManager: { startCommandSandbox: vi.fn(), stopContainer } });
+    const session = await provider.startSession({ threadId: "retry", workingDirectory: "/repo", mode: "supervised" });
+    const steer = vi.fn();
+    const state = (provider as any).sessions.get(session.id);
+    state.steering = { turnId: "current", steer };
+    state.sandboxContainerName = "retry-container";
+    expect(await provider.steerTurn(session.id, "update", "old")).toBe(false);
+    expect(await provider.steerTurn(session.id, "update", "current")).toBe(true);
+    expect(steer).toHaveBeenCalledTimes(1);
+    provider.setRuntimeMode(session.id, "full-access");
+    expect(state.session.runtimeMode).toBe("full-access");
+    await provider.interruptTurn(session.id);
+    expect(state.session.status).toBe("interrupted");
+    await provider.stopSession(session.id);
+    expect(await provider.steerTurn(session.id, "late")).toBe(false);
+    await provider.reapIdleSandboxes();
+    await provider.reapIdleSandboxes();
+    expect(stopContainer.mock.calls).toEqual([["retry-container"], ["retry-container"]]);
+  });
+
   it("stops the sandbox without waiting for an unresponsive tool turn", async () => {
     let release!: () => void;
     const currentTurn = new Promise<void>(resolve => { release = resolve; });

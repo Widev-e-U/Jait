@@ -1,5 +1,29 @@
 # Native Rust gateway
 
+## Provider and browser integration status
+
+The production entrypoint under development uses the [official Rust ACP SDK](https://github.com/agentclientprotocol/rust-sdk)
+for JSON-RPC messages, capabilities, session setup, prompts, steering, authentication and cancellation.
+Jait still owns the child process, input limits, approvals, tool grants and WebSocket delivery.
+The gateway keeps the `jait` provider for user-selected OpenAI-compatible backends.
+An operator can register additional trusted agents with `JAIT_ACP_PROVIDERS`, a JSON array
+of entries with `id`, `command`, optional `args`, `env`, `providerType`, `name` and `auth`.
+The process receives its configured variables without inheriting the registry JSON.
+Model discovery starts a temporary session without a prompt or tool grants. Choosing a model
+can change which reasoning settings the agent advertises. Discovery never changes a user's selection.
+
+Saved gateway accounts use their own home directory. The Linux launcher requires
+`/usr/bin/bwrap` with `--bind-fd` support and permission to create user and PID namespaces.
+The account directory is bound at `/home/agent` using its open descriptor. The agent starts in
+`/work` and uses Jait's scoped MCP tools for project access. The launcher exposes system runtime
+paths and the configured agent executable. It omits the gateway's ambient credentials.
+Missing platform support or a replaced account directory prevents launch. Operator commands
+still run on the host. A paired account uses the owner's connected device and its agent grant.
+
+The API inventory records test mappings. It does not certify the entire application. Full live
+provider turns, private-account launch on a namespace-capable host, the remaining browser actions
+and the final migration gates still need evidence. Keep the Node gateway in production until cutover.
+
 ## Live browser checks with an operator adapter
 
 Build the gateway with `node packages/gateway-rust/run.mjs build` and the web UI
@@ -19,7 +43,23 @@ Use a project chat with write access. Ask mode, handoffs and question branches
 are excluded. Each command needs approval and runs in the foreground until it
 finishes or the turn ends. Check the streamed tool events, approval prompt,
 terminal output and final reply for both providers. Automated `--fixture-acp`
-runs use a test adapter and cannot establish live provider compatibility.
+runs use a test adapter and cannot establish live provider compatibility. The
+Chromium test checks both rejection and approval, then uses the completed
+execution’s output offsets to replay the approved command from a second
+WebSocket connection. It also checks that ending a turn stops the command.
+
+## Managed preview checks
+
+On Unix, the application mounts preview routes and attaches the browser tools to
+the preview runtime. Set both `JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE` and
+`JAIT_RUST_PREVIEW_DOCKER_SOCKET` to enable the managed browser. A tool needs
+an active sharing grant for the same chat. Navigation also requires approval
+and must stay on the approved origin. Secret-safe mode suppresses browser
+captures, including cached browser events in sharing responses.
+
+`binary_session_routes` uses a simulated Docker and browser process. The test
+covers privacy and revocation during capture. It cannot certify browser engine
+compatibility or container isolation on a deployment host.
 
 ## Chat and thread transcript detail
 

@@ -240,3 +240,37 @@ describe("bounded execution", () => {
     expect(isInternalTelemetryTool("team.chat", "call-2")).toBe(false);
   });
 });
+
+describe("coordination evidence", () => {
+  it.each([
+    ["team.chat", { message: { id: "sent" } }, true],
+    ["team.chat", { message: null }, false],
+    ["team.chat", { data: [], message: "Milestone updated" }, true],
+    ["thread.control", { data: { action: "resume" } }, true],
+    ["thread.control", { threadId: "t", message: "Thread details" }, false],
+    ["thread.control", { thread: {}, message: "Started" }, true],
+    ["thread.control", { prUrl: "local" }, true],
+    ["thread.control", { action: "list" }, false],
+    ["agent.spawn", { threadId: "new" }, true],
+    ["agent.spawn", { agentId: "a" }, true],
+    ["agent.message", { delivered: true }, true],
+    ["agent.message", { taskId: "job" }, true],
+    ["agent.message", {}, false],
+    ["agent.profiles", { message: "Agent created" }, true],
+    ["agent.profiles", { message: "Agent listed" }, false],
+    ["agent.github", { url: "local" }, true],
+    ["agent.github", { number: 42 }, true],
+    ["agent.github", { prUrl: "local" }, true],
+    ["agent.github", { issueUrl: "local" }, true],
+    ["agent.github", { updated: true }, true],
+    ["agent.github", {}, false],
+    ["agent.read", {}, false],
+    ["agent.edit", { changeFields: ["name"] }, true],
+  ] as const)("classifies %s with %j", (tool, payload, progress) => {
+    const guard = new ExecutionGuard(undefined, Infinity, 1);
+    guard.beforeCall();
+    const content = [null, 1, {}, { text: "plain" }, { text: "[]" }, { text: "null" }, { text: JSON.stringify(payload) }];
+    guard.record(tool, { ok: true, message: "OK", data: { content } });
+    expect(!guard.stopReason).toBe(progress);
+  });
+});

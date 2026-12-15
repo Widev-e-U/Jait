@@ -1,3 +1,4 @@
+import { installSyntheticMicrophone } from './helpers/synthetic-microphone'
 import path from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { registerAgentTestUser } from './helpers/agent-user'
@@ -20,7 +21,7 @@ async function signIn(page: Page, request: APIRequestContext) {
   return headers
 }
 
-test('new chat waits for the account access mode and settings tabs stay reachable', async ({ page, request, browserName }) => {
+test('new chat allows drafting but waits for access before sending and settings tabs stay reachable', async ({ page, request, browserName }) => {
   test.setTimeout(90_000)
   await page.setViewportSize({ width: 1000, height: 800 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -83,27 +84,76 @@ test('new chat waits for the account access mode and settings tabs stay reachabl
   // Simulate another tab changing the account setting while this tab is open.
   const saved = await request.patch(`${api}/api/auth/settings`, { headers, data: { default_chat_runtime_mode: 'supervised' } })
   expect(saved.ok()).toBeTruthy()
+  const send = page.getByRole('button', { name: 'Send message', exact: true })
+  await installSyntheticMicrophone(page)
+  await page.route('**/api/voice/transcribe-audio', async route => {
+    expect(route.request().postDataJSON()).not.toHaveProperty('provider')
+    await route.fulfill({ json: { text: 'and include the tests' } })
+  })
   const release = Promise.withResolvers<void>()
   await page.route('**/api/auth/settings', async route => {
-    if (route.request().method() === 'GET') await release.promise
-    await route.continue()
+    await release.promise
+    await route.fulfill({ status: 503 })
   }, { times: 1 })
   try {
     await newChat.click()
     await openHere.click()
-    const loading = page.getByRole('status').filter({ hasText: /^Loading chat access mode…$/ })
-    await expect(loading).toBeVisible()
-    await expect(loading.locator('.loading-indicator > span').first()).toHaveCSS('animation-name', 'loading-indicator-pulse')
-    await expect(page.locator('[data-load-state="pending"]').filter({ has: loading })).toHaveCSS('opacity', '1')
-    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-access-loading.png') })
-    await expect(composer).toHaveCount(0)
     await expect(fullAccess).toHaveCount(0)
     await expect(supervised).toHaveCount(0)
+    await composer.fill('Review the changes')
+    await expect(send).toBeDisabled()
+    await expect(send).toHaveAttribute('aria-busy', 'true')
+    await composer.press('Enter')
+    await expect(composer).toHaveText('Review the changes')
+    await page.getByRole('button', { name: /^(Voice input|Dictate)$/ }).click()
+    const voiceSend = page.getByRole('button', { name: 'Stop recording and send' })
+    await expect(voiceSend).toBeDisabled()
+    // Let the synthetic microphone produce samples before stopping WebM.
+    await page.waitForTimeout(300)
+    await page.getByRole('button', { name: 'Finish dictation' }).click()
+    await expect(composer).toContainText('and include the tests')
+    await expect(send).toBeDisabled()
+    await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-access-loading.png') })
   } finally {
     release.resolve()
   }
-  await expect(composer).toBeVisible()
+  const error = page.getByRole('alert').filter({ hasText: 'Could not load the default chat access mode.' })
+  await expect(error).toBeVisible()
+  await expect(composer).toHaveText('Review the changes and include the tests')
+  await expect(send).toBeDisabled()
+  await composer.press('Enter')
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(supervised).toBeVisible()
+  await expect(composer).toHaveText('Review the changes and include the tests')
+  await expect(send).toBeEnabled()
+})
+
+test('a draft typed during startup survives access confirmation', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  await signIn(page, request)
+  // Defer reading settings after the response arrives. Cold dev bundles can take
+  // longer to load than the real request timeout, even on a healthy gateway.
+  await page.addInitScript(() => {
+    const ready = new Promise<void>(resolve => window.addEventListener('release-settings', () => resolve(), { once: true }))
+    const readJson = Response.prototype.json
+    Response.prototype.json = async function () {
+      const data = await readJson.call(this)
+      if (this.url.endsWith('/api/auth/settings')) await ready
+      return data
+    }
+  })
+  const composer = page.locator('[role="textbox"][contenteditable="true"]')
+  const send = page.getByRole('button', { name: 'Send message', exact: true })
+  await page.goto('/')
+  await composer.fill('Draft during startup')
+  await expect(send).toBeDisabled()
+  await expect(send).toHaveAttribute('aria-busy', 'true')
+  await composer.press('Enter')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-settings')))
+  await page.getByRole('button', { name: 'Skip for now', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Runtime: Supervised' })).toBeVisible()
+  await expect(composer).toHaveText('Draft during startup')
+  await expect(send).toBeEnabled()
 })
 
 test.describe('touch settings navigation', () => {

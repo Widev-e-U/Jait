@@ -112,3 +112,16 @@ describe("execution session recovery sweeps", () => {
     expect(recover).toHaveBeenCalledTimes(1);
   });
 });
+
+it("reports failed recovery without counting the session as recovered", async () => {
+  const { app } = fakeApp();
+  const error = vi.fn();
+  Object.assign(app, { log: { error } });
+  const sessions = new ExecutionSessions(app, true);
+  const run = sessions.register("chat", {
+    concurrency: 1, pending: () => [{ id: "chat", attempts: 0 }],
+    recover: async () => { throw new Error("offline"); },
+  });
+  expect(await run()).toBe(0);
+  expect(error).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "chat" }), "Session restart recovery failed");
+});

@@ -58,6 +58,14 @@ struct Pending {
     timer: Option<AbortHandle>,
     resumable: Option<watch::Sender<Answer>>,
 }
+/// Result of an atomic attempt to resolve a pending question.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubmitOutcome {
+    Submitted,
+    Forbidden,
+    Answered,
+}
 struct Registry {
     pending: Mutex<Vec<Pending>>,
     on_request: Observer,
@@ -111,11 +119,11 @@ impl Registry {
         status: &str,
         user: Option<&str>,
         timeout: bool,
-    ) -> bool {
+    ) -> SubmitOutcome {
         let entry = {
             let mut pending = self.pending.lock().unwrap();
             let Some(index) = pending.iter().position(|e| e.request.id == id) else {
-                return false;
+                return SubmitOutcome::Answered;
             };
             if !timeout
                 && pending[index]
@@ -125,7 +133,7 @@ impl Registry {
                     .filter(|s| !s.is_empty())
                     .is_some_and(|owner| Some(owner) != user)
             {
-                return false;
+                return SubmitOutcome::Forbidden;
             }
             pending.remove(index)
         };
@@ -142,7 +150,7 @@ impl Registry {
             let _ = answer.send(Answer::Settled(value.clone()));
         }
         let _ = entry.send.send(value);
-        true
+        SubmitOutcome::Submitted
     }
 }
 fn registry(on_request: Option<Observer>, on_resolved: Option<Observer>) -> Arc<Registry> {
@@ -311,7 +319,7 @@ impl UserQuestionService {
             created_at: iso((self.clock)()).expect("system time must be representable"),
             expires_at: None,
             status: "pending".into(),
-            details: serde_json::json!({"attention":if input.attention.as_deref()==Some("urgent") {"urgent"} else {"normal"},
+            details: serde_json::json!({"threadId":Value::Null,"attention":if input.attention.as_deref()==Some("urgent") {"urgent"} else {"normal"},
                 "questions":input.questions}).as_object().unwrap().clone(),
         }
     }
@@ -460,12 +468,18 @@ impl UserQuestionService {
     pub fn list_pending(&self, session: Option<&str>, user: Option<&str>) -> Vec<InputRequest> {
         self.registry.list(session, user)
     }
-    pub fn submit(&self, id: &str, result: Value, user: Option<&str>) -> bool {
+    pub fn submit_outcome(&self, id: &str, result: Value, user: Option<&str>) -> SubmitOutcome {
         self.registry
             .resolve(id, Some(result), "submitted", user, false)
     }
-    pub fn cancel(&self, id: &str, user: Option<&str>) -> bool {
+    pub fn cancel_outcome(&self, id: &str, user: Option<&str>) -> SubmitOutcome {
         self.registry.resolve(id, None, "cancelled", user, false)
+    }
+    pub fn submit(&self, id: &str, result: Value, user: Option<&str>) -> bool {
+        self.submit_outcome(id, result, user) == SubmitOutcome::Submitted
+    }
+    pub fn cancel(&self, id: &str, user: Option<&str>) -> bool {
+        self.cancel_outcome(id, user) == SubmitOutcome::Submitted
     }
 }
 
@@ -571,9 +585,10 @@ impl SecretInputService {
     pub fn submit(&self, id: &str, secret: String, user: Option<&str>) -> bool {
         self.registry
             .resolve(id, Some(Value::String(secret)), "submitted", user, false)
+            == SubmitOutcome::Submitted
     }
     pub fn cancel(&self, id: &str, user: Option<&str>) -> bool {
-        self.registry.resolve(id, None, "cancelled", user, false)
+        self.registry.resolve(id, None, "cancelled", user, false) == SubmitOutcome::Submitted
     }
 }
 

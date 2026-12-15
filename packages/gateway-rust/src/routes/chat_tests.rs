@@ -8,6 +8,31 @@ use crate::{
 use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 
+#[test]
+fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
+    use crate::providers::openai_stream::{FREE_USAGE_LIMIT, format_llm_error};
+    let body = r#"{"error":{"type":"FreeUsageLimitError","message":"private account details"}}"#;
+    let message = format_llm_error(429, body);
+    assert_eq!(message, FREE_USAGE_LIMIT);
+    let http = SessionTurnError::Turn(TurnError::ProviderHttp {
+        status: 429,
+        message,
+    });
+    assert_eq!(
+        public_error_event(&http),
+        json!({"type":"error","status":429,"message":FREE_USAGE_LIMIT})
+    );
+    let acp = SessionTurnError::Turn(TurnError::Provider(
+        "RPC: Free usage limit reached. private details".into(),
+    ));
+    assert_eq!(
+        public_error_event(&acp),
+        json!({"type":"error","message":FREE_USAGE_LIMIT})
+    );
+    let unknown = SessionTurnError::Turn(TurnError::Provider("private details".into()));
+    assert_eq!(public_error(&unknown), "Chat turn could not complete");
+}
+
 struct NoTools;
 impl TurnTools for NoTools {
     fn execute<'a>(

@@ -88,9 +88,10 @@ pub(super) use unix_impl::{
 
 #[cfg(unix)]
 mod unix_impl {
+    use super::super::browser_tools::PageAction;
     use super::super::{
         blocking::BlockingLane,
-        preview_authority::LocalPreviewScope,
+        preview_authority::{LocalPreviewScope, LocalPreviewSessionAuthority},
         preview_docker::LocalPreviewDockerHost,
         preview_managed::{ManagedPageChange, ManagedPreviewLease, ManagedPreviewMetrics},
     };
@@ -116,7 +117,6 @@ mod unix_impl {
             preview::{OwnedPreview, PreviewGeneration, PreviewLogStream, PreviewStatus},
             preview_host::{LocalStart, PreviewHost, ReadyPreviewOrigin},
             preview_process::LocalPreviewRunner,
-            sessions::SessionService,
         },
         ws::WsHub,
     };
@@ -161,12 +161,38 @@ mod unix_impl {
         url: Option<String>,
         registered_port: Option<u16>,
         last_start: StartParams,
+        sharing_revoked: ProcessCancellation,
         managed_viewer: Option<ManagedViewer>,
     }
 
     struct SampledPage {
         page: PreviewPageMetrics,
         sampled_at: String,
+    }
+
+    fn managed_target(
+        target: &str,
+        origin: &ReadyPreviewOrigin,
+    ) -> Result<url::Url, PreviewFailure> {
+        let url = url::Url::parse(target)
+            .ok()
+            .filter(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && !target.chars().any(char::is_control)
+            })
+            .ok_or_else(|| {
+                PreviewFailure::NavigateMessage(
+                    "Enter an HTTP or HTTPS URL without credentials.".into(),
+                )
+            })?;
+        if url.origin() != origin.url().origin() {
+            return Err(PreviewFailure::NavigateMessage(
+                "This preview only supports its approved local origin.".into(),
+            ));
+        }
+        Ok(url)
     }
 
     enum ManagedPageRequest<'a> {
@@ -880,25 +906,14 @@ mod unix_impl {
                 .cloned()
         }
 
-        async fn session_is_secret_safe(&self, owner_id: &str, session_id: &str) -> bool {
-            let uid = owner_id.to_owned();
-            let sid = session_id.to_owned();
-            self.auth
-                .with_database(move |db| {
-                    let Some(session) = SessionService::new(db).get(&sid, Some(&uid))? else {
-                        return Ok(false);
-                    };
-                    let parsed = session
-                        .metadata
-                        .as_deref()
-                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-                    Ok(parsed
-                        .as_ref()
-                        .and_then(|v| v.get("secretSafe").and_then(Value::as_bool))
-                        .unwrap_or(false))
-                })
-                .await
-                .unwrap_or(false)
+        async fn capture_allowed(&self, owner_id: &str, session_id: &str) -> bool {
+            LocalPreviewSessionAuthority::new(
+                self.auth.worker(),
+                owner_id.to_owned(),
+                session_id.to_owned(),
+            )
+            .capture_allowed()
+            .await
         }
 
         async fn restart(
@@ -1030,6 +1045,7 @@ mod unix_impl {
                         url: None,
                         registered_port: None,
                         last_start: params,
+                        sharing_revoked: ProcessCancellation::default(),
                         managed_viewer: self
                             .managed
                             .as_ref()
@@ -1366,6 +1382,169 @@ mod unix_impl {
             session
         }
 
+        // A preview can be unshared and shared again during a capture. Pin
+        // both the viewer lease and the uninterrupted grant, then recheck the
+        // database before returning any page content to a tool.
+        pub(in crate::runtime) async fn agent_page(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            input: &Value,
+            action: PageAction<'_>,
+        ) -> Option<Value> {
+            let owner = self.owners.lock().await.get(owner_id).cloned()?;
+            let (origin, handle, revoked, browser) = {
+                let guard = owner.lock().await;
+                let state = guard.host.state(session_id)?;
+                if !state.shared_with_agent || self.closed.is_cancelled() {
+                    return None;
+                }
+                let meta = guard.meta.get(session_id)?;
+                let ManagedViewer::Ready { lease, handle, .. } = meta.managed_viewer.as_ref()?
+                else {
+                    return None;
+                };
+                if !lease.is_open() {
+                    return None;
+                }
+                (
+                    guard.host.ready_origin(session_id, state.generation)?,
+                    *handle,
+                    meta.sharing_revoked.clone(),
+                    lease.metrics(),
+                )
+            };
+            let browser_id = format!("preview-{handle}");
+            if input.get("browserId").is_some_and(|id| id != &browser_id) {
+                return None;
+            }
+            // Keep the original sharing grant across waits, but let the owner
+            // navigate or revoke access between samples.
+            let delay = async |ms| {
+                tokio::select! {
+                    () = revoked.wait_cancelled() => None,
+                    () = self.closed.wait_cancelled() => None,
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => Some(()),
+                }
+            };
+            if let PageAction::Delay(ms) = action {
+                if !self.capture_allowed(owner_id, session_id).await {
+                    return None;
+                }
+                delay(ms).await?;
+            }
+            let mut publication = browser.publication.lock().await;
+            if revoked.is_cancelled()
+                || !origin.is_current()
+                || !self.capture_allowed(owner_id, session_id).await
+            {
+                return None;
+            }
+            let navigated = if let PageAction::Navigate(target, cancel) = action {
+                let url = managed_target(target, &origin).ok()?;
+                let metrics = browser
+                    .change(ManagedPageChange::NavigateShared {
+                        url,
+                        revoked: revoked.clone(),
+                        cancel: cancel.clone(),
+                    })
+                    .await
+                    .ok()??;
+                if revoked.is_cancelled()
+                    || cancel.is_cancelled()
+                    || !origin.is_current()
+                    || !url::Url::parse(&metrics.url)
+                        .is_ok_and(|url| url.origin() == origin.url().origin())
+                {
+                    return None;
+                }
+                Some(metrics)
+            } else {
+                None
+            };
+            let mut inspection = loop {
+                let sample = browser
+                    .inspect(input["selector"].as_str().map(str::to_owned))
+                    .await?;
+                if !matches!(action, PageAction::WaitForSelector(_))
+                    || sample["target"]["visible"] == true
+                {
+                    break sample;
+                }
+                drop(publication);
+                delay(150).await?;
+                publication = browser.publication.lock().await;
+                if revoked.is_cancelled()
+                    || !origin.is_current()
+                    || !self.capture_allowed(owner_id, session_id).await
+                {
+                    return None;
+                }
+            };
+            if !self.capture_allowed(owner_id, session_id).await {
+                return None;
+            }
+            let mut guard = owner.lock().await;
+            if !guard.host.state(session_id)?.shared_with_agent
+                || revoked.is_cancelled()
+                || !origin.is_current()
+                || self.closed.is_cancelled()
+            {
+                return None;
+            }
+            let meta = guard.meta.get_mut(session_id)?;
+            let ManagedViewer::Ready {
+                lease,
+                handle: current,
+                metrics,
+                ..
+            } = meta.managed_viewer.as_mut()?
+            else {
+                return None;
+            };
+            if *current != handle || !lease.is_open() {
+                return None;
+            }
+            if let Some(page) = navigated {
+                let sampled_at = now_iso();
+                meta.updated_at = sampled_at.clone();
+                *metrics = Some(SampledPage { page, sampled_at });
+                self.broadcast(owner_id, session_id, guard.session_json(session_id, None));
+            }
+            let mut page = inspection["page"].take();
+            if !page.is_object() {
+                return None;
+            }
+            let max = input["maxElements"].as_u64().unwrap_or(10) as usize;
+            let elements = page["elements"].take();
+            page["interactiveElements"] = elements;
+            let mut payload = crate::tools::browser_tools::snapshot_payload(
+                &browser_id,
+                &page,
+                &json!({"secretSafe": false}),
+                inspection.get_mut("target").map(Value::take),
+                max,
+            );
+            payload["snapshot"] = json!(format_inspection_snapshot(&page));
+            payload["documentUrl"] = page["url"].take();
+            for key in ["documentTimeOrigin", "scrollPosition", "visualContent"] {
+                payload[key] = page[key].take();
+            }
+            match action {
+                PageAction::Delay(ms) => payload["actionResult"] = json!({"durationMs":ms}),
+                PageAction::WaitForSelector(ms) => {
+                    payload["actionResult"] = json!({"selector":input["selector"],"timeoutMs":ms})
+                }
+                _ => {}
+            }
+            payload["controller"] = json!("agent");
+            payload["browserSession"] = json!({
+                "id": session_id, "sessionId": session_id, "browserId": browser_id,
+                "controller": "agent", "secretSafe": false, "status": "ready",
+            });
+            Some(payload)
+        }
+
         async fn managed_screenshot(&self, owner_id: &str, session_id: &str) -> Option<String> {
             let owner = self.owners.lock().await.get(owner_id).cloned()?;
             let (origin, handle, browser) = {
@@ -1486,24 +1665,7 @@ mod unix_impl {
 
             let change = match request {
                 ManagedPageRequest::Navigate(target) => {
-                    let url = url::Url::parse(target)
-                        .ok()
-                        .filter(|url| {
-                            matches!(url.scheme(), "http" | "https")
-                                && url.username().is_empty()
-                                && url.password().is_none()
-                                && !target.chars().any(char::is_control)
-                        })
-                        .ok_or_else(|| {
-                            PreviewFailure::NavigateMessage(
-                                "Enter an HTTP or HTTPS URL without credentials.".into(),
-                            )
-                        })?;
-                    if url.origin() != origin.url().origin() {
-                        return Err(PreviewFailure::NavigateMessage(
-                            "This preview only supports its approved local origin.".into(),
-                        ));
-                    }
+                    let url = managed_target(target, &origin)?;
                     ManagedPageChange::Navigate(url)
                 }
                 ManagedPageRequest::History(direction) => ManagedPageChange::History {
@@ -1733,6 +1895,8 @@ mod unix_impl {
                     if changed {
                         guard.host.set_shared(&call.session_id, shared_with_agent);
                         if let Some(meta) = guard.meta.get_mut(&call.session_id) {
+                            meta.sharing_revoked.cancel();
+                            meta.sharing_revoked = ProcessCancellation::default();
                             meta.last_start.shared_with_agent = shared_with_agent;
                             meta.updated_at.clone_from(&updated_at);
                         }
@@ -1752,10 +1916,26 @@ mod unix_impl {
                             browser.clone()
                         })
                     };
-                    drop(guard);
-                    let session = self
-                        .session_with_events(&owner_handle, &call.session_id, browser.as_ref())
-                        .await;
+                    // Publish immediately under the owner lock. Waiting on the
+                    // Chromium worker here can deadlock the action being revoked.
+                    let mut session = guard.session_json(&call.session_id, browser.as_ref());
+                    // The cached list predates this share request. Recheck the
+                    // owner's privacy setting without waiting on the browser.
+                    if session["status"] == "ready"
+                        && self.capture_allowed(&call.owner_id, &call.session_id).await
+                        && let Some(state) = guard.host.state(&call.session_id)
+                        && guard
+                            .host
+                            .ready_origin(&call.session_id, state.generation)
+                            .is_some_and(|origin| origin.is_current())
+                        && let Some(ManagedViewer::Ready { lease, .. }) = guard
+                            .meta
+                            .get(&call.session_id)
+                            .and_then(|meta| meta.managed_viewer.as_ref())
+                        && lease.is_open()
+                    {
+                        session["browserEvents"] = Value::Array(lease.metrics().last_events());
+                    }
                     if changed {
                         self.broadcast(&call.owner_id, &call.session_id, session.clone());
                     }
@@ -2005,20 +2185,14 @@ mod unix_impl {
                     Ok(PreviewReply::Value(session))
                 }
                 PreviewOperation::Inspect { selector } => {
-                    if self
-                        .session_is_secret_safe(&call.owner_id, &call.session_id)
-                        .await
-                    {
+                    if !self.capture_allowed(&call.owner_id, &call.session_id).await {
                         return Ok(PreviewReply::Suppressed);
                     }
                     if let Some(inspection) = self
                         .inspect_managed_page(&call.owner_id, &call.session_id, selector.clone())
                         .await
                     {
-                        if self
-                            .session_is_secret_safe(&call.owner_id, &call.session_id)
-                            .await
-                        {
+                        if !self.capture_allowed(&call.owner_id, &call.session_id).await {
                             return Ok(PreviewReply::Suppressed);
                         }
                         return Ok(PreviewReply::Value(inspection));
@@ -2060,20 +2234,13 @@ mod unix_impl {
                     Ok(PreviewReply::Value(inspection))
                 }
                 PreviewOperation::Screenshot => {
-                    if self
-                        .session_is_secret_safe(&call.owner_id, &call.session_id)
-                        .await
-                    {
+                    if !self.capture_allowed(&call.owner_id, &call.session_id).await {
                         return Ok(PreviewReply::Suppressed);
                     }
                     let screenshot = self
                         .managed_screenshot(&call.owner_id, &call.session_id)
                         .await;
-                    if screenshot.is_none()
-                        && self
-                            .session_is_secret_safe(&call.owner_id, &call.session_id)
-                            .await
-                    {
+                    if !self.capture_allowed(&call.owner_id, &call.session_id).await {
                         return Ok(PreviewReply::Suppressed);
                     }
                     Ok(PreviewReply::Value(json!(screenshot)))

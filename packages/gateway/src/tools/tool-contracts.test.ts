@@ -27,6 +27,18 @@ const context: ToolContext = {
   projectRoot: process.cwd(), requestedBy: "test", userId: "contract-user",
 };
 
+it("resolves connected accounts for the signed-in catalog user", async () => {
+  const listAccounts = vi.fn(() => [{ provider: "outlook" }]);
+  const catalog = createToolRegistry(new SurfaceRegistry(), {
+    userService: { findById: () => ({ id: context.userId }), getSettings: () => ({ disabledTools: [] }) },
+    emailService: { listAccounts }, calendarService: { listAccounts },
+  } as unknown as ToolRegistryDeps);
+  const result = await catalog.execute("jait.catalog", { pageId: "email" }, context);
+  expect(result.ok).toBe(true);
+  expect(listAccounts).toHaveBeenCalledWith(context.userId);
+  expect(result.data).toMatchObject({ pages: [expect.objectContaining({ availability: "available" })] });
+});
+
 describe.each(tools.map((tool) => [tool.name, tool] as const))("%s public contract", (_name, tool) => {
   it("is listed and discoverable by its exact name", () => {
     expect(registry.listInfo()).toContainEqual(expect.objectContaining({

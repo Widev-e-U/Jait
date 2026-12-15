@@ -157,8 +157,8 @@
     },
     {
       "path": "packages/gateway/src/services/session-state.ts",
-      "sha256": "970be0d190ff44aa3a0d7f9c57f8d030aefa6909b4f2e4892624b4fce8403577",
-      "review": "Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
+      "sha256": "d1a4a382345571df4fc1f4c80792bf8bf5998c6ecd8317e93ecec3f8228396c0",
+      "review": "Regression comparison only. Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
       "cases": [
         {
           "id": "trust_thresholds_reverts_resets_and_action_isolation_match_in_memory_and_sqlite",
@@ -335,7 +335,8 @@
           "source": "tests/contract/tests/gateway_rust_session_http.rs",
           "target": "gateway_rust_session_http"
         }
-      ]
+      ],
+      "comparison_only": "implemented"
     },
     {
       "path": "packages/gateway/src/services/project-state.ts",
@@ -1203,8 +1204,8 @@
     },
     {
       "path": "packages/gateway/src/tools/user-question-tools.ts",
-      "sha256": "9a6f3d13b918f3ff3457ed9fc327cd86e7dcc239ddfc128d5329dca44b330151",
-      "review": "Full metadata/schema parity, native pending-question lifecycle, Unicode input normalization, ordered duplicate errors, authenticated context ownership, answer/cancel results and no-expiry pending behavior. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites.",
+      "sha256": "ccacff0acf03b86264e3b713f8bab046b99690ae846cce5864f72d348dbe85f3",
+      "review": "Regression comparison only. Shared metadata and schema excluding TS-only roomId delivery, native pending-question lifecycle, Unicode input normalization, ordered duplicate errors, authenticated context ownership, answer/cancel results and no-expiry pending behavior. Refreshed for resumable owner/session-bound waits, answer retention between calls, 60-second pending deadline, one-time collection and MCP tool envelopes; exact metadata, twelve refresh contract tests, three native tests and three restored mutations caught by both suites.",
       "cases": [
         {
           "id": "user_ask_metadata_matches_real_constructor",
@@ -1226,7 +1227,8 @@
           "source": "tests/contract/tests/gateway_rust_user_ask.rs",
           "target": "gateway_rust_user_ask"
         }
-      ]
+      ],
+      "comparison_only": "implemented"
     },
     {
       "path": "packages/gateway/src/tools/prompts/claude-prompt.ts",
@@ -1831,8 +1833,8 @@
     },
     {
       "path": "packages/gateway/src/providers/provider-snapshot.ts",
-      "sha256": "d75d1e29c5c80b8d687e0131dd1a78c7e9b436d583d3b40b718cbf1741a877a7",
-      "review": "Native async snapshot cache and Linux credential persistence compared with real TypeScript, controlled deferred probes and exact filesystem effects; restored mutations fail then pass. See native-provider-helpers review. Provider execution remains unported.",
+      "sha256": "07448f1542663b848751cf5d7f81e5626063d6445ec2257a1ae646baac8ef9c1",
+      "review": "Regression comparison only. Native async snapshot cache and Linux credential persistence compared with real TypeScript, controlled deferred probes and exact filesystem effects; restored mutations fail then pass. See native-provider-helpers review. Provider execution remains unported.",
       "cases": [
         {
           "id": "credential_files_preserve_connections_permissions_and_invalid_data",
@@ -1859,7 +1861,8 @@
           "source": "tests/contract/tests/gateway_rust_provider_helpers.rs",
           "target": "gateway_rust_provider_helpers"
         }
-      ]
+      ],
+      "comparison_only": "implemented"
     },
     {
       "path": "packages/gateway/src/providers/opencode-credentials.ts",
@@ -1895,8 +1898,8 @@
     },
     {
       "path": "packages/gateway/src/routes/user-questions.ts",
-      "sha256": "dca0a85d043a7b6ac4f08ac617f3ee99e7f5a1b11e62439879c34d52c989bfbe",
-      "review": "Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-question-http. Focused native inputs and runtime boundaries are documented.",
+      "sha256": "80aa5d30103ff78209322e54658be3d7b3fc0f8bc1046d2e4a2312bafc10e049",
+      "review": "Regression comparison only. Native HTTP input/hook and execution guard contracts with real TypeScript comparison and restored mutations; see native-question-http. Focused native inputs and runtime boundaries are documented.",
       "cases": [
         {
           "id": "question_requests_enforce_owners_cookie_auth_session_filters_and_resolution",
@@ -1933,7 +1936,8 @@
           "source": "tests/contract/tests/gateway_rust_question_http.rs",
           "target": "gateway_rust_question_http"
         }
-      ]
+      ],
+      "comparison_only": "implemented"
     },
     {
       "path": "packages/gateway/src/services/user-secrets.ts",
@@ -2101,84 +2105,12 @@
       ]
     },
     {
-      "path": "packages/gateway/src/services/architecture-diagrams.ts",
-      "sha256": "83189ae84787a5f1685ee2240f646c1ae36988016ba80e6780af8fd2b6c798c8",
-      "review": "Real file-first storage, SQLite fallback/ownership, update identity and partial effects from failed file/database writes. Native rejects a directory at the diagram path and the reference falls back to SQLite.",
+      "path": "packages/gateway/src/tools/diagram-tools.ts",
+      "sha256": "272e8e97e181dbf5b1b7e97efae4f3d87b38bb2aa12d5c6fb35c4188bdc12f3c",
+      "review": "Diagram tool metadata and UTF-16 input limits against the current TypeScript tool. File storage and the retired architecture HTTP routes are outside this review.",
       "cases": [
         {
-          "id": "diagram_file_first_fallback_ownership_update_and_unicode_trim",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "diagram_failed_database_write_leaves_file_and_legacy_rows_order_by_time",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "path_normalization_boundary_null_precedence_denied_case_and_relative_roots",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "final_symlink_checks_internal_external_dangling_loops_and_disabled_checks",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
           "id": "diagram_tool_metadata_and_utf16_input_boundaries",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "architecture_tool_validation_optional_store_and_ws_delivery_share_request_identity",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "architecture_tool_store_and_sink_failures_retain_earlier_file_effects",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        }
-      ]
-    },
-    {
-      "path": "packages/gateway/src/tools/architecture-tools.ts",
-      "sha256": "f6a475058b2d854a08e5935476a01a480fb2ffbecd2eebe2a84a89a23b071f29",
-      "review": "Full metadata and tool execution, optional storage/UI sink, authenticated ownership, UTF-16 lengths and delivery-failure ordering.",
-      "cases": [
-        {
-          "id": "diagram_file_first_fallback_ownership_update_and_unicode_trim",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "diagram_failed_database_write_leaves_file_and_legacy_rows_order_by_time",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "path_normalization_boundary_null_precedence_denied_case_and_relative_roots",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "final_symlink_checks_internal_external_dangling_loops_and_disabled_checks",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "diagram_tool_metadata_and_utf16_input_boundaries",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "architecture_tool_validation_optional_store_and_ws_delivery_share_request_identity",
-          "source": "tests/contract/tests/gateway_rust_diagrams.rs",
-          "target": "gateway_rust_diagrams"
-        },
-        {
-          "id": "architecture_tool_store_and_sink_failures_retain_earlier_file_effects",
           "source": "tests/contract/tests/gateway_rust_diagrams.rs",
           "target": "gateway_rust_diagrams"
         }
@@ -2316,31 +2248,9 @@
       ]
     },
     {
-      "path": "packages/gateway/src/routes/architecture.ts",
-      "sha256": "890e77e5e5c18c95c1e6e810b183b644148c0124b9ef610331c64c2b391db911",
-      "review": "Opt-in real authenticated architecture HTTP routes: storage/projection, GET/PUT/HEAD, owner fallback, parser boundaries and partial failed-save effects.",
-      "cases": [
-        {
-          "id": "architecture_routes_auth_cookie_origin_validation_and_real_storage_round_trip",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        },
-        {
-          "id": "architecture_routes_framework_parser_duplicate_query_and_wrong_runtime_types",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        },
-        {
-          "id": "architecture_routes_database_fallback_owner_filter_and_failed_write_file_effects",
-          "source": "tests/contract/tests/gateway_rust_architecture_http.rs",
-          "target": "gateway_rust_architecture_http"
-        }
-      ]
-    },
-    {
       "path": "packages/gateway/src/services/calendar/service.ts",
-      "sha256": "5d90f52f72430e9d2b77a245134e800426d34a95258b202be55f17b6bc16ffe9",
-      "review": "Opt-in bounded-worker calendar account service; real TypeScript differential checks for ownership, encrypted credentials, OAuth state, device snapshots, token refresh, event aggregation and partial failures. ISO date input boundary documented. Direct callback expiry and state consumption are checked before any token exchange, with the existing exact ten-minute boundary preserved and independent Rust assertions in addition to the differential comparison.",
+      "sha256": "a992e8a306f8d8d3909aa3c10a501d010166ca370299082565eac82715fa55e4",
+      "review": "Regression comparison only. Opt-in bounded-worker calendar account service; real TypeScript differential checks for ownership, encrypted credentials, OAuth state, device snapshots, token refresh, event aggregation and partial failures. ISO date input boundary documented. Direct callback expiry and state consumption are checked before any token exchange, with the existing exact ten-minute boundary preserved and independent Rust assertions in addition to the differential comparison.",
       "cases": [
         {
           "id": "credentials_precedence_owner_isolation_used_timestamps_and_partial_save",
@@ -2382,12 +2292,13 @@
           "source": "tests/contract/tests/gateway_rust_calendar_service.rs",
           "target": "gateway_rust_calendar_service"
         }
-      ]
+      ],
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/tools/calendar-tools.ts",
-      "sha256": "35aa8def2f7afff6615ddf3bce77351d4024160df0e25052c0d41cc5feb6a198",
-      "review": "Native calendar list/events tools with exact metadata, context-owned identity, argument forwarding, previews, account projection, service errors, real native service integration and restored ownership/preview mutations.",
+      "sha256": "c4ff93f08b1d529f7b5bb56b1aa999131dba12e21bbf494ad5b9beb30374af3a",
+      "review": "Regression comparison only. Native calendar list/events tools with exact metadata, context-owned identity, argument forwarding, previews, account projection, service errors, real native service integration and restored ownership/preview mutations.",
       "cases": [
         {
           "id": "tool_metadata_parameters_risk_category_and_order_match",
@@ -2414,7 +2325,8 @@
           "source": "tests/contract/tests/gateway_rust_calendar_tools.rs",
           "target": "gateway_rust_calendar_tools"
         }
-      ]
+      ],
+      "comparison_only": "partial"
     },
     {
       "path": "packages/gateway/src/services/disk-space-watchdog.ts",
@@ -2493,7 +2405,7 @@
     {
       "path": "packages/gateway/src/providers/provider-auth.ts",
       "sha256": "1dc5c7c0e31da8bed1103169027cf19c13dc0e2fdc03308d4f1bc34484a1df2d",
-      "review": "Native Linux authentication children with literal argument parsing, filtered/ordered environment, bounded UTF-16 output, timeout and device-login state, explicit process ownership, input and overload handling. Real child/reference comparisons, 37 TypeScript tests, ten native executions, strict Clippy and three restored mutations. Windows execution and live provider credential integration remain separate. Bounded reference review follows tests/contract/reviews/native-provider-auth.md; live authentication/provider connectivity, Windows process execution and production composition remain separate.",
+      "review": "Regression comparison only. The six cases cover command parsing, output, login input and process cleanup as described in tests/contract/reviews/native-provider-auth.md. They do not establish isolated account launch or ownership of code entry in the new child lifecycle.",
       "cases": [
         {
           "id": "command_parser_preserves_escapes_unicode_and_literal_arguments",
@@ -2525,7 +2437,106 @@
           "source": "tests/contract/tests/gateway_rust_provider_auth.rs",
           "target": "gateway_rust_provider_auth"
         }
+      ],
+      "comparison_only": "implemented"
+    },
+    {
+      "path": "packages/gateway/src/services/notifications.ts",
+      "sha256": "347d9bb654730c6655a85515574c70773d0ccf28d700a1a6816742cca3fd5427",
+      "review": "Explicit broadcast adapter, exact envelopes and convenience levels, broadcast failure propagation, best-effort sink failures, mutable shared payload, duplicate callback identity removal and live-array add/remove reentry.",
+      "cases": [
+        {
+          "id": "notification_broadcast_and_best_effort_sinks_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        },
+        {
+          "id": "notification_live_array_and_unsubscribe_identity_match_reference",
+          "source": "tests/contract/tests/gateway_rust_feedback.rs",
+          "target": "gateway_rust_feedback"
+        }
       ]
+    },
+    {
+      "path": "packages/gateway/src/lib/persisted-tool-calls.ts",
+      "sha256": "0804e95c18e38e6dfe0fdd62e985111f71ed0eb7821271d7555849f1a258178a",
+      "review": "Regression comparison only. Compare raw input retention, compaction passes, byte budgets and the bounded metadata fallback. The stateless native serializer does not implement the per-turn cache.",
+      "cases": [
+        {
+          "id": "persisted_calls_preserve_valid_raw_json_and_reject_malformed_or_nonarrays",
+          "source": "tests/contract/tests/gateway_rust_persisted.rs",
+          "target": "gateway_rust_persisted"
+        },
+        {
+          "id": "persisted_calls_compact_exact_field_types_defaults_and_optional_metadata",
+          "source": "tests/contract/tests/gateway_rust_persisted.rs",
+          "target": "gateway_rust_persisted"
+        },
+        {
+          "id": "persisted_calls_enforce_byte_boundaries_unicode_and_metadata_only_fallback",
+          "source": "tests/contract/tests/gateway_rust_persisted.rs",
+          "target": "gateway_rust_persisted"
+        },
+        {
+          "id": "persisted_calls_apply_progressive_compaction_passes_and_floor_minimum_budgets",
+          "source": "tests/contract/tests/gateway_rust_persisted.rs",
+          "target": "gateway_rust_persisted"
+        },
+        {
+          "id": "persisted_long_history_retains_the_same_bounded_metadata_prefix",
+          "source": "tests/contract/tests/gateway_rust_persisted.rs",
+          "target": "gateway_rust_persisted"
+        }
+      ],
+      "comparison_only": "implemented"
+    },
+    {
+      "path": "packages/gateway/src/lib/sub-agent-persistence.ts",
+      "sha256": "80820a41825878e8533633e6d2db4ca1a4581e847076fe758f8a76c4d4b268fe",
+      "review": "Regression comparison only. Compare extraction, stubbing, SQLite persistence and the stored results of repeated checkpoint saves. The native comparison composes the services and does not establish integration with the live chat writer.",
+      "cases": [
+        {
+          "id": "checkpoint_calls_and_separate_histories_match_across_repeated_saves",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "extraction_and_stubs_match_real_exports_for_shapes_and_metadata",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "unicode_duplicate_keys_numbers_and_key_order_match_js_json",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "json_grammar_and_scalar_serialization_match_ecmascript",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "deep_payload_data_roundtrips_without_serde_recursion_limits",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "inserts_updates_and_preserved_creation_time_match_sqlite_reference",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "malformed_row_is_nonfatal_and_later_rows_still_persist",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        },
+        {
+          "id": "sqlite_number_unicode_and_empty_value_coercions_match_reference",
+          "source": "tests/contract/tests/gateway_rust_sub_agent_history.rs",
+          "target": "gateway_rust_sub_agent_history"
+        }
+      ],
+      "comparison_only": "implemented"
     }
   ],
   "deferred_reason": "Historical reviews retained for sources whose native status or fingerprint requires re-review before reconciliation.",

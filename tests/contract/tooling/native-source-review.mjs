@@ -17,6 +17,11 @@ function snapshot(){
  for(const p of ['packages/gateway','packages/shared/src','tests/contract'])walk(p);
  return {algorithm:'fnv1a64-by-file',files:Object.fromEntries(Object.entries(files).sort(([a],[b])=>a.localeCompare(b,'en')))};
 }
+function reviewStatus(source) {
+  if (!Object.hasOwn(source, 'comparison_only')) return 'verified';
+  assert.ok(['implemented', 'partial'].includes(source.comparison_only), `Invalid comparison-only status: ${source.path}`);
+  return source.comparison_only;
+}
 export function validateReview(registry,report,read){
  assert.equal(report.profile,'reviewed-native-reference-contracts');assert.equal(report.backend_label,'typescript');assert.equal(report.success,true);assert.equal(report.sources_unchanged,true);
  assert.equal(registry.schema_version,1);assert.ok(registry.sources.length);assert.equal(new Set(registry.sources.map(s=>s.path)).size,registry.sources.length);
@@ -26,18 +31,37 @@ export function validateReview(registry,report,read){
  for(const s of registry.sources){assert.equal(hash(read(s.path)),s.sha256,'reviewed source changed: '+s.path);assert.ok(s.review.trim());assert.ok(s.cases.length);
   for(const c of s.cases){assert.equal(report.source_sha256[c.source],hash(read(c.source)));assert.ok(read(c.source).toString().includes(c.id));assert.ok(report.cases.some(r=>r.id===c.id&&r.target===c.target&&r.status==='passed'),'missing passing case '+c.id);}
  }
- return registry.sources;
+ // Keep running differential regressions for incomplete components, but never
+ // promote them in the reference inventory when applying a successful report.
+ return registry.sources.filter(source => reviewStatus(source) === 'verified');
 }
 function execute(){
  const registry=JSON.parse(read(registryPath));const native=JSON.parse(read('packages/gateway-rust/native-coverage.json'));
  const sources=new Set([registryPath,'packages/gateway-rust/native-coverage.json','packages/gateway-rust/Cargo.toml','packages/gateway-rust/Cargo.lock']);
- for(const s of registry.sources){const n=native.components.find(c=>c.reference===s.path);assert.equal(n?.status,'verified');assert.equal(hash(read(s.path)),s.sha256);assert.equal(n.reference_sha256,s.sha256);for(const p of [s.path,...n.native,...n.contracts])sources.add(p);}
+ for (const source of registry.sources) {
+  const component = native.components.find(entry => entry.reference === source.path);
+  assert.ok(component, `Missing native mapping: ${source.path}`);
+  const status = reviewStatus(source);
+  assert.equal(component.status, status, `Review status changed: ${source.path}`);
+  assert.equal(hash(read(source.path)), source.sha256, `Reference changed: ${source.path}`);
+  if (status === 'verified') assert.equal(component.reference_sha256, source.sha256);
+  for (const path of [source.path, ...component.native, ...component.contracts, ...source.cases.map(c => c.source)]) sources.add(path);
+ }
  for(const p of readdirSync(join(root,'packages/gateway-rust/src'),{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>join(e.parentPath,e.name).slice(root.length)))sources.add(p);
  const before=snapshot();const sha=Object.fromEntries([...sources].sort().map(p=>[p,hash(read(p))]));
  const directory=join(root,'.jait/artifacts/contracts','native-review-'+randomUUID());mkdirSync(directory,{recursive:true});
  const targets=[...new Set(registry.sources.flatMap(s=>s.cases.map(c=>c.target)))];const cases=[];let good=true;
+ // A clean runner must compile the gateway and the contract crate before the
+ // three-minute per-suite execution limit starts. Build each target just once.
+ const runner = join(root, 'tests/contract/run.mjs');
+ const build = spawnSync(process.execPath, [runner, 'test', '--no-run',
+  ...targets.flatMap(target => ['--test', target])], {
+  cwd: root, stdio: 'inherit', timeout: 45 * 60_000,
+ });
+ if (build.error) throw build.error;
+ assert.equal(build.status, 0, 'Native review tests could not be built');
  for(const target of targets){
-  const result=spawnSync(process.execPath,[join(root,'tests/contract/run.mjs'),'test','--test',target,'--','--test-threads=2','--color','never'],{cwd:root,encoding:'utf8',maxBuffer:16*1024*1024,timeout:180000});
+  const result=spawnSync(process.execPath,[runner,'test','--test',target,'--','--test-threads=2','--color','never'],{cwd:root,encoding:'utf8',maxBuffer:16*1024*1024,timeout:180000});
   const output=(result.stdout??'')+(result.stderr??'');writeFileSync(join(directory,target+'.log'),output);
   const expected=[...new Set(registry.sources.flatMap(s=>s.cases).filter(c=>c.target===target).map(c=>c.id))];
   for(const id of expected){const status=output.split('\n').some(line=>line===`test ${id} ... ok`)?'passed':'failed';cases.push({id,target,status});if(status!=='passed')good=false;}

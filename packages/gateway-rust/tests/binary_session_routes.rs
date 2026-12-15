@@ -1154,6 +1154,12 @@ async fn preview_lifecycle(mut gateway: Gateway, managed: bool) {
     std::fs::write(
         project_path.join("server.mjs"),
         r#"import http from "node:http";
+import { existsSync } from "node:fs";
+// A failed assertion can kill the gateway before preview.stop. Once the test
+// directory is gone, release the listening socket and inherited build lock.
+setInterval(() => {
+  if (!existsSync(new URL(import.meta.url))) process.exit(0);
+}, 500).unref();
 const port = Number(process.env.PORT);
 const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/plain" });
@@ -1166,39 +1172,40 @@ server.listen(port, "127.0.0.1", () => {
     )
     .unwrap();
 
-    // Approve pending preview.start consent requests in the background.
-    let approve_consent = |client: reqwest::Client, base: String, owner: String| async move {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while tokio::time::Instant::now() < deadline {
-            let pending = client
-                .get(format!("{base}/api/consent/pending"))
-                .bearer_auth(&owner)
-                .send()
-                .await
-                .unwrap()
-                .json::<Value>()
-                .await
-                .unwrap();
-            if let Some(items) = pending["requests"].as_array()
-                && let Some(req) = items
-                    .iter()
-                    .find(|item| item["toolName"].as_str() == Some("preview.start"))
-            {
-                let id = req["id"].as_str().unwrap();
-                let resp = client
-                    .post(format!("{base}/api/consent/{id}/approve"))
+    // Approve only the exact tool request under test.
+    let approve_consent =
+        |client: reqwest::Client, base: String, owner: String, tool: &'static str| async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while tokio::time::Instant::now() < deadline {
+                let pending = client
+                    .get(format!("{base}/api/consent/pending"))
                     .bearer_auth(&owner)
-                    .json(&json!({}))
                     .send()
                     .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
                     .unwrap();
-                assert_eq!(resp.status(), 200);
-                return;
+                if let Some(items) = pending["requests"].as_array()
+                    && let Some(req) = items
+                        .iter()
+                        .find(|item| item["toolName"].as_str() == Some(tool))
+                {
+                    let id = req["id"].as_str().unwrap();
+                    let resp = client
+                        .post(format!("{base}/api/consent/{id}/approve"))
+                        .bearer_auth(&owner)
+                        .json(&json!({}))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(resp.status(), 200);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        panic!("no preview.start consent request appeared");
-    };
+            panic!("no {tool} consent request appeared");
+        };
 
     let startup_url = format!("http://127.0.0.1:{free_port}/fixture?startup=1");
     let start = |session_id: &str| {
@@ -1215,7 +1222,7 @@ server.listen(port, "127.0.0.1", () => {
                 .send();
             let (response, ()) = tokio::join!(
                 response,
-                approve_consent(client.clone(), base.clone(), owner.clone())
+                approve_consent(client.clone(), base.clone(), owner.clone(), "preview.start")
             );
             let response = response.unwrap();
             let status = response.status();
@@ -1503,6 +1510,33 @@ server.listen(port, "127.0.0.1", () => {
             json!({"selector": unmatched_selector, "found": false})
         );
 
+        let share = |enabled: bool| {
+            client
+                .post(format!("{}/api/preview/share", gateway.base))
+                .bearer_auth(&owner)
+                .json(&json!({"sessionId":session_id,"sharedWithAgent":enabled}))
+                .send()
+        };
+        let shared_state = |enabled| {
+            let response = share(enabled);
+            async move {
+                let body: Value = response
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                assert_eq!(body["session"]["sharedWithAgent"], enabled);
+                body["session"]["browserEvents"].clone()
+            }
+        };
+        assert_eq!(
+            shared_state(true).await,
+            started["session"]["browserEvents"]
+        );
+
         // Flip secret-safe mode while Chromium is capturing; its response must be discarded.
         let hold = gateway.directory.join("hold-screenshot");
         std::fs::write(&hold, "").unwrap();
@@ -1525,6 +1559,9 @@ server.listen(port, "127.0.0.1", () => {
             } => {}
         }
         secret_safe("true");
+        // Revoke while the worker is busy and before any events query can
+        // clear its previously populated cache. The share reply must be private.
+        assert_eq!(shared_state(false).await, json!([]));
         std::fs::remove_file(hold).unwrap();
         let suppressed: Value = request
             .await
@@ -1585,6 +1622,202 @@ server.listen(port, "127.0.0.1", () => {
             .unwrap();
         assert_eq!(suppressed, json!({"inspect": null, "suppressed": true}));
         secret_safe("false");
+
+        let agent_read = |name: &str, input: Value| {
+            client
+                .post(format!("{}/api/tools/execute", gateway.base))
+                .bearer_auth(&owner)
+                .json(&json!({"sessionId":session_id,"tool":name,"input":input}))
+                .send()
+        };
+        let denied: Value = agent_read("browser.snapshot", json!({}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(denied["ok"], false, "{denied}");
+        share(true).await.unwrap().error_for_status().unwrap();
+        let snapshot: Value = agent_read("browser.snapshot", json!({"maxElements":1}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(snapshot["ok"], true, "{snapshot}");
+        assert_eq!(snapshot["data"]["snapshot"], details["snapshot"]);
+        assert_eq!(
+            snapshot["data"]["interactiveElements"][0]["name"],
+            "Save draft"
+        );
+        assert!(snapshot["data"].get("screenshot").is_none());
+        let data = &snapshot["data"];
+        assert_eq!(data["documentUrl"], startup_url);
+        assert_eq!(data["documentTimeOrigin"], 12345);
+        assert_eq!(data["scrollPosition"]["y"], 10);
+        assert_eq!(data["visualContent"]["iframe"], true);
+        assert_eq!(data["obstruction"]["dialogCount"], 0);
+        assert_eq!(data["browserSession"]["sessionId"], session_id);
+        assert_eq!(data["interactiveElements"].as_array().unwrap().len(), 1);
+        for input in [
+            json!({"browserId":"preview-other"}),
+            json!({"maxElements":31}),
+            json!({"selector":"#save-draft"}),
+        ] {
+            let denied: Value = agent_read("browser.snapshot", input)
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(denied["ok"], false, "{denied}");
+            assert!(!denied.to_string().contains("Manage drafts"));
+        }
+        let found: Value = agent_read(
+            "browser.inspect",
+            json!({"selector":"#save-draft","browserId":snapshot["data"]["browserId"]}),
+        )
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(found["data"]["target"]["found"], true, "{found}");
+        assert_eq!(found["data"]["interactiveElements"][1]["name"], "Cancel");
+        for input in [
+            json!({"selector":"#save-draft", "timeoutMs":3000}),
+            json!({"durationMs":10}),
+        ] {
+            let waited: Value = agent_read("browser.wait", input.clone())
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(waited["ok"], true, "{waited}");
+            assert_eq!(waited["data"]["actionResult"], input);
+            assert_eq!(waited["data"]["snapshot"], data["snapshot"]);
+        }
+        for input in [
+            json!({}),
+            json!({"selector":"#save-draft","durationMs":5}),
+            json!({"durationMs":5001}),
+            json!({"selector":"#hidden", "timeoutMs":220}),
+        ] {
+            let denied: Value = agent_read("browser.wait", input.clone())
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(denied["ok"], false, "{denied}");
+            if input["selector"] == "#hidden" {
+                assert!(
+                    denied["message"].as_str().unwrap().contains("Timed out"),
+                    "{denied}"
+                );
+            }
+            assert!(!denied.to_string().contains("Manage drafts"));
+        }
+        secret_safe("true");
+        let denied: Value = agent_read("browser.inspect", json!({}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(denied["ok"], false);
+        assert!(!denied.to_string().contains("Manage drafts"));
+        for invalid in ["null", "1", r#""false""#] {
+            secret_safe(invalid);
+            let hidden: Value = inspect(&owner, "#save-draft")
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(hidden, json!({"inspect":null,"suppressed":true}));
+            let hidden: Value = capture(&owner).await.unwrap().json().await.unwrap();
+            assert_eq!(hidden, json!({"screenshot":null,"suppressed":true}));
+            let hidden: Value = agent_read("browser.snapshot", json!({}))
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(hidden["ok"], false);
+            assert!(!hidden.to_string().contains("Manage drafts"));
+        }
+        secret_safe("false");
+        // A grant restored during an in-flight read cannot release the old capture.
+        let hold = gateway.directory.join("hold-inspection");
+        let marker = gateway.directory.join("inspection-requested");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::write(&hold, "").unwrap();
+        let request = agent_read("browser.snapshot", json!({}));
+        tokio::pin!(request);
+        tokio::select! {
+            reply=&mut request=>panic!("agent snapshot did not wait for fixture: {reply:?}"),
+            ()=async {
+                tokio::time::timeout(Duration::from_secs(5),async {
+                    while !marker.exists(){tokio::time::sleep(Duration::from_millis(10)).await;}
+                }).await.expect("agent snapshot began");
+            }=>{}
+        }
+        // Toggling access must return without queuing a fresh events query
+        // behind the held inspection, or the browser would reach its timeout.
+        // The private session read above purged the pre-privacy events.
+        // Restoring access must not resurrect them.
+        for enabled in [false, true] {
+            assert_eq!(shared_state(enabled).await, json!([]));
+        }
+        std::fs::remove_file(&hold).unwrap();
+        let denied: Value = request.await.unwrap().json().await.unwrap();
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert!(!denied.to_string().contains("Manage drafts"));
+        share(false).await.unwrap().error_for_status().unwrap();
+
+        // A tool approval cannot replace sharing, privacy or origin checks.
+        let agent_target = format!("{startup_url}#agent");
+        let agent_navigate = |url: &str| {
+            let request = agent_read(
+                "browser.navigate",
+                json!({"url": url, "browserId": data["browserId"]}),
+            );
+            let consent = approve_consent(
+                client.clone(),
+                gateway.base.clone(),
+                owner.clone(),
+                "browser.navigate",
+            );
+            async move {
+                let (response, ()) = tokio::join!(request, consent);
+                response
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap()
+            }
+        };
+        let denied = agent_navigate(&agent_target).await;
+        assert_eq!(denied["ok"], false, "{denied}");
+        share(true).await.unwrap().error_for_status().unwrap();
+        let denied = agent_navigate("http://127.0.0.1:1/").await;
+        assert_eq!(denied["ok"], false, "{denied}");
+        secret_safe("true");
+        let denied = agent_navigate(&agent_target).await;
+        assert_eq!(denied["ok"], false, "{denied}");
+        secret_safe("false");
+        let marker = gateway.directory.join("agent-navigation");
+        assert!(!marker.exists());
+        let result = agent_navigate(&agent_target).await;
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["data"]["documentUrl"], agent_target);
+        assert_eq!(result["data"]["browserId"], data["browserId"]);
+        assert!(marker.exists());
+        share(false).await.unwrap().error_for_status().unwrap();
 
         let anchored = format!("{startup_url}#anchor");
         let navigate = |token: &str, url: &str| {
@@ -1837,7 +2070,12 @@ server.listen(port, "127.0.0.1", () => {
     let (restart_resp, concurrent_restart, _) = tokio::join!(
         restart(),
         restart(),
-        approve_consent(client.clone(), gateway.base.clone(), owner.clone())
+        approve_consent(
+            client.clone(),
+            gateway.base.clone(),
+            owner.clone(),
+            "preview.start"
+        )
     );
     assert_eq!(restart_resp, concurrent_restart);
     assert_eq!(restart_resp["session"]["status"], "ready");

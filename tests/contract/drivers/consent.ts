@@ -16,7 +16,7 @@ export async function dispatch(call: { op: string; mode: string; delegate: boole
   const tool = 'fixture.effect';
   const effect = async (route: string) => { effects.push(route); return { ok: true, message: 'Fixture effect completed' }; };
   const executor = new ConsentAwareExecutor({
-    toolRegistry: { execute: () => effect('registry') } as any,
+    toolRegistry: { get: () => undefined, execute: () => effect('registry') } as any,
     consentManager: manager,
     trustEngine: trust,
     permissions: new Map(), // Unknown tools require consent; no profile or trust bypass.

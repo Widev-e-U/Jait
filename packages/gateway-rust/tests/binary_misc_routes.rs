@@ -1372,6 +1372,38 @@ async fn agent_control_halt_and_resume_are_owner_scoped() {
             .is_none(),
         "halt event leaked to another owner"
     );
+    // A reconnect has missed the live halt event. The requested identity in
+    // the payload must have no influence on the restored state.
+    for (token, expected) in [(owner, true), (other, false)] {
+        use jait_gateway::ws::{OpCode, write_client_frame};
+        let mut reconnected = WsClient::connect(&gateway.base, token).await;
+        reconnected
+            .until("session.created", Duration::from_secs(2))
+            .await
+            .unwrap();
+        let request = json!({"type":"resource.subscribe", "payload":{
+            "resource":"root:/agent-control", "userId":"untrusted"
+        }});
+        write_client_frame(
+            &mut reconnected.0,
+            OpCode::Text,
+            request.to_string().as_bytes(),
+            [3, 2, 1, 4],
+        )
+        .await
+        .unwrap();
+        let snapshot = reconnected
+            .until("agent.halted", Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert_eq!(snapshot["sessionId"], "");
+        assert_eq!(snapshot["payload"]["halted"], expected);
+        if expected {
+            assert_eq!(snapshot["payload"], halted["state"]);
+        } else {
+            assert!(snapshot["payload"]["reason"].is_null());
+        }
+    }
     assert_eq!(halted["stopped"], 0);
     assert!(halted["stopError"].is_null(), "{halted}");
     let state: Value = client

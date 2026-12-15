@@ -32,7 +32,8 @@ const requests: unknown[] = [];
 const provider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   requests.push(await request.json());
   const round = ++calls;
-  if (mode === 'provider-error') return Response.json({error:{message:'synthetic provider failure'}},{status:503});
+  // Exercise terminal provider rejection without transient 5xx backoff.
+  if (mode === 'provider-error') return Response.json({error:{message:'synthetic provider failure'}},{status:400});
   if (mode === 'flood') return new Response(new ReadableStream({
     async start(controller) {
       try {

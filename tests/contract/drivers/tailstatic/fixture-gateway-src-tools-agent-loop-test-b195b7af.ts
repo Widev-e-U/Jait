@@ -23,9 +23,13 @@ import {
   type AgentLoopEvent,
   type AgentMessage,
   type ExecutedToolCall,
+  type LlmContextFlowRound,
+  type ToolExecutor,
   type OpenAIToolCall,
 } from "../../../../packages/gateway/src/tools/agent-loop.js";
+import { createContextReadTool, projectToolEvidence } from "../../../../packages/gateway/src/tools/context-evidence.js";
 import { ToolRegistry } from "../../../../packages/gateway/src/tools/registry.js";
+import { clearSessionTodos, createTodoTool } from "../../../../packages/gateway/src/tools/core/todo.js";
 import { computeContextUsage } from "../../../../packages/gateway/src/tools/token-estimator.js";
 import { fetchOpenAIModels } from "../../../../packages/gateway/src/providers/model-fetchers.js";
 import { getReminderInstructions } from "../../../../packages/gateway/src/tools/prompts/index.js";
@@ -70,54 +74,6 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_67_3": {
-
-
-toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
-  name, description: name, parameters: { type: "object", properties: {} },
-})));
-function toolCall(id: string, name = "file_read"): OpenAIToolCall {
-  return {
-    id,
-    type: "function",
-    function: {
-      name,
-      arguments: "{}",
-    },
-  };
-}
-function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(chunk));
-      }
-      controller.close();
-    },
-  }).getReader();
-}
-const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
-  vi.restoreAllMocks();
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    __jait_capture(0, (buildSteeringUserContent("go left")));
-    __jait_capture(1, (buildSteeringUserContent("go left", [])));
-  
-})();
-
-} finally {
-await __jait_hook_1347();
-}
-}
-
-break;
-}
 case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_72_3": {
 
 
@@ -146,31 +102,28 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
 try {
 await (async()=>{
 
-    const parts = buildSteeringUserContent("see this", [
-      { name: "a.png", mimeType: "image/png", data: "AAAA" },
-      { name: "b.png", mimeType: "image/png", data: "data:image/png;base64,BBBB" },
-      { name: "notes.txt", mimeType: "text/plain", data: Buffer.from("hello").toString("base64") },
-    ]);
-    __jait_capture(0, (parts));
-  
+    __jait_capture(0, (buildSteeringUserContent("go left")));
+    __jait_capture(1, (buildSteeringUserContent("go left", [])));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_86_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_77_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -198,21 +151,26 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
 try {
 await (async()=>{
 
-    const parts = buildSteeringUserContent("  ", [{ name: "a.png", mimeType: "image/png", data: "AAAA" }]);
+    const parts = buildSteeringUserContent("see this", [
+      { name: "a.png", mimeType: "image/png", data: "AAAA" },
+      { name: "b.png", mimeType: "image/png", data: "data:image/png;base64,BBBB" },
+      { name: "notes.txt", mimeType: "text/plain", data: Buffer.from("hello").toString("base64") },
+    ]);
     __jait_capture(0, (parts));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
@@ -246,8 +204,58 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const parts = buildSteeringUserContent("  ", [{ name: "a.png", mimeType: "image/png", data: "AAAA" }]);
+    __jait_capture(0, (parts));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_96_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -258,17 +266,17 @@ await (async()=>{
     const attachments = [{ name: "a.png", mimeType: "image/png", data: "AAAA" }];
     queue.steer("x", { attachments });
     __jait_capture(0, (queue.drain()[0]?.attachments), (attachments));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_100_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_105_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -296,8 +304,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -307,17 +316,17 @@ await (async()=>{
     __jait_capture(0, (serializeMessages([
       { role: "tool", content: "Found", tool_call_id: "c1", name: "file_read" },
     ])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_106_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_111_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -345,8 +354,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -359,17 +369,17 @@ await (async()=>{
     ])), ([{
       role: "assistant", content: "", reasoning_content: "Read the file first.", tool_calls: calls,
     }]));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_115_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_120_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -397,8 +407,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -410,17 +421,17 @@ await (async()=>{
       { role: "assistant", content: "", thinking: "", tool_calls: [call] },
       { role: "assistant", content: "", tool_calls: [call] },
     ]).map(m => m.reasoning_content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_123_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_128_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -448,8 +459,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -460,17 +472,17 @@ await (async()=>{
       { role: "user", content: "Review", name: "reviewer", thinking: "internal metadata" },
       { role: "assistant", content: "Done" },
     ])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_133_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_138_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -498,8 +510,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -513,17 +526,17 @@ await (async()=>{
       { role: "assistant", content: "Working" },
       { role: "system", content: "steering note" },
     ])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_151_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_156_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -551,8 +564,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -575,17 +589,17 @@ await (async()=>{
     // tool result: uses tool_name, no tool_call_id
     __jait_capture(2, (out[2]));
     __jait_captureType(3, (out[2].tool_call_id));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_170_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_175_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -613,8 +627,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -625,17 +640,17 @@ await (async()=>{
       { role: "assistant", content: "", tool_calls: [{ id: "x", type: "function", function: { name: "f", arguments: "not json" } }] },
     ]) as any[];
     __jait_capture(0, (out[0].tool_calls[0].function.arguments));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_177_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_182_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -663,8 +678,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -680,17 +696,17 @@ await (async()=>{
     } as unknown as AgentMessage;
 
     __jait_capture(0, (serializeMessagesForOllama([message])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_193_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_198_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -718,8 +734,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -732,58 +749,11 @@ await (async()=>{
     } as unknown as AgentMessage;
 
     __jait_capture(0, (serializeMessagesForOllama([message])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_208_3": {
-
-
-toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
-  name, description: name, parameters: { type: "object", properties: {} },
-})));
-function toolCall(id: string, name = "file_read"): OpenAIToolCall {
-  return {
-    id,
-    type: "function",
-    function: {
-      name,
-      arguments: "{}",
-    },
-  };
-}
-function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(chunk));
-      }
-      controller.close();
-    },
-  }).getReader();
-}
-const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
-  vi.restoreAllMocks();
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    __jait_capture(0, (formatLLMError(400, '{"error":"model does not support images"}')));
-  
-})();
-
-} finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
@@ -817,26 +787,27 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
 try {
 await (async()=>{
 
-    __jait_capture(0, (formatLLMError(400, '{"error":{"message":"invalid image"}}')));
-  
+    __jait_capture(0, (formatLLMError(400, '{"error":"model does not support images"}')));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_220_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_218_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -864,8 +835,57 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    __jait_capture(0, (formatLLMError(400, '{"error":{"message":"invalid image"}}')));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_225_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -887,17 +907,17 @@ await (async()=>{
     // done_reason normalized to tool_calls when calls present
     __jait_capture(3, (parsed.finishReason));
     __jait_capture(4, (parsed.usage));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_240_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_245_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -925,8 +945,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -940,17 +961,17 @@ await (async()=>{
     const parsed = await parseOllamaStream(reader);
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.finishReason));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_250_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_255_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -978,8 +999,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -996,17 +1018,17 @@ await (async()=>{
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "thinking").map((event) => (event as { content: string }).content)));
     __jait_capture(3, (events.filter((event) => event.type === "token").map((event) => (event as { content: string }).content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_263_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_268_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1034,8 +1056,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1049,17 +1072,17 @@ await (async()=>{
     const parsed = await parseOllamaStream(reader);
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.thinkingText));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_273_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_278_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1087,8 +1110,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1100,17 +1124,17 @@ await (async()=>{
     ]);
 
     await __jait_rejected(0, parseOllamaStream(reader));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_281_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_286_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1138,8 +1162,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1150,18 +1175,18 @@ await (async()=>{
       JSON.stringify({ message: { role: "assistant", content: "partial" } }) + "\n",
     ]);
 
-    await __jait_rejected(0, parseOllamaStream(reader));
-  
+    __jait_capture(0, (await parseOllamaStream(reader)));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_289_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_294_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1189,8 +1214,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1203,17 +1229,17 @@ await (async()=>{
     } as unknown as ReadableStreamDefaultReader<Uint8Array>;
 
     await __jait_rejected(0, parseOllamaStream(reader));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_298_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_303_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1241,8 +1267,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1272,17 +1299,17 @@ await (async()=>{
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.interrupted));
     __jait_captureType(2, (parsed.finishReason));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_326_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_331_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1310,8 +1337,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1328,17 +1356,17 @@ await (async()=>{
     __jait_capture(7, (fromOpenAIName("linux_desktop_sandbox_stop")));
     __jait_capture(8, (fromOpenAIName("project_create")));
     __jait_capture(9, (fromOpenAIName("project_assign_repository")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_339_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_344_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1366,8 +1394,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1401,17 +1430,17 @@ await (async()=>{
     for (const [index, name] of resolved.entries()) {
       __jait_capture(2, (registry.isExecutable(name)));
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_374_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_379_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1439,8 +1468,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1453,17 +1483,17 @@ await (async()=>{
 
     __jait_capture(0, (advertised));
     __jait_capture(1, (fromOpenAIName(advertised[0]!)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_383_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_388_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1491,8 +1521,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1531,17 +1562,17 @@ await (async()=>{
     __jait_capture(3, (["a.b_c", "a_b.c"]), (winner));
     __jait_capture(4, (registry.isExecutable(winner)));
     __jait_capture(5, (fromOpenAIName("a_b_c")), (winner));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_418_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_423_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1569,8 +1600,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1582,17 +1614,17 @@ await (async()=>{
     // "Unknown tool" error instead of silently executing a different tool.
     __jait_capture(0, (fromOpenAIName("never_advertised_tool")));
     __jait_capture(1, (fromOpenAIName("totally_unknown_tool")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_428_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_433_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1620,8 +1652,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1641,17 +1674,17 @@ await (async()=>{
     __jait_capture(2, (names(undefined, ["jait.link"])));
     __jait_capture(3, (names(new Set(["tools.search"]))));
     __jait_capture(4, (names(new Set(["jait.link"]), ["jait.link"])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_443_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_448_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1679,8 +1712,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1717,17 +1751,17 @@ await (async()=>{
     __jait_capture(4, (names));
     __jait_capture(5, (names));
     __jait_capture(6, (names));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_476_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_481_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1755,8 +1789,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1794,17 +1829,17 @@ await (async()=>{
       activatedToolNames: new Set(["preview.open"]),
     }).map((schema) => fromOpenAIName(schema.function.name));
     __jait_capture(2, (disabledNames));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_512_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_517_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1832,8 +1867,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1848,17 +1884,17 @@ await (async()=>{
 
     __jait_capture(0, (batch.map((item) => item.toolCall.id)));
     __jait_capture(1, (queue.isEmpty));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_523_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_528_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1886,8 +1922,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1902,17 +1939,17 @@ await (async()=>{
 
     __jait_capture(0, (batch.map((item) => item.toolCall.id)));
     __jait_capture(1, (queue.length));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_534_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_539_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1940,8 +1977,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -1957,17 +1995,17 @@ await (async()=>{
 
     __jait_capture(0, (batch.map((item) => item.toolCall.id)));
     __jait_capture(1, (queue.isEmpty));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_546_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_551_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -1995,8 +2033,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2014,17 +2053,17 @@ await (async()=>{
     __jait_capture(0, (batch.map((item) => item.toolCall.id)));
     __jait_capture(1, (queue.length));
     __jait_capture(2, (queue.dequeueBatch(true).map((item) => item.toolCall.id)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_562_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_567_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2052,8 +2091,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2065,17 +2105,17 @@ await (async()=>{
       message: "command output",
       data: { output: "command output", exitCode: 0 },
     }))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_570_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_575_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2103,8 +2143,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2116,17 +2157,17 @@ await (async()=>{
       message: "2 results",
       data: { items: ["a", "b"] },
     }))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_580_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_585_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2154,8 +2195,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2169,17 +2211,17 @@ await (async()=>{
     const compatible: Record<string, unknown> = {};
     applyProviderPromptCaching(compatible, { backend: "openrouter" });
     __jait_capture(1, (compatible));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_592_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_597_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2207,8 +2249,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2223,17 +2266,17 @@ await (async()=>{
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.finishReason));
     __jait_capture(2, (parsed.usage));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_607_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_612_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2261,8 +2304,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2275,17 +2319,17 @@ await (async()=>{
     ]));
 
     __jait_capture(0, (parsed.usage));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_621_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_626_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2313,8 +2357,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2327,17 +2372,17 @@ await (async()=>{
     ]));
 
     __jait_capture(0, (parsed.toolCalls));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_639_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_644_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2365,8 +2410,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2383,17 +2429,17 @@ await (async()=>{
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "token").map((event) => (event as { content: string }).content).join("")));
     __jait_capture(3, (events.filter((event) => event.type === "thinking").map((event) => (event as { content: string }).content).join("")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_652_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_657_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2421,8 +2467,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2439,17 +2486,17 @@ await (async()=>{
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "token").map((event) => (event as { content: string }).content).join("")));
     __jait_capture(3, (events.filter((event) => event.type === "thinking").map((event) => (event as { content: string }).content).join("")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_665_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_670_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2477,8 +2524,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2494,17 +2542,17 @@ await (async()=>{
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "thinking")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_677_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_682_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2532,8 +2580,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2547,17 +2596,17 @@ await (async()=>{
 
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.thinkingText));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_687_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_692_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2585,8 +2634,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2603,17 +2653,17 @@ await (async()=>{
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "token").map((event) => (event as { content: string }).content).join("")));
     __jait_capture(3, (events.filter((event) => event.type === "thinking").map((event) => (event as { content: string }).content).join("")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_700_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_705_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2641,8 +2691,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2658,17 +2709,17 @@ await (async()=>{
     __jait_capture(0, (parsed.contentText));
     __jait_capture(1, (parsed.thinkingText));
     __jait_capture(2, (events.filter((event) => event.type === "thinking")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_712_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_717_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2696,8 +2747,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2707,17 +2759,17 @@ await (async()=>{
     await __jait_rejected(0, parseOpenAIStream(streamReader([
       'data: {"error":{"message":"upstream overloaded"}}\n\n',
     ])));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_718_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_723_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2745,8 +2797,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2758,17 +2811,17 @@ await (async()=>{
     } as unknown as ReadableStreamDefaultReader<Uint8Array>;
 
     await __jait_rejected(0, parseOpenAIStream(reader));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_732_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_737_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2796,8 +2849,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2807,17 +2861,17 @@ await (async()=>{
     const text = "Checked the selector.\n".repeat(4)
       + "Here is what actually changed in the provider panel and why it matters. ".repeat(6);
     __jait_captureType(0, (__testUtils.findDegenerateRepetition(text)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_738_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_743_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2845,8 +2899,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2854,17 +2909,17 @@ try {
 await (async()=>{
 
     __jait_captureType(0, (__testUtils.findDegenerateRepetition("no. ".repeat(20))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_742_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_747_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2892,8 +2947,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2906,17 +2962,17 @@ await (async()=>{
     __jait_capture(1, (repetition!.unit), (LOOP_UNIT));
     __jait_capture(2, (repetition!.copies));
     __jait_capture(3, (repetition!.startIndex));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_751_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_756_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2944,8 +3000,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -2958,17 +3015,17 @@ await (async()=>{
 
     __jait_capture(0, (repetition!.copies), (copies));
     __jait_capture(1, (repetition!.startIndex));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_760_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_765_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -2996,8 +3053,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3009,17 +3067,17 @@ await (async()=>{
     __jait_capture(0, (trimmed.startsWith("Preamble.\n" + LOOP_UNIT.repeat(2))));
     __jait_capture(1, (trimmed));
     __jait_capture(2, (trimmed.length), (LOOP_UNIT.length * 5));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_768_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_773_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3047,8 +3105,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3069,17 +3128,17 @@ await (async()=>{
     __jait_captureType(1, (repetition));
     __jait_capture(2, (repetition!.approximate));
     __jait_capture(3, (repetition!.copies));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_785_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_790_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3107,8 +3166,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3129,17 +3189,17 @@ await (async()=>{
     ].join("\n");
     __jait_capture(0, (honest.length), (MIN_REPETITION_SPAN_CHARS));
     __jait_captureType(1, (__testUtils.findDegenerateRepetition(honest)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_802_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_807_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3167,8 +3227,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3185,17 +3246,17 @@ await (async()=>{
     __jait_capture(0, (trimmed.startsWith("Preamble kept for context.\n")));
     __jait_capture(1, (trimmed));
     __jait_capture(2, (trimmed.length), (churned.length));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_817_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_822_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3223,8 +3284,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3246,17 +3308,17 @@ await (async()=>{
     __jait_capture(2, (parsed.contentText));
     // Cut off well before the 60 copies the provider was still sending.
     __jait_capture(3, (parsed.contentText.length), (LOOP_UNIT.length * 40));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_835_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_840_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3284,8 +3346,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3304,17 +3367,17 @@ await (async()=>{
     __jait_capture(0, (parsed.repetition?.source));
     __jait_capture(1, (parsed.finishReason));
     __jait_capture(2, (parsed.thinkingText));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_850_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_855_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3342,8 +3405,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3373,17 +3437,17 @@ await (async()=>{
     __jait_capture(0, (parsed.repetition?.source));
     __jait_capture(1, (parsed.finishReason));
     __jait_capture(2, (parsed.contentText.length), (malformed.length));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_876_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_881_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3411,8 +3475,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -3426,17 +3491,17 @@ await (async()=>{
 
     __jait_captureType(0, (parsed.repetition));
     __jait_capture(1, (parsed.finishReason));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_899_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_904_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3464,8 +3529,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function loopingResponse(): string[] {
@@ -3540,17 +3606,17 @@ await (async()=>{
     const assistantTurn = history.at(-1)!;
     __jait_capture(7, (assistantTurn.role));
     __jait_capture(8, (assistantTurn.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_960_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_965_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3578,8 +3644,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function loopingResponse(): string[] {
@@ -3656,17 +3723,17 @@ await (async()=>{
     __jait_capture(2, (result.content));
     // The streamed preamble never reaches the final transcript.
     __jait_capture(3, (result.content), (preamble.trim()));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1023_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1028_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3694,8 +3761,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function loopingResponse(): string[] {
@@ -3760,17 +3828,17 @@ await (async()=>{
     __jait_capture(2, (result.segments.some((segment) => segment.content.includes(preamble))));
     __jait_capture(3, (history.some((message) => (message.content ?? "").includes(preamble))));
     __jait_capture(4, (history.some((message) => message.role === "assistant" && !message.content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1074_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1079_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3798,8 +3866,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function loopingResponse(): string[] {
@@ -3857,17 +3926,17 @@ await (async()=>{
     // One continuation, then the accumulated reasoning trips the guard.
     __jait_capture(0, (fetchCalls));
     __jait_capture(1, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1118_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1123_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3895,8 +3964,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function loopingResponse(): string[] {
@@ -3960,17 +4030,17 @@ await (async()=>{
     __jait_captureType(2, (bodies[0].options.seed));
     __jait_capture(3, (bodies[1].options.temperature));
     __jait_capture(4, (typeof bodies[1].options.seed));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1170_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1175_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -3998,8 +4068,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4016,17 +4087,17 @@ await (async()=>{
 
     __jait_capture(0, (history.map((message) => message.role)));
     __jait_capture(1, (history[2]));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1187_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1192_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4054,8 +4125,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4077,17 +4149,17 @@ await (async()=>{
     __testUtils.repairToolCallHistory(history);
 
     __jait_capture(0, (history), (original));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1205_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1210_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4115,8 +4187,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4132,17 +4205,17 @@ await (async()=>{
     __testUtils.repairToolCallHistory(history);
 
     __jait_capture(0, (history));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1222_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1227_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4170,8 +4243,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4223,17 +4297,17 @@ await (async()=>{
     __jait_capture(11, (summary));
     __jait_capture(12, (summary));
     __jait_capture(13, (history.at(-1)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1270_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1275_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4261,8 +4335,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4286,17 +4361,17 @@ await (async()=>{
       { role: "system", content: "conversation summary" },
       currentUser,
     ]));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1290_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1295_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4324,8 +4399,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4366,17 +4442,17 @@ await (async()=>{
       .slice(0, -1)
       .find((m) => m.role === "user" && m.content.includes(task));
     __jait_captureType(3, (reinjected));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1327_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1332_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4404,8 +4480,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4435,17 +4512,17 @@ await (async()=>{
     __jait_capture(0, (await __testUtils.pruneHistory(history, contextWindow, [])));
     __jait_capture(1, (history.map((m) => m.content)), (before));
     __jait_capture(2, (history.some((m) => m.content.includes("compacted for context"))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1353_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1358_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4473,8 +4550,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4501,17 +4579,17 @@ await (async()=>{
     const userTurns = history.filter((m) => m.role === "user");
     __jait_capture(0, (userTurns));
     __jait_capture(1, (history.at(-1)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1381_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1386_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4539,8 +4617,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4559,17 +4638,17 @@ await (async()=>{
     __jait_capture(0, (result.result));
     __jait_capture(1, (result.executed.retryCount));
     __jait_capture(2, (events.filter((type) => type === "tool_retry")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1396_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1401_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4597,8 +4676,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4618,17 +4698,17 @@ await (async()=>{
 
     __jait_capture(0, (calls));
     __jait_capture(1, (result.executed.retryCount));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1414_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1419_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4656,8 +4736,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4681,17 +4762,17 @@ await (async()=>{
     __jait_capture(2, (result.historyEntry));
     __jait_capture(3, (JSON.parse(result.historyEntry.content)));
     __jait_capture(4, (events.some((event) => event.type === "tool_result")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1434_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1439_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4719,8 +4800,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4742,17 +4824,17 @@ await (async()=>{
     __jait_capture(0, (calls));
     __jait_capture(1, (result.result));
     __jait_capture(2, (result.executed.retryCount));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1452_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1457_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4780,8 +4862,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4798,17 +4881,17 @@ await (async()=>{
 
     __jait_capture(0, (result.result));
     __jait_thrown(1, () => JSON.parse(result.historyEntry.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1465_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1470_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4836,8 +4919,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4863,17 +4947,17 @@ await (async()=>{
     __jait_capture(1, (result.result));
     // Would have been ~500ms of un-abortable backoff before the fix.
     __jait_capture(2, (Date.now() - started));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1489_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1494_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4901,8 +4985,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4921,17 +5006,17 @@ await (async()=>{
     ]) {
       __jait_capture(0, (__testUtils.isTransientFailure(message)));
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1504_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1509_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -4959,8 +5044,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -4976,59 +5062,11 @@ await (async()=>{
     ]) {
       __jait_capture(0, (__testUtils.isTransientFailure(message)));
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1516_3": {
-
-
-toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
-  name, description: name, parameters: { type: "object", properties: {} },
-})));
-function toolCall(id: string, name = "file_read"): OpenAIToolCall {
-  return {
-    id,
-    type: "function",
-    function: {
-      name,
-      arguments: "{}",
-    },
-  };
-}
-function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
-  const encoder = new TextEncoder();
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(chunk));
-      }
-      controller.close();
-    },
-  }).getReader();
-}
-const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
-  vi.restoreAllMocks();
-};
-/*__jait_scope_open__*/{
-
-try {
-await (async()=>{
-
-    const noise = `${"stdout line\n".repeat(400)}connection timeout`;
-    __jait_capture(0, (__testUtils.isTransientFailure(noise)));
-  
-})();
-
-} finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
@@ -5062,27 +5100,28 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
 try {
 await (async()=>{
 
-    __jait_capture(0, (__testUtils.isTransientFailure(undefined)));
-    __jait_capture(1, (__testUtils.isTransientFailure("")));
-  
+    const noise = `${"stdout line\n".repeat(400)}connection timeout`;
+    __jait_capture(0, (__testUtils.isTransientFailure(noise)));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1528_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1526_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5110,8 +5149,58 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    __jait_capture(0, (__testUtils.isTransientFailure(undefined)));
+    __jait_capture(1, (__testUtils.isTransientFailure("")));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1533_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5183,17 +5272,17 @@ await (async()=>{
     __jait_capture(2, (byId["call-a"]));
     __jait_capture(3, (byId["call-b"]!.ok));
     __jait_capture(4, (byId["call-b"]!.message));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1598_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each0": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5221,8 +5310,1535 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const progress = "Building now. I will edit the file next.";
+
+try {
+await (async()=>{
+
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: progress }], "stop"),
+      sse([{ tool_calls: [toolCall("write-call", "file_write")] }], "tool_calls"),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(1, (result.content));
+    __jait_capture(2, (run.execute.mock.calls));
+    __jait_capture(3, (run.events));
+    __jait_capture(4, (run.rounds[1]));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each1": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const progress = "Now building it. Adding a spinning ring + stronger hop to the creature avatar, then feeding it the agent's live running state from the sidebar lists.";
+
+try {
+await (async()=>{
+
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: progress }], "stop"),
+      sse([{ tool_calls: [toolCall("write-call", "file_write")] }], "tool_calls"),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(1, (result.content));
+    __jait_capture(2, (run.execute.mock.calls));
+    __jait_capture(3, (run.events));
+    __jait_capture(4, (run.rounds[1]));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each2": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const progress = "Confirmed in live code: `POST /api/agent-control/resume` lifts the halt and restarts the pump. First checking whether there's a tool for it, else I'll call the API directly.";
+
+try {
+await (async()=>{
+
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: progress }], "stop"),
+      sse([{ tool_calls: [toolCall("write-call", "file_write")] }], "tool_calls"),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(1, (result.content));
+    __jait_capture(2, (run.execute.mock.calls));
+    __jait_capture(3, (run.events));
+    __jait_capture(4, (run.rounds[1]));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each0": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const withToolDelta = false;
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (run.events));
+    __jait_capture(1, (run.rounds[1]));
+    __jait_capture(2, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(3, (run.execute.mock.calls));
+    __jait_capture(4, (result.content));
+    __jait_capture(5, (run.history.at(-1)?.content));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each1": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const withToolDelta = true;
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse([{ content: "Updated example.txt." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (run.events));
+    __jait_capture(1, (run.rounds[1]));
+    __jait_capture(2, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(3, (run.execute.mock.calls));
+    __jait_capture(4, (result.content));
+    __jait_capture(5, (run.history.at(-1)?.content));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each0": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const withToolDelta = false;
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (run.events));
+    __jait_capture(1, (run.rounds[1]));
+    __jait_capture(2, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(3, (run.execute.mock.calls));
+    __jait_capture(4, (run.history.at(-1)?.content));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each1": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const withToolDelta = true;
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const deltas: object[] = [{ content: "Building now. I will edit the file next." }];
+    if (withToolDelta) deltas.push({ tool_calls: [toolCall("write-call", "file_write")] });
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+      sse(deltas),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (run.events));
+    __jait_capture(1, (run.rounds[1]));
+    __jait_capture(2, (result.executedToolCalls.map(call => call.tool)));
+    __jait_capture(3, (run.execute.mock.calls));
+    __jait_capture(4, (run.history.at(-1)?.content));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1720_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_TRANSPORT_RETRY_BASE_MS", "0");
+    const run = runCompletionTest([
+      sse([{ content: "partial 1" }]),
+      sse([{ content: "partial 2" }]),
+      sse([{ content: "partial 3" }]),
+      sse([{ tool_calls: [toolCall("read-call-1")] }], "tool_calls"),
+      sse([{ content: "partial 4" }]),
+      sse([{ content: "partial 5" }]),
+      sse([{ content: "partial 6" }]),
+      sse([{ content: "Finished cleanly after spaced drops." }], "stop"),
+    ]);
+    const result = await run.result;
+
+    __jait_capture(0, (result.content));
+    __jait_capture(1, (run.events.filter(event => event.type === "error")));
+    __jait_capture(2, (run.execute.mock.calls));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1739_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+
+try {
+await (async()=>{
+
+    const planCall = {
+      ...toolCall("plan", "todo"),
+      function: {
+        name: "todo",
+        arguments: JSON.stringify({ todoList: [{ id: 1, title: "Investigate module", status: "in-progress" }] }),
+      },
+    };
+    const responses: Response[] = [
+      sse([{ tool_calls: [planCall] }], "tool_calls"),
+    ];
+    for (let i = 0; i < 23; i++) {
+      responses.push(sse([{ tool_calls: [{ ...toolCall(`read-${i}`, "file_read"), function: { name: "file_read", arguments: JSON.stringify({ path: `file-${i}.txt` }) } }] }], "tool_calls"));
+    }
+    responses.push(sse([{ content: "Summary of all 24 findings with next steps." }], "stop"));
+
+    const run = runCompletionTest(
+      responses,
+      async (tool, args) => tool === "todo"
+        ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: toolSessionId, actionId: "test", requestedBy: "agent" })
+        : { ok: true, message: "Read ok", data: { content: `unique content for ${JSON.stringify(args)}` } },
+      40,
+    );
+    const result = await run.result;
+
+    __jait_capture(0, (run.rounds.at(-1)?.tools?.length ?? 0));
+    __jait_capture(1, (result.content));
+    __jait_capture(2, (run.events.filter(event => event.type === "error")));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1769_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+
+try {
+await (async()=>{
+
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      sse([{ content: "The file already has the requested content." }], "[DONE]"),
+    ]);
+
+    __jait_capture(0, ((await run.result).content));
+    __jait_capture(1, (run.rounds[1]));
+    __jait_capture(2, (run.fetch.mock.calls));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each0": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const blocked = false;
+
+try {
+await (async()=>{
+
+    const planCall = (id: string, status: "in-progress" | "completed") => ({
+      ...toolCall(id, "todo"),
+      function: {
+        name: "todo",
+        arguments: JSON.stringify({ todoList: [{ id: 1, title: "Update the sample file", status }] }),
+      },
+    });
+    const finalText = blocked ? "I need you to unlock the project." : "Updated the sample file.";
+    const run = runCompletionTest([
+      sse([{ tool_calls: [planCall("plan", "in-progress")] }], "tool_calls"),
+      ...(blocked ? [] : [
+        sse([{ content: "Phase 2 weiter: Ich lese jetzt die nächsten Dateien." }], "stop"),
+        sse([{ tool_calls: [toolCall("write-call", "file_write"), planCall("done", "completed")] }], "tool_calls"),
+      ]),
+      sse([{ content: finalText }], "stop"),
+    ], async (tool, args) => tool === "todo"
+      ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: toolSessionId, actionId: "test", requestedBy: "agent" })
+      : { ok: true, message: "Updated" });
+
+    __jait_capture(0, ((await run.result).content), (finalText));
+    __jait_capture(1, (run.fetch.mock.calls), (blocked ? 2 : 4));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each1": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+/*__jait_scope_open__*/{
+const blocked = true;
+
+try {
+await (async()=>{
+
+    const planCall = (id: string, status: "in-progress" | "completed") => ({
+      ...toolCall(id, "todo"),
+      function: {
+        name: "todo",
+        arguments: JSON.stringify({ todoList: [{ id: 1, title: "Update the sample file", status }] }),
+      },
+    });
+    const finalText = blocked ? "I need you to unlock the project." : "Updated the sample file.";
+    const run = runCompletionTest([
+      sse([{ tool_calls: [planCall("plan", "in-progress")] }], "tool_calls"),
+      ...(blocked ? [] : [
+        sse([{ content: "Phase 2 weiter: Ich lese jetzt die nächsten Dateien." }], "stop"),
+        sse([{ tool_calls: [toolCall("write-call", "file_write"), planCall("done", "completed")] }], "tool_calls"),
+      ]),
+      sse([{ content: finalText }], "stop"),
+    ], async (tool, args) => tool === "todo"
+      ? todoTool.execute(args as Parameters<typeof todoTool.execute>[0], { sessionId: toolSessionId, actionId: "test", requestedBy: "agent" })
+      : { ok: true, message: "Updated" });
+
+    __jait_capture(0, ((await run.result).content), (finalText));
+    __jait_capture(1, (run.fetch.mock.calls), (blocked ? 2 : 4));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1804_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sse(deltas: object[], finishReason?: string): Response {
+    const chunks: object[] = deltas.map(delta => ({ choices: [{ delta }] }));
+    if (finishReason && finishReason !== "[DONE]") {
+      chunks.push({ choices: [{ delta: {}, finish_reason: finishReason }] });
+    }
+    const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("");
+    return new Response(body + (finishReason === "[DONE]" ? "data: [DONE]\n\n" : ""));
+  }
+const sessionId = "session-provider-completion";
+const toolSessionId = "persistent-delivery-thread";
+const todoTool = createTodoTool();
+function runCompletionTest(
+    responses: Response[],
+    executeTool: ToolExecutor = async () => ({ ok: true, message: "Tool completed" }),
+    maxRounds = 8,
+  ) {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error("Unexpected provider request");
+      return response;
+    });
+    const events: AgentLoopEvent[] = [];
+    const rounds: LlmContextFlowRound[] = [];
+    const execute = vi.fn(executeTool);
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Read example.txt, then update it." },
+    ];
+    const result = runAgentLoop({
+      llm: {
+        openaiApiKey: "test-key",
+        openaiBaseUrl: "https://llm.test",
+        openaiModel: "test-model",
+        contextWindow: 100_000,
+      },
+      history,
+      toolSchemas: toolDefsToSchemas([todoTool, ...["file.read", "file.write"].map(name => ({
+        name, description: name, parameters: { type: "object", properties: {} },
+      }))]),
+      hasTools: true,
+      sessionId,
+      toolSessionId,
+      abort: new AbortController(),
+      maxRounds,
+      mode: "agent",
+      onEvent: event => events.push(event),
+      onContext: round => rounds.push(round),
+    }, execute);
+    return { result, execute, events, rounds, fetch, history };
+  }
+const __jait_hook_66769 = () => clearSessionTodos(toolSessionId);
+
+try {
+await (async()=>{
+
+    const progress = () => sse([{ content: "I’ll now edit the file." }], "stop");
+    const run = runCompletionTest([
+      sse([{ tool_calls: [toolCall("read-call")] }], "tool_calls"),
+      progress(), progress(), progress(),
+    ]);
+    await run.result;
+
+    __jait_capture(0, (run.fetch.mock.calls));
+    __jait_capture(1, (run.execute.mock.calls));
+    __jait_capture(2, (run.events));
+
+})();
+
+} finally {
+await __jait_hook_66769();
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5294,17 +6910,17 @@ await (async()=>{
     __jait_capture(4, (history.some((message) =>
       message.role === "system" && message.content.includes("previous response ended without a final answer")
     )));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1669_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1892_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5332,8 +6948,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5416,17 +7033,17 @@ await (async()=>{
     // The fallback message is appended to history so the turn is not empty.
     __jait_capture(10, (history.at(-1)));
     __jait_capture(11, (String(history.at(-1)?.content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1748_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1971_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5454,8 +7071,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5524,17 +7142,17 @@ await (async()=>{
     // boundary; the event is marked deferred and carries no queuedMessageId
     // because it was not submitted through the HTTP steer route.
     __jait_capture(3, (events));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each0": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each0": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5562,8 +7180,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
@@ -5606,27 +7225,28 @@ await (async()=>{
 
     __jait_capture(0, (requests), (timing === "before model call" ? 1 : 2));
     __jait_capture(1, (requests.at(-1)));
-    __jait_capture(2, (history.some(message => String(message.content).includes(notification))));
-    __jait_capture(3, (result.segments?.some(segment => segment.type === "steering")));
-    __jait_capture(4, (JSON.stringify(result)));
-    __jait_capture(5, (JSON.stringify(persisted.mock.calls)));
+    __jait_capture(2, (requests.at(-1)));
+    __jait_capture(3, (history), ({ role: "system", content: notification }));
+    __jait_capture(4, (result.segments?.some(segment => segment.type === "steering")));
+    __jait_capture(5, (JSON.stringify(result)));
+    __jait_capture(6, (JSON.stringify(persisted.mock.calls)));
     // The event is still emitted so trajectory/debug views can show it, but it is
     // flagged hidden so chat surfaces never render it.
     const steers = events.filter(event => event.type === "steering");
-    __jait_capture(6, (steers.length));
-    for (const steer of steers) __jait_capture(7, (steer));
-  
+    __jait_capture(7, (steers.length));
+    for (const steer of steers) __jait_capture(8, (steer));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each1": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each1": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5654,8 +7274,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 /*__jait_scope_open__*/{
@@ -5698,27 +7319,28 @@ await (async()=>{
 
     __jait_capture(0, (requests), (timing === "before model call" ? 1 : 2));
     __jait_capture(1, (requests.at(-1)));
-    __jait_capture(2, (history.some(message => String(message.content).includes(notification))));
-    __jait_capture(3, (result.segments?.some(segment => segment.type === "steering")));
-    __jait_capture(4, (JSON.stringify(result)));
-    __jait_capture(5, (JSON.stringify(persisted.mock.calls)));
+    __jait_capture(2, (requests.at(-1)));
+    __jait_capture(3, (history), ({ role: "system", content: notification }));
+    __jait_capture(4, (result.segments?.some(segment => segment.type === "steering")));
+    __jait_capture(5, (JSON.stringify(result)));
+    __jait_capture(6, (JSON.stringify(persisted.mock.calls)));
     // The event is still emitted so trajectory/debug views can show it, but it is
     // flagged hidden so chat surfaces never render it.
     const steers = events.filter(event => event.type === "steering");
-    __jait_capture(6, (steers.length));
-    for (const steer of steers) __jait_capture(7, (steer));
-  
+    __jait_capture(7, (steers.length));
+    for (const steer of steers) __jait_capture(8, (steer));
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1867_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2091_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5746,8 +7368,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5797,17 +7420,17 @@ await (async()=>{
     __jait_capture(1, (result.persisted));
     __jait_capture(2, (persistCalls));
     __jait_capture(3, (persistCalls[0]));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1915_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2139_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5835,8 +7458,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -5886,17 +7510,17 @@ await (async()=>{
     __jait_capture(1, (events[0]));
     __jait_capture(2, (result.content));
     __jait_capture(3, (result.executedToolCalls));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1961_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2185_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -5924,8 +7548,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -6001,17 +7626,17 @@ await (async()=>{
     for (const executed of result.executedToolCalls) {
       __jait_capture(5, (executed));
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2033_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2257_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6039,8 +7664,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -6110,17 +7736,17 @@ await (async()=>{
     __jait_capture(2, (result.executedToolCalls[0]));
     __jait_capture(3, (result.executedToolCalls[0]!.message));
     __jait_capture(4, (result.executedToolCalls[0]!.message));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2099_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2323_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6148,8 +7774,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -6279,17 +7906,17 @@ await (async()=>{
 
     __jait_capture(3, (soloArgs));
     __jait_captureType(4, (soloArgs[0]!.__swarmRoundId));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2225_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2449_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6317,8 +7944,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -6405,17 +8033,17 @@ await (async()=>{
     // the undelegated-read threshold, and was surfaced as a steering event.
     __jait_capture(1, (history.some((m) => m.role === "system" && /without delegating any work/.test(String(m.content)))));
     __jait_capture(2, (events.some((e) => e.type === "steering" && /hasn't delegated/.test(e.message ?? ""))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2327_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2551_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6443,8 +8071,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function sseResponse(chunks: string[]): Response {
@@ -6509,17 +8138,17 @@ await (async()=>{
     __jait_capture(2, (events.some(
         (e) => e.type === "steering" && /output token limit/i.test(e.message),
       )));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2476_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2700_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6547,8 +8176,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -6701,17 +8331,17 @@ await (async()=>{
     __jait_capture(14, ((await run("advertised-context", advertisedUrl)).content));
     __jait_capture(15, (sent));
     __jait_capture(16, (sent.every(request => request.tokens < limit)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2540_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2764_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6739,8 +8369,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -6898,17 +8529,17 @@ await (async()=>{
     __jait_capture(2, (result.content));
     __jait_capture(3, (result.content));
     __jait_capture(4, (sawQuarantinedRound));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2605_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2829_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -6936,8 +8567,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -7095,17 +8727,17 @@ await (async()=>{
     __jait_capture(1, (steer.length));
     // The model is told what actually broke, not "you already have that result".
     __jait_capture(2, (String(steer[0]?.content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2670_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2894_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7133,8 +8765,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -7281,17 +8914,17 @@ await (async()=>{
     );
 
     __jait_capture(0, (executions));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2724_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2948_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7319,8 +8952,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -7470,17 +9104,17 @@ await (async()=>{
     // Ran both scripted tool rounds, then the model's final answer ended it.
     __jait_capture(1, (callIdx));
     __jait_capture(2, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2781_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3005_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7508,8 +9142,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -7652,17 +9287,17 @@ await (async()=>{
     __jait_capture(0, (result.hitMaxRounds));
     __jait_capture(1, (result.content));
     __jait_capture(2, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2831_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3055_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7690,8 +9325,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -7853,17 +9489,17 @@ await (async()=>{
     __jait_capture(1, (sawQuarantinedRound));
     __jait_capture(2, (callIdx), (ranges.length));
     __jait_capture(3, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2900_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3124_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -7891,8 +9527,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -8048,17 +9685,17 @@ await (async()=>{
     __jait_capture(1, (callIdx), (ranges.length));
     __jait_capture(2, (result.content));
     __jait_capture(3, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2963_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3187_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8086,8 +9723,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -8238,17 +9876,17 @@ await (async()=>{
     __jait_capture(1, (callIdx), (ranges.length));
     __jait_capture(2, (result.content));
     __jait_capture(3, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3021_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3245_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8276,8 +9914,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -8461,17 +10100,17 @@ await (async()=>{
     __jait_capture(4, (executedTools));
     __jait_capture(5, (sawQuarantinedRound));
     __jait_capture(6, (sawRestoredRound));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3112_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3336_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8499,8 +10138,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -8661,17 +10301,17 @@ await (async()=>{
     __jait_capture(4, (result.content));
     __jait_capture(5, (result.content));
     __jait_capture(6, (result.content));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3180_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3404_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8699,8 +10339,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -8903,17 +10544,17 @@ await (async()=>{
           event.type === "steering" &&
           /repeating the same reasoning/i.test(event.message ?? ""),
       )));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3292_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3516_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -8941,8 +10582,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -9138,17 +10780,17 @@ await (async()=>{
     __jait_capture(2, (executedExecutes));
     __jait_capture(3, (result.content));
     __jait_capture(4, (result.rounds));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3399_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3623_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9176,8 +10818,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -9329,17 +10972,17 @@ await (async()=>{
     __jait_capture(1, (executedCount));
     __jait_capture(2, (result.executedToolCalls));
     __jait_capture(3, (events.some((event) => event.type === "steering" && /duplicate tool calls/i.test(event.message ?? ""))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3458_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3682_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9367,8 +11010,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -9534,17 +11178,17 @@ await (async()=>{
     __jait_capture(2, (result.content));
     __jait_capture(3, (result.content));
     __jait_capture(4, (sawQuarantinedRound));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3531_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3755_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9572,8 +11216,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -9718,17 +11363,17 @@ await (async()=>{
       typeof message.content === "string" &&
       message.content.includes("[AUTONOMOUS CHECKPOINT]")
     )));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3583_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3807_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9756,8 +11401,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -9939,17 +11585,17 @@ await (async()=>{
     __jait_capture(0, (result.content));
     __jait_capture(1, (result.content));
     __jait_capture(2, (preservedRecentEvidence));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3672_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3896_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -9977,8 +11623,220 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
+    const payload = JSON.stringify({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const finish = JSON.stringify({
+      choices: [{ delta: {}, finish_reason: "tool_calls" }],
+    });
+    return sseResponse([`data: ${payload}\n\n`, `data: ${finish}\n\n`, "data: [DONE]\n\n"]);
+  }
+function toolCallWithContentSSE(id: string, name: string, args: unknown, content: string): Response {
+    const contentPayload = JSON.stringify({ choices: [{ delta: { content } }] });
+    const toolPayload = JSON.stringify({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const finish = JSON.stringify({
+      choices: [{ delta: {}, finish_reason: "tool_calls" }],
+    });
+    return sseResponse([
+      `data: ${contentPayload}\n\n`,
+      `data: ${toolPayload}\n\n`,
+      `data: ${finish}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  }
+function toolCallsSSE(calls: Array<{ id: string; name: string; args?: unknown }>): Response {
+    const payload = JSON.stringify({
+      choices: [
+        {
+          delta: {
+            tool_calls: calls.map((call, index) => ({
+              index,
+              id: call.id,
+              type: "function",
+              function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+            })),
+          },
+        },
+      ],
+    });
+    const finish = JSON.stringify({
+      choices: [{ delta: {}, finish_reason: "tool_calls" }],
+    });
+    return sseResponse([`data: ${payload}\n\n`, `data: ${finish}\n\n`, "data: [DONE]\n\n"]);
+  }
+function sseResponse(chunks: string[]): Response {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+  }
+function textResponse(text: string): Response {
+    return sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  }
+
+try {
+await (async()=>{
+
+    vi.stubEnv("JAIT_CONTEXT_BUDGET", JSON.stringify({ tailToolResults: 1 }));
+    const scope = { sessionId: "session-compacted-verification", userId: "test-owner" };
+    const correction = "Correction: preserve the original fixture checksum.";
+    const checksum = "original checksum: 217eefc5";
+    const previousCheck = projectToolEvidence({
+      ok: true,
+      message: "Captured the original fixture checksum",
+      data: { output: "diagnostic ".repeat(300) + checksum + " diagnostic".repeat(300) },
+    }, scope);
+    const recentCheck = JSON.stringify({ ok: true, message: "Updated fixture passed the verification suite" });
+    const history: AgentMessage[] = [
+      { role: "system", content: "You are a coding agent." },
+      { role: "user", content: "Update the reporting fixture." },
+      { role: "user", content: correction },
+      { role: "assistant", content: "", tool_calls: [toolCall("original-check", "file_read")] },
+      { role: "tool", tool_call_id: "original-check", name: "file_read", content: previousCheck.content, evidenceReference: previousCheck.reference },
+      { role: "assistant", content: "Investigation notes: " + "diagnostic ".repeat(3000) },
+      { role: "user", content: "Finish verification." },
+      { role: "assistant", content: "", tool_calls: [toolCall("recent-check", "file_read")] },
+      { role: "tool", tool_call_id: "recent-check", name: "file_read", content: recentCheck },
+    ];
+    const readEvidence = createContextReadTool();
+    const requests: AgentMessage[][] = [];
+    let summaryRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: AgentMessage[]; stream: boolean };
+      if (!body.stream) {
+        summaryRequests++;
+        const source = body.messages.at(-1)!.content;
+        const retained = [correction, source.match(/context\.read reference=[a-f0-9]{64}/)?.[0]]
+          .filter((line): line is string => !!line && source.includes(line));
+        return Response.json({ choices: [{ message: { content: retained.join("\n") } }] });
+      }
+      requests.push(body.messages);
+      if (!body.messages.some(message => message.tool_call_id === "read-archive")) {
+        const reference = body.messages.map(message => message.content).join("\n")
+          .match(/context\.read reference=([a-f0-9]{64})/)?.[1];
+        return reference
+          ? toolCallSSE("read-archive", "context_read", { reference, query: "original checksum:", limit: 256 })
+          : textResponse("Missing archived evidence.");
+      }
+      return textResponse(body.messages.some(message => message.tool_call_id === "read-archive" && message.content.includes(checksum))
+        ? "Confirmed the original checksum and the successful verification."
+        : "Could not verify the original checksum.");
+    });
+    const execute = vi.fn<ToolExecutor>(async (name, args, sessionId, auth) => {
+      if (name !== readEvidence.name) return { ok: false, message: "Unexpected tool " + name };
+      return readEvidence.execute(args as Parameters<typeof readEvidence.execute>[0], {
+        sessionId,
+        userId: auth?.userId,
+        actionId: "read-archive",
+        projectRoot: process.cwd(),
+        requestedBy: "test",
+      });
+    });
+
+    const result = await runAgentLoop({
+      llm: { openaiApiKey: "test-key", openaiBaseUrl: "https://llm.test", openaiModel: "compaction-fixture", contextWindow: 8_000 },
+      history,
+      toolSchemas: toolDefsToSchemas([readEvidence]),
+      hasTools: true,
+      sessionId: scope.sessionId,
+      auth: { userId: scope.userId },
+      abort: new AbortController(),
+      maxRounds: 4,
+      mode: "agent",
+    }, execute);
+
+    __jait_capture(0, (summaryRequests));
+    const compacted = requests[0]!;
+    __jait_capture(1, (compacted.some(message => message.content.includes("[conversation-summary]") && message.content.includes(correction))));
+    __jait_capture(2, (compacted.find(message => message.tool_call_id === "recent-check")?.content), (recentCheck));
+    __jait_capture(3, (compacted.some(message => message.content.includes(checksum))));
+    __jait_capture(4, (execute.mock.calls));
+    __jait_capture(5, (result.content));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3974_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -10161,17 +12019,17 @@ await (async()=>{
         (event) =>
           event.type === "steering" && /Skipped repeated tool call/i.test(event.message ?? ""),
       )));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3764_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4066_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10199,8 +12057,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -10365,17 +12224,17 @@ await (async()=>{
     for (let i = 0; i < 8; i++) {
       __jait_capture(6, (JSON.stringify(readResults[i]!.content)), (`file-${i}.ts`));
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3836_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4138_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10403,8 +12262,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -10540,17 +12400,17 @@ await (async()=>{
     __jait_capture(0, (result.hitMaxRounds));
     __jait_capture(1, (result.content));
     __jait_capture(2, (fetchCalls));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3879_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4181_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10578,8 +12438,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -10744,17 +12605,17 @@ await (async()=>{
     __jait_capture(3, (assistantWithTools!.thinking!.length));
     // The tail is preserved (reasoning continuity), not the head.
     __jait_capture(4, (assistantWithTools!.thinking!.endsWith(longThinking.slice(-4_000))));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3951_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4253_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10782,8 +12643,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -10894,17 +12756,17 @@ await (async()=>{
     }, async () => ({ ok: true, message: "unused" }));
     const sent = JSON.parse((fetch.mock.calls[1]![1] as RequestInit).body as string);
     __jait_capture(0, (sent.messages.find((m: any) => m.role === "assistant")?.reasoning_content), (reasoning));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3969_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4271_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -10932,8 +12794,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -11097,17 +12960,17 @@ await (async()=>{
     __jait_capture(3, (assistantWithTools!.thinking), (longThinking));
     const sent = JSON.parse((vi.mocked(globalThis.fetch).mock.calls[1]![1] as RequestInit).body as string);
     __jait_capture(4, (sent.messages.find((m: any) => m.tool_calls)?.reasoning_content), (longThinking));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4040_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4342_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11135,8 +12998,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -11290,17 +13154,17 @@ await (async()=>{
     const thinkingSegments = result.segments.filter((s) => s.type === "thinking");
     __jait_capture(4, (thinkingSegments));
     __jait_capture(5, (thinkingSegments[0]!.content.split(thinking).length - 1));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4101_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4403_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11328,8 +13192,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -11482,17 +13347,17 @@ await (async()=>{
     // The turn ends with a persisted assistant message in history.
     __jait_capture(7, (history.at(-1)));
     __jait_capture(8, (String(history.at(-1)?.content)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4161_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4463_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11520,8 +13385,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -11674,17 +13540,17 @@ await (async()=>{
     __jait_capture(4, (bodies[1]));
     // Recorded as a real assistant turn, so it survives recovery-prompt cleanup.
     __jait_capture(5, (history.some((m) => m.role === "assistant" && m.content === "" && m.thinking === firstThinking)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4273_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4575_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11712,8 +13578,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -11865,18 +13732,18 @@ await (async()=>{
       __jait_capture(1, (sawToolFree()));
       __jait_capture(2, (result.hitMaxRounds));
       __jait_capture(3, (result.content));
-    
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4282_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4584_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -11904,8 +13771,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -12060,18 +13928,18 @@ await (async()=>{
       __jait_capture(1, (sawToolFree()));
       __jait_capture(2, (result.content));
       __jait_capture(3, (result.rounds));
-    
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4294_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4596_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12099,8 +13967,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -12254,18 +14123,18 @@ await (async()=>{
           message.role === "system" && message.content.includes("Investigation is not the goal"),
       );
       __jait_capture(0, (nudges));
-    
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4305_5": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4607_5": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12293,8 +14162,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
@@ -12450,18 +14320,18 @@ await (async()=>{
         (message) => message.role === "system" && message.content.startsWith(reminder!),
       );
       __jait_capture(1, (reminders));
-    
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4321_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4623_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12489,8 +14359,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -12534,17 +14405,17 @@ await (async()=>{
       tool_call_id: "call-1",
       name: "terminal_exec",
     }));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4366_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4668_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12572,8 +14443,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -12589,17 +14461,17 @@ await (async()=>{
     );
 
     __jait_capture(0, (result));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4381_3": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4683_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12627,8 +14499,9 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 /*__jait_scope_open__*/{
 
@@ -12640,17 +14513,17 @@ await (async()=>{
     registerOpenAINameMappings(["coverage.identity.tool", "coverage_identity_tool"]);
     __jait_capture(1, (fromOpenAIName("coverage_identity_tool")));
     __jait_capture(2, (listAmbiguousOpenAINames()));
-  
+
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4392_1": {
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4727_3": {
 
 
 toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
@@ -12678,8 +14551,234 @@ function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array>
   }).getReader();
 }
 const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
-const __jait_hook_1347 = () => {
+const __jait_hook_1548 = () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sseResponse(chunks: string[]): Response {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+  }
+function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
+    const payload = JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } }] } }],
+    });
+    const finish = JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    return sseResponse([`data: ${payload}\n\n`, `data: ${finish}\n\n`, "data: [DONE]\n\n"]);
+  }
+function textResponse(text: string): Response {
+    return sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  }
+const schemas = ["todo", "execute", "file_write", "terminal_execution"].map((name) => ({
+    type: "function" as const,
+    function: { name, description: name, parameters: { type: "object", properties: {} } },
+  }));
+const llm = { openaiApiKey: "test-key", openaiBaseUrl: "https://llm.test", openaiModel: "test-model", contextWindow: 100_000 };
+
+try {
+await (async()=>{
+
+    const sessionId = "session-ledger-gate";
+    const todoTool = createTodoTool();
+    let fetchCalls = 0;
+    const events: AgentLoopEvent[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const round = fetchCalls++;
+      if (round === 0) return toolCallSSE("c-todo", "todo", { todoList: [
+        { id: 1, title: "Write the code", status: "in-progress" },
+        { id: 2, title: "Verify the result", status: "not-started" },
+      ] });
+      if (round === 1) return toolCallSSE("c-exec", "execute", { command: "bun run build" });
+      if (round === 2) return textResponse("Waiting for the build to finish.");
+      if (round === 3) return toolCallSSE("c-write", "file_write", { path: "src/app.ts", content: "code" });
+      if (round === 4) return toolCallSSE("c-todo-done", "todo", { todoList: [
+        { id: 1, title: "Write the code", status: "completed" },
+        { id: 2, title: "Verify the result", status: "completed" },
+      ] });
+      return textResponse("All ready work is done; the build is still running.");
+    });
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Build the app and write the code." },
+    ];
+    const executed: string[] = [];
+    const result = await runAgentLoop(
+      { llm, history, toolSchemas: schemas, hasTools: true, sessionId, abort: new AbortController(), maxRounds: 20, mode: "agent", onEvent: (event) => events.push(event) },
+      async (name, args) => {
+        executed.push(name);
+        if (name === "todo") return todoTool.execute(args as never, { sessionId } as never);
+        if (name === "execute") {
+          return { ok: true, message: "still running", data: { yielded: true, isBackground: true, watched: true, exitCode: null, terminalId: "t1", executionId: "e1", output: "building" } };
+        }
+        return { ok: true, message: `${name} ok` };
+      },
+    );
+    __jait_capture(0, (fetchCalls));
+    __jait_capture(1, (executed));
+    __jait_capture(2, (events.some((event) => event.type === "steering" && /Deferred the final answer/.test(event.message ?? ""))));
+    __jait_capture(3, (history.some((message) => message.content.includes("[WORK LEDGER"))));
+    __jait_capture(4, (result.content));
+    __jait_capture(5, (result.hitMaxRounds));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4771_3": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+};
+/*__jait_scope_open__*/{
+function sseResponse(chunks: string[]): Response {
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    );
+  }
+function toolCallSSE(id: string, name: string, args: unknown = {}): Response {
+    const payload = JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } }] } }],
+    });
+    const finish = JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    return sseResponse([`data: ${payload}\n\n`, `data: ${finish}\n\n`, "data: [DONE]\n\n"]);
+  }
+function textResponse(text: string): Response {
+    return sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+      "data: [DONE]\n\n",
+    ]);
+  }
+const schemas = ["todo", "execute", "file_write", "terminal_execution"].map((name) => ({
+    type: "function" as const,
+    function: { name, description: name, parameters: { type: "object", properties: {} } },
+  }));
+const llm = { openaiApiKey: "test-key", openaiBaseUrl: "https://llm.test", openaiModel: "test-model", contextWindow: 100_000 };
+
+try {
+await (async()=>{
+
+    const sessionId = "session-ledger-poll";
+    let fetchCalls = 0;
+    let pollExecutions = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const round = fetchCalls++;
+      if (round === 0) return toolCallSSE("c-exec", "execute", { command: "bun run build" });
+      if (round <= 3) return toolCallSSE(`c-poll-${round}`, "terminal_execution", { action: "inspect", terminalId: "t1", executionId: "e1" });
+      return textResponse("Build still running; no other work remains.");
+    });
+    const history: AgentMessage[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "Run the build." },
+    ];
+    const result = await runAgentLoop(
+      { llm, history, toolSchemas: schemas, hasTools: true, sessionId, abort: new AbortController(), maxRounds: 20, mode: "agent" },
+      async (name) => {
+        if (name === "execute") {
+          return { ok: true, message: "still running", data: { yielded: true, isBackground: true, watched: true, exitCode: null, terminalId: "t1", executionId: "e1", output: "building" } };
+        }
+        pollExecutions++;
+        return { ok: true, message: "Command running", data: { terminalId: "t1", executionId: "e1", status: "running", output: "building", exitCode: null } };
+      },
+    );
+    // Two real polls (both unchanged), the third is served by the ledger.
+    __jait_capture(0, (pollExecutions));
+    __jait_capture(1, (history.some((message) => message.content.includes("no new output since the last check"))));
+    __jait_capture(2, (result.content));
+    __jait_capture(3, (result.hitMaxRounds));
+
+})();
+
+} finally {
+await __jait_hook_1548();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4803_1": {
+
+
+toolDefsToSchemas(["file.read", "file.list", "web.search", "agent.spawn", "project.create", "project.assign_repository"].map(name => ({
+  name, description: name, parameters: { type: "object", properties: {} },
+})));
+function toolCall(id: string, name = "file_read"): OpenAIToolCall {
+  return {
+    id,
+    type: "function",
+    function: {
+      name,
+      arguments: "{}",
+    },
+  };
+}
+function streamReader(chunks: string[]): ReadableStreamDefaultReader<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  }).getReader();
+}
+const LOOP_UNIT = "The user's message was: \"fix the provider selector\" — no.\n\n";
+const __jait_hook_1548 = () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 };
 
 try {
@@ -12695,7 +14794,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_1347();
+await __jait_hook_1548();
 }
 
 

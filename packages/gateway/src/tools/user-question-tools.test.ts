@@ -153,3 +153,11 @@ describe("user.ask tool", () => {
   });
 
 });
+
+it("rejects empty questions and ambiguous attempts to resume", async () => {
+  const tool = createUserAskTool(new UserQuestionService());
+  const questions = [{ id: "q", header: "Choice", question: " " }];
+  for (const input of [{ questions: [] }, { questions }, { questions, requestId: "existing" }]) {
+    expect(await tool.execute(input, context())).toMatchObject({ ok: false });
+  }
+});

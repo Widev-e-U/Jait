@@ -12,7 +12,7 @@ use super::chat_turn::{TurnConfig, TurnProvider, TurnTools};
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
-        acp_adapter::AcpDefinition,
+        acp_adapter::AcpLaunch,
         acp_provider::AcpProviderConfig,
         model_fetchers::ModelFetchers,
         openai_stream::{EventSink, OpenAiHttp, ParsedStream, StreamFailure},
@@ -71,11 +71,11 @@ pub struct SettingsChatFactory {
     acp_mcp: Option<super::acp_mcp::Grants>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
-    acp_definitions: Vec<AcpDefinition>,
     model_fetchers: Option<ModelFetchers>,
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    browser_tools: Option<super::browser_tools::BrowserTools>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -177,11 +177,11 @@ impl SettingsChatFactory {
             acp_mcp: None,
             questions: None,
             providers: None,
-            acp_definitions: Vec::new(),
             model_fetchers: None,
             terminals: None,
             messenger: None,
             calendar: None,
+            browser_tools: None,
             loops: None,
         }
     }
@@ -232,6 +232,11 @@ impl SettingsChatFactory {
         self
     }
 
+    pub(crate) fn with_browser_tools(mut self, store: super::browser_tools::BrowserTools) -> Self {
+        self.browser_tools = Some(store);
+        self
+    }
+
     pub(crate) fn with_calendar(
         mut self,
         calendar: Arc<crate::tools::calendar::CalendarTools>,
@@ -257,13 +262,8 @@ impl SettingsChatFactory {
 
     /// The gateway's provider registry and the ACP agents the operator defined. A request's provider
     /// is looked up here for the owner, and a request never supplies a command of its own.
-    pub fn with_registered_acp(
-        mut self,
-        registry: ProviderRegistry,
-        definitions: Vec<AcpDefinition>,
-    ) -> Self {
+    pub fn with_registered_acp(mut self, registry: ProviderRegistry) -> Self {
         self.providers = Some(registry);
-        self.acp_definitions = definitions;
         self
     }
 
@@ -294,7 +294,7 @@ impl SettingsChatFactory {
         &self,
         user: &AuthUser,
         session: &SessionRecord,
-        config: AcpProviderConfig,
+        launch: AcpLaunch,
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
         question_branch: bool,
@@ -317,6 +317,7 @@ impl SettingsChatFactory {
                 decision_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
+                browser_tools: self.browser_tools.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
                 supervised_team_handoff: false,
@@ -355,7 +356,9 @@ impl SettingsChatFactory {
                 timeout: Duration::from_secs(600),
             },
             provider: Arc::new(super::chat_acp::AcpModel {
-                config,
+                account: launch.account,
+                config: launch.config,
+                env: launch.env,
                 cwd,
                 consent: self.consent.clone(),
                 session_id: session.id.clone(),
@@ -382,23 +385,19 @@ impl SettingsChatFactory {
         question_branch: bool,
     ) -> Result<PreparedChat, PrepareError> {
         let not_configured = || PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED");
-        let definition = self
-            .acp_definitions
-            .iter()
-            .find(|definition| definition.config.id == provider)
-            .ok_or_else(not_configured)?;
         let adapter = self
             .providers
             .as_ref()
             .and_then(|registry| registry.get_for_user(provider, &user.id))
             .ok_or_else(not_configured)?;
+        let launch = adapter.acp_launch().ok_or_else(not_configured)?;
         if adapter.check_availability().await.is_err() {
             return Err(PrepareError::refused(409, "PROVIDER_UNAVAILABLE"));
         }
         self.acp_turn(
             user,
             session,
-            definition.config.clone(),
+            launch,
             selection,
             disabled_tools,
             question_branch,
@@ -571,7 +570,11 @@ impl ChatFactory for SettingsChatFactory {
                     .acp_turn(
                         &user,
                         &session,
-                        config,
+                        AcpLaunch {
+                            account: None,
+                            config,
+                            env: Vec::new(),
+                        },
                         &selection,
                         disabled_tools,
                         question_branch,
@@ -665,6 +668,7 @@ impl ChatFactory for SettingsChatFactory {
                     decision_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
+                    browser_tools: self.browser_tools.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,

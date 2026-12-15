@@ -1,7 +1,7 @@
 // Translated fixture from packages/gateway/src/services/threads.test.ts; expected literals are in tail_static.rs.
 import type { Database } from "bun:sqlite";
 import { migrateDatabase, openDatabase, type JaitDB } from "../../../../packages/gateway/src/db/index.js";
-import { ThreadService } from "../../../../packages/gateway/src/services/threads.js";
+import { parseThreadActivityCursor, ThreadService } from "../../../../packages/gateway/src/services/threads.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
 import { mkdir as __jait_mkdir } from 'node:fs/promises';
@@ -50,7 +50,7 @@ let db: JaitDB;
 let sqlite: Database;
 let service: ThreadService;
 let threadId: string;
-const __jait_hook_392 = async () => {
+const __jait_hook_419 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -61,34 +61,35 @@ const __jait_hook_392 = async () => {
       providerId: "codex",
     }).id;
   };
-const __jait_hook_696 = () => {
+const __jait_hook_723 = () => {
     sqlite.close();
   };
-await __jait_hook_392();
+await __jait_hook_419();
 try {
 await (async()=>{
 
-    service.markRunning(threadId, "live-provider");
-    service.addActivity(threadId, "message", "Work preserved", { content: "Patch prepared" });
-    const blocked = service.markError(threadId, "Execution blocked: Required executable unavailable persisted after two retries.");
-    __jait_capture(0, (blocked?.status));
-    __jait_capture(1, (blocked?.providerSessionId));
-    __jait_captureType(2, (blocked?.completedAt));
-    __jait_capture(3, (service.getActivities(threadId)));
-    service.markRunning(threadId, "live-provider");
-    __jait_captureType(4, (service.getById(threadId)?.error));
-    __jait_capture(5, (service.getActivities(threadId)));
-  
+    const payload = { rounds: [{ content: "x".repeat(100_000) }] };
+    const trace = service.addActivity(threadId, "context_flow", "Trace", payload);
+    const message = service.addActivity(threadId, "message", "Hi", { role: "assistant", content: "Hi" });
+    const page = service.getActivityPage(threadId, undefined, true);
+    __jait_capture(0, (page.activities[0]), ({ id: trace.id, detailsDeferred: true }));
+    __jait_captureType(1, (page.activities[0]?.payload));
+    __jait_capture(2, (page.activities[1]?.payload), (message.payload));
+    __jait_capture(3, (service.getActivityPage(threadId).activities[0]?.payload), (payload));
+    __jait_capture(4, (service.getContextActivity(threadId, trace.id)?.payload), (payload));
+    __jait_captureType(5, (service.getContextActivity("other", trace.id)));
+    __jait_captureType(6, (service.getContextActivity(threadId, message.id)));
+
 })();
 
 } finally {
-await __jait_hook_696();
+await __jait_hook_723();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_threads_test_ts_41_3": {
+case "tailstatic_packages_gateway_src_services_threads_test_ts_42_3": {
 
 
 /*__jait_scope_open__*/{
@@ -96,7 +97,7 @@ let db: JaitDB;
 let sqlite: Database;
 let service: ThreadService;
 let threadId: string;
-const __jait_hook_392 = async () => {
+const __jait_hook_419 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -107,10 +108,172 @@ const __jait_hook_392 = async () => {
       providerId: "codex",
     }).id;
   };
-const __jait_hook_696 = () => {
+const __jait_hook_723 = () => {
     sqlite.close();
   };
-await __jait_hook_392();
+await __jait_hook_419();
+try {
+await (async()=>{
+
+    const todo = service.addActivity(threadId, "todo", "Saved checklist", { items: [{ content: "Check paging" }] });
+    const expected: string[] = [];
+    for (let index = 0; index < 130; index++) {
+      const activity = service.addActivity(threadId, "message", `Message ${index}`, {
+        role: index % 20 === 0 ? "user" : "assistant",
+      });
+      expected.push(activity.id);
+    }
+    const output = "x".repeat(40_000);
+    const result = service.addActivity(threadId, "tool.result", "Full terminal output", { tool: "jait.terminal", data: { output } });
+    expected.push(result.id);
+    service.addActivity(threadId, "execution.checkpoint", "Internal checkpoint", { task: "not in transcript" });
+    sqlite.prepare("UPDATE agent_thread_activities SET created_at = ? WHERE thread_id = ?")
+      .run("2026-12-12T00:00:00.000Z", threadId);
+
+    let page = service.getActivityPage(threadId);
+    __jait_capture(0, (page.activities.length));
+    __jait_capture(1, (page.latestTodo?.id), (todo.id));
+    __jait_capture(2, (page.activities[0]?.payload));
+    __jait_capture(3, (page.activities.at(-1)), ({ id: result.id, detailsDeferred: true }));
+    __jait_capture(4, (JSON.stringify(page)), (output));
+    __jait_capture(5, (service.getToolResultActivity(threadId, result.id)?.payload), ({ data: { output } }));
+    __jait_captureType(6, (service.getToolResultActivity("other-thread", result.id)));
+    __jait_captureType(7, (service.getToolResultActivity(threadId, todo.id)));
+    __jait_capture(8, (service.getActivities(threadId)[1]?.payload), ({ data: { output } }));
+
+    const fetched = page.activities.map(activity => activity.id);
+    while (page.olderCursor) {
+      const cursor = parseThreadActivityCursor(page.olderCursor);
+      __jait_captureType(9, (cursor));
+      page = service.getActivityPage(threadId, cursor);
+      fetched.unshift(...page.activities.map(activity => activity.id));
+    }
+    __jait_capture(10, (fetched), (expected));
+
+})();
+
+} finally {
+await __jait_hook_723();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_threads_test_ts_93_3": {
+
+
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let service: ThreadService;
+let threadId: string;
+const __jait_hook_419 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    service = new ThreadService(db);
+    threadId = service.create({
+      title: "Persistence bounds",
+      providerId: "codex",
+    }).id;
+  };
+const __jait_hook_723 = () => {
+    sqlite.close();
+  };
+await __jait_hook_419();
+try {
+await (async()=>{
+
+    service.markRunning(threadId, "live-provider");
+    service.addActivity(threadId, "message", "Work preserved", { content: "Patch prepared" });
+    const blocked = service.markError(threadId, "Execution blocked: Required executable unavailable persisted after two retries.");
+    __jait_capture(0, (blocked?.status));
+    // The blocked session is retired into the recovery row, not reused.
+    __jait_captureType(1, (blocked?.providerSessionId));
+    __jait_capture(2, (service.getRecovery(threadId)));
+    __jait_captureType(3, (blocked?.completedAt));
+    __jait_capture(4, (service.getActivities(threadId)));
+    service.markRunning(threadId, "live-provider");
+    __jait_captureType(5, (service.getById(threadId)?.error));
+    __jait_capture(6, (service.getActivities(threadId)));
+
+})();
+
+} finally {
+await __jait_hook_723();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_threads_test_ts_108_3": {
+
+
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let service: ThreadService;
+let threadId: string;
+const __jait_hook_419 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    service = new ThreadService(db);
+    threadId = service.create({
+      title: "Persistence bounds",
+      providerId: "codex",
+    }).id;
+  };
+const __jait_hook_723 = () => {
+    sqlite.close();
+  };
+await __jait_hook_419();
+try {
+await (async()=>{
+
+    service.markRunning(threadId, "live-provider");
+    service.markError(threadId, "Execution blocked: first.");
+    __jait_capture(0, (service.claimRecovery(threadId)));
+    service.markRunning(threadId, "live-provider");
+    service.markError(threadId, "Execution blocked: second.");
+    __jait_capture(1, (service.getRecovery(threadId)));
+    service.markCompleted(threadId);
+    __jait_captureType(2, (service.getRecovery(threadId)));
+
+})();
+
+} finally {
+await __jait_hook_723();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_threads_test_ts_119_3": {
+
+
+/*__jait_scope_open__*/{
+let db: JaitDB;
+let sqlite: Database;
+let service: ThreadService;
+let threadId: string;
+const __jait_hook_419 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    service = new ThreadService(db);
+    threadId = service.create({
+      title: "Persistence bounds",
+      providerId: "codex",
+    }).id;
+  };
+const __jait_hook_723 = () => {
+    sqlite.close();
+  };
+await __jait_hook_419();
 try {
 await (async()=>{
 
@@ -128,17 +291,17 @@ await (async()=>{
     __jait_capture(0, (Buffer.byteLength(row.summary, "utf8")));
     __jait_capture(1, (Buffer.byteLength(row.payload, "utf8")));
     __jait_captureType(2, (JSON.parse(row.payload)));
-  
+
 })();
 
 } finally {
-await __jait_hook_696();
+await __jait_hook_723();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_threads_test_ts_58_3": {
+case "tailstatic_packages_gateway_src_services_threads_test_ts_136_3": {
 
 
 /*__jait_scope_open__*/{
@@ -146,7 +309,7 @@ let db: JaitDB;
 let sqlite: Database;
 let service: ThreadService;
 let threadId: string;
-const __jait_hook_392 = async () => {
+const __jait_hook_419 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -157,10 +320,10 @@ const __jait_hook_392 = async () => {
       providerId: "codex",
     }).id;
   };
-const __jait_hook_696 = () => {
+const __jait_hook_723 = () => {
     sqlite.close();
   };
-await __jait_hook_392();
+await __jait_hook_419();
 try {
 await (async()=>{
 
@@ -182,17 +345,17 @@ await (async()=>{
       "SELECT id FROM agent_thread_activities WHERE id = ?",
     ).get(activity!.id);
     __jait_captureType(1, (row ?? undefined));
-  
+
 })();
 
 } finally {
-await __jait_hook_696();
+await __jait_hook_723();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_threads_test_ts_79_3": {
+case "tailstatic_packages_gateway_src_services_threads_test_ts_157_3": {
 
 
 /*__jait_scope_open__*/{
@@ -200,7 +363,7 @@ let db: JaitDB;
 let sqlite: Database;
 let service: ThreadService;
 let threadId: string;
-const __jait_hook_392 = async () => {
+const __jait_hook_419 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -211,10 +374,10 @@ const __jait_hook_392 = async () => {
       providerId: "codex",
     }).id;
   };
-const __jait_hook_696 = () => {
+const __jait_hook_723 = () => {
     sqlite.close();
   };
-await __jait_hook_392();
+await __jait_hook_419();
 try {
 await (async()=>{
 
@@ -249,17 +412,17 @@ await (async()=>{
     ).all() as Array<{ payload: string }>;
     __jait_capture(3, (rows));
     __jait_capture(4, (JSON.parse(rows[0]!.payload)));
-  
+
 })();
 
 } finally {
-await __jait_hook_696();
+await __jait_hook_723();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_threads_test_ts_116_3": {
+case "tailstatic_packages_gateway_src_services_threads_test_ts_194_3": {
 
 
 /*__jait_scope_open__*/{
@@ -267,7 +430,7 @@ let db: JaitDB;
 let sqlite: Database;
 let service: ThreadService;
 let threadId: string;
-const __jait_hook_392 = async () => {
+const __jait_hook_419 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -278,10 +441,10 @@ const __jait_hook_392 = async () => {
       providerId: "codex",
     }).id;
   };
-const __jait_hook_696 = () => {
+const __jait_hook_723 = () => {
     sqlite.close();
   };
-await __jait_hook_392();
+await __jait_hook_419();
 try {
 await (async()=>{
 
@@ -300,11 +463,11 @@ await (async()=>{
 
     __jait_capture(0, (Buffer.byteLength(row.payload, "utf8")));
     __jait_captureType(1, (JSON.parse(row.payload)));
-  
+
 })();
 
 } finally {
-await __jait_hook_696();
+await __jait_hook_723();
 }
 }
 

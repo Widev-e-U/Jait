@@ -58,7 +58,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_108_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_112_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -102,7 +102,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -139,12 +139,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -161,17 +161,17 @@ await (async()=>{
     __jait_capture(8, (results));
     __jait_capture(9, (results[0]), ({ sender: { kind: "agent", id: "Developer", sourceSessionId: thread.id }, workThreadId: thread.id }));
     __jait_capture(10, (requests)); __jait_capture(11, (scripted));
-  
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_124_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_128_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -215,7 +215,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -252,12 +252,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -272,17 +272,17 @@ await (async()=>{
     __jait_capture(6, (blocked[0].workThreadId), (thread.id));
     __jait_capture(7, (requests));
     await (app as any).recoverInterruptedThreadTurns(); __jait_capture(8, (requests));
-  
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_138_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_142_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -326,7 +326,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -363,12 +363,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -376,25 +376,42 @@ await (async()=>{
       fixtureTool(`fixture.${name}`, { ok: false, message: "fatal: not a git repository: /host/.git" });
       scripted.push(stream(toolReply(`fixture_${name}`, { attempt: i }, `failure-${i}`)));
     }
-    // An unresolved dependency parks the worker; it cannot be repaired by a duplicate manager turn.
+    // An unresolved dependency blocks the worker; automatic continuations
+    // retry it a bounded number of times before the delivery fails honestly.
     await post("bounded-failure");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "execution guard");
-    const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
-    __jait_capture(1, (state.deliveries));
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "running"
+      && threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "execution guard");
+    const first = await snapshot(); const firstThread = threads.getById(first.deliveries[0].sessionId)!;
+    __jait_capture(1, (first.deliveries));
     __jait_capture(2, (executed)); __jait_capture(3, (requests));
-    __jait_capture(4, (thread.status)); __jait_capture(5, (thread.error));
-    __jait_capture(6, (threads.getExecutionCheckpoint(thread.id)?.calls));
-  
+    __jait_capture(4, (firstThread.error));
+    __jait_capture(5, (threads.getExecutionCheckpoint(firstThread.id)?.calls));
+    __jait_capture(6, (threads.getRecovery(firstThread.id)));
+    const names = ["lookup", "repair", "verify"];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      for (const [i, name] of names.entries()) scripted.push(stream(toolReply(`fixture_${name}`, { attempt: attempt * 3 + i }, `retry-${attempt}-${i}`)));
+      await (app as any).recoverInterruptedThreadTurns();
+      await eventually(() => threads.getById(firstThread.id)?.status === "blocked", `blocked retry ${attempt + 1}`);
+    }
+    await (app as any).recoverInterruptedThreadTurns();
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "failed", "bounded exhaustion");
+    const thread = threads.getById(firstThread.id)!;
+    __jait_capture(7, (executed)); __jait_capture(8, (requests));
+    __jait_capture(9, (thread.error));
+    __jait_captureType(10, (threads.getRecovery(thread.id)));
+    const state = await snapshot();
+    __jait_capture(11, (state.messages.filter((message: any) => message.kind === "blocked")));
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_153_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_174_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -438,7 +455,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -475,12 +492,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -488,33 +505,34 @@ await (async()=>{
     fixtureTool("fixture.dependency", dependency);
     for (let i = 0; i < 3; i++) scripted.push(stream(toolReply("fixture_dependency", { attempt: i }, `blocked-${i}`)));
     await post("repairable-task");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "parked task");
+    await eventually(async () => threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "blocked task");
     const first = await snapshot();
     const id = first.deliveries[0].sessionId;
+    // The blocked session is retired into the queued continuation.
     __jait_captureType(1, (threads.getById(id)?.providerSessionId));
+    __jait_captureType(2, (threads.getRecovery(id)?.staleProviderSessionId));
+    __jait_capture(3, (first.deliveries[0].status));
 
     dependency.ok = true;
     dependency.message = "Dependency repaired; original task succeeded.";
     scripted.push(stream(toolReply("fixture_dependency", { attempt: 4 }, "repaired")), stream(finalReply));
-    const resumed = await app.inject({ method: "POST", url: `/api/team-rooms/${roomId}/messages`, headers,
-      payload: { content: "Dependency repaired. Resume the original task and finish it.", kind: "assignment",
-        recipientIds: ["Developer"], targetSessionId: id, clientKey: "resume-repaired-task" } });
-    __jait_capture(2, (resumed.statusCode));
+    await (app as any).recoverInterruptedThreadTurns();
     await eventually(() => threads.getById(id)?.status === "completed", "same task completed");
-    __jait_capture(3, (opened.sqlite.prepare("SELECT count(*) AS n FROM agent_threads").get()));
-    __jait_capture(4, (executed));
-    __jait_capture(5, (requests));
-  
+    await eventually(async () => (await snapshot()).deliveries[0]?.status === "completed", "delivery completed");
+    __jait_capture(4, (opened.sqlite.prepare("SELECT count(*) AS n FROM agent_threads").get()));
+    __jait_capture(5, (executed));
+    __jait_capture(6, (requests));
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_176_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_198_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -558,7 +576,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -595,36 +613,39 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
     fixtureTool("fixture.read", { ok: true, message: "Read complete", data: { content: "Unchanged fixture content" } });
     for (let i = 0; i < 40; i++) scripted.push(stream(toolReply("fixture_read", { attempt: i }, `read-${i}`)));
-    // No-progress work is parked without spending another model turn on the same loop.
+    // No-progress work blocks with an automatic continuation queued; no
+    // further model turn is spent until the recovery sweep runs it.
     await post("no-progress");
-    await eventually(async () => (await snapshot()).deliveries[0]?.status === "blocked", "no-progress cutoff");
+    await eventually(async () => threads.getById((await snapshot()).deliveries[0].sessionId)?.status === "blocked", "no-progress cutoff");
     const state = await snapshot(); const thread = threads.getById(state.deliveries[0].sessionId)!;
     __jait_capture(1, (state.deliveries));
-    __jait_capture(2, (executed)); __jait_capture(3, (requests));
-    __jait_capture(4, (thread.error));
-    __jait_capture(5, (state.messages.filter((message: any) => message.kind === "blocked")));
-  
+    __jait_capture(2, (state.deliveries[0].status));
+    __jait_capture(3, (executed)); __jait_capture(4, (requests));
+    __jait_capture(5, (thread.error));
+    __jait_capture(6, (threads.getRecovery(thread.id)));
+    __jait_capture(7, (state.messages.filter((message: any) => message.kind === "blocked")));
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_189_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_214_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -668,7 +689,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -705,12 +726,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -722,17 +743,17 @@ await (async()=>{
     const result = threads.getActivities(thread.id).find(activity => activity.kind === "tool.error");
     __jait_capture(1, (result?.summary));
     __jait_capture(2, (threads.list(userId))); __jait_capture(3, (requests));
-  
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_200_3": {
+case "tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_225_3": {
 
 const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const FIXTURE_URL = "http://scripted-provider.invalid/v1";
@@ -776,7 +797,7 @@ function fixtureTool(name: string, result: ToolResult) {
       parameters: { type: "object", properties: { attempt: { type: "number" } } },
       execute: async () => { executed.push(name); return result; } });
   }
-const __jait_hook_3304 = async () => {
+const __jait_hook_3355 = async () => {
     const artifacts = resolve(dirname(fileURLToPath(__jait_original_url)), "../../../../.jait/artifacts");
     mkdirSync(artifacts, { recursive: true });
     root = mkdtempSync(join(artifacts, "jait-execution-e2e-"));
@@ -813,12 +834,12 @@ const __jait_hook_3304 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: source.id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_6055 = async () => {
+const __jait_hook_6422 = async () => {
     await app?.close(); opened?.sqlite.close();
     globalThis.fetch = originalFetch; vi.unstubAllGlobals();
     if (root) rmSync(root, { recursive: true, force: true });
   };
-await __jait_hook_3304();
+await __jait_hook_3355();
 try {
 await (async()=>{
 
@@ -837,12 +858,15 @@ await (async()=>{
     __jait_capture(5, (outbound));
     __jait_capture(6, (threads.getById(thread.id)?.routingPlan?.intent));
     __jait_capture(7, (threads.getExecutionCheckpoint(thread.id)?.calls));
-    await (app as any).recoverInterruptedThreadTurns(); __jait_capture(8, (requests));
-  
+    // The recovered turn blocked, so the next sweep automatically continues
+    // it with a fresh failure budget (one new provider round is attempted;
+    // the fixture script is exhausted, so no tool call executes).
+    await (app as any).recoverInterruptedThreadTurns(); __jait_capture(8, (requests)); __jait_capture(9, (executed));
+
 })();
 
 } finally {
-await __jait_hook_6055();
+await __jait_hook_6422();
 }
 }
 

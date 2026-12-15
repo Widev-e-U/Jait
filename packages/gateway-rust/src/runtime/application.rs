@@ -1080,6 +1080,8 @@ impl Application {
             crate::services::user_secrets::UserSecretService::new(&secrets_key),
             crate::services::calendar::native_transport().map_err(ApplicationError::from)?,
         ));
+        let profile_store = crate::services::browser_profiles::BrowserProfiles::new(&state_dir);
+        let browser_tools = super::browser_tools::BrowserTools::new(profile_store.clone());
         let calendar_tools = Arc::new(crate::tools::calendar::CalendarTools::new(calendar.clone()));
         auth.auth_origin = config
             .auth_origin
@@ -1107,9 +1109,16 @@ impl Application {
         let provider_directory = Arc::new(crate::providers::db_accounts::DbProviderDirectory::new(
             &auth,
             provider_registry.clone(),
-            acp_definitions.clone(),
+            acp_definitions,
+            auth_commands.clone(),
             &state_dir,
         )?);
+        // Restore owner-scoped registrations before chat, jobs and provider
+        // routes can observe the registry. This does not start an agent.
+        if let Err(error) = provider_directory.accounts().load().await {
+            auth.shutdown().await?;
+            return Err(error.into());
+        }
         if let Err(error) = super::execution_sessions::prepare(&auth, database_owner.clone()).await
         {
             auth.shutdown().await?;
@@ -1369,11 +1378,12 @@ impl Application {
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp.clone())
-                .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
+                .with_registered_acp(provider_registry.clone())
                 .with_model_fetchers(model_fetchers.clone())
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
+                .with_browser_tools(browser_tools.clone())
                 .with_saved_loops(
                     repository_events.clone(),
                     {
@@ -1540,6 +1550,9 @@ impl Application {
         repository_routes.events = Some(repository_events.clone());
         repository_routes.generator = Some(repo_generator.clone());
         let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
+            snapshot: crate::providers::registry_runtime::gateway_snapshot(
+                provider_registry.clone(),
+            ),
             registry: provider_registry.clone(),
             settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),
             fetchers: model_fetchers,
@@ -1663,7 +1676,7 @@ impl Application {
             _ => profile_launcher,
         };
         let browser_profiles = Arc::new(crate::routes::browser_profiles::BrowserProfileState::new(
-            crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
+            profile_store.clone(),
             profile_launcher,
         ));
         let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::with_profiles(
@@ -1701,6 +1714,7 @@ impl Application {
                 ws_hub.clone(),
                 messenger_bridge.clone(),
                 calendar_tools.clone(),
+                browser_tools.clone(),
                 chat_terminals.clone(),
             ))
             .merge(projects.router())
@@ -1808,6 +1822,7 @@ impl Application {
             )
             .merge(crate::routes::providers::router(
                 crate::routes::providers::ProviderRoutes {
+                    nodes: nodes.clone(),
                     auth: auth.clone(),
                     directory: Some(provider_directory.clone()),
                     providers: Some(provider_runtime.clone()),
@@ -1998,6 +2013,8 @@ impl Application {
                 ws_hub.clone(),
                 managed_preview,
             );
+        #[cfg(unix)]
+        browser_tools.attach(&preview_runtime);
         #[cfg(not(unix))]
         let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
             auth.clone(),
@@ -2485,6 +2502,37 @@ impl Application {
             stopped: scheduler_stop.clone(),
             task: tokio::spawn(async move { poller.run_until_stopped(stopped, 30_000).await }),
         };
+        // Serialize the initial import and subsequent refreshes. Cancellation
+        // stops admission between batches, leaving the saved cursor resumable.
+        let usage_worker = self.auth.worker();
+        let usage_stop = crate::execution::process_runner::ProcessCancellation::default();
+        let usage_cancel = usage_stop.clone();
+        let mut usage_refresh = PeriodicSweepOwner {
+            stopped: usage_stop.clone(),
+            task: tokio::spawn(async move {
+                let mut ticks = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+                ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        _ = usage_cancel.wait_cancelled() => break,
+                        _ = ticks.tick() => {}
+                    }
+                    while !usage_cancel.is_cancelled() {
+                        match usage_worker
+                            .run_mut(crate::services::chat_usage_history::refresh_batch)
+                            .await
+                        {
+                            Ok(true) => tokio::task::yield_now().await,
+                            Ok(false) => break,
+                            Err(error) => {
+                                eprintln!("Chat usage refresh failed: {error}");
+                                break;
+                            }
+                        }
+                    }
+                }
+            }),
+        };
         let mut retention = RetentionOwner::start(self.auth.worker());
         let retention_stop = retention.stopped.clone();
         let mut disk_janitor = DiskJanitorOwner::start(self.auth.worker(), self.state_dir.clone());
@@ -2745,6 +2793,7 @@ impl Application {
             // command observes cancellation even if its shell exits during shutdown.
             scheduler_stop.cancel();
             shutdown_surfaces.stop_all(Some("shutdown")).await;
+            usage_stop.cancel();
             retention_stop.cancel();
             disk_janitor_stop.cancel();
             devtools_cleanup_stop.cancel();
@@ -2795,6 +2844,7 @@ impl Application {
         };
         self.provider_login_watches.stop();
         scheduler_owner.stopped.cancel();
+        usage_refresh.stopped.cancel();
         retention.stopped.cancel();
         disk_janitor.stopped.cancel();
         devtools_cleanup.stopped.cancel();
@@ -2807,6 +2857,7 @@ impl Application {
         if let Some(updates) = &provider_updates {
             updates.stop();
         }
+        let _ = (&mut usage_refresh.task).await;
         let retention_result = (&mut retention.task).await;
         let _ = (&mut disk_janitor.task).await;
         let _ = (&mut devtools_cleanup.task).await;

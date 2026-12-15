@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { extractSubAgentPayloads, stripSubAgentPayloads } from "./sub-agent-persistence.js";
+import { describe, expect, it, vi } from "vitest";
+import { createCheckpointSerializer, serializePersistedToolCalls } from "./persisted-tool-calls.js";
+import { extractSubAgentPayloads, prepareCheckpointCalls, stripSubAgentPayloads } from "./sub-agent-persistence.js";
 
 const fullSubAgentData = {
   subAgentId: "sub-1",
@@ -134,5 +135,61 @@ describe("stripSubAgentPayloads", () => {
     ]);
 
     expect(stripSubAgentPayloads(toolCalls)).toBe(toolCalls);
+  });
+});
+
+describe("assistant checkpoint reuse", () => {
+  it("matches fresh compaction after edits, reordering, growth and shrinking", () => {
+    const serialize = createCheckpointSerializer();
+    const calls = Array.from({ length: 140 }, (_, i) => ({
+      callId: `call-${i}`, tool: "read", args: { path: "original" }, ok: true,
+      message: "α".repeat(3_000), data: { output: "x".repeat(5_000) },
+    }));
+    const agent = { callId: "nested", tool: "agent", data: { ...fullSubAgentData } };
+    function check() {
+      const json = JSON.stringify([agent, ...calls]);
+      expect(prepareCheckpointCalls(json, serialize)).toEqual({
+        toolCalls: serializePersistedToolCalls(stripSubAgentPayloads(json)),
+        payloads: extractSubAgentPayloads(json),
+      });
+    }
+    check();
+    // A repeat should parse just the checkpoint, never reparse bounded fields.
+    const repeated = JSON.stringify([agent, ...calls]);
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      prepareCheckpointCalls(repeated, serialize);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+    agent.data.content = "changed body, same stub";
+    calls[0]!.args.path = "changed";
+    calls[12]!.data.output = "new result";
+    calls.push({ ...calls[1]!, callId: "appended" });
+    check();
+    calls.reverse();
+    check();
+    calls.length = 1;
+    check();
+  });
+
+  it("keeps calls after an entry that exceeds the checkpoint cache budget", () => {
+    const serialize = createCheckpointSerializer();
+    const calls = [
+      { callId: "large", tool: "read", output: "x".repeat(8 * 1024 * 1024) },
+      { callId: "last", tool: "list", ok: true },
+    ];
+    const saved = serialize(calls);
+    expect(saved).toBe(serializePersistedToolCalls(JSON.stringify(calls)));
+    expect(JSON.parse(saved).map((call: { callId: string }) => call.callId)).toEqual(["large", "last"]);
+  });
+
+  it("handles malformed and legacy checkpoints without losing agent history", () => {
+    const serialize = createCheckpointSerializer();
+    expect(prepareCheckpointCalls("{", serialize)).toEqual({ toolCalls: null, payloads: [] });
+    expect(prepareCheckpointCalls("[null]", serialize)).toEqual({ toolCalls: "[null]", payloads: [] });
+    const legacy = JSON.stringify({ tool: "agent", data: fullSubAgentData });
+    expect(prepareCheckpointCalls(legacy, serialize)).toEqual({ toolCalls: "[]", payloads: [fullSubAgentData] });
   });
 });

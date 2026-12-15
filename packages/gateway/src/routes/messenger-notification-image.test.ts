@@ -14,6 +14,10 @@ describe('messenger notification image route', () => {
     const app = Fastify();
     try {
       registerMessengerRoutes(app, config);
+      for (const url of ['/api/messenger/bridge-status', '/api/messenger/presence']) {
+        expect((await app.inject({ url })).statusCode).toBe(401);
+      }
+      expect((await app.inject({ method: 'POST', url: '/api/messenger/bridge-status' })).statusCode).toBe(401);
       const payload = { roomId: '!room:test', eventId: '$photo' };
       expect((await app.inject({ method: 'POST', url: '/api/messenger/notification-image', payload })).statusCode).toBe(401);
       expect(image).not.toHaveBeenCalled();

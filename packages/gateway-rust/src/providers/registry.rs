@@ -33,14 +33,20 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
     /// Forwards a device-login code to a running login process; `false` when none waits.
-    fn forward_login_input(&self, _input: &str) -> bool {
+    fn forward_login_input(&self, _user: &str, _input: &str) -> bool {
         false
+    }
+    /// A remote or private account must supply its own safe launcher before
+    /// it can run locally. A generic registration conveys no execution rights.
+    fn acp_launch(&self) -> Option<super::acp_adapter::AcpLaunch> {
+        None
     }
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>>;
     /// Models offered by this adapter, without selecting one for the user.
     fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    fn invalidate_catalogue(&self) {}
     /// Optional model discovery used by scheduled-job preflight.
     fn preflight_list_models(&self) -> Option<BoxFuture<'static, Result<(), String>>> {
         None

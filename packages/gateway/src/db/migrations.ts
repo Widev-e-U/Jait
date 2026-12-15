@@ -2014,4 +2014,39 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    id: 99, name: "chat_usage_history",
+    run(db) {
+      // Queue IDs only. The gateway backfills existing replies in small batches after startup.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_usage (
+          message_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at TEXT NOT NULL,
+          provider TEXT NOT NULL, model TEXT NOT NULL,
+          reported INTEGER NOT NULL, estimated INTEGER NOT NULL, currency TEXT, amount REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_usage_session ON chat_usage(session_id, created_at);
+        CREATE TABLE IF NOT EXISTS chat_usage_pending (message_id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS chat_usage_refresh (
+          id INTEGER PRIMARY KEY CHECK (id = 1), before_id TEXT, refreshed_at TEXT
+        );
+        INSERT OR IGNORE INTO chat_usage_refresh (id) VALUES (1);
+        CREATE TRIGGER IF NOT EXISTS chat_usage_insert AFTER INSERT ON messages BEGIN
+          DELETE FROM chat_usage WHERE message_id = NEW.id;
+          INSERT INTO chat_usage_pending SELECT NEW.id WHERE NEW.role = 'assistant' AND NEW.context_flow IS NOT NULL
+            ON CONFLICT DO NOTHING;
+        END;
+        CREATE TRIGGER IF NOT EXISTS chat_usage_update
+        AFTER UPDATE OF id, session_id, created_at, role, context_flow ON messages BEGIN
+          DELETE FROM chat_usage WHERE message_id = OLD.id;
+          DELETE FROM chat_usage_pending WHERE message_id = OLD.id;
+          INSERT INTO chat_usage_pending SELECT NEW.id WHERE NEW.role = 'assistant' AND NEW.context_flow IS NOT NULL
+            ON CONFLICT DO NOTHING;
+        END;
+        CREATE TRIGGER IF NOT EXISTS chat_usage_delete AFTER DELETE ON messages BEGIN
+          DELETE FROM chat_usage WHERE message_id = OLD.id;
+          DELETE FROM chat_usage_pending WHERE message_id = OLD.id;
+        END;
+      `);
+    },
+  },
 ];

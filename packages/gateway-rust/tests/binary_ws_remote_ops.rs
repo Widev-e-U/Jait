@@ -269,7 +269,7 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
                 "name": "Remote Node 1",
                 "platform": "linux",
                 "role": "remote",
-                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude"] }
+                "capabilities": { "surfaces": ["terminal", "filesystem"], "providers": ["claude", "codex"] }
             }
         }),
     )
@@ -282,7 +282,7 @@ async fn connect_registered_node(base: &str, node_cred: &str) -> WsStream {
                 "id": "remote-node-1",
                 "name": "Remote Node 1",
                 "platform": "linux",
-                "providers": ["claude"],
+                "providers": ["claude", "codex"],
                 "confirmRegistration": true
             }
         }),
@@ -468,6 +468,16 @@ async fn remote_thread_start_respects_owned_repository_and_requires_provider_sta
     }
 }
 
+async fn remote_account_reply(paired: &mut WsStream, op: &str, result: Value) -> Value {
+    let frame = ws_wait_type(paired, "provider.op-request").await;
+    let payload = &frame["payload"];
+    assert_eq!(payload["op"], op);
+    assert_eq!(payload["providerId"], "remote-codex");
+    assert_eq!(payload["providerType"], "codex");
+    ws_send(paired,json!({"type":"provider.op-response","payload":{"requestId":payload["requestId"],"result":result}})).await;
+    payload.clone()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
     let mut gw = Gateway::start();
@@ -488,6 +498,41 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             [&owner_id],
         )
         .unwrap();
+    }
+    let models_url = format!(
+        "{}/api/providers/remote-codex/models?nodeId=gateway",
+        gw.base
+    );
+    for (token, expected) in [(&foreign_token, 404), (&owner_token, 403)] {
+        let response = http
+            .get(&models_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+    }
+    let auth_url = format!("{}/api/providers/remote-codex/auth", gw.base);
+    for (token, expected) in [(&foreign_token, 404), (&owner_token, 403)] {
+        for path in ["status", "login", "login/input", "logout"] {
+            let url = format!("{auth_url}/{path}");
+            let request = if path == "status" {
+                http.get(url)
+            } else {
+                http.post(url).json(&json!({"code":"placeholder"}))
+            };
+            assert_eq!(
+                request
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16(),
+                expected,
+                "{path}"
+            );
+        }
     }
     let update_url = format!("{}/api/providers/remote-codex/update", gw.base);
     for (token, expected) in [("", 401), (&foreign_token, 404), (&owner_token, 403)] {
@@ -526,6 +571,172 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     )
     .await;
     let _ = ws_wait_type(&mut owner_ws, "nodes.permissions").await;
+
+    let listing = tokio::spawn(
+        http.get(format!("{}/api/providers", gw.base))
+            .bearer_auth(&owner_token)
+            .send(),
+    );
+    let status = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(status["payload"]["op"], "auth-status");
+    assert_eq!(status["payload"]["providerId"], "remote-codex");
+    ws_send(&mut paired_ws, json!({"type":"provider.op-response", "payload":{
+        "requestId":status["payload"]["requestId"], "result":{"authenticated":true,"detail":"Ready"}}})).await;
+    let body = listing
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let rows = body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["id"] == "remote-codex")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["nodeId"], "remote-node-1");
+    assert_eq!(rows[0]["available"], true);
+    assert_eq!(
+        body["remoteProviders"][0]["providers"],
+        json!(["jait", "remote-codex"])
+    );
+    let listing = http
+        .get(format!("{}/api/providers", gw.base))
+        .bearer_auth(&foreign_token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(listing["remoteProviders"], json!([]));
+    assert!(!listing.to_string().contains("remote-codex"));
+    let models = tokio::spawn(http.get(&models_url).bearer_auth(&owner_token).send());
+    let request = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(request["payload"]["op"], "list-models");
+    assert_eq!(request["payload"]["providerId"], "remote-codex");
+    assert_eq!(request["payload"]["providerType"], "codex");
+    ws_send(&mut paired_ws,json!({"type":"provider.op-response","payload":{
+        "requestId":request["payload"]["requestId"],"result":{"data":[{"id":"m","displayName":"Model"},{"id":"n","hidden":true}]}}})).await;
+    let body = models
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(body, json!({"models":[{"id":"m","name":"Model"}]}));
+
+    let auth = |path: &str| {
+        let url = format!("{auth_url}/{path}?nodeId=gateway");
+        if path == "status" {
+            http.get(url)
+        } else {
+            http.post(url)
+        }
+        .bearer_auth(&owner_token)
+    };
+    let bad_code = auth("login/input")
+        .json(&json!({"code":"  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_code.status(), 400);
+    let status = tokio::spawn(auth("status").send());
+    remote_account_reply(
+        &mut paired_ws,
+        "auth-status",
+        json!({"authenticated":false,"username":"saved", "accessToken":"ignored"}),
+    )
+    .await;
+    let status = status
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(status["authenticated"], false);
+    assert_eq!(status["username"], "saved");
+    assert!(status.get("accessToken").is_none());
+    let login = tokio::spawn(auth("login").send());
+    remote_account_reply(&mut paired_ws,"start-login",json!({"ok":true,"status":"started","providerId":"spoof","userCode":"DEVICE-TEST","verificationUri":"https://example.test/verify","requiresCodeInput":true,"rawOutput":"ignored"})).await;
+    let body = login
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(body["providerId"], "remote-codex");
+    assert_eq!(body["userCode"], "DEVICE-TEST");
+    assert!(body.get("rawOutput").is_none());
+    remote_account_reply(&mut paired_ws, "auth-status", json!({"authenticated":true})).await;
+    let changed = ws_wait_type(&mut owner_ws, "provider.auth.changed").await;
+    assert_eq!(changed["payload"]["providerId"], "remote-codex");
+    let code = tokio::spawn(
+        auth("login/input")
+            .json(&json!({"code":"  test-input  "}))
+            .send(),
+    );
+    let payload = remote_account_reply(
+        &mut paired_ws,
+        "login-input",
+        json!({"ok": true, "echo":"test-input"}),
+    )
+    .await;
+    assert_eq!(payload["input"], "test-input");
+    assert_eq!(
+        code.await.unwrap().unwrap().json::<Value>().await.unwrap(),
+        json!({"ok":true})
+    );
+    let logout = tokio::spawn(auth("logout").send());
+    remote_account_reply(
+        &mut paired_ws,
+        "logout",
+        json!({"ok":true,"status":"completed"}),
+    )
+    .await;
+    assert_eq!(logout.await.unwrap().unwrap().status(), 200);
+
+    // The device cannot return a stale result after the account was moved.
+    let stale = tokio::spawn(http.get(&models_url).bearer_auth(&owner_token).send());
+    let req = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(req["payload"]["op"], "list-models");
+    let move_account = |node: &str| {
+        let db = rusqlite::Connection::open(&gw.db_path).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE provider_accounts SET node_id=?1 WHERE id='remote-codex'",
+                [node]
+            )
+            .unwrap(),
+            1
+        );
+    };
+    move_account("other-device");
+    ws_send(
+        &mut paired_ws,
+        json!({"type":"provider.op-response", "payload":{
+        "requestId":req["payload"]["requestId"],"result":[{"id":"stale-device-model"}]}}),
+    )
+    .await;
+    let stale = stale.await.unwrap().unwrap();
+    assert!(!stale.status().is_success());
+    assert!(!stale.text().await.unwrap().contains("stale-device-model"));
+    move_account("remote-node-1");
 
     let update_request = tokio::spawn(http.post(update_url).bearer_auth(&owner_token).send());
     let update = ws_wait_type(&mut paired_ws, "provider.op-request").await;

@@ -58,7 +58,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_96_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_129_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -84,6 +84,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -94,6 +95,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -102,7 +106,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -120,7 +124,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -145,8 +149,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -166,17 +170,17 @@ await (async()=>{
     const reopened = await open();
     __jait_capture(7, (reopened.statusCode));
     __jait_capture(8, (reopened.json().sessionId), (sessionId));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_116_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_149_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -202,6 +206,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -212,6 +217,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -220,7 +228,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -238,7 +246,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -263,8 +271,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -287,17 +295,17 @@ await (async()=>{
     __jait_capture(6, (oldest.messages.map((m: { id: string }) => m.id)));
     __jait_capture(7, (oldest.hasMore));
     __jait_capture(8, ((await snapshot()).messages));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_138_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_171_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -323,6 +331,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -333,6 +342,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -341,7 +353,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -359,7 +371,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -384,8 +396,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -399,17 +411,17 @@ await (async()=>{
     __jait_capture(5, ((await create("Invalid", ["missing"])).statusCode));
     __jait_capture(6, ((await create("Empty", [])).statusCode));
     __jait_capture(7, ((await app.inject({ method: "POST", url: "/api/team-rooms", payload: { name: "No auth", memberIds: ["Developer"] } })).statusCode));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_151_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_184_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -435,6 +447,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -445,6 +458,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -453,7 +469,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -471,7 +487,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -496,8 +512,134 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
+try {
+await (async()=>{
+
+    const profiles = new ThreadService(opened.db);
+    profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id: "Solo", name: "Solo", persona: "Works alone.", avatar: "Nova", providerId: "codex",
+      repositoryIds: [], skillIds: [], allowedTools: [], requiresApproval: true, paused: false,
+      schedule: { kind: "adaptive", rules: "" }, notificationChannels: [], notificationEvents: [],
+    }));
+    const solo = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Solo" } });
+    __jait_capture(1, (solo.statusCode));
+    __jait_capture(2, (solo.json().error));
+
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { name: "Temporary", memberIds: ["Developer"] } });
+    __jait_capture(3, (created.statusCode));
+    const temporaryId = created.json().room.id;
+    __jait_capture(4, ((await app.inject({ method: "DELETE", url: "/api/team-rooms/" + temporaryId, headers })).statusCode));
+    __jait_capture(5, ((await app.inject({ method: "GET", url: "/api/team-rooms/" + temporaryId, headers })).statusCode));
+    __jait_capture(6, ((await app.inject({ method: "DELETE", url: "/api/team-rooms/" + temporaryId, headers })).statusCode));
+    const outsider = users.createUser("Room outsider", "test-password");
+    const outsiderHeaders = { authorization: "Bearer " + await signAuthToken(outsider, config.jwtSecret) };
+    const foreign = await app.inject({ method: "DELETE", url: "/api/team-rooms/" + roomId, headers: outsiderHeaders });
+    __jait_capture(7, (foreign.statusCode));
+
+})();
+
+} finally {
+await __jait_hook_5465();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_207_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  approvalForPrompt?: string;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3702 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -506,17 +648,17 @@ await (async()=>{
     __jait_capture(1, (response.statusCode));
     __jait_capture(2, (response.json().message.recipientIds));
     __jait_capture(3, (response.json().message.attachments[0].name));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_159_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_215_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -542,6 +684,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -552,6 +695,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -560,7 +706,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -578,7 +724,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -603,14 +749,14 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
     const session = sessions.create({ userId: user.id, name: "Mixed identities" });
     const send = (id: string) => app.inject({ method: "POST", url: "/api/chat", headers,
-      payload: { sessionId: session.id, content: "Check this", personaAgentId: id, provider: "jait", model: "wrong-model", runtimeMode: "full-access" } });
+      payload: { sessionId: session.id, content: "Check this", personaAgentId: id, provider: "jait", model: "wrong-model", runtimeMode: "supervised" } });
     const response = await send("Developer");
     __jait_capture(1, (response.statusCode));
     __jait_capture(2, (response.body));
@@ -638,17 +784,17 @@ await (async()=>{
     __jait_capture(13, (provider.startSession.mock.calls));
     __jait_capture(14, (provider.sendTurn.mock.calls[4]?.[1]));
     __jait_captureType(15, (JSON.parse(sessions.getById(session.id, user.id)!.metadata!).chatPersonaAgentId));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_192_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_248_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -674,6 +820,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -684,6 +831,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -692,7 +842,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -710,7 +860,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -735,8 +885,123 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
+try {
+await (async()=>{
+
+    const session = sessions.create({ userId: user.id, name: "Agent approval" });
+    provider.approvalForPrompt = "Check approval handling";
+    const response = await app.inject({ method: "POST", url: "/api/chat", headers,
+      payload: { sessionId: session.id, content: provider.approvalForPrompt, personaAgentId: "Developer", runtimeMode: "supervised" } });
+
+    __jait_capture(1, (response.statusCode));
+    __jait_capture(2, (provider.startSession.mock.calls[0]?.[0]));
+    __jait_capture(3, (provider.respondToApproval.mock.calls), (["provider-" + session.id,"provider-approval",false]));
+    __jait_capture(4, (response.body));
+
+})();
+
+} finally {
+await __jait_hook_5465();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_260_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  approvalForPrompt?: string;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3702 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -753,17 +1018,17 @@ await (async()=>{
     }
     __jait_capture(2, (provider.startSession.mock.calls));
     __jait_capture(3, (opened.db.select().from(messages).where(eq(messages.sessionId, session.id)).all()));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_208_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_276_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -789,6 +1054,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -799,6 +1065,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -807,7 +1076,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -825,7 +1094,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -850,8 +1119,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -869,17 +1138,17 @@ await (async()=>{
       state.set(session.id, { queued_messages: null });
     } finally { __chatTestUtils.activeStreams.delete(session.id); }
 
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_225_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_293_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -905,6 +1174,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -915,6 +1185,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -923,7 +1196,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -941,7 +1214,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -966,8 +1239,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -975,7 +1248,7 @@ await (async()=>{
     const state = new SessionStateService(opened.db);
     state.set(session.id, { "chat.activeTurn": {
       turnId: "persona-turn-before-outage", startedAt: new Date().toISOString(), mode: "agent", responseStyle: "normal",
-      personaAgentId: "QA", provider: "codex", runtimeMode: "full-access", model: "wrong-model",
+      personaAgentId: "QA", provider: "codex", runtimeMode: "supervised", model: "wrong-model",
     } });
     provider.beforeSend = () => {
       __jait_capture(1, (getPersonaChatRuntime(user.id, "QA")));
@@ -989,17 +1262,17 @@ await (async()=>{
     __jait_capture(8, (provider.startSession.mock.calls[0]?.[0]));
     __jait_capture(9, (provider.sendTurn.mock.calls[0]?.[1]));
     __jait_capture(10, (opened.db.select().from(messages).where(eq(messages.sessionId, session.id)).all().filter(row => row.role === "assistant" && row.persona).map(row => JSON.parse(row.persona!).id)));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_246_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_314_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1025,6 +1298,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1035,6 +1309,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1043,7 +1320,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1061,7 +1338,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1086,8 +1363,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1104,7 +1381,9 @@ await (async()=>{
     __jait_capture(7, (state.messages.at(-1).workThreadId), (workId));
     __jait_capture(8, (state.deliveries[0]), ({ threadId: workId, threadStatus: "completed" }));
     __jait_captureType(9, (sessions.getById(workId)));
-    __jait_capture(10, (sendPush.mock.calls), ([user.id,`/threads?threadId=${workId}`]));
+    // Finishing agent work sends no automatic notification; agents write to
+    // the user explicitly with user.notify into their direct chat.
+    __jait_capture(10, (sendPush.mock.calls));
     // Repeating the request creates neither a second message nor work session.
     await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
       payload: { content: "Check this ticket", recipientIds: ["Developer"], clientKey: "ticket" } });
@@ -1114,17 +1393,17 @@ await (async()=>{
       payload: { content: "Retest the change", recipientIds: ["Developer"], targetSessionId: workId, clientKey: "retest" } });
     await vi.waitFor(async () => __jait_capture(12, ((await snapshot()).deliveries.at(-1)?.status)), { timeout: 10_000 });
     __jait_capture(13, ((await snapshot()).messages.filter((message: { kind: string }) => message.kind === "result")));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_275_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_342_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1150,6 +1429,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1160,6 +1440,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1168,7 +1451,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1186,7 +1469,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1211,8 +1494,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1226,7 +1509,7 @@ await (async()=>{
     const tool = registry.get("team.chat")!;
     const result = await tool.execute({ action: "send", roomId, content: "What remains?", kind: "question",
       recipientIds: ["Developer"], targetSessionId: threadId },
-    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask" });
+    { userId: user.id, sessionId: source.id, projectRoot: process.cwd(), actionId: "ask", runtimeMode: "full-access" });
     __jait_capture(3, (result.ok));
     await vi.waitFor(async () => {
       const history = await app.inject({ method: "GET", url: `/api/sessions/${source.id}/messages`, headers });
@@ -1235,17 +1518,17 @@ await (async()=>{
     __jait_capture(5, (provider.sendTurn.mock.calls));
     __jait_capture(6, (provider.startSession.mock.calls));
     __jait_captureType(7, (sessions.getById(threadId)));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_300_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_367_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1271,6 +1554,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1281,6 +1565,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1289,7 +1576,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1307,7 +1594,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1332,8 +1619,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1369,17 +1656,17 @@ await (async()=>{
     __jait_capture(11, (stopped.messages.some((message: { id: string }) => message.id === queued.messageId)));
     __jait_capture(12, (stopped.messages.some((message: { kind: string; parentMessageId?: string }) => message.kind === "result" && message.parentMessageId === queued.messageId)));
     pump.mockRestore();
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_335_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_402_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1405,6 +1692,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1415,6 +1703,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1423,7 +1714,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1441,7 +1732,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1466,8 +1757,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1486,17 +1777,17 @@ await (async()=>{
     // Recovery launches the manager too; await its terminal state before teardown.
     await vi.waitFor(async () => __jait_capture(4, ((await snapshot()).deliveries.every((item: {status: string}) =>
       !["queued", "running"].includes(item.status)))), { timeout: 10_000 });
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_353_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_420_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1522,6 +1813,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1532,6 +1824,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1540,7 +1835,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1558,7 +1853,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1583,8 +1878,235 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
+try {
+await (async()=>{
+
+    provider.replyContent = "";
+    let turns = 0;
+    provider.beforeSend = () => { turns++; if (turns >= 2) provider.replyContent = "Continued and finished."; };
+    await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
+      payload: { content: "Check the ticket", recipientIds: ["Developer"], clientKey: "empty-then-continue" } });
+    await vi.waitFor(async () => __jait_capture(1, ((await snapshot()).deliveries[0]?.status)), { timeout: 10_000 });
+    __jait_capture(2, (provider.sendTurn.mock.calls.length));
+    __jait_capture(3, ((await snapshot()).messages.at(-1).content));
+
+})();
+
+} finally {
+await __jait_hook_5465();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_431_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  approvalForPrompt?: string;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3702 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
+try {
+await (async()=>{
+
+    provider.sendTurn.mockRejectedValueOnce(new Error("A turn is already in progress for this Jait session."));
+    await app.inject({ method: "POST", url: "/api/team-rooms/" + roomId + "/messages", headers,
+      payload: { content: "Check the ticket", recipientIds: ["Developer"], clientKey: "busy-then-ok" } });
+    await vi.waitFor(async () => __jait_capture(1, ((await snapshot()).deliveries[0]?.status)), { timeout: 10_000 });
+    __jait_capture(2, (provider.sendTurn.mock.calls.length));
+    __jait_capture(3, ((await snapshot()).messages.at(-1)));
+    __jait_capture(4, ((await snapshot()).deliveries.some((item: { status: string }) => item.status === "failed")));
+
+})();
+
+} finally {
+await __jait_hook_5465();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_441_3": {
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
+  ...await importOriginal(),
+  generateChatNotificationDetail: async () => null,
+}));
+const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
+const { messages } = await import("../../../../packages/gateway/src/db/schema.js");
+const { MobilePushService } = await import("../../../../packages/gateway/src/services/mobile-push.js");
+const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
+const { __chatTestUtils, getPersonaChatRuntime } = await import("../../../../packages/gateway/src/routes/chat.js");
+const { EventEmitter } = await import("node:events");
+const { createServer } = await import("../../../../packages/gateway/src/server.js");
+const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
+const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
+const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
+const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ProviderRegistry } = await import("../../../../packages/gateway/src/providers/registry.js");
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
+class TeamProvider implements CliProviderAdapter {
+  readonly id = "codex" as const;
+  readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
+  beforeSend?: () => void;
+  approvalForPrompt?: string;
+  progressContent?: string;
+  replyContent = "Work checked and ready.";
+  private events = new EventEmitter();
+  startSession = vi.fn(async (options: StartSessionOptions): Promise<ProviderSession> => ({
+    id: "provider-" + options.threadId, providerId: this.id, threadId: options.threadId,
+    status: "running", runtimeMode: options.mode, startedAt: new Date().toISOString(),
+  }));
+  sendTurn = vi.fn(async (sessionId: string, _content: string) => {
+    this.beforeSend?.();
+    setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
+      if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
+      if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
+      this.events.emit("event", { type: "turn.completed", sessionId });
+    }, 0);
+  });
+  stopSession = vi.fn(async () => {});
+  interruptTurn = vi.fn(async () => {});
+  checkAvailability = async () => true;
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
+  onEvent(handler: (event: ProviderEvent) => void) {
+    this.events.on("event", handler); return () => this.events.off("event", handler);
+  }
+}
+/*__jait_scope_open__*/{
+let opened: Awaited<ReturnType<typeof openDatabase>>;
+let app: Awaited<ReturnType<typeof createServer>>;
+let users: UserService;
+let sessions: SessionService;
+let user: ReturnType<UserService["createUser"]>;
+let headers: { authorization: string };
+let provider: TeamProvider;
+const sendPush = vi.fn<MobilePushService["sendChatCompleted"]>();
+let registry: ToolRegistry;
+let roomId: string;
+const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
+const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
+const __jait_hook_3702 = async () => {
+    opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
+    users = new UserService(opened.db); sessions = new SessionService(opened.db);
+    user = users.createUser("Jakob", "test-password");
+    headers = { authorization: "Bearer " + await signAuthToken(user, config.jwtSecret) };
+    const profiles = new ThreadService(opened.db);
+    for (const id of ["Scrum", "Developer", "QA"]) profiles.savePersonaAgent(user.id, personaAgentProfileSchema.parse({
+      id, name: id, persona: "Persona for " + id, role: id, reportsToId: id === "Scrum" ? null : "Scrum",
+      avatar: "Nova", providerId: "codex", model: "saved-model", requiresApproval: true, paused: false,
+      repositoryIds: [], skillIds: [], allowedTools: [], schedule: { kind: "adaptive", rules: "" },
+      notificationChannels: [], notificationEvents: [],
+    }));
+    provider = new TeamProvider();
+    const providers = new ProviderRegistry(); providers.register(provider);
+    registry = new ToolRegistry();
+    const mobilePush = new MobilePushService(opened.db, null);
+    sendPush.mockReset();
+    sendPush.mockImplementation(async () => 0);
+    mobilePush.sendChatCompleted = sendPush;
+    app = await createServer(config, { db: opened.db, userService: users, sessionService: sessions,
+      threadService: profiles, providerRegistry: providers, toolRegistry: registry, mobilePush, sessionState: new SessionStateService(opened.db) });
+    await app.ready();
+    const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
+    __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
+  };
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1597,17 +2119,17 @@ await (async()=>{
     __jait_capture(3, ((await tool.execute({ action: "send", roomId, content: "" }, context)).ok));
     const privateChat = sessions.create({ userId: "another-user" });
     __jait_capture(4, ((await tool.execute({ action: "send", roomId, content: "Spoof" }, { ...context, sessionId: privateChat.id })).ok));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_365_3": {
+case "tailstatic_packages_gateway_src_routes_team_chat_test_ts_453_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => ({
   ...await importOriginal(),
   generateChatNotificationDetail: async () => null,
@@ -1633,6 +2155,7 @@ class TeamProvider implements CliProviderAdapter {
   readonly id = "codex" as const;
   readonly info = { id: this.id, name: "Test", description: "Test", available: true, modes: ["full-access", "supervised"] as ("full-access" | "supervised")[] };
   beforeSend?: () => void;
+  approvalForPrompt?: string;
   progressContent?: string;
   replyContent = "Work checked and ready.";
   private events = new EventEmitter();
@@ -1643,6 +2166,9 @@ class TeamProvider implements CliProviderAdapter {
   sendTurn = vi.fn(async (sessionId: string, _content: string) => {
     this.beforeSend?.();
     setTimeout(() => {
+      if (this.approvalForPrompt && _content.includes(this.approvalForPrompt)) {
+        this.events.emit("event", { type: "tool.approval-required", sessionId, tool: "write", args: {}, requestId: "provider-approval" });
+      }
       if (this.progressContent) this.events.emit("event", { type: "message", sessionId, role: "assistant", content: this.progressContent });
       if (this.replyContent) this.events.emit("event", { type: "token", sessionId, content: this.replyContent });
       this.events.emit("event", { type: "turn.completed", sessionId });
@@ -1651,7 +2177,7 @@ class TeamProvider implements CliProviderAdapter {
   stopSession = vi.fn(async () => {});
   interruptTurn = vi.fn(async () => {});
   checkAvailability = async () => true;
-  respondToApproval = async () => {};
+  respondToApproval = vi.fn(async (_sessionId: string, _requestId: string, _approved: boolean) => {});
   onEvent(handler: (event: ProviderEvent) => void) {
     this.events.on("event", handler); return () => this.events.off("event", handler);
   }
@@ -1669,7 +2195,7 @@ let registry: ToolRegistry;
 let roomId: string;
 const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent", nodeEnv: "test" };
 const snapshot = async () => (await app.inject({ method: "GET", url: "/api/team-rooms/" + roomId, headers })).json();
-const __jait_hook_3379 = async () => {
+const __jait_hook_3702 = async () => {
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     users = new UserService(opened.db); sessions = new SessionService(opened.db);
     user = users.createUser("Jakob", "test-password");
@@ -1694,8 +2220,8 @@ const __jait_hook_3379 = async () => {
     const created = await app.inject({ method: "POST", url: "/api/team-rooms", headers, payload: { agentId: "Developer", sourceSessionId: sessions.create({ userId: user.id, projectPath: "/tmp" }).id } });
     __jait_capture(0, (created.statusCode)); roomId = created.json().room.id;
   };
-const __jait_hook_5142 = async () => { await app.close(); opened.sqlite.close(); };
-await __jait_hook_3379();
+const __jait_hook_5465 = async () => { await app.close(); opened.sqlite.close(); };
+await __jait_hook_3702();
 try {
 await (async()=>{
 
@@ -1707,11 +2233,11 @@ await (async()=>{
       payload: { content: "Bad target", clientKey: "invalid", recipientIds: ["foreign-agent"] } });
     __jait_capture(3, (bad.statusCode));
     __jait_capture(4, ((await snapshot()).deliveries));
-  
+
 })();
 
 } finally {
-await __jait_hook_5142();
+await __jait_hook_5465();
 }
 }
 

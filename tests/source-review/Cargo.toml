@@ -10,6 +10,10 @@ autotests = false
 name = "source_review"
 path = "../contract/tests/source_review.rs"
 
+[lib]
+name = "jait_contract_cache"
+path = "../contract/src/bun_cache.rs"
+
 [dependencies]
 anyhow = { version = "=1.0.104" }
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }

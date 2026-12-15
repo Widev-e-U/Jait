@@ -672,6 +672,16 @@
   }
 }
 
+/* Match the composer's 44px icon buttons. Leave room to shrink to 40px
+   when both the native recording and update controls are present. */
+@media (max-width: 639px) {
+  .mobile-header-safe-area button[aria-label]:not([data-agent-control]) {
+    flex: 0 1 2.75rem;
+    width: 2.75rem;
+    min-width: 2.5rem;
+  }
+}
+
 /* The phone browser toolbar keeps every action on one row. */
 @media (max-width: 639px) {
   [data-browser-toolbar] button[aria-label] {

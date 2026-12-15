@@ -2178,6 +2178,29 @@ describe("thread.control tool", () => {
     }
   });
 
+  it("filters a session's thread list by owner and summarizes the visible model", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const threadService = new ThreadService(db);
+      const tool = createThreadControlTool({ threadService, providerRegistry: new ProviderRegistry() });
+      const context = makeContext();
+      for (const userId of [context.userId, "other"]) {
+        threadService.create({ userId, title: "Session work", sessionId: context.sessionId, providerId: "jait", model: `model-${userId}`, workingDirectory: process.cwd() });
+      }
+      const result = await tool.execute({ action: "list", sessionId: context.sessionId }, context);
+      expect(result.message).toContain("model-user-1");
+      expect(result.message).not.toContain("model-other");
+      expect(result.data).toMatchObject({ threads: [{ userId: context.userId }] });
+      const [own] = threadService.list(context.userId);
+      threadService.addActivity(own!.id, "session", "Owner update");
+      const activities = await tool.execute({ action: "activities", threadId: own!.id, limit: 1 }, context);
+      expect(activities.message).toContain("Owner update");
+      expect(await tool.execute({ action: "activities", threadId: own!.id }, makeContext("other")))
+        .toMatchObject({ ok: false, message: "Thread not found." });
+    } finally { sqlite.close(); }
+  });
+
   it("is registered in the tool registry when thread deps are provided", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

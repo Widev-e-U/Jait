@@ -420,13 +420,12 @@ fn replay(steps: Value) -> Value {
 
 // ---------------------------------------------------------------- metadata
 
+#[path = "support/user_ask_metadata.rs"]
+mod user_ask_metadata;
+
 #[test]
-fn metadata_is_exactly_the_constructor_definition() {
+fn shared_metadata_matches_the_constructor_definition() {
     let reference = reference(json!({"op": "nativeask.metadata"}));
-    assert_eq!(
-        serde_json::to_value(user_ask::metadata()).unwrap(),
-        reference
-    );
 
     let parameters = &reference["parameters"];
     assert_eq!(parameters["type"], "object");
@@ -450,6 +449,7 @@ fn metadata_is_exactly_the_constructor_definition() {
             .contains("MCP calls may return pending with a requestId")
     );
     assert_eq!(reference["name"], "user.ask");
+    user_ask_metadata::assert_shared_metadata(user_ask::metadata(), reference);
 }
 
 // ---------------------------------------------------------------- scenarios

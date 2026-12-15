@@ -7,6 +7,7 @@ import {
   loadDatabaseRetentionPolicy,
   type DatabaseRetentionPolicy,
 } from "../../../../packages/gateway/src/services/database-retention.js";
+import { scheduleDatabaseRetention } from "../../../../packages/gateway/src/services/database-retention-scheduler.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -48,7 +49,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_63_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_64_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -76,7 +77,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -94,11 +95,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -121,17 +122,17 @@ await (async()=>{
       "SELECT context_flow AS contextFlow FROM messages WHERE id = ?",
     ).get("message-dry") as { contextFlow: string };
     __jait_capture(2, (row.contextFlow), (contextFlow));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_85_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_86_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -159,7 +160,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -177,11 +178,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -211,17 +212,17 @@ await (async()=>{
     __jait_capture(4, (status("session-fresh")));
     __jait_capture(5, (status("session-viewed")));
     __jait_capture(6, (status("session-running")));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_114_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_115_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -249,7 +250,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -267,11 +268,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -284,17 +285,17 @@ await (async()=>{
 
     __jait_capture(0, (inspect.mock.calls));
     __jait_capture(1, (report.dryRun));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_126_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_127_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -322,7 +323,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -340,11 +341,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -371,17 +372,17 @@ await (async()=>{
       retentionCompacted: true,
       truncatedBytes: Buffer.byteLength(contextFlow, "utf8"),
     }));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_152_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_153_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -409,7 +410,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -427,11 +428,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -595,17 +596,17 @@ await (async()=>{
 
     const second = await service.runOnce({ dryRun: false, maxBatches: 100, now: NOW });
     __jait_capture(18, (Object.values(second.processed).every((count) => count === 0)));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_333_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_334_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -633,7 +634,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -651,11 +652,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -693,17 +694,17 @@ await (async()=>{
     __jait_capture(1, (sqlite.prepare(
       "SELECT id FROM agent_thread_activities WHERE id = 'unknown-transient-looking'",
     ).get()));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_370_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_371_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -731,7 +732,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -749,11 +750,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -791,17 +792,17 @@ await (async()=>{
     __jait_captureType(2, (sqlite.prepare(
       "SELECT rowid FROM agent_thread_activities_fts WHERE activity_id = 'legacy-index-noise'",
     ).get() ?? undefined));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_407_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_408_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -829,7 +830,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -847,11 +848,11 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
@@ -861,17 +862,17 @@ await (async()=>{
       JAIT_RETENTION_AUDIT_ROW_DAYS: "365",
       JAIT_RETENTION_CONTEXT_FLOW_DAYS: "0",
     })));
-  
+
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_database_retention_test_ts_428_3": {
+case "tailstatic_packages_gateway_src_services_database_retention_test_ts_429_3": {
 
 
 const NOW = new Date("2026-08-11T12:00:00.000Z");
@@ -899,7 +900,7 @@ let db: JaitDB;
 let sqlite: Database;
 let completedThreadId: string;
 let runningThreadId: string;
-const __jait_hook_1096 = async () => {
+const __jait_hook_1175 = async () => {
     const opened = await openDatabase(":memory:");
     db = opened.db;
     sqlite = opened.sqlite;
@@ -917,26 +918,24 @@ const __jait_hook_1096 = async () => {
     threads.update(completedThreadId, { status: "completed" });
     threads.update(runningThreadId, { status: "running" });
   };
-const __jait_hook_1632 = () => {
+const __jait_hook_1711 = () => {
     vi.useRealTimers();
     sqlite.close();
   };
-await __jait_hook_1096();
+await __jait_hook_1175();
 try {
 await (async()=>{
 
     vi.useFakeTimers();
-    const service = new DatabaseRetentionService(sqlite, policy());
+    const stop = scheduleDatabaseRetention("unused.db", policy());
+    __jait_capture(0, (vi.getTimerCount()));
+    stop();
+    __jait_capture(1, (vi.getTimerCount()));
 
-    __jait_capture(0, (service.start()));
-    __jait_capture(1, (service.start()));
-    service.stop();
-    __jait_capture(2, (vi.getTimerCount()));
-  
 })();
 
 } finally {
-await __jait_hook_1632();
+await __jait_hook_1711();
 }
 }
 

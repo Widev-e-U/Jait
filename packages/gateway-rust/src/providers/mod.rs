@@ -1,6 +1,5 @@
 //! Model/provider protocols and capabilities belong here, behind a common stream API.
 //! Reuse pooled HTTP clients; use local protocol peers for deterministic acceptance.
-//! Provider adapters and outbound clients remain unported.
 
 pub mod acp_terminal;
 pub mod jait_mcp;
@@ -37,6 +36,7 @@ pub mod context_control;
 
 pub mod steering_dispatcher;
 
+pub(crate) mod account_process;
 pub mod acp_adapter;
 pub mod acp_provider;
 pub mod db_accounts;

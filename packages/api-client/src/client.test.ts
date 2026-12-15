@@ -262,3 +262,18 @@ describe("@jait/api-client", () => {
     });
   });
 });
+
+it("encodes chat usage filters, omits empty values and forwards cancellation", async () => {
+  const request = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ buckets: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  try {
+    const client = makeClient();
+    const signal = new AbortController().signal;
+    await expect(client.getChatUsageHistory("week", signal, { model: "a/b & c", provider: "" }))
+      .resolves.toEqual({ buckets: [] });
+    expect(request).toHaveBeenCalledWith("http://localhost:8000/api/chat/usage?period=week&model=a%2Fb+%26+c",
+      expect.objectContaining({ signal, credentials: "include" }));
+    await expect(client.getChatUsageHistory("month")).rejects.toThrow("Failed to load chat usage (503)");
+  } finally { request.mockRestore(); }
+});

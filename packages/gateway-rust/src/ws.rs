@@ -1334,6 +1334,13 @@ struct HubInner {
     stopped: bool,
 }
 
+/// A delivery callback scoped to the owner and connection that subscribed.
+struct OwnerSnapshot<F> {
+    owner: String,
+    session_id: Option<String>,
+    enqueue: F,
+}
+
 /// The gateway websocket hub.
 pub struct WsHub {
     config: WsHubConfig,
@@ -1538,19 +1545,18 @@ impl WsHub {
         Self::enqueue_client(&mut inner, client_id, envelope, scope)
     }
 
-    async fn send_thread_registry_snapshot(self: &Arc<Self>, client_id: &str) {
+    /// Pin owner and connection generation before scheduling a database read.
+    fn owner_snapshot(
+        self: &Arc<Self>,
+        client_id: &str,
+    ) -> Option<OwnerSnapshot<impl FnOnce(Value) + Clone + Send + 'static + use<>>> {
         let (owner, generation, session_id) = {
             let inner = self.inner.lock().expect("hub state");
-            let Some(client) = inner
+            let client = inner
                 .clients
                 .get(client_id)
-                .filter(|client| Self::credential_current(client) && client.node.is_none())
-            else {
-                return;
-            };
-            let Some(owner) = client.user_id.clone() else {
-                return;
-            };
+                .filter(|client| Self::credential_current(client) && client.node.is_none())?;
+            let owner = client.user_id.clone()?;
             (owner, client.generation, client.session_id.clone())
         };
         let scope = DeliveryScope::OwnerSessions {
@@ -1570,6 +1576,34 @@ impl WsHub {
                     Self::enqueue_client(&mut inner, &client_id, message, scope);
                 }
             }
+        };
+        Some(OwnerSnapshot {
+            owner,
+            session_id,
+            enqueue,
+        })
+    }
+
+    async fn send_agent_control_snapshot(self: &Arc<Self>, client_id: &str) {
+        if let Some(authority) = &self.config.session_authority
+            && let Some(OwnerSnapshot { owner, enqueue, .. }) = self.owner_snapshot(client_id)
+        {
+            authority
+                .publish_agent_control_snapshot(owner, move |state| {
+                    enqueue(envelope("agent.halted", Some(""), json!(state)));
+                })
+                .await;
+        }
+    }
+
+    async fn send_thread_registry_snapshot(self: &Arc<Self>, client_id: &str) {
+        let Some(OwnerSnapshot {
+            owner,
+            session_id,
+            enqueue,
+        }) = self.owner_snapshot(client_id)
+        else {
+            return;
         };
         if let Some(authority) = &self.config.session_authority {
             let publish = enqueue.clone();
@@ -4472,6 +4506,8 @@ async fn handle_message(
                 send_session_wait_snapshot(hub, client_id, &waits).await;
             } else if resource == "root:/nodes" {
                 hub.send_node_registry_snapshot(client_id);
+            } else if resource == "root:/agent-control" {
+                hub.send_agent_control_snapshot(client_id).await;
             } else if resource == "root:/threads" {
                 hub.send_thread_registry_snapshot(client_id).await;
             } else if resource == "root:/streaming-sessions" {

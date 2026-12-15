@@ -45,3 +45,18 @@ describe("wake candidate endpoint", () => {
     await app.close();
   });
 });
+
+it("validates speech and forwards only boolean session state changes", async () => {
+  const app = Fastify();
+  const voice = { speak: vi.fn(input => input), updateState: vi.fn((_id, input) => input) };
+  registerVoiceRoutes(app, voice as unknown as Parameters<typeof registerVoiceRoutes>[1], {} as Parameters<typeof registerVoiceRoutes>[2]);
+  try {
+    const url = "/api/voice/speak";
+    expect((await app.inject({ method: "POST", url })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url, payload: { text: " hello ", sessionId: "s" } })).json()).toEqual({ text: "hello", sessionId: "s" });
+    for (const payload of [{ wakeWordEnabled: true, talkModeEnabled: false, listening: true }, { listening: "yes" }]) {
+      const response = await app.inject({ method: "PATCH", url: "/api/voice/state/s", payload });
+      expect(response.json().state).toEqual(typeof payload.listening === "string" ? {} : payload);
+    }
+  } finally { await app.close(); }
+});

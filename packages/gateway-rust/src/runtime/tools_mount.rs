@@ -34,16 +34,19 @@ struct ToolsState {
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
     calendar: Arc<crate::tools::calendar::CalendarTools>,
+    browser_tools: super::browser_tools::BrowserTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
 
-pub fn tools_routes(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tools_routes(
     auth: &AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     messenger: Arc<MessengerBridge>,
     calendar: Arc<crate::tools::calendar::CalendarTools>,
+    browser_tools: super::browser_tools::BrowserTools,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> Router {
     Router::new()
@@ -56,6 +59,7 @@ pub fn tools_routes(
             ws_hub,
             messenger,
             calendar,
+            browser_tools,
             chat_terminals,
         })
 }
@@ -403,6 +407,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             decision_db: Some(state.auth.worker()),
             messenger: Some(state.messenger.clone()),
             calendar: Some(state.calendar.clone()),
+            browser_tools: Some(state.browser_tools.clone()),
             terminals: state.chat_terminals.clone(),
             ..Default::default()
         },

@@ -14,6 +14,26 @@ beforeEach(async () => {
 })
 afterEach(async () => { await rm(cwd, { recursive: true, force: true }) })
 describe('Git status as the canonical file list', () => {
+  it('round trips local identity, branch and staging changes', async () => {
+    const service = new GitService()
+    expect(await service.getIdentity(cwd)).toEqual({ name: 'Test', email: 'test@example.com' })
+    expect(await service.setIdentity(cwd, 'Another Author', 'author@example.com')).toEqual({
+      name: 'Another Author', email: 'author@example.com',
+    })
+    await service.createBranch(cwd, 'review')
+    const currentBranch = () => execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8' }).trim()
+    expect(currentBranch()).toBe('review')
+    await service.checkout(cwd, 'main')
+    await service.deleteBranch(cwd, 'review')
+    expect(currentBranch()).toBe('main')
+    expect(execFileSync('git', ['branch', '--list', 'review'], { cwd, encoding: 'utf8' })).toBe('')
+    await writeFile(join(cwd, 'base.txt'), 'updated')
+    await service.stage(cwd, ['base.txt'])
+    const staged = () => execFileSync('git', ['diff', '--cached', '--name-only'], { cwd, encoding: 'utf8' }).trim()
+    expect(staged()).toBe('base.txt')
+    await service.unstage(cwd, ['base.txt'])
+    expect(staged()).toBe('')
+  })
   it('enumerates nested untracked files and preserves special names in status and lazy diffs', async () => {
     await mkdir(join(cwd, 'new'))
     const names = ['new/a.txt', 'new/b.txt', ' space\tnewline\n.txt']

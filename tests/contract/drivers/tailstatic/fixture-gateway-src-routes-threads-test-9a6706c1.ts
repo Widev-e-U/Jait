@@ -17,7 +17,7 @@ import { SessionStateService } from "../../../../packages/gateway/src/services/s
 import { SkillRegistry } from "../../../../packages/gateway/src/skills/index.js";
 import { ThreadService } from "../../../../packages/gateway/src/services/threads.js";
 import { UserService } from "../../../../packages/gateway/src/services/users.js";
-import { registerThreadRoutes } from "../../../../packages/gateway/src/routes/threads.js";
+import { registerThreadRoutes, selectThreadSnapshotThreads } from "../../../../packages/gateway/src/routes/threads.js";
 import type { WsControlPlane } from "../../../../packages/gateway/src/ws.js";
 import { interventionRunResumeRegistry } from "../../../../packages/gateway/src/services/intervention-run-resume.js";
 import { vi } from '../tailmock.ts';
@@ -61,7 +61,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_106_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_109_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -88,6 +88,417 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const thread = (id: string) => ({ id });
+
+try {
+await (async()=>{
+
+    // A long turn never advances its row updated_at, so the running thread is
+    // older than every recent thread — it must still be in the snapshot.
+    const recent = Array.from({ length: 11 }, (_, i) => thread(`recent-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads([thread("running-old")], recent, 10);
+    __jait_capture(1, (threads.map((t) => t.id)), (["running-old", ...recent.slice(0, 9).map((t) => t.id)]));
+    __jait_capture(2, (hasMore));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_118_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const thread = (id: string) => ({ id });
+
+try {
+await (async()=>{
+
+    const running = Array.from({ length: 12 }, (_, i) => thread(`run-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads(running, [thread("done-1")], 10);
+    __jait_capture(1, (threads.map((t) => t.id)), ([...running.map((t) => t.id), "done-1"].slice(0, 12)));
+    __jait_capture(2, (threads));
+    __jait_capture(3, (hasMore));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_126_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const thread = (id: string) => ({ id });
+
+try {
+await (async()=>{
+
+    const { threads, hasMore } = selectThreadSnapshotThreads(
+      [thread("a")],
+      [thread("a"), thread("b")],
+      10,
+    );
+    __jait_capture(1, (threads.map((t) => t.id)));
+    __jait_capture(2, (hasMore));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_136_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const thread = (id: string) => ({ id });
+
+try {
+await (async()=>{
+
+    const recent = Array.from({ length: 11 }, (_, i) => thread(`r-${i}`));
+    const { threads, hasMore } = selectThreadSnapshotThreads([], recent, 10);
+    __jait_capture(1, (threads));
+    __jait_capture(2, (hasMore));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_145_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -178,7 +589,7 @@ await (async()=>{
     __jait_capture(9, (threadService.getActivities(thread.id).filter((activity) => activity.kind === "tool.approval-response")));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
@@ -188,7 +599,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_140_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_179_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -215,6 +626,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -298,7 +710,7 @@ await (async()=>{
       __jait_capture(5, (provider.sendTurn.mock.calls[1]?.[1]));
       __jait_capture(6, (provider.sendTurn.mock.calls[1]?.[1]));
     } finally { await app.close(); sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -308,7 +720,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each0": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_207_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -335,6 +747,238 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const thread = service.create({ userId: "user-1", title: "Blocked fixture", providerId: "jait", workingDirectory: process.cwd(), model: "mock-model" });
+    service.addActivity(thread.id, "message", "Remember the parser accepts UTF-8", { role: "user", content: "Remember the parser accepts UTF-8" });
+    service.update(thread.id, { status: "blocked", providerSessionId: "dead-session", error: "Execution blocked: fixture" });
+    const provider = new MockThreadProvider("jait");
+    provider.hasSession.mockReturnValue(false);
+    const registry = new ProviderRegistry(); registry.register(provider);
+    const app = Fastify(); const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const followup = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Continue with the parser", titleTask: "" } });
+      __jait_capture(1, (followup.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      __jait_capture(2, (provider.startSessionCalls));
+      __jait_capture(3, (provider.sendTurn.mock.calls[0]?.[1]));
+      __jait_capture(4, (provider.sendTurn.mock.calls[0]?.[1]));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_230_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const dead = service.create({ userId: "user-1", title: "Zombie", providerId: "jait", workingDirectory: process.cwd() });
+    service.update(dead.id, { status: "running", providerSessionId: "dead-session" });
+    const alive = service.create({ userId: "user-1", title: "Alive", providerId: "jait", workingDirectory: process.cwd() });
+    service.update(alive.id, { status: "running", providerSessionId: "alive-session" });
+    const provider = new MockThreadProvider("jait");
+    provider.hasSession.mockImplementation((sessionId: string) => sessionId === "alive-session");
+    const registry = new ProviderRegistry(); registry.register(provider);
+    const app = Fastify(); const config = loadConfig();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const reconcile = (app as unknown as { reconcileDeadThreadSessions?: () => number }).reconcileDeadThreadSessions;
+      __jait_capture(1, (typeof reconcile));
+      __jait_capture(2, (reconcile!()));
+      __jait_capture(3, (service.getById(dead.id)?.status));
+      __jait_captureType(4, (service.getById(dead.id)?.providerSessionId));
+      __jait_capture(5, (service.getById(alive.id)?.status));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each0": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -424,7 +1068,7 @@ await (async()=>{
         __jait_capture(4, (threadService.getExecutionCheckpoint(thread.id)?.calls));
       }
     } finally { await app.close(); sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -435,7 +1079,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each1": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -462,6 +1106,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -551,7 +1196,7 @@ await (async()=>{
         __jait_capture(4, (threadService.getExecutionCheckpoint(thread.id)?.calls));
       }
     } finally { await app.close(); sqlite.close(); }
-  
+
 })();
 
 } finally {
@@ -562,7 +1207,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_207_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_291_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -589,6 +1234,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -643,7 +1289,155 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const headers = await authHeader(config.jwtSecret, "owner");
+      const otherHeaders = await authHeader(config.jwtSecret, "foreign");
+      const thread = service.create({ userId: "owner", title: "History", providerId: "codex" });
+      const other = service.create({ userId: "owner", title: "Other thread", providerId: "codex" });
+      const output = "x".repeat(40_000);
+      const result = service.addActivity(thread.id, "tool.result", "Terminal result", { tool: "jait.terminal", data: { output } });
+      const transcript = `/api/threads/${thread.id}/activities`;
+      const detail = `${transcript}/${result.id}/tool-details`;
+      const page = await app.inject({ url: `${transcript}?view=transcript`, headers });
+      __jait_capture(1, (page.statusCode));
+      __jait_capture(2, (page.headers["cache-control"]));
+      __jait_capture(3, (page.json()), ({ activities: [{ id: result.id, detailsDeferred: true }], olderCursor: null }));
+      __jait_capture(4, (page.body), (output));
+      const full = await app.inject({ url: detail, headers });
+      __jait_capture(5, (full.statusCode));
+      __jait_capture(6, (full.headers["cache-control"]));
+      __jait_capture(7, (full.json()), ({ activity: { id: result.id, payload: { data: { output } } } }));
+      const legacy = await app.inject({ url: transcript, headers });
+      __jait_capture(8, (legacy.json()), ({ activities: [full.json().activity] }));
+      const trace = service.addActivity(thread.id, "context_flow", "Context", { rounds: [{ output }] });
+      const contextUrl = `${transcript}/${trace.id}/context-flow`;
+      const deferred = await app.inject({ url: `${transcript}?view=transcript&context=deferred`, headers });
+      __jait_capture(9, (deferred.json().activities.at(-1)), ({ id: trace.id, detailsDeferred: true }));
+      __jait_capture(10, (deferred.body), (output));
+      const context = await app.inject({ url: contextUrl, headers });
+      __jait_capture(11, (context.headers["cache-control"]));
+      __jait_capture(12, (context.json().activity.payload), ({ rounds: [{ output }] }));
+      for (const [url, access] of [
+        [detail, otherHeaders],
+        [contextUrl, otherHeaders],
+        [`${transcript}/${result.id}/context-flow`, headers],
+        [`/api/threads/${other.id}/activities/${trace.id}/context-flow`, headers],
+        [`/api/threads/${other.id}/activities/${result.id}/tool-details`, headers],
+        [`${transcript}?view=transcript`, otherHeaders],
+      ] as const) {
+        __jait_capture(13, ((await app.inject({ url, headers: access })).statusCode));
+      }
+      __jait_capture(14, ((await app.inject({ url: `${transcript}?view=transcript&before=invalid`, headers })).statusCode));
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_343_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -690,17 +1484,17 @@ await (async()=>{
       await app.close();
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each0": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -727,6 +1521,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -781,7 +1576,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 /*__jait_scope_open__*/{
@@ -812,18 +1607,18 @@ await (async()=>{
       await new Promise(resolve => setTimeout(resolve, 10));
       __jait_capture(3, (threadService.getById(thread.id)?.status));
     } finally { await app.close(); sqlite.close(); }
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each1": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each1": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -850,6 +1645,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -904,7 +1700,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 /*__jait_scope_open__*/{
@@ -935,18 +1731,18 @@ await (async()=>{
       await new Promise(resolve => setTimeout(resolve, 10));
       __jait_capture(3, (threadService.getById(thread.id)?.status));
     } finally { await app.close(); sqlite.close(); }
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_275_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_411_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -973,6 +1769,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1027,7 +1824,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1054,7 +1851,7 @@ await (async()=>{
     const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/resume`, headers });
     __jait_capture(2, (response.statusCode));
     await waitFor(() => provider.sendTurn.mock.calls.length === 1);
-    __jait_capture(3, (provider.startSessionCalls[0]), ({ threadId: thread.id, model: undefined, mode: "supervised", workingDirectory: process.cwd() }));
+    __jait_capture(3, (provider.startSessionCalls[0]), ({ threadId: thread.id, model: undefined, mode: "full-access", workingDirectory: process.cwd() }));
     const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
     __jait_capture(4, (sent));
     __jait_capture(5, (sent));
@@ -1070,17 +1867,17 @@ await (async()=>{
     __jait_capture(11, (provider.startSessionCalls));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_314_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_450_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1107,6 +1904,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1161,7 +1959,514 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const threadService = new ThreadService(db);
+    // The agent profile still points at the exhausted provider: the pick
+    // sent with the user's message, not the profile, decides the switch.
+    threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = threadService.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix parser", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+    threadService.addActivity(thread.id, "message", "Progress", { role: "assistant", content: "Parser patched. Remaining: test the fix." });
+    threadService.markError(thread.id, "Usage limit reached");
+    const provider = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "resume-secret" };
+    registerThreadRoutes(app, config, { threadService, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers, payload: {
+        message: "Continue with the new provider please", providerId: "claude-code", model: "new-model", titleTask: "",
+      } });
+      __jait_capture(1, (response.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      __jait_capture(2, (provider.startSessionCalls));
+      __jait_capture(3, (provider.startSessionCalls[0]?.model));
+      const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
+      __jait_capture(4, (sent));
+      __jait_capture(5, (sent));
+      __jait_capture(6, (sent));
+      __jait_capture(7, (threadService.getById(thread.id)));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_487_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:"); migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    service.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = service.create({ userId: "user-1", personaAgentId: "agent-1", title: "Parser work", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    const codex = new MockThreadProvider("codex");
+    const stopSession = vi.spyOn(codex, "stopSession");
+    const claude = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry(); registry.register(codex); registry.register(claude);
+    const app = Fastify(); const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "switch-secret" };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry });
+    try {
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const first = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Remember the parser accepts UTF-8", titleTask: "" } });
+      __jait_capture(1, (first.statusCode));
+      await waitFor(() => codex.sendTurn.mock.calls.length === 1);
+      const sessionId = service.getById(thread.id)!.providerSessionId!;
+      codex.emit({ type: "turn.completed", sessionId });
+      await waitFor(() => service.getById(thread.id)?.status === "completed");
+      const switched = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Continue on the new provider", providerId: "claude-code", model: "new-model", titleTask: "" } });
+      __jait_capture(2, (switched.statusCode));
+      await waitFor(() => claude.sendTurn.mock.calls.length === 1);
+      __jait_capture(3, (stopSession.mock.calls), ([sessionId]));
+      __jait_capture(4, (claude.startSessionCalls));
+      __jait_capture(5, (claude.startSessionCalls[0]?.model));
+      const sent = (claude.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
+      __jait_capture(6, (sent));
+      __jait_capture(7, (sent));
+      __jait_capture(8, (service.getById(thread.id)));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_523_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const threadService = new ThreadService(db);
+    // The saved agent still points at the exhausted provider; the pick
+    // sent with the resume request, not the profile, decides the switch.
+    threadService.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: "old-agent-model", requiresApproval: true });
+    const thread = threadService.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix parser", providerId: "codex", model: "old-model", workingDirectory: process.cwd(), branch: "fix/parser" });
+    threadService.addActivity(thread.id, "message", "Fix parser", { role: "user", content: "Fix parser without changing the public API." });
+    threadService.markError(thread.id, "Usage limit reached");
+    const provider = new MockThreadProvider("claude-code");
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "resume-pick-secret" };
+    registerThreadRoutes(app, config, { threadService, providerRegistry: registry });
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/threads/${thread.id}/resume`,
+        headers: await authHeader(config.jwtSecret, "user-1"),
+        payload: {
+          message: "Use the new provider and finish the parser fix",
+          displayContent: "Use the new provider and finish the parser fix",
+          providerId: "claude-code",
+          model: "new-model",
+        },
+      });
+      __jait_capture(1, (response.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
+      const sent = String(provider.sendTurn.mock.calls[0]?.[1] ?? "");
+      __jait_capture(2, (sent));
+      __jait_capture(3, (threadService.getById(thread.id)));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_564_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    service.savePersonaAgent("user-1", { id: "agent-1", name: "Builder", providerId: "codex", model: null, requiresApproval: true });
+    const thread = service.create({ userId: "user-1", personaAgentId: "agent-1", title: "Fix", providerId: "codex", model: "old-model", workingDirectory: process.cwd() });
+    service.markError(thread.id, "Usage limit reached");
+    const app = Fastify();
+    const config = { ...loadConfig(), nodeEnv: "test" as const, jwtSecret: "switch-secret" };
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: new ProviderRegistry() });
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers: await authHeader(config.jwtSecret, "user-1"), payload: {
+        message: "Continue please", providerId: "claude-code", model: "new-model", titleTask: "",
+      } });
+      __jait_capture(1, (response.statusCode));
+      __jait_capture(2, (service.getById(thread.id)));
+    } finally { await app.close(); sqlite.close(); }
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_585_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1182,17 +2487,17 @@ await (async()=>{
     __jait_capture(2, (service.getById(thread.id)));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_331_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_602_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1219,6 +2524,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1273,7 +2579,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1312,17 +2618,17 @@ await (async()=>{
     __jait_capture(8, (provider.startSessionCalls));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_366_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_637_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1349,6 +2655,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1403,7 +2710,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1432,17 +2739,17 @@ await (async()=>{
     __jait_capture(2, (service.listPendingRecovery()));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_391_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_662_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1469,6 +2776,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1523,7 +2831,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1563,17 +2871,17 @@ await (async()=>{
     __jait_captureType(5, (restored.getRecovery(thread.id)));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_427_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_698_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1600,6 +2908,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1654,7 +2963,259 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const users = new UserService(db);
+    const user = users.createUser("blocked-owner", "password123");
+    const thread = service.create({ title: "Blocked work", providerId: "codex", userId: user.id, workingDirectory: process.cwd() });
+    service.markRunning(thread.id, "blocked-session");
+    service.markError(thread.id, "Execution blocked: the same tool failure persisted after two retries. Fix the underlying cause before resuming.");
+    __jait_capture(1, (service.getRecovery(thread.id)));
+    const provider = new MockThreadProvider();
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    const app = Fastify();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry, userService: users });
+    await (app as typeof app & { recoverInterruptedThreadTurns: () => Promise<number> }).recoverInterruptedThreadTurns();
+    await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+    __jait_capture(2, (service.getById(thread.id)?.status));
+    const sent = String(provider.sendTurn.mock.calls[0]?.[1] ?? "");
+    __jait_capture(3, (sent));
+    __jait_capture(4, (sent));
+    __jait_capture(5, (sent));
+    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    await waitFor(() => service.getById(thread.id)?.status === "completed");
+    __jait_captureType(6, (service.getRecovery(thread.id)));
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_728_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const service = new ThreadService(db);
+    const users = new UserService(db);
+    const user = users.createUser("blocked-loop-owner", "password123");
+    const thread = service.create({ title: "Looping blocked work", providerId: "codex", userId: user.id, workingDirectory: process.cwd() });
+    for (let i = 0; i < 3; i++) {
+      service.markRunning(thread.id, "blocked-session");
+      service.markError(thread.id, "Execution blocked: fixture.");
+      __jait_capture(1, (service.claimRecovery(thread.id)));
+    }
+    // The third continuation blocks again: queued with attempts exhausted.
+    service.markRunning(thread.id, "blocked-session");
+    service.markError(thread.id, "Execution blocked: fixture.");
+    __jait_capture(2, (service.getRecovery(thread.id)));
+    const provider = new MockThreadProvider();
+    const registry = new ProviderRegistry();
+    registry.register(provider);
+    const config = { ...loadConfig(), nodeEnv: "test" as const };
+    const app = Fastify();
+    registerThreadRoutes(app, config, { threadService: service, providerRegistry: registry, userService: users });
+    await (app as typeof app & { recoverInterruptedThreadTurns: () => Promise<number> }).recoverInterruptedThreadTurns();
+    __jait_capture(3, (provider.startSessionCalls));
+    __jait_capture(4, (service.getById(thread.id)));
+    __jait_captureType(5, (service.getRecovery(thread.id)));
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_758_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1690,17 +3251,17 @@ await (async()=>{
       await app.close();
     }
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_459_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_790_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1727,6 +3288,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1781,7 +3343,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1819,17 +3381,17 @@ await (async()=>{
     __jait_captureType(5, (service.getRecovery(thread.id)));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_493_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_824_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1856,6 +3418,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -1910,7 +3473,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -1936,17 +3499,17 @@ await (async()=>{
     __jait_capture(3, (messages[0]?.payload));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_515_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_846_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -1973,6 +3536,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2027,7 +3591,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2067,17 +3631,17 @@ await (async()=>{
     await waitFor(() => service.getById(thread.id)?.status === "completed");
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_551_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_882_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2104,6 +3668,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2158,7 +3723,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2192,17 +3757,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_585_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_916_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2229,6 +3794,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2283,7 +3849,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2329,9 +3895,9 @@ await (async()=>{
       payload: { title: "Unauthorized", providerId: "codex", personaAgentId: "agent-1" } });
     __jait_capture(10, (denied.statusCode));
     const created = await app.inject({ method: "POST", url: "/api/threads", headers: owner,
-      payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1" } });
+      payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1", runtimeMode: "supervised" } });
     __jait_capture(11, (created.statusCode));
-    __jait_capture(12, (created.json().personaAgentId));
+    __jait_capture(12, (created.json()));
     const removed = await app.inject({ method: "DELETE", url: "/api/persona-agents/agent-1", headers: owner });
     __jait_capture(13, (removed.statusCode));
     const remaining = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });
@@ -2340,17 +3906,17 @@ await (async()=>{
     __jait_captureType(15, (thread.json().personaAgentId));
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_638_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_969_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2377,6 +3943,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2431,7 +3998,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2451,7 +4018,8 @@ await (async()=>{
     const headers = await authHeader(config.jwtSecret, "user-1");
     const segments = [
       { type: "text", text: "See " },
-      { type: "chat", sessionId: "referenced-chat", name: "Earlier chat" },
+      { type: "chat", sessionId: "referenced-chat", name: "Earlier chat", avatar: "Pixel" },
+      { type: "team", roomId: "referenced-room", name: "Earlier team", avatars: ["Nova", "Atlas"] },
       { type: "text", text: " please" },
     ];
     const first = threadService.create({
@@ -2477,17 +4045,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_682_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1014_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2514,6 +4082,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2568,7 +4137,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2606,17 +4175,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_721_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2643,6 +4212,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2697,7 +4267,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2745,17 +4315,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_772_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1104_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2782,6 +4352,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2836,7 +4407,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -2887,17 +4458,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_819_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1151_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -2924,6 +4495,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -2978,7 +4550,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3019,17 +4591,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_856_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1188_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3056,6 +4628,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3110,7 +4683,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3144,17 +4717,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_886_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1218_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3181,6 +4754,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3235,7 +4809,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3283,17 +4857,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_930_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1262_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3320,6 +4894,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3374,7 +4949,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3424,29 +4999,30 @@ await (async()=>{
     __jait_capture(1, (response.statusCode));
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
     const turnMessage = provider.sendTurn.mock.calls.at(-1)?.[1] as string;
-    // Discovery-first contract: no eager <available_skills> catalog with file
-    // paths — just the lazy <skillDiscovery> instruction, with the auto-matched
-    // skill named in the routing summary.
+    // Discovery-first contract: no eager catalog with file paths and no
+    // routing summary — just the lazy <skillDiscovery> instruction. The
+    // matched skill is named in the skill.active activity, not the prompt.
     __jait_capture(2, (turnMessage));
     __jait_capture(3, (turnMessage));
     __jait_capture(4, (turnMessage));
     __jait_capture(5, (turnMessage));
     __jait_capture(6, (turnMessage));
     __jait_capture(7, (turnMessage));
+    __jait_capture(8, (turnMessage));
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_988_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1321_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3473,6 +5049,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3527,7 +5104,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3586,26 +5163,30 @@ await (async()=>{
     __jait_capture(1, (response.statusCode));
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
     const turnMessage = provider.sendTurn.mock.calls.at(-1)?.[1] as string;
-    // Only the pinned skill is auto-activated; the unpinned one is not named,
-    // and neither leaks its file path — skills are discovered lazily.
+    // Only the pinned skill activates the discovery block; neither skill is
+    // named in the prompt or leaks its file path — skills are discovered
+    // lazily. The pinned skill is named in the skill.active activity.
     __jait_capture(2, (turnMessage));
     __jait_capture(3, (turnMessage));
     __jait_capture(4, (turnMessage));
     __jait_capture(5, (turnMessage));
+    const skillActivity = threadService.getActivities(thread.id).find((a) => a.kind === "skill.active");
+    __jait_capture(6, (skillActivity?.summary));
+    __jait_capture(7, (skillActivity?.summary));
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1052_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1389_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3632,6 +5213,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3686,7 +5268,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3752,17 +5334,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1114_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1522_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3789,6 +5371,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3843,7 +5426,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -3880,38 +5463,36 @@ await (async()=>{
       headers,
       payload: { message: "inspect ui", titleTask: "" },
     });
-
     __jait_capture(1, (startResponse.statusCode));
     await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
 
-    const resume = await interventionRunResumeRegistry.resumeThread(
-      thread.id,
-      "User completed intervention on browser session bs_123. Note: Continue from the current page.",
-    );
+    const note = "User completed intervention on browser session bs_123. Note: Continue from the current page.";
+    const resume = await interventionRunResumeRegistry.resumeThread(thread.id, note);
     __jait_capture(2, (resume));
 
+    provider.sendTurn.mockRejectedValueOnce(new Error("Session mock-session-1 not found"));
     provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
 
-    await waitFor(() => provider.sendTurn.mock.calls.length >= 2);
-    __jait_capture(3, (provider.sendTurn.mock.calls));
-    __jait_capture(4, (threadService.getById(thread.id)?.status));
-
-    provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
-    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    await waitFor(() => threadService.getById(thread.id)?.status === "error");
+    // Like /send, the intervention message must survive the failed dispatch
+    // in thread history instead of vanishing with the shifted queue entry.
+    const activities = threadService.getActivities(thread.id);
+    __jait_capture(3, (activities.some((activity) => activity.kind === "message"
+      && (activity.payload as { content?: string } | undefined)?.content === note)));
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1172_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1573_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -3938,6 +5519,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -3992,7 +5574,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4058,17 +5640,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1234_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1635_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4095,6 +5677,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4149,7 +5732,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4223,17 +5806,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1304_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1705_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4260,6 +5843,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4314,7 +5898,319 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const sessionState = new SessionStateService(db);
+    const users = new UserService(db);
+    const user = users.createUser("queued-switch-user", "secret");
+    const providerRegistry = new ProviderRegistry();
+    const codex = new MockThreadProvider("codex");
+    const claude = new MockThreadProvider("claude-code");
+    providerRegistry.register(codex);
+    providerRegistry.register(claude);
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      sessionState,
+      userService: users,
+    });
+
+    const sessionId = "session-with-queued-switch";
+    const headers = await authHeader(config.jwtSecret, user.id);
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/threads",
+      headers,
+      payload: { title: "Queued thread", providerId: "codex", model: "old-model", sessionId },
+    });
+    const thread = createResponse.json() as { id: string };
+
+    const startResponse = await app.inject({
+      method: "POST",
+      url: `/api/threads/${thread.id}/start`,
+      headers,
+      payload: { message: "first message", titleTask: "" },
+    });
+    __jait_capture(1, (startResponse.statusCode));
+    await waitFor(() => codex.sendTurn.mock.calls.length >= 1);
+
+    sessionState.set(sessionId, {
+      queued_thread_messages: {
+        [thread.id]: [
+          {
+            id: "queued-1",
+            content: "second message on the new provider",
+            fullContent: "second message on the new provider",
+            displayContent: "second message on the new provider",
+            providerId: "claude-code",
+            model: "new-model",
+            queuedAt: Date.now(),
+          },
+        ],
+      },
+    });
+
+    codex.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+
+    await waitFor(() => claude.sendTurn.mock.calls.length >= 1);
+    expectThreadTurnMessage(claude.sendTurn.mock.calls[0]?.[1], "second message on the new provider");
+    __jait_capture(2, (threadService.getById(thread.id)));
+    __jait_captureType(3, (sessionState.get(sessionId, ["queued_thread_messages"])["queued_thread_messages"]));
+
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1777_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const sessionState = new SessionStateService(db);
+    const users = new UserService(db);
+    const user = users.createUser("drain-failure-user", "secret");
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockThreadProvider("codex"));
+
+    registerThreadRoutes(app, config, {
+      threadService,
+      providerRegistry,
+      sessionState,
+      userService: users,
+    });
+
+    const sessionId = "session-drain-failure";
+    const headers = await authHeader(config.jwtSecret, user.id);
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/threads",
+      headers,
+      payload: { title: "Queued thread", providerId: "codex", sessionId },
+    });
+    const thread = createResponse.json() as { id: string };
+    sessionState.set(sessionId, {
+      queued_thread_messages: {
+        [thread.id]: [{
+          id: "queued-1",
+          content: "second message",
+          fullContent: "second message",
+          displayContent: "second message",
+          providerId: "codex",
+          queuedAt: Date.now(),
+        }],
+      },
+    });
+
+    // Turn completion drains fire-and-forget (void): a storage failure must
+    // be logged, not surface as an unhandled rejection.
+    sqlite.close();
+    const drain = (app as unknown as { drainQueuedThreadMessages: (id?: string) => Promise<void> }).drainQueuedThreadMessages;
+    await __jait_captureResolved(1, (drain(sessionId)));
+
+    await app.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1827_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4354,17 +6250,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1340_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1863_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4391,6 +6287,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4445,7 +6342,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4492,17 +6389,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1385_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4529,6 +6426,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4583,7 +6481,460 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const session = "existing";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    const runStackedAction = vi.fn(async (): Promise<GitStepResult> => ({
+      commit: { status: "skipped_no_changes" },
+      push: { status: "failed", error: "Push rejected" },
+      branch: { status: "skipped_not_requested" },
+      pr: { status: "skipped_not_requested" },
+    }));
+    registerThreadRoutes(app, config, { threadService, providerRegistry, gitService: { runStackedAction } });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Implement feature", providerId: "jait", workingDirectory: process.cwd(),
+    });
+    const completeTurn = () => provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    if (session === "new") {
+      threadService.markCompleted(thread.id);
+    } else {
+      const started = await app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Implement the feature", titleTask: "" },
+      });
+      __jait_capture(1, (started.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      completeTurn();
+      await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    }
+    if (session === "stale") provider.sendTurn.mockRejectedValueOnce(new Error("Session closed"));
+    provider.sendTurn.mockImplementationOnce(async () => { completeTurn(); });
+
+    const response = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/create-pr`, headers, payload: {},
+    });
+    __jait_capture(2, (response.statusCode));
+    __jait_capture(3, (response.json()));
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    __jait_capture(4, (threadService.getById(thread.id)));
+    __jait_capture(5, (provider.sendTurn.mock.lastCall?.at(1)));
+    __jait_capture(6, (provider.startSessionCalls), (session === "stale" ? 2 : 1));
+
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each1": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const session = "stale";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    const runStackedAction = vi.fn(async (): Promise<GitStepResult> => ({
+      commit: { status: "skipped_no_changes" },
+      push: { status: "failed", error: "Push rejected" },
+      branch: { status: "skipped_not_requested" },
+      pr: { status: "skipped_not_requested" },
+    }));
+    registerThreadRoutes(app, config, { threadService, providerRegistry, gitService: { runStackedAction } });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Implement feature", providerId: "jait", workingDirectory: process.cwd(),
+    });
+    const completeTurn = () => provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    if (session === "new") {
+      threadService.markCompleted(thread.id);
+    } else {
+      const started = await app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Implement the feature", titleTask: "" },
+      });
+      __jait_capture(1, (started.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      completeTurn();
+      await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    }
+    if (session === "stale") provider.sendTurn.mockRejectedValueOnce(new Error("Session closed"));
+    provider.sendTurn.mockImplementationOnce(async () => { completeTurn(); });
+
+    const response = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/create-pr`, headers, payload: {},
+    });
+    __jait_capture(2, (response.statusCode));
+    __jait_capture(3, (response.json()));
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    __jait_capture(4, (threadService.getById(thread.id)));
+    __jait_capture(5, (provider.sendTurn.mock.lastCall?.at(1)));
+    __jait_capture(6, (provider.startSessionCalls), (session === "stale" ? 2 : 1));
+
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each2": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const session = "new";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    const runStackedAction = vi.fn(async (): Promise<GitStepResult> => ({
+      commit: { status: "skipped_no_changes" },
+      push: { status: "failed", error: "Push rejected" },
+      branch: { status: "skipped_not_requested" },
+      pr: { status: "skipped_not_requested" },
+    }));
+    registerThreadRoutes(app, config, { threadService, providerRegistry, gitService: { runStackedAction } });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Implement feature", providerId: "jait", workingDirectory: process.cwd(),
+    });
+    const completeTurn = () => provider.emit({ type: "turn.completed", sessionId: "mock-session-1" });
+    if (session === "new") {
+      threadService.markCompleted(thread.id);
+    } else {
+      const started = await app.inject({
+        method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+        payload: { message: "Implement the feature", titleTask: "" },
+      });
+      __jait_capture(1, (started.statusCode));
+      await waitFor(() => provider.sendTurn.mock.calls.length === 1);
+      completeTurn();
+      await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    }
+    if (session === "stale") provider.sendTurn.mockRejectedValueOnce(new Error("Session closed"));
+    provider.sendTurn.mockImplementationOnce(async () => { completeTurn(); });
+
+    const response = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/create-pr`, headers, payload: {},
+    });
+    __jait_capture(2, (response.statusCode));
+    __jait_capture(3, (response.json()));
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+    __jait_capture(4, (threadService.getById(thread.id)));
+    __jait_capture(5, (provider.sendTurn.mock.lastCall?.at(1)));
+    __jait_capture(6, (provider.startSessionCalls), (session === "stale" ? 2 : 1));
+
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1962_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4649,17 +7000,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1456_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2033_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4686,6 +7037,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4740,7 +7092,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4784,22 +7136,23 @@ await (async()=>{
     });
 
     __jait_capture(1, (response.statusCode));
+    // Threads are sessions: the follow-up message is sent exactly as
+    // written. No PR instructions are injected into the prompt.
     __jait_capture(2, (provider.sendTurn.mock.calls));
-    __jait_capture(3, (provider.sendTurn.mock.calls));
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1509_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2083_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4826,6 +7179,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -4880,7 +7234,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -4930,22 +7284,23 @@ await (async()=>{
     __jait_capture(2, (provider.sendTurn.mock.calls.some(([sessionId, content]) =>
       sessionId === "mock-session-1"
       && typeof content === "string"
-      && content.includes("Apply this follow-up work to the existing PR on branch `feature/existing-pr`."),
+      && content.includes("Fix the failing test")
+      && !content.includes("existing PR"),
     )));
-    
+
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1560_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each0": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -4972,6 +7327,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5026,7 +7382,712 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const state = "expired";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        __jait_capture(3, (provider.sendTurn.mock.calls));
+        __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
+      } else {
+        __jait_capture(5, (response.statusCode));
+        __jait_capture(6, (provider.sendTurn.mock.calls));
+        __jait_capture(7, (provider.startSessionCalls), (state === "wrong-mode" ? 1 : 0));
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+__jait_record({slot:8,completed:true});
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each1": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const state = "expired-running";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        __jait_capture(3, (provider.sendTurn.mock.calls));
+        __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
+      } else {
+        __jait_capture(5, (response.statusCode));
+        __jait_capture(6, (provider.sendTurn.mock.calls));
+        __jait_capture(7, (provider.startSessionCalls), (state === "wrong-mode" ? 1 : 0));
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+__jait_record({slot:8,completed:true});
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each2": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const state = "live";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        __jait_capture(3, (provider.sendTurn.mock.calls));
+        __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
+      } else {
+        __jait_capture(5, (response.statusCode));
+        __jait_capture(6, (provider.sendTurn.mock.calls));
+        __jait_capture(7, (provider.startSessionCalls), (state === "wrong-mode" ? 1 : 0));
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+__jait_record({slot:8,completed:true});
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const state = "unsupported";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        __jait_capture(3, (provider.sendTurn.mock.calls));
+        __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
+      } else {
+        __jait_capture(5, (response.statusCode));
+        __jait_capture(6, (provider.sendTurn.mock.calls));
+        __jait_capture(7, (provider.startSessionCalls), (state === "wrong-mode" ? 1 : 0));
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+__jait_record({slot:8,completed:true});
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each4": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+/*__jait_scope_open__*/{
+const state = "wrong-mode";
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        __jait_capture(1, (response.statusCode));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        __jait_capture(3, (provider.sendTurn.mock.calls));
+        __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
+      } else {
+        __jait_capture(5, (response.statusCode));
+        __jait_capture(6, (provider.sendTurn.mock.calls));
+        __jait_capture(7, (provider.startSessionCalls), (state === "wrong-mode" ? 1 : 0));
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+__jait_record({slot:8,completed:true});
+} finally {
+await __jait_hook_14677();
+}
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2177_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5087,17 +8148,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1617_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2234_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5124,6 +8185,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5178,7 +8240,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5225,17 +8287,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1663_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2280_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5262,6 +8324,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5316,7 +8379,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5384,17 +8447,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1727_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2344_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5421,6 +8484,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5475,7 +8539,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5526,17 +8590,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1785_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2402_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5563,6 +8627,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5617,7 +8682,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5727,17 +8792,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1891_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2508_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5764,6 +8829,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5818,7 +8884,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -5879,17 +8945,17 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1948_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2565_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -5916,6 +8982,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
 
   constructor(id: "jait" | "codex" | "claude-code" = "codex") {
     this.id = id;
@@ -5970,7 +9037,7 @@ class MockThreadProvider implements CliProviderAdapter {
   }
 }
 /*__jait_scope_open__*/{
-const __jait_hook_9697 = () => {
+const __jait_hook_14677 = () => {
     interventionRunResumeRegistry.clearForTests();
   };
 
@@ -6039,11 +9106,287 @@ await (async()=>{
 
     await app.close();
     sqlite.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_9697();
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2630_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("codex");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.create({
+      userId: "user-1", title: "Coordinator thread", providerId: "codex", kind: "delivery", workingDirectory: process.cwd(),
+    });
+    const started = await app.inject({
+      method: "POST", url: `/api/threads/${thread.id}/start`, headers,
+      payload: { message: "Coordinate sprint", titleTask: "" },
+    });
+    __jait_capture(1, (started.statusCode));
+    await waitFor(() => provider.sendTurn.mock.calls.length >= 1);
+
+    const sid = "mock-session-1";
+    // Emit 130 real tool calls, each preceded by a Guardian Review and two enriched tool.start updates.
+    for (let i = 0; i < 130; i++) {
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "guardian_assessment", args: {}, callId: `guardian_assessment:${i}` });
+      provider.emit({ type: "tool.result", sessionId: sid, tool: "guardian_assessment", ok: true, message: "approved", callId: `guardian_assessment:${i}` });
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "mcp__jait__team_chat", args: {}, callId: `call-${i}` });
+      provider.emit({ type: "tool.start", sessionId: sid, tool: "mcp__jait__team_chat", args: { action: "send" }, callId: `call-${i}` });
+      provider.emit({ type: "tool.result", sessionId: sid, tool: "mcp__jait__team_chat", ok: true, message: "Posted to Team.", data: { message: { id: `m-${i}` } }, callId: `call-${i}` });
+    }
+    provider.emit({ type: "turn.completed", sessionId: sid });
+    await waitFor(() => threadService.getById(thread.id)?.status === "completed");
+
+    const checkpoint = threadService.getExecutionCheckpoint(thread.id);
+    __jait_capture(2, (checkpoint?.calls));
+    __jait_captureType(3, (checkpoint?.stopReason));
+
+    await app.close();
+    sqlite.close();
+
+})();
+
+} finally {
+await __jait_hook_14677();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_2672_3": {
+
+const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
+async function authHeader(jwtSecret: string, userId: string) {
+  const token = await signAuthToken({ id: userId, username: `${userId}-name` }, jwtSecret);
+  return { authorization: `Bearer ${token}` };
+}
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("Timed out waiting for condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+function expectThreadTurnMessage(message: unknown, startsWith: string): void {
+  __jait_capture(0, (message), ([startsWith]));
+}
+class MockThreadProvider implements CliProviderAdapter {
+  readonly id: "jait" | "codex" | "claude-code";
+  readonly info: ProviderInfo;
+
+  private emitter = new EventEmitter();
+  readonly sendTurn = vi.fn(async (): Promise<void> => {
+    return;
+  });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
+
+  constructor(id: "jait" | "codex" | "claude-code" = "codex") {
+    this.id = id;
+    this.info = {
+      id,
+      name: id === "jait" ? "Mock Jait" : id === "claude-code" ? "Mock Claude Code" : "Mock Codex",
+      description: "Test provider",
+      available: true,
+      modes: ["full-access", "supervised"],
+    };
+  }
+
+  async checkAvailability(): Promise<boolean> {
+    return true;
+  }
+
+  readonly startSessionCalls: StartSessionOptions[] = [];
+
+  async startSession(options: StartSessionOptions): Promise<ProviderSession> {
+    const sessionId = "mock-session-1";
+    this.startSessionCalls.push(options);
+    this.emit({ type: "session.started", sessionId });
+    return {
+      id: sessionId,
+      providerId: this.id,
+      threadId: options.threadId,
+      status: "running",
+      runtimeMode: options.mode,
+      startedAt: new Date().toISOString(),
+    };
+  }
+
+  async interruptTurn(): Promise<void> {
+    return;
+  }
+
+  async respondToApproval(): Promise<void> {
+    return;
+  }
+
+  async stopSession(): Promise<void> {
+    return;
+  }
+
+  onEvent(handler: (event: ProviderEvent) => void): () => void {
+    this.emitter.on("event", handler);
+    return () => this.emitter.off("event", handler);
+  }
+
+  emit(event: ProviderEvent): void {
+    this.emitter.emit("event", event);
+  }
+}
+/*__jait_scope_open__*/{
+const __jait_hook_14677 = () => {
+    interventionRunResumeRegistry.clearForTests();
+  };
+
+try {
+await (async()=>{
+
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(new MockThreadProvider("codex"));
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+
+    const { getStateDirectory } = await import("../../../../packages/gateway/src/state-directory.js");
+    const { mkdirSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const managedWorktree = join(getStateDirectory(), "worktrees", "test-repo", `jait-conflict-${Date.now()}`);
+    mkdirSync(managedWorktree, { recursive: true });
+    try {
+      await app.ready();
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      const first = threadService.create({
+        userId: "user-1", title: "Writer 1", providerId: "codex", kind: "delivery", workingDirectory: managedWorktree,
+      });
+      const firstStart = await app.inject({
+        method: "POST", url: `/api/threads/${first.id}/start`, headers,
+        payload: { message: "Edit worktree first", titleTask: "" },
+      });
+      __jait_capture(1, (firstStart.statusCode));
+      const second = threadService.create({
+        userId: "user-1", title: "Writer 2", providerId: "codex", kind: "delivery", workingDirectory: managedWorktree,
+      });
+      const response = await app.inject({
+        method: "POST", url: `/api/threads/${second.id}/start`, headers,
+        payload: { message: "Edit same worktree", titleTask: "" },
+      });
+      __jait_capture(2, (response.statusCode));
+      __jait_capture(3, (response.json().error), (first.id));
+    } finally {
+      rmSync(managedWorktree, { recursive: true, force: true });
+      await app.close();
+      sqlite.close();
+    }
+
+})();
+
+} finally {
+await __jait_hook_14677();
 }
 }
 

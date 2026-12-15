@@ -5341,7 +5341,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   } = useVoiceRecording({
     token,
     activeSessionId,
-    sttProvider: settings.stt_provider,
+    // Let the gateway use the saved speech provider while draft settings refresh.
+    sttProvider: draftSettingsStatus ? undefined : settings.stt_provider,
     chatDictationScope: currentView === 'chat' ? `chat:${activeProjectId ?? ''}` : undefined,
     onTranscriptionError: (message) => toast.error(message),
     setInputValue,

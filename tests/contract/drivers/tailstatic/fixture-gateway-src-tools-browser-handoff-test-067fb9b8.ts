@@ -66,7 +66,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -86,11 +86,11 @@ await (async()=>{
     submit("Done");
     __jait_capture(6, (await execution));
     __jait_capture(7, (browser.sharedWithAgent));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -118,7 +118,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -129,11 +129,11 @@ await (async()=>{
     submit("I'm not able to do it");
     __jait_capture(1, (await execution));
     __jait_capture(2, (browser.sharedWithAgent));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -161,7 +161,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -174,11 +174,11 @@ await (async()=>{
     __jait_capture(1, (await execution));
     __jait_capture(2, (questions.listPending()));
     __jait_capture(3, (browser.sharedWithAgent));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -206,7 +206,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -218,11 +218,11 @@ await (async()=>{
     submit("Done");
     __jait_capture(1, (await execution));
     __jait_capture(2, (preview.setSharedWithAgent.mock.calls));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -250,7 +250,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -261,11 +261,11 @@ await (async()=>{
     __jait_capture(2, ((await tool.execute({ message: "Sign in." }, { ...context, sessionId: "other" })).ok));
     __jait_capture(3, (questions.listPending()));
     __jait_capture(4, (preview.setSharedWithAgent.mock.calls));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -293,7 +293,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -321,11 +321,11 @@ await (async()=>{
     __jait_capture(8, (detached.mock.calls));
     __jait_capture(9, (browser.sharedWithAgent));
     __jait_capture(10, (vi.getTimerCount()));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 
@@ -353,7 +353,7 @@ function fixture() {
   };
   return { browser, preview, questions, tool, submit };
 }
-const __jait_hook_1439 = () => vi.useRealTimers();
+const __jait_hook_1446 = () => vi.useRealTimers();
 /*__jait_scope_open__*/{
 
 try {
@@ -365,11 +365,11 @@ await (async()=>{
     questions.submit(request.id, { answers: { browser: { selected: ["Another reason"], freeText: "The login page never loads", skipped: false } } }, "owner");
     __jait_capture(1, (await execution));
     __jait_capture(2, (browser.sharedWithAgent));
-  
+
 })();
 
 } finally {
-await __jait_hook_1439();
+await __jait_hook_1446();
 }
 }
 

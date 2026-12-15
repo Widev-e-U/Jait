@@ -23,12 +23,21 @@ impl Gateway {
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
+        let (child, base) = Self::launch(&directory);
+        Self {
+            child,
+            directory,
+            base,
+        }
+    }
+
+    fn launch(directory: &std::path::Path) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-chat-session-secret")
             .stdout(Stdio::piped())
@@ -43,7 +52,6 @@ impl Gateway {
                     && value["event"] == "gateway.ready"
                 {
                     let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
                 }
             }
         });
@@ -56,11 +64,13 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::launch(&self.directory);
     }
 
     /// A second connection to the gateway's database, for seeding and inspecting rows.
@@ -518,7 +528,7 @@ async fn prewarm_reports_that_no_provider_session_is_warmed() {
 
 #[tokio::test]
 async fn chat_usage_reports_owner_history_from_retained_context_flow() {
-    let gateway = Gateway::start();
+    let mut gateway = Gateway::start();
     let (client, base) = (client(), gateway.base.clone());
     let usage = "/api/chat/usage";
     assert_eq!(
@@ -533,7 +543,7 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
     let day = (chrono::Utc::now().date_naive() - chrono::Days::new(1)).to_string();
     let timestamp = format!("{day}T12:00:00.000Z");
     let db = gateway.db();
-    let priced = json!({"usageSummary":{"totalTokens":32,"cost":{"amount":0.125,"currency":"USD","basis":"configured-rates"}}, "rounds":[{"metrics":{"totalTokens":999}}]});
+    let priced = json!({"provider":" A ", "model":"p", "usageSummary":{"totalTokens":32,"cost":{"amount":0.125,"currency":"USD","basis":"configured-rates"}}, "rounds":[{"metrics":{"totalTokens":999}}]});
     let older = json!({"rounds": [
         {"metrics": {"promptTokens": "0x0b", "completionTokens": [7], "tokenUsageEstimated": "false"}},
         {"metrics": {"promptTokens": true, "completionTokens": "0b100", "tokenUsageEstimated": ""}},
@@ -592,6 +602,28 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
             rusqlite::params![id, session, role, flow, at],
         ).unwrap();
     }
+    // A restart must import historical rows even when no trigger queued them.
+    db.execute("DELETE FROM chat_usage_pending", []).unwrap();
+    db.execute(
+        "UPDATE chat_usage_refresh SET refreshed_at=NULL,before_id=NULL",
+        [],
+    )
+    .unwrap();
+    gateway.restart();
+    let base = gateway.base.clone();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (status, data) =
+                call(&client, &base, Some(&owner), "GET", usage, Value::Null).await;
+            assert_eq!(status, 200, "{data}");
+            if data["refreshedAt"].is_string() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("startup usage refresh");
     let result = client
         .get(format!("{base}{usage}"))
         .bearer_auth(&owner)
@@ -607,6 +639,52 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
     assert_eq!(bucket["reportedTokens"].as_f64(), Some(37.0));
     assert_eq!(bucket["estimatedTokens"].as_f64(), Some(20.0));
     assert_eq!(month["trackedReplies"], 2);
+    assert_eq!(month["providers"], json!(["A", "Unknown"]));
+    let (status, week) = call(
+        &client,
+        &base,
+        Some(&owner),
+        "GET",
+        &format!("{usage}?period=week&end={day}&provider=A&model=p"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(week["buckets"].as_array().unwrap().len(), 7);
+    assert_eq!(week["buckets"][6]["date"], day);
+    assert_eq!(week["trackedReplies"], 1);
+    assert_eq!(week["models"], json!(["p"]));
+    assert_eq!(week["providers"], month["providers"]);
+    let (status, quarter) = call(
+        &client,
+        &base,
+        Some(&owner),
+        "GET",
+        &format!("{usage}?period=quarter&model=missing"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(quarter["buckets"].as_array().unwrap().len(), 90);
+    assert_eq!(quarter["trackedReplies"], 0);
+    for (query, err) in [
+        ("end=2025-02-29", "INVALID_END_DATE"),
+        ("end=2999-01-01", "INVALID_END_DATE"),
+        ("model=a&model=b", "INVALID_FILTER"),
+    ] {
+        assert_eq!(
+            call(
+                &client,
+                &base,
+                Some(&owner),
+                "GET",
+                &format!("{usage}?{query}"),
+                Value::Null
+            )
+            .await,
+            (400, json!({"error":err}))
+        );
+    }
     assert_eq!(
         month["costs"],
         json!([{"currency":"USD","amount":0.125,"replies":1}])
@@ -648,12 +726,47 @@ async fn chat_usage_reports_owner_history_from_retained_context_flow() {
             &base,
             Some(&owner),
             "GET",
-            &format!("{usage}?period=week"),
+            &format!("{usage}?period=day"),
             Value::Null
         )
         .await,
         (400, json!({"error":"INVALID_PERIOD"}))
     );
+    db.execute(
+        "UPDATE messages SET context_flow='{}' WHERE id='priced'",
+        [],
+    )
+    .unwrap();
+    db.execute("DELETE FROM messages WHERE id='older'", [])
+        .unwrap();
+    let (_, invalidated) = call(&client, &base, Some(&owner), "GET", usage, Value::Null).await;
+    assert_eq!(invalidated["trackedReplies"], 0);
+    db.execute(
+        "UPDATE messages SET context_flow=?1 WHERE id='priced'",
+        [priced.to_string()],
+    )
+    .unwrap();
+    gateway.restart();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (status, data) = call(
+                &client,
+                &gateway.base,
+                Some(&owner),
+                "GET",
+                usage,
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, 200, "{data}");
+            if data["trackedReplies"] == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("refresh queued edit on restart");
 }
 
 #[tokio::test]

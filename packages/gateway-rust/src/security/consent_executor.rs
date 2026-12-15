@@ -25,7 +25,10 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
-    !matches!(tool_name, "settings.update" | "email_send" | "browser.eval")
+    !matches!(
+        tool_name,
+        "settings.update" | "email_send" | "browser.eval" | "browser.profiles"
+    )
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -371,12 +374,37 @@ impl ConsentAwareExecutor {
         if is_command_tool && input.get("elevated") == Some(&Value::Bool(true)) {
             irreversible.get_or_insert("Runs with elevated privileges (sudo / UAC)");
         }
-        let per_command = context.origin == ExecutionOrigin::AcpTerminal;
-        let needs_consent = requires || irreversible.is_some() || per_command;
+        let profile_change = if name == "browser.profiles" {
+            if context.session_id.trim().is_empty()
+                || context.user_id.is_empty()
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
+                )
+            {
+                return Ok(ToolResult::message(
+                    false,
+                    "Browser profiles require an active signed-in chat.",
+                ));
+            }
+            match crate::routes::browser_profiles::tool_change(input) {
+                Ok(change) => change.is_some(),
+                Err(message) => return Ok(ToolResult::message(false, message)),
+            }
+        } else {
+            false
+        };
+        if profile_change {
+            irreversible = Some(
+                "Changes saved browser profiles or defaults, including access to saved sign-ins",
+            );
+        }
+        let individual = context.origin == ExecutionOrigin::AcpTerminal || profile_change;
+        let needs_consent = requires || irreversible.is_some() || individual;
         // Account approvals apply to interactive tools where the account owner authorized the call.
         // Jobs, workflows, channels, supervised handoffs, irreversible/elevated commands, and
         // action-approval tools keep their existing authority.
-        let approval_user_id = (!per_command
+        let approval_user_id = (!individual
             && irreversible.is_none()
             && supports_permanent_tool_approval(name)
             && !self.supervised_team_handoff
@@ -388,7 +416,7 @@ impl ConsentAwareExecutor {
             && !context.user_id.is_empty()
             && permission.known_tool)
             .then(|| context.user_id.clone());
-        let has_saved_approval = !per_command
+        let has_saved_approval = !individual
             && context.runtime_mode != RuntimeMode::FullAccess
             && needs_consent
             && approval_user_id
@@ -399,7 +427,7 @@ impl ConsentAwareExecutor {
                 ok: true,
                 message: "Dry-run: showing plan without executing".into(),
                 data: Some(
-                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":requires && !has_saved_approval,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
+                    json!({"dryRun":true,"toolName":name,"input":input,"summary":summary,"preview":preview,"requiresConsent":needs_consent && !has_saved_approval,"trustLevel":js_number(trust_level),"risk":permission.permission.risk,"policy":{"profileName":self.options.profile_name,"consentLevel":permission.permission.consent_level,"description":permission.permission.description,"knownTool":permission.known_tool,"source":permission.source}}),
                 ),
             });
         }
@@ -418,7 +446,7 @@ impl ConsentAwareExecutor {
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
         }
-        if per_command {
+        if individual {
             irreversible.get_or_insert("ACP requires explicit approval for each command");
         }
         // Consent belongs to the handoff's origin session, not the executing thread.
@@ -433,7 +461,7 @@ impl ConsentAwareExecutor {
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
         }
-        if (!per_command && context.runtime_mode == RuntimeMode::FullAccess)
+        if (!individual && context.runtime_mode == RuntimeMode::FullAccess)
             || !needs_consent
             || (irreversible.is_none() && approve_all)
         {
@@ -475,7 +503,7 @@ impl ConsentAwareExecutor {
             session_id: consent_session_id.clone(),
             timeout_ms: options.consent_timeout_ms,
         };
-        let mut consent = if per_command {
+        let mut consent = if individual {
             self.consent.request_individual_consent(request)?
         } else {
             self.consent
@@ -494,7 +522,7 @@ impl ConsentAwareExecutor {
         };
         pending.id = None;
         if !decision.approved
-            || (per_command
+            || (individual
                 && !matches!(
                     decision.decided_via,
                     DecisionVia::Click | DecisionVia::Voice
@@ -518,7 +546,7 @@ impl ConsentAwareExecutor {
             .run_tool(name, input, context, Arc::new(permit), delegate)
             .await?;
         // An explicit once or forever decision only grants its chosen scope.
-        if result.ok && !per_command && decision.approval_scope.is_none() {
+        if result.ok && !individual && decision.approval_scope.is_none() {
             self.trust.record_approval(name).await?;
             // Supervised handoffs do not record approvals for later calls (TS :275-277
             // is unreachable for them because the reference gives the executor an empty
@@ -665,6 +693,10 @@ fn summary(name: &str, input: &Value) -> String {
         "terminal.run" | "execute" | "jait.terminal" => {
             format!("Run command: {}", value_or(input, "command", "(unknown)"))
         }
+        "browser.profiles" => format!(
+            "Browser profile action: {}",
+            value_or(input, "action", "unknown")
+        ),
         "terminal.stream" => "Open a new terminal session".into(),
         "file.write" => format!("Write to file: {}", value_or(input, "path", "(unknown)")),
         "file.patch" => format!("Patch file: {}", value_or(input, "path", "(unknown)")),
@@ -693,6 +725,7 @@ fn fields(input: &Value, keys: &[&str]) -> Map<String, Value> {
 }
 fn preview(name: &str, input: &Value) -> Map<String, Value> {
     match name {
+        "browser.profiles" => fields(input, &["action", "name", "id", "target"]),
         "terminal.run" | "execute" | "jait.terminal" => fields(input, &["command", "timeout"]),
         "file.write" => {
             let mut result = fields(input, &["path"]);

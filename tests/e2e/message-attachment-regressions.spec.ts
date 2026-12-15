@@ -1,11 +1,14 @@
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { loadFrontend } from './helpers/load-frontend'
 
 async function openFixture(page: Page, width = 1280, queue = false) {
   await page.setViewportSize({ width, height: 900 })
-  await page.goto(queue ? '/src/e2e-fixtures/index.html?queue=1' : '/src/e2e-fixtures/index.html', { waitUntil: 'domcontentloaded' })
-  await page.evaluate(() => import('/src/e2e-fixtures/message-attachment-regressions.tsx'))
-  await expect(page.getByTestId('composer').getByRole('textbox')).toBeVisible()
+  const composer = page.getByTestId('composer').getByRole('textbox')
+  await loadFrontend(page, async () => {
+    await page.goto(queue ? '/src/e2e-fixtures/index.html?queue=1' : '/src/e2e-fixtures/index.html', { waitUntil: 'domcontentloaded' })
+    await page.evaluate(() => import('/src/e2e-fixtures/message-attachment-regressions.tsx'))
+  }, composer)
 }
 
 for (const action of ['click', 'enter', 'queue'] as const) {

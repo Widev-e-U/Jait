@@ -67,7 +67,12 @@ impl LocalPreviewSessionAuthority {
                 return Ok(true);
             };
             let metadata: serde_json::Value = serde_json::from_str(&metadata)?;
-            Ok(!metadata["secretSafe"].as_bool().unwrap_or_default())
+            // Missing flags are legacy non-private chats. A malformed privacy
+            // flag is never a grant to read page content.
+            Ok(metadata.is_object()
+                && metadata
+                    .get("secretSafe")
+                    .is_none_or(|value| value == false))
         });
         matches!(
             tokio::time::timeout(SESSION_LOOKUP_TIMEOUT, check).await,

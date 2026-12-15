@@ -64,6 +64,29 @@ impl WsUserAuthority {
         .ok()?
     }
 
+    /// Queue the persisted state on the same worker as halt/resume so an
+    /// older subscription snapshot cannot overtake a later state change.
+    pub(crate) async fn publish_agent_control_snapshot(
+        &self,
+        owner: String,
+        publish: impl FnOnce(crate::services::agent_control::AgentControlState) + Send + 'static,
+    ) {
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let _ = tokio::time::timeout_at(
+            deadline,
+            self.database.run(move |db| {
+                let state =
+                    crate::services::agent_control::AgentControlService::new(db, &String::new)
+                        .get_state(&owner)?;
+                if tokio::time::Instant::now() < deadline {
+                    publish(state);
+                }
+                Ok(())
+            }),
+        )
+        .await;
+    }
+
     /// Publish on the database worker so the snapshot and committed thread
     /// lifecycle events enter the socket queue in database order.
     pub(crate) async fn publish_thread_snapshot(

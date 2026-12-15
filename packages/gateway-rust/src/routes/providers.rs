@@ -62,6 +62,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
+mod remote;
+
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -84,6 +86,7 @@ const MAX_USAGE_ACCOUNTS: usize = 256;
 
 #[derive(Clone)]
 pub struct ProviderRoutes {
+    pub(crate) nodes: Arc<crate::runtime::node_ws::ComposedNodes>,
     pub auth: AuthState,
     /// TS `deps.providerAccountService` (may be absent in minimal builds).
     pub directory: Option<Arc<dyn ProviderDirectory>>,
@@ -127,7 +130,13 @@ impl ProviderLoginWatches {
         }
     }
 
-    fn watch(&self, key: ProviderLoginKey, runtime: Arc<dyn ProviderRuntime>, hub: Arc<WsHub>) {
+    fn watch(
+        &self,
+        key: ProviderLoginKey,
+        runtime: Arc<dyn ProviderRuntime>,
+        hub: Arc<WsHub>,
+        remote: Option<(ProviderRoutes, Value)>,
+    ) {
         let watch = ProcessCancellation::default();
         {
             let mut state = self.0.lock().unwrap();
@@ -146,7 +155,20 @@ impl ProviderLoginWatches {
             while Instant::now() < deadline && !watch.is_cancelled() {
                 // Let an in-flight status probe finish. Dropping a child-command future
                 // can close the shared provider command pool while it cleans up.
-                match runtime.auth_status(provider, user).await {
+                let result = if let Some((routes, account)) = &remote {
+                    match remote::auth_status(routes, user, account).await {
+                        Ok(status) => Ok(Some(status)),
+                        Err(
+                            FilesystemRequestError::Permission
+                            | FilesystemRequestError::Unavailable
+                            | FilesystemRequestError::Disconnected,
+                        ) => break,
+                        Err(_) => Err("Remote authentication status unavailable".to_owned()),
+                    }
+                } else {
+                    runtime.auth_status(provider, user).await
+                };
+                match result {
                     Ok(Some(status)) if status.authenticated == Some(true) => {
                         authenticated = true;
                         break;
@@ -332,6 +354,12 @@ pub trait ProviderRuntime: Send + Sync {
     /// TS `providerRegistry.list()`.
     fn list(&self) -> Vec<Value> {
         Vec::new()
+    }
+    /// Read only the caller's gateway providers. The native registry also
+    /// refreshes the command availability cache for `?fresh=1`.
+    fn gateway_providers(&self, _user: &str, _force: bool) -> BoxFuture<'static, Vec<Value>> {
+        let list = self.list();
+        Box::pin(async move { list })
     }
     /// TS `providerRegistry.isVisibleTo(id, userId)`.
     fn is_visible_to(&self, _id: &str, _user: &str) -> bool {
@@ -1216,7 +1244,11 @@ async fn ollama_api_key(
 /// nodes over the control-plane WebSocket and a snapshot cache that keeps
 /// provider metadata warm. The native gateway has neither, so this handler
 /// reports local providers only and returns an empty `remoteProviders` array.
-async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap) -> Response {
+async fn list_providers(
+    State(state): State<ProviderRoutes>,
+    uri: axum::http::Uri,
+    headers: HeaderMap,
+) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
@@ -1228,20 +1260,28 @@ async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap)
     let directory = state.directory.clone();
     let updates = state.updates.clone();
     let mut providers: Vec<Value> = Vec::new();
-    for entry in runtime.list().into_iter().filter(|entry| {
-        entry
-            .get("id")
-            .and_then(Value::as_str)
-            .map(|id| runtime.is_visible_to(id, &user.id))
-            .unwrap_or(false)
-    }) {
+    let force = parse_fresh(query_params(&uri).get("fresh").map(String::as_str));
+    for entry in runtime
+        .gateway_providers(&user.id, force)
+        .await
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|id| runtime.is_visible_to(id, &user.id))
+                .unwrap_or(false)
+        })
+    {
         let id = entry
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let info = runtime.info(&id, &user.id).unwrap_or(entry);
-        let icon = directory.as_ref().and_then(|directory| directory.icon(&id));
+        let info = entry;
+        let icon = directory
+            .as_ref()
+            .and_then(|directory| directory.icon(info["providerType"].as_str().unwrap_or(&id)));
         let mut item = provider_entry(&info, icon.as_deref());
         let provider_type = info
             .get("providerType")
@@ -1260,8 +1300,9 @@ async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap)
         Some(directory) => directory.list_accounts(&user.id).await.ok(),
         None => None,
     };
-    let accounts = listed
-        .unwrap_or_default()
+    let accounts = listed.unwrap_or_default();
+    let remote = remote::list(&state, &user.id, &accounts, &mut providers).await;
+    let accounts = accounts
         .into_iter()
         .map(|account| {
             let mut value = redact_value(&account);
@@ -1275,10 +1316,38 @@ async fn list_providers(State(state): State<ProviderRoutes>, headers: HeaderMap)
             value
         })
         .collect::<Vec<_>>();
+    let owner = user.id;
+    let recent = state
+        .auth
+        .worker()
+        .run(move |db| {
+            let since = (chrono::Utc::now() - chrono::Duration::days(90))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let mut stmt = db.prepare(
+                "SELECT m.usage_provider, count(*) FROM messages m
+              JOIN sessions s ON s.id=m.session_id WHERE s.user_id=?1 AND m.role='assistant'
+              AND m.created_at>=?2 AND typeof(m.usage_provider)='text' GROUP BY m.usage_provider",
+            )?;
+            Ok(stmt
+                .query_map([owner, since], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?
+                .collect::<Result<HashMap<_, _>, _>>()?)
+        })
+        .await
+        .unwrap_or_default();
+    for provider in &mut providers {
+        let count = provider["id"]
+            .as_str()
+            .and_then(|id| recent.get(id))
+            .copied()
+            .unwrap_or(0);
+        provider["recentReplies"] = json!(count);
+    }
     ok_json(json!({
         "providers": providers,
         "accounts": accounts,
-        "remoteProviders": [],
+        "remoteProviders": remote,
     }))
 }
 
@@ -1295,6 +1364,11 @@ async fn update_provider(
         Some(directory) => directory.get_account(&id, &user.id).await,
         None => None,
     };
+    if let Some(account) = &account
+        && !remote::owner_account(&state, &user.id, account)
+    {
+        return fail(404, "Unknown provider");
+    }
     let provider = state
         .providers
         .as_ref()
@@ -1327,18 +1401,10 @@ async fn update_provider(
             Err(error) => fail(500, redact_text(&error.message)),
         };
     }
-    let Some(hub) = state.ws_hub.lock().ok().and_then(|slot| slot.clone()) else {
-        return fail(503, "Remote provider routing is unavailable");
+    let Some(account) = account else {
+        return fail(404, "Unknown provider");
     };
-    match hub
-        .request_provider_op(
-            &user.id,
-            &node,
-            "update",
-            json!({"providerId": id, "providerType": provider_type}),
-        )
-        .await
-    {
+    match remote::request(&state, &user.id, &account, "update", None).await {
         Ok(result) => ok_json(result),
         Err(FilesystemRequestError::Permission) => fail(403, "Remote node agent permission denied"),
         Err(FilesystemRequestError::Remote(error)) => fail(500, redact_text(&error)),
@@ -1359,6 +1425,12 @@ async fn auth_status(
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
+    if let Some(account) = remote::account(&state, &user.id, &id).await {
+        return match remote::auth_status(&state, &user.id, &account).await {
+            Ok(status) => ok_json(json!(status)),
+            Err(error) => remote::auth_error(error),
+        };
+    }
     if runtime.info(&id, &user.id).is_none() {
         return fail(404, format!("Unknown provider: {id}"));
     }
@@ -1382,17 +1454,28 @@ async fn auth_login(
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
-    if runtime.info(&id, &user.id).is_none() {
+    let account = remote::account(&state, &user.id, &id).await;
+    if account.is_none() && runtime.info(&id, &user.id).is_none() {
         return fail(404, format!("Unknown provider: {id}"));
     }
-    let result = runtime.start_login(&id, &user.id).await;
+    let result = if let Some(account) = &account {
+        match remote::command(&state, &user.id, account, "start-login").await {
+            Ok(result) => Ok(Some(result)),
+            Err(error) => return remote::auth_error(error),
+        }
+    } else {
+        runtime.start_login(&id, &user.id).await
+    };
     if matches!(&result, Ok(Some(outcome)) if outcome.ok) {
         runtime.reset_models(&user.id);
         let hub = state.ws_hub.lock().unwrap().clone();
         if let Some(hub) = hub {
-            state
-                .login_watches
-                .watch((user.id, id.clone()), runtime, hub);
+            state.login_watches.watch(
+                (user.id, id.clone()),
+                runtime,
+                hub,
+                account.map(|account| (state.clone(), account)),
+            );
         }
     }
     auth_command_response(result, &id, "login")
@@ -1553,7 +1636,8 @@ async fn auth_login_input(
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
-    if runtime.info(&id, &user.id).is_none() {
+    let account = remote::account(&state, &user.id, &id).await;
+    if account.is_none() && runtime.info(&id, &user.id).is_none() {
         return fail(404, "Unknown provider");
     }
     let payload = match auth::parse_body(body, &headers).await {
@@ -1564,6 +1648,9 @@ async fn auth_login_input(
         Ok(code) => code,
         Err(response) => return response,
     };
+    if let Some(account) = account {
+        return remote::login_input(&state, &user.id, &account, &code).await;
+    }
     if runtime.send_login_input(&id, &user.id, &code) {
         ok_json(json!({ "ok": true }))
     } else {
@@ -1585,11 +1672,19 @@ async fn auth_logout(
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
-    if runtime.info(&id, &user.id).is_none() {
+    let account = remote::account(&state, &user.id, &id).await;
+    if account.is_none() && runtime.info(&id, &user.id).is_none() {
         return fail(404, format!("Unknown provider: {id}"));
     }
     state.login_watches.cancel(&(user.id.clone(), id.clone()));
-    let result = runtime.logout(&id, &user.id).await;
+    let result = if let Some(account) = &account {
+        match remote::command(&state, &user.id, account, "logout").await {
+            Ok(result) => Ok(Some(result)),
+            Err(error) => return remote::auth_error(error),
+        }
+    } else {
+        runtime.logout(&id, &user.id).await
+    };
     if matches!(&result, Ok(Some(outcome)) if outcome.ok) {
         runtime.reset_models(&user.id);
     }
@@ -1763,6 +1858,9 @@ async fn list_models(
         Ok(runtime) => runtime.clone(),
         Err(response) => return response,
     };
+    if let Some(account) = remote::account(&state, &user.id, &id).await {
+        return remote::models(&state, &user.id, &account).await;
+    }
     if runtime.info(&id, &user.id).is_none() {
         return fail(404, "Unknown provider");
     }

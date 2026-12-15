@@ -1,4 +1,5 @@
 // Bidirectional transport keeps polling/retry fixtures controlled by Rust assertions.
+use jait_contract_cache::transpiler_cache;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -9,9 +10,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[path = "../../src/bun_cache.rs"]
-mod bun_cache;
-use bun_cache::transpiler_cache;
 
 // Only the explicitly selected scanner corpus may read this fixture cache.
 fn scoped_trivy_cache(root: &Path, cache: &Path) -> std::io::Result<std::path::PathBuf> {

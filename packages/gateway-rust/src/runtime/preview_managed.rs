@@ -68,6 +68,11 @@ enum BrowserRequest {
 
 pub(super) enum ManagedPageChange {
     Navigate(Url),
+    NavigateShared {
+        url: Url,
+        revoked: ProcessCancellation,
+        cancel: ProcessCancellation,
+    },
     History {
         direction: HistoryDirection,
         origin: url::Origin,
@@ -79,6 +84,9 @@ pub(super) enum ManagedPageChange {
 #[derive(Clone)]
 pub(super) struct ManagedPreviewMetrics {
     requests: mpsc::Sender<BrowserRequest>,
+    // The last bounded event list belongs to this lease only. Revoking
+    // sharing must not queue an event read behind a blocked page capture.
+    events: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     // Keep requests ordered through publication of their results.
     pub publication: Arc<Mutex<()>>,
 }
@@ -96,6 +104,13 @@ impl ManagedPreviewMetrics {
             .ok()?
     }
 
+    pub fn last_events(&self) -> Vec<serde_json::Value> {
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub async fn browser_events(&self) -> Option<Vec<serde_json::Value>> {
         let (reply, result) = oneshot::channel();
         let request = async {
@@ -105,10 +120,14 @@ impl ManagedPreviewMetrics {
                 .ok()?;
             result.await.ok()
         };
-        tokio::time::timeout(Duration::from_millis(2_500), request)
+        let events = tokio::time::timeout(Duration::from_millis(2_500), request)
             .await
-            .ok()
-            .flatten()
+            .ok()??;
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone_from(&events);
+        Some(events)
     }
 
     pub async fn inspect(&self, selector: Option<String>) -> Option<serde_json::Value> {
@@ -242,6 +261,20 @@ impl ManagedPreviewLease {
                                 ManagedPageChange::Navigate(url) => {
                                     browser.navigate_page(&url).await
                                 }
+                                ManagedPageChange::NavigateShared {
+                                    url,
+                                    revoked,
+                                    cancel,
+                                } => {
+                                    if url.origin() != authority.origin.url().origin()
+                                        || revoked.is_cancelled()
+                                        || cancel.is_cancelled()
+                                    {
+                                        Ok(None)
+                                    } else {
+                                        browser.navigate_shared(&url, &revoked, &cancel).await
+                                    }
+                                }
                                 ManagedPageChange::History {
                                     direction,
                                     origin,
@@ -273,6 +306,7 @@ impl ManagedPreviewLease {
             rfb_access,
             metrics: ManagedPreviewMetrics {
                 requests: metrics,
+                events: Arc::default(),
                 publication: Arc::new(Mutex::new(())),
             },
             initial_page,

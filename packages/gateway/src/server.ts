@@ -116,11 +116,13 @@ import { createPlanRunTools } from "./tools/plan-run-tools.js";
 import { createPlanTools } from "./tools/plan-tools.js";
 import { WorkflowWorkspaces } from "./services/orchestration/workspace.js";
 import type { RepositoryService } from "./services/repositories.js";
-import type { GitService } from "./services/git.js";
+import { GitService } from "./services/git.js";
+import { prepareDeliveryWorktree } from "./tools/thread-tools.js";
 import type { PlanService } from "./services/plans.js";
 import type { RepoProposalService } from "./services/repo-proposals.js";
 import type { ReminderService } from "./services/reminders.js";
 import type { ProviderRegistry } from "./providers/registry.js";
+import { startChatUsageRefresh } from "./services/chat-usage-refresh.js";
 import type { SqliteDatabase } from "./db/sqlite-shim.js";
 import { getSchemaVersion } from "./db/connection.js";
 import type { ProjectService } from "./services/projects.js";
@@ -318,6 +320,10 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     timer.unref?.();
     app.addHook('onClose', async () => { clearInterval(timer); });
   }
+  if (deps.sqlite && deps.db) {
+    const stop = startChatUsageRefresh(deps.sqlite, error => app.log.warn({ error }, "Chat usage refresh failed"));
+    app.addHook("onClose", stop);
+  }
   const teamsReauth = deps.surfaceRegistry
     ? new TeamsReauthService(deps.surfaceRegistry, () => { void checkBridgeStatus(true).catch(error => app.log.warn({ error }, 'Messenger bridge check failed')); }, owner => {
       socket?.broadcastToUser(owner, {
@@ -508,11 +514,19 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
   }
   const hasPendingConsent = (sourceId: string) => (deps.consentManager?.listPending(sourceId).length ?? 0) > 0;
   if (teamChat && agentControl && deps.db && deps.userService && deps.providerRegistry && deps.threadService) {
+    const threads = deps.threadService;
     personaSelfCheck = new PersonaSelfCheck({
       db: deps.db, config, users: deps.userService, providers: deps.providerRegistry, control: agentControl,
-      team: teamChat, threads: deps.threadService,
+      team: teamChat, threads,
       chatBusy: (userId, agentId) => getPersonaChatRuntime(userId, agentId, hasPendingConsent).state !== "idle",
-      startThread: async (userId, threadId, message, signal) => {
+      startThread: async (userId, threadId, message, signal, teamWork) => {
+        if (teamWork) {
+          const thread = teamChat.threadById(userId, threadId);
+          if (!thread) throw new Error("Self-check thread unavailable.");
+          const authority = threads.handoffAuthority(userId, threadId);
+          if (authority?.allowedTools && thread.providerId !== "jait") throw new Error("This provider cannot enforce the handoff's tool limits.");
+          await prepareDeliveryWorktree(thread, threads, deps.gitService ?? new GitService());
+        }
         const user = deps.userService?.findById(userId);
         if (!user) throw new Error("Agent owner unavailable.");
         const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);

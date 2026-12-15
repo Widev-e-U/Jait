@@ -8,8 +8,8 @@
 //! Layering (mirrors the reference, and keeps the pure logic testable without a
 //! live process):
 //!
-//! 1. **Framing** — [`encode_message`] / [`decode_message`] turn NDJSON lines
-//!    into [`AcpInbound`] values. Pure.
+//! 1. **Framing** — the official ACP SDK owns JSON-RPC envelopes and v1 requests.
+//!    [`decode_message`] maps incoming frames to [`AcpInbound`] for the session owner.
 //! 2. **Mapping** — [`get_acp_tool_name`], [`get_acp_tool_args`],
 //!    [`changes_from_acp_content`], … and [`SessionUpdateMapper::map`] turn a
 //!    `session/update` payload into [`AcpEvent`]s. Pure.
@@ -36,6 +36,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use agent_client_protocol::{
+    JsonRpcMessage, JsonRpcRequest, RawJsonRpcId, RawJsonRpcMessage as Frame,
+    RawJsonRpcNotification, RawJsonRpcParams, RawJsonRpcRequest, RawJsonRpcResponse,
+    schema::ProtocolVersion, v1::schema as acp,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -63,7 +68,7 @@ use crate::{
 // ---------------------------------------------------------------------------
 
 /// ACP protocol version negotiated in `initialize`.
-pub const PROTOCOL_VERSION: u64 = 1;
+pub const PROTOCOL_VERSION: u64 = ProtocolVersion::V1.as_u16() as u64;
 
 pub use crate::providers::jait_mcp::{JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME};
 
@@ -112,6 +117,13 @@ impl From<ProviderEvent> for AcpEvent {
 }
 
 impl AcpEvent {
+    // Session metadata can arrive before the first answer. Treat unknown events
+    // conservatively so a retry never duplicates output or tool work.
+    fn blocks_prompt_retry(&self) -> bool {
+        !matches!(self, Self::Provider(ProviderEvent::Activity { kind, .. })
+            if matches!(kind.as_str(), "available_commands_update" | "usage_update"))
+    }
+
     /// Serialize to the same JSON shape the TypeScript emitter produces.
     ///
     /// Done by hand rather than with a derive: `ProviderEvent` is already
@@ -202,7 +214,7 @@ pub enum AcpInbound {
 }
 
 /// Serialize a message as one NDJSON line, terminator included.
-pub fn encode_message(message: &Value) -> String {
+pub fn encode_message(message: &impl Serialize) -> String {
     let mut line = serde_json::to_string(message).expect("JSON values always serialize");
     line.push('\n');
     line
@@ -218,57 +230,81 @@ pub fn decode_message(line: &str) -> Result<Option<AcpInbound>, String> {
         return Ok(None);
     }
 
-    let value: Value = serde_json::from_str(line)
-        .map_err(|error| format!("ACP provider sent malformed JSON: {error}"))?;
-    let Value::Object(object) = value else {
-        return Err("ACP provider sent a non-object JSON frame".to_string());
-    };
-
-    // `method` present ⇒ request (with id) or notification (without).
-    if let Some(Value::String(method)) = object.get("method") {
-        let method = method.clone();
-        let params = object.get("params").cloned().unwrap_or(Value::Null);
-
-        return match object.get("id") {
-            None | Some(Value::Null) => Ok(Some(AcpInbound::Notification { method, params })),
-            Some(raw_id) => {
-                let id = parse_rpc_id(raw_id)?;
-                Ok(Some(AcpInbound::Request { id, method, params }))
+    // Use the SDK for the wire format, including unknown vendor methods.
+    // Older adapters sometimes omit the version. Normalize only that case,
+    // never an explicit incompatible version or a malformed response.
+    let frame = match serde_json::from_str::<Frame>(line) {
+        Ok(frame) => frame,
+        Err(_) => {
+            let mut object: Value = serde_json::from_str(line)
+                .map_err(|error| format!("ACP provider sent malformed JSON: {error}"))?;
+            let Some(fields) = object.as_object_mut() else {
+                return Err("ACP provider sent a non-object JSON frame".into());
+            };
+            if !fields.contains_key("method") && !fields.contains_key("id") {
+                return Err("ACP provider sent a frame with neither method nor id".into());
             }
-        };
-    }
-
-    // Otherwise it must be a reply, and replies must carry an id.
-    let Some(raw_id) = object.get("id") else {
-        return Err("ACP provider sent a frame with neither method nor id".to_string());
+            if fields
+                .get("id")
+                .is_some_and(|id| id.is_number() && !id.is_i64())
+            {
+                return Err("ACP provider sent a non-integer JSON-RPC id".into());
+            }
+            fields.entry("jsonrpc").or_insert(json!("2.0"));
+            serde_json::from_value(object)
+                .map_err(|_| "ACP provider sent a malformed JSON-RPC frame")?
+        }
     };
-    let id = parse_rpc_id(raw_id)?;
-
-    if let Some(error) = object.get("error") {
-        return match serde_json::from_value::<AcpRpcError>(error.clone()) {
-            Ok(error) => Ok(Some(AcpInbound::Response {
-                id,
-                result: Err(error),
-            })),
-            Err(_) => Err("ACP provider sent a malformed JSON-RPC error".to_string()),
-        };
+    fn id(raw: RawJsonRpcId) -> Result<RpcId, String> {
+        match raw {
+            RawJsonRpcId::Number(n) => Ok(RpcId::Num(n)),
+            RawJsonRpcId::Str(s) => Ok(RpcId::Str(s)),
+            RawJsonRpcId::Null => Err("ACP provider sent a null response id".into()),
+        }
     }
-
-    Ok(Some(AcpInbound::Response {
-        id,
-        result: Ok(object.get("result").cloned().unwrap_or(Value::Null)),
+    let params =
+        |value: Option<RawJsonRpcParams>| value.map_or(Value::Null, RawJsonRpcParams::into_value);
+    Ok(Some(match frame {
+        Frame::Notification(n) => AcpInbound::Notification {
+            method: n.method.to_string(),
+            params: params(n.params),
+        },
+        Frame::Request(r) if r.id == RawJsonRpcId::Null => AcpInbound::Notification {
+            method: r.method.to_string(),
+            params: params(r.params),
+        },
+        Frame::Request(r) => AcpInbound::Request {
+            id: id(r.id)?,
+            method: r.method.to_string(),
+            params: params(r.params),
+        },
+        Frame::Response(RawJsonRpcResponse::Result { id: raw, result }) => AcpInbound::Response {
+            id: id(raw)?,
+            result: Ok(result),
+        },
+        Frame::Response(RawJsonRpcResponse::Error { id: raw, error }) => AcpInbound::Response {
+            id: id(raw)?,
+            result: Err(AcpRpcError {
+                code: error.code.into(),
+                message: error.message,
+                data: error.data.take(),
+            }),
+        },
     }))
 }
 
-fn parse_rpc_id(raw: &Value) -> Result<RpcId, String> {
-    match raw {
-        Value::Number(number) => number
-            .as_i64()
-            .map(RpcId::Num)
-            .ok_or_else(|| "ACP provider sent a non-integer JSON-RPC id".to_string()),
-        Value::String(text) => Ok(RpcId::Str(text.clone())),
-        _ => Err("ACP provider sent an unsupported JSON-RPC id".to_string()),
+impl From<&RpcId> for RawJsonRpcId {
+    fn from(id: &RpcId) -> Self {
+        match id {
+            RpcId::Num(n) => Self::Number(*n),
+            RpcId::Str(s) => Self::Str(s.clone()),
+        }
     }
+}
+
+fn sdk_params(params: Value) -> Result<Option<RawJsonRpcParams>, TransportError> {
+    RawJsonRpcParams::from_value(params)
+        .map_err(|_| TransportError::Io("Invalid ACP parameters".into()))
 }
 
 // ---------------------------------------------------------------------------
@@ -309,7 +345,13 @@ pub fn stderr_activity(chunk: &str) -> Option<String> {
 /// Variables the reference strips from the inherited environment before handing
 /// it to an agent, so a locally exported token cannot silently outrank the
 /// provider account's own credentials.
-pub const STRIPPED_ENV_VARS: &[&str] = &["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+// An operator's registry may contain credentials for *other* agents.
+pub const STRIPPED_ENV_VARS: &[&str] = &[
+    "COPILOT_GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "JAIT_ACP_PROVIDERS",
+];
 
 /// Build the child environment: inherited vars minus [`STRIPPED_ENV_VARS`],
 /// then explicit overrides applied (which may re-add a stripped name only if
@@ -865,43 +907,57 @@ pub fn read_acp_session_failure(meta: &Value) -> Option<String> {
 pub const CODEX_CAPACITY_ERROR: &str =
     "Selected model is at capacity. Please try a different model.";
 
-/// Port of `findReasoningEffortConfig`. The first select option in the `thought_level` category, or
-/// with an effort id, names the setting. It must offer at least one non-empty value, as in Node,
-/// and its `id` is the `configId` the agent expects. Only the first match is considered.
-pub fn find_reasoning_effort_config(config_options: &Value) -> Option<String> {
-    let option = config_options.as_array()?.iter().find(|option| {
-        option.get("type").and_then(Value::as_str) == Some("select")
-            && (option.get("category").and_then(Value::as_str) == Some("thought_level")
-                || matches!(
-                    option.get("id").and_then(Value::as_str),
-                    Some("reasoning_effort" | "reasoningEffort" | "effort" | "thought_level")
-                ))
-    })?;
-    if !has_select_value(option) {
-        return None;
-    }
-    option.get("id").and_then(Value::as_str).map(str::to_owned)
+/// A select option may contain values directly or a single level of named groups.
+/// Ignore malformed entries without discarding other models in the same group.
+pub(crate) fn select_values(option: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    option["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|entry| {
+            entry["options"]
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(entry), Vec::as_slice)
+        })
+        .filter_map(|entry| {
+            let value = entry["value"].as_str()?.trim();
+            (!value.is_empty()).then_some((value, entry))
+        })
 }
 
-/// Whether a select option offers at least one non-empty value, looking inside option groups.
-fn has_select_value(option: &Value) -> bool {
-    let usable = |entry: &Value| {
-        entry
-            .get("value")
-            .and_then(Value::as_str)
-            .is_some_and(|value| !value.trim().is_empty())
-    };
-    option
-        .get("options")
-        .and_then(Value::as_array)
-        .is_some_and(|entries| {
-            entries.iter().any(
-                |entry| match entry.get("options").and_then(Value::as_array) {
-                    Some(group) => group.iter().any(usable),
-                    None => usable(entry),
-                },
-            )
-        })
+/// The first matching select must contain a usable choice. Some agents supply
+/// vendor-specific option ids and identify the setting only by category.
+fn select_config<'a>(options: &'a Value, category: &str, ids: &[&str]) -> Option<&'a Value> {
+    let option = options.as_array()?.iter().find(|item| {
+        item["type"] == "select"
+            && (item["category"] == category
+                || item["id"].as_str().is_some_and(|id| ids.contains(&id)))
+    })?;
+    option["id"].as_str().filter(|id| !id.trim().is_empty())?;
+    select_values(option).next().map(|_| option)
+}
+
+pub(crate) fn model_config(options: &Value) -> Option<&Value> {
+    select_config(options, "model", &["model"])
+}
+
+pub(crate) fn effort_config(options: &Value) -> Option<&Value> {
+    select_config(
+        options,
+        "thought_level",
+        &[
+            "reasoning_effort",
+            "reasoningEffort",
+            "effort",
+            "thought_level",
+        ],
+    )
+}
+
+pub fn find_reasoning_effort_config(config_options: &Value) -> Option<String> {
+    effort_config(config_options)?["id"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,6 +1496,13 @@ struct AcpWriter {
 }
 
 impl AcpWriter {
+    async fn prompt(&self, session: &str, blocks: Value) -> Result<Value, TransportError> {
+        let blocks = serde_json::from_value(blocks)
+            .map_err(|_| TransportError::Io("Invalid ACP prompt content".into()))?;
+        let request = acp::PromptRequest::new(session.to_owned(), blocks);
+        self.request(request.method(), json!(request)).await
+    }
+
     /// Send a request and await its response, aborting on cancellation.
     async fn request(&self, method: &str, params: Value) -> Result<Value, TransportError> {
         let (tx, rx) = oneshot::channel();
@@ -1460,11 +1523,10 @@ impl AcpWriter {
             key: id.clone(),
         };
 
-        self.write(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
+        self.write(&Frame::Request(RawJsonRpcRequest {
+            id: (&id).into(),
+            method: method.into(),
+            params: sdk_params(params)?,
         }))
         .await?;
 
@@ -1484,7 +1546,7 @@ impl AcpWriter {
         }
     }
 
-    async fn write(&self, message: &Value) -> Result<(), TransportError> {
+    async fn write(&self, message: &(impl Serialize + Sync)) -> Result<(), TransportError> {
         let mut closed = self.closed.subscribe();
         let cancel = self.cancel.clone();
         let mut stdin = tokio::select! {
@@ -1545,10 +1607,11 @@ impl AcpControlHandle {
         if acp_session_id.is_empty() {
             return Err(TransportError::Io("ACP session id is empty".into()));
         }
+        let cancel = acp::CancelNotification::new(acp_session_id.to_owned());
         self.writer
-            .write(&json!({
-                "jsonrpc": "2.0", "method": "session/cancel",
-                "params": { "sessionId": acp_session_id },
+            .write(&Frame::Notification(RawJsonRpcNotification {
+                method: cancel.method().into(),
+                params: sdk_params(json!(cancel))?,
             }))
             .await
     }
@@ -1627,11 +1690,14 @@ impl AcpCallback {
         mut self,
         result: Result<Value, AcpRpcError>,
     ) -> Result<(), TransportError> {
-        let message = match result {
-            Ok(value) => json!({"jsonrpc": "2.0", "id": self.id, "result": value}),
-            Err(error) => json!({"jsonrpc": "2.0", "id": self.id, "error": error}),
+        let result = match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(serde_json::from_value(json!(error))
+                .map_err(|_| TransportError::Io("Invalid ACP callback error".into()))?),
         };
-        self.writer.write(&message).await?;
+        self.writer
+            .write(&Frame::Response(RawJsonRpcResponse::new(&self.id, result)))
+            .await?;
         self.replied = true;
         Ok(())
     }
@@ -1792,11 +1858,39 @@ use crate::providers::provider_isolation::{
     unique_scope_key,
 };
 
+enum AgentChild {
+    Direct(Child),
+    Account(super::account_process::AccountChild),
+}
+impl AgentChild {
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Direct(child) => child.wait().await,
+            Self::Account(child) => child.wait().await,
+        }
+    }
+    fn stop(&mut self) {
+        match self {
+            Self::Account(child) => child.stop(),
+            Self::Direct(child) => {
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    // SAFETY: the unreaped child still owns its process group id.
+                    unsafe {
+                        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                    }
+                }
+                let _ = child.start_kill();
+            }
+        }
+    }
+}
+
 /// A live ACP child process plus its request plumbing.
 pub struct AcpTransport {
     provider_type: String,
     mcp_names: Option<AcpMcpToolNameResolver>,
-    child: Child,
+    child: AgentChild,
     scope_unit: Option<String>,
     writer: AcpWriter,
     pending: Pending,
@@ -1811,6 +1905,7 @@ pub struct AcpTransport {
 
 impl Drop for AcpTransport {
     fn drop(&mut self) {
+        self.child.stop();
         stop_agent_scope(self.scope_unit.as_deref());
         self._reader.abort();
         self._stderr.abort();
@@ -1942,9 +2037,51 @@ impl AcpTransport {
         #[cfg(unix)]
         command.process_group(0);
 
+        Self::spawn_command(config, command, spawn_spec.scope_unit, None)
+    }
+
+    /// Use exactly the same account boundary for model discovery, auth and turns.
+    pub(crate) fn spawn_configured(
+        config: &AcpProviderConfig,
+        cwd: &str,
+        overrides: &[(String, String)],
+        account: Option<&super::account_process::AccountScope>,
+    ) -> Result<(Self, mpsc::Receiver<AcpEvent>, CancelToken), TransportError> {
+        if let Some(scope) = account {
+            let super::account_process::Prepared {
+                mut command,
+                scope_unit,
+                guard,
+            } = scope
+                .prepare(
+                    &config.command,
+                    &config.args,
+                    overrides,
+                    AgentIsolationKind::Agent,
+                )
+                .map_err(TransportError::Spawn)?;
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            Self::spawn_command(config, command, scope_unit, Some(guard))
+        } else {
+            let inherited = std::env::vars().collect();
+            let env = build_child_env(&inherited, overrides, STRIPPED_ENV_VARS);
+            Self::spawn(config, cwd, &env)
+        }
+    }
+
+    fn spawn_command(
+        config: &AcpProviderConfig,
+        mut command: Command,
+        scope_unit: Option<String>,
+        guard: Option<super::account_process::Guard>,
+    ) -> Result<(Self, mpsc::Receiver<AcpEvent>, CancelToken), TransportError> {
         let mut child = command
             .spawn()
             .map_err(|error| TransportError::Spawn(error.to_string()))?;
+        drop(command);
 
         let stdin = child
             .stdin
@@ -1959,6 +2096,10 @@ impl AcpTransport {
             .take()
             .ok_or_else(|| TransportError::Spawn("ACP child has no stderr".to_string()))?;
 
+        let child = match guard {
+            Some(guard) => AgentChild::Account(guard.supervise(child)),
+            None => AgentChild::Direct(child),
+        };
         let pending: Pending = Arc::new(Mutex::new(PendingState::default()));
         let (closed, _) = watch::channel(false);
         // One extra slot is reserved for an explicit terminal overload event.
@@ -2133,7 +2274,7 @@ impl AcpTransport {
                 provider_type: config.provider_type.clone(),
                 mcp_names: None,
                 child,
-                scope_unit: spawn_spec.scope_unit,
+                scope_unit,
                 writer,
                 pending,
                 closed,
@@ -2173,9 +2314,11 @@ impl AcpTransport {
         self.cancel.clone()
     }
 
-    /// Write one frame and flush. Framing is one JSON object per line.
-    async fn write(&self, message: &Value) -> Result<(), TransportError> {
-        self.writer.write(message).await
+    pub(crate) async fn request_typed(
+        &mut self,
+        request: impl JsonRpcRequest + Serialize + Sync,
+    ) -> Result<Value, TransportError> {
+        self.writer.request(request.method(), json!(request)).await
     }
 
     /// Send a request and await its response, aborting on cancellation.
@@ -2185,30 +2328,30 @@ impl AcpTransport {
 
     /// Send a notification (no response expected).
     pub async fn notify(&mut self, method: &str, params: Value) -> Result<(), TransportError> {
-        self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }))
+        self.writer
+            .write(&Frame::Notification(RawJsonRpcNotification {
+                method: method.into(),
+                params: sdk_params(params)?,
+            }))
             .await
     }
 
     /// `initialize` with the capabilities the reference negotiates.
     pub async fn initialize(&mut self, provider_type: &str) -> Result<Value, TransportError> {
-        let mut capabilities = json!({
-            "fs": { "readTextFile": false, "writeTextFile": false },
-            // Shell work must go through the always-visible jait.terminal tool.
-            "terminal": false,
-        });
+        // No filesystem or terminal grants. Shell work uses Jait's consent path.
+        let mut capabilities = acp::ClientCapabilities::default().terminal(false);
         if provider_type == "codex" {
-            // Codex ACP otherwise serializes service failures as assistant text.
-            capabilities["_meta"] = json!({
-                "jetbrains": { "air": { "version": 1, "capabilities": ["sessionFailure"] } }
-            });
+            capabilities.meta = Some(Map::from_iter([(
+                "jetbrains".into(),
+                json!({
+                    "air": { "version": 1, "capabilities": ["sessionFailure"] }
+                }),
+            )]));
         }
-        self.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "clientInfo": { "name": "Jait", "version": "0.1" },
-                "clientCapabilities": capabilities,
-            }),
+        self.request_typed(
+            acp::InitializeRequest::new(ProtocolVersion::V1)
+                .client_info(acp::Implementation::new("Jait", "0.1"))
+                .client_capabilities(capabilities),
         )
         .await
     }
@@ -2216,20 +2359,11 @@ impl AcpTransport {
     /// Terminate the child; bounded so a wedged agent cannot hang shutdown.
     pub async fn shutdown(&mut self) {
         self.cancel.cancel();
-        // `id()` is `None` once the child is reaped, so the group id cannot have been
-        // reused: an unreaped child (even a zombie) keeps its pid, and with it the pgid.
-        #[cfg(unix)]
-        if let Some(pid) = self.child.id() {
-            // SAFETY: plain signal syscall on the group this transport created.
-            unsafe {
-                libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-            }
-        }
-        let child =
-            tokio::time::timeout(Duration::from_millis(ACP_PROBE_CLOSE_TIMEOUT_MS), async {
-                let _ = self.child.kill().await;
-                let _ = self.child.wait().await;
-            });
+        self.child.stop();
+        let child = tokio::time::timeout(
+            Duration::from_millis(ACP_PROBE_CLOSE_TIMEOUT_MS),
+            self.child.wait(),
+        );
         let (_, _) = tokio::join!(child, stop_agent_scope_and_wait(self.scope_unit.as_deref()));
         self.scope_unit = None;
         // Descendants can inherit the pipes after the direct child exits. Do not
@@ -2355,16 +2489,15 @@ impl AcpSteeringMode {
                         Some("injected" | "startedNewTurn")
                     )
                 }),
-            Self::ConcurrentPrompt => writer
-                .request(
-                    "session/prompt",
-                    json!({"sessionId": session, "prompt": prompt}),
-                )
-                .await
-                .is_ok_and(|result| {
-                    result["stopReason"] != "cancelled"
-                        && read_acp_session_failure(&result["_meta"]).is_none()
-                }),
+            Self::ConcurrentPrompt => {
+                writer
+                    .prompt(session, json!(prompt))
+                    .await
+                    .is_ok_and(|result| {
+                        result["stopReason"] != "cancelled"
+                            && read_acp_session_failure(&result["_meta"]).is_none()
+                    })
+            }
             Self::FollowUp => false,
         }
     }
@@ -2464,12 +2597,9 @@ impl AcpSteeringDelivery<'_> {
             *started = true;
             let result = self
                 .writer
-                .request(
-                    "session/prompt",
-                    json!({
-                        "sessionId": self.session,
-                        "prompt": steering_prompt(text.join("\n\n"), images),
-                    }),
+                .prompt(
+                    self.session,
+                    json!(steering_prompt(text.join("\n\n"), images)),
                 )
                 .await
                 .map_err(|error| error.to_string())?;
@@ -2572,15 +2702,14 @@ impl AcpSessionOwner {
             mapper.mcp_names = transport.mcp_names.take();
             let mut retry_attempt: u32 = 0;
             let result = 'attempts: loop {
-                let mut forwarded_events: usize = 0;
+                let mut replay_blocked = false;
                 let mut steering_started = false;
                 let attempt: Result<Value, String> = {
                     let prompt_request = async {
                         let writer = &transport.writer;
-                        let params = json!({"sessionId": acp_session_id, "prompt": prompt});
                         let Some((mode, input)) = steering.as_mut() else {
                             return writer
-                                .request("session/prompt", params)
+                                .prompt(&acp_session_id, prompt.clone())
                                 .await
                                 .map_err(|error| error.to_string());
                         };
@@ -2595,7 +2724,7 @@ impl AcpSessionOwner {
                         let (finished, wait_finished) = oneshot::channel();
                         let main = async {
                             let result = writer
-                                .request("session/prompt", params)
+                                .prompt(&acp_session_id, prompt.clone())
                                 .await
                                 .map_err(|error| error.to_string())?;
                             if let Some(error) = read_acp_session_failure(&result["_meta"]) {
@@ -2621,7 +2750,7 @@ impl AcpSessionOwner {
                                     Ok(events) => {
                                         let mut overflow = false;
                                         for event in events {
-                                            forwarded_events += 1;
+                                            replay_blocked |= event.blocks_prompt_retry();
                                             if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
                                                 overflow = true;
                                                 break;
@@ -2637,6 +2766,7 @@ impl AcpSessionOwner {
                             // EOF closes callbacks too. Let the prompt settle through its
                             // drain path so the last buffered stdout updates are delivered.
                             Some(callback) = callbacks.recv() => {
+                                replay_blocked = true;
                                 match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
                                     Ok(Ok(Some(event))) => {
                                         if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
@@ -2652,6 +2782,7 @@ impl AcpSessionOwner {
                                 let Some(command) = command else { break Err("ACP owner controls closed".into()); };
                                 match command {
                                     OwnerControl::Interrupt(reply) => {
+                                        replay_blocked = true;
                                         let result = tokio::time::timeout(Duration::from_secs(1), control.interrupt(&acp_session_id)).await
                                             .map_err(|_| "ACP interrupt timed out".to_string())
                                             .and_then(|result| result.map_err(|error| error.to_string()));
@@ -2687,7 +2818,7 @@ impl AcpSessionOwner {
                                     }
                                     match mapper.route_transport_event(&gateway_session_id, &acp_session_id, event) {
                                         Ok(events) => for event in events {
-                                            forwarded_events += 1;
+                                            replay_blocked |= event.blocks_prompt_retry();
                                             if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Update(event) }).is_err() {
                                                 failure = Some("ACP owner event capacity exceeded or receiver closed".to_string());
                                                 break;
@@ -2711,7 +2842,9 @@ impl AcpSessionOwner {
                     Err(error) => error,
                 };
                 let retryable = !steering_started
-                    && forwarded_events == 0
+                    && !replay_blocked
+                    && callbacks.is_empty()
+                    && control_rx.is_empty()
                     && retry_attempt < MAX_PROVIDER_RETRY_ATTEMPTS
                     && !cancellation.is_cancelled()
                     && !task_stop.is_cancelled();
@@ -2746,7 +2879,24 @@ impl AcpSessionOwner {
                     biased;
                     _ = cancellation.wait_cancelled() => break 'attempts Err("ACP turn cancelled".to_string()),
                     _ = task_stop.cancelled() => break 'attempts Err("ACP owner stopped".to_string()),
-                    _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+                    // There is no in-flight request during backoff. Acknowledge an
+                    // interrupt locally and never issue the next session/prompt.
+                    command = control_rx.recv() => match command {
+                        Some(OwnerControl::Interrupt(reply)) => {
+                            let _ = reply.send(Ok(()));
+                            break 'attempts Err("ACP turn cancelled".to_string());
+                        }
+                        Some(OwnerControl::Approval { reply, .. }) => {
+                            let _ = reply.send(Ok(false));
+                            break 'attempts Err(error);
+                        }
+                        None => break 'attempts Err("ACP owner controls closed".to_string()),
+                    },
+                    _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {
+                        if !callbacks.is_empty() || !transport_events.is_empty() {
+                            break 'attempts Err(error);
+                        }
+                    }
                 }
             };
             // A timeout or dropped reply closes the writer through callback guards.
@@ -3751,6 +3901,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupt_stops_retry_backoff_before_a_second_prompt() {
+        let script = r#"
+            IFS= read -r prompt
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Rate limited. Try again in 10 seconds."}}'
+            IFS= read -r unexpected
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (transport, updates, _) = AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let (owner, mut events) = AcpSessionOwner::start(
+            transport,
+            updates,
+            "gateway".into(),
+            "agent".into(),
+            "turn".into(),
+            json!([]),
+        )
+        .unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            event.event,
+            AcpOwnerEvent::Update(AcpEvent::ProviderRetry(_))
+        ));
+        tokio::time::timeout(Duration::from_secs(2), owner.interrupt())
+            .await
+            .unwrap()
+            .unwrap();
+        let settled = owner.settle().await.unwrap();
+        assert_eq!(settled.result.unwrap_err(), "ACP turn cancelled");
+    }
+
+    #[tokio::test]
     async fn interrupt_control_remains_responsive_during_request() {
         let config = AcpProviderConfig {
             id: "test".into(), command: "/bin/sh".into(),
@@ -4198,6 +4389,26 @@ mod tests {
     }
 
     #[test]
+    fn sdk_framing_keeps_vendor_metadata_and_rejects_incompatible_envelopes() {
+        let error = decode_message(r#"{"jsonrpc":"2.0","id":"rpc","error":{"code":-32000,"message":"busy","data":{"retry":true}}}"#).unwrap();
+        assert!(
+            matches!(error, Some(AcpInbound::Response { id: RpcId::Str(id), result: Err(AcpRpcError { data: Some(data), .. }) }) if id == "rpc" && data["retry"] == true)
+        );
+        let update =
+            decode_message(r#"{"method":"_vendor/event","params":{"_meta":{"extra":1}}}"#).unwrap();
+        assert!(
+            matches!(update, Some(AcpInbound::Notification { method, params }) if method == "_vendor/event" && params["_meta"]["extra"] == 1)
+        );
+        for invalid in [
+            r#"{"jsonrpc":"1.0","method":"session/update"}"#,
+            r#"{"jsonrpc":"2.0","method":"session/update","params":false}"#,
+            r#"{"jsonrpc":"2.0","id":1}"#,
+        ] {
+            assert!(decode_message(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn framing_rejects_malformed_frames() {
         assert!(
             decode_message("{not json")
@@ -4257,11 +4468,13 @@ mod tests {
         inherited.insert("PATH".to_string(), "/usr/bin".to_string());
         inherited.insert("GITHUB_TOKEN".to_string(), "leaked".to_string());
         inherited.insert("GH_TOKEN".to_string(), "leaked".to_string());
+        inherited.insert("JAIT_ACP_PROVIDERS".to_string(), "private".to_string());
 
         let env = build_child_env(&inherited, &[], STRIPPED_ENV_VARS);
         assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
         assert!(!env.contains_key("GITHUB_TOKEN"));
         assert!(!env.contains_key("GH_TOKEN"));
+        assert!(!env.contains_key("JAIT_ACP_PROVIDERS"));
 
         let overridden = build_child_env(
             &inherited,

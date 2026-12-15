@@ -1,3 +1,4 @@
+import { HistoryPositioned } from './history-tool-group'
 import { scrollBehavior } from '@/lib/motion'
 import type { SessionPromptIndexEntry } from '@jait/shared'
 import { isUserTurn } from '@/lib/conversation-turn'
@@ -49,6 +50,7 @@ interface ConversationProps {
   messageEstimateInputs?: Array<{
     id?: string
     clientMessageId?: string
+    replacesMessageId?: string
     content?: unknown
     displayContent?: string
     thinking?: unknown
@@ -594,7 +596,7 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
       }
       if (messageRoles[index] !== 'user') return []
       const preview = getMessageRailPreview(message.displayContent ?? messageContents?.[index])
-      return [{ ...entry, clientMessageId: message.clientMessageId, kind: 'user', preview, label: '' }]
+      return [{ ...entry, clientMessageId: message.clientMessageId, replacesMessageId: message.replacesMessageId, kind: 'user', preview, label: '' }]
     })
     return mergeMessageRailEntries(loaded, promptIndex)
   }, [showMinimap, childItems, messageEstimateInputs, hiddenReceiptIndices, messageContents, messageRoles, promptIndex])
@@ -1792,9 +1794,11 @@ export function Conversation({ variant = 'assistant', animateAppends = false, se
                       zIndex: getConversationItemZIndex(virtualItem.key, elevatedMessageId),
                     }}
                   >
-                    {receiptGroups.has(virtualItem.index)
-                      ? <TerminalReceiptGroup receipts={receiptGroups.get(virtualItem.index)!} />
-                      : hiddenReceiptIndices.has(virtualItem.index) ? null : childItems[virtualItem.index]}
+                    <HistoryPositioned.Provider value={!positioningHistory}>
+                      {receiptGroups.has(virtualItem.index)
+                        ? <TerminalReceiptGroup receipts={receiptGroups.get(virtualItem.index)!} />
+                        : hiddenReceiptIndices.has(virtualItem.index) ? null : childItems[virtualItem.index]}
+                    </HistoryPositioned.Provider>
                   </div>
                 ))}
               </div>

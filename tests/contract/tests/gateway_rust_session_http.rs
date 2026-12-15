@@ -324,6 +324,30 @@ async fn scenario(seed: &str, steps: Value, options: Value) -> Value {
         assert_eq!(expected["results"][6]["body"]["id"], "foreign");
         expected["results"][6] = expected["results"][4].clone();
     }
+    if options["checkMoveDefaults"] == true {
+        // Unlike the legacy route, native session moves cannot select a model
+        // for a later autonomous turn. Pin both policies at every observable boundary.
+        for (i, id) in ["e", "f", "g"].into_iter().enumerate() {
+            for path in [
+                format!("/results/{}/body/session", i + 4),
+                format!("/sessions/{}", i + 4),
+                format!("/runtime/{}/event/payload/session", i * 2 + 6),
+            ] {
+                let session = expected.pointer_mut(&path).unwrap();
+                assert_eq!(session["id"], id);
+                assert_eq!(
+                    session["metadata"],
+                    r#"{"chat":{"provider":"jait","model":"account-model"}}"#
+                );
+                session["metadata"] = json!(r#"{"chat":{"provider":"jait","model":null}}"#);
+            }
+            let state = &mut expected["state"][i * 2 + 3];
+            assert_eq!(state["session_id"], id);
+            assert_eq!(state["key"], "chat.cliModels");
+            assert_eq!(state["value"], r#"{"jait":"account-model"}"#);
+            state["value"] = json!(r#"{"jait":null}"#);
+        }
+    }
     if actual != expected {
         fn difference(a: &Value, b: &Value, path: &str) -> String {
             match (a, b) {
@@ -862,6 +886,7 @@ async fn moving_a_chat_reconciles_its_provider_against_the_owned_target_location
         steps.push(json!({"method":"POST","path":format!("/api/sessions/{id}/move"),"user":"owner","body":{"projectId":target}}));
     }
     let result = scenario(&seed, json!(steps), json!({
+        "checkMoveDefaults":true,
         "nodes":[{"id":"remote-node","providers":["aliased","unregistered","remote-unavailable","elsewhere"]}],
         "providers":[
             {"id":"local-ok","available":true}, {"id":"local-broken","available":false},
@@ -872,14 +897,14 @@ async fn moving_a_chat_reconciles_its_provider_against_the_owned_target_location
         ],
     })).await;
     for (index, provider, model) in [
-        (0, "local-ok", "old"),
-        (1, "jait", " saved-model "),
-        (2, "remote-alias", "old"),
-        (3, "unregistered", "old"),
-        (4, "jait", "account-model"),
-        (5, "jait", "account-model"),
-        (6, "jait", "account-model"),
-        (7, "jait", "old"),
+        (0, "local-ok", json!("old")),
+        (1, "jait", json!(" saved-model ")),
+        (2, "remote-alias", json!("old")),
+        (3, "unregistered", json!("old")),
+        (4, "jait", Value::Null),
+        (5, "jait", Value::Null),
+        (6, "jait", Value::Null),
+        (7, "jait", json!("old")),
     ] {
         let metadata: Value = serde_json::from_str(
             result["results"][index]["body"]["session"]["metadata"]

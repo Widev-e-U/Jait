@@ -467,6 +467,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
+    .chain(super::browser_tools::definitions())
     .collect())
 }
 
@@ -584,6 +585,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
+    pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
@@ -627,6 +629,12 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         description: description.into(),
     };
     let mut permissions = vec![
+        permission(
+            "browser.profiles",
+            ConsentLevel::None,
+            Risk::High,
+            "List browser profiles. Changes always require individual approval.",
+        ),
         permission(
             project_tool_batch::NAME,
             ConsentLevel::None,
@@ -718,6 +726,33 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             "Create or overwrite a file inside the project",
         ),
     ];
+    #[cfg(unix)]
+    permissions.extend([
+        permission(
+            "browser.navigate",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Navigate within the shared preview's approved origin",
+        ),
+        permission(
+            "browser.snapshot",
+            ConsentLevel::None,
+            Risk::Low,
+            "Read the shared preview",
+        ),
+        permission(
+            "browser.wait",
+            ConsentLevel::None,
+            Risk::Low,
+            "Wait for a visible element or a short delay in the shared preview",
+        ),
+        permission(
+            "browser.inspect",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect the shared preview",
+        ),
+    ]);
     permissions.extend(calendar_definitions().iter().filter_map(|definition| {
         let name = definition["name"].as_str()?;
         Some(permission(
@@ -799,6 +834,7 @@ pub(crate) fn project_tools_with_terminals(
         decision_db,
         messenger,
         calendar,
+        browser_tools,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
@@ -844,6 +880,13 @@ pub(crate) fn project_tools_with_terminals(
     }
     if decision_db.is_some() {
         turn_tools.push(turn_tool(decision::metadata(), "decision.evaluate"));
+    }
+    if browser_tools.is_some() {
+        turn_tools.extend(
+            super::browser_tools::definitions()
+                .iter()
+                .map(|def| turn_tool(def, "")),
+        );
     }
     if calendar.is_some() {
         turn_tools.extend(
@@ -1048,6 +1091,19 @@ pub(crate) fn project_tools_with_terminals(
                             })
                         }),
                     );
+                }
+                if let Some(browser_tools) = browser_tools {
+                    for definition in super::browser_tools::definitions() {
+                        let tools=browser_tools.clone();
+                        registry.register(definition, Rc::new(move |definition,input,ctx| {
+                            let tools=tools.clone();
+                            let name=definition["name"].as_str().unwrap_or_default();
+                            let value=input.value();
+                            Box::pin(async move {
+                                Ok(rendered_result(tools.execute(name,value,ctx.capabilities.execution()).await))
+                            })
+                        }));
+                    }
                 }
                 if let Some(calendar) = calendar {
                     for definition in calendar_definitions() {

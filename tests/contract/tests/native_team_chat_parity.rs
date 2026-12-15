@@ -5,10 +5,11 @@
 //!
 //! WHERE THE EXPECTED VALUES COME FROM
 //! -----------------------------------
-//! Every expectation below is the *unmodified output of the TypeScript reference*
+//! Expectations below come from the TypeScript reference
 //! (`packages/gateway/src/...`), captured under `bun` and embedded at compile time from
 //!   tests/contract/fixtures/team-chat/vectors.json
 //!   tests/contract/fixtures/team-chat/vectors_runtime.json
+//!   tests/contract/fixtures/team-chat/vectors_goals.json (wall clock timestamps normalized)
 //! The original capture scripts imported the real TS modules and recorded raw return values.
 //! That is the
 //! same harness family the contract driver uses (`tests/contract/src/internal_driver.rs`
@@ -177,6 +178,7 @@ fn route_table_matches_typescript_registration() {
             ("GET", "/api/team-rooms"),
             ("POST", "/api/team-rooms"),
             ("GET", "/api/team-rooms/:id"),
+            ("DELETE", "/api/team-rooms/:id"),
             ("POST", "/api/team-rooms/:id/messages"),
         ],
         "route table differs from TS"
@@ -611,6 +613,7 @@ fn goal_harness() -> Harness {
             root_agent_id: "root".into(),
             project_id: None,
             project_path: None,
+            owner_user_id: Some("stale-owner".into()),
             goal: None,
         },
     );
@@ -628,6 +631,21 @@ fn goal_harness() -> Harness {
     harness
 }
 
+fn goal_snapshot(room: jait_gateway::services::team_chat::TeamRoom) -> Value {
+    let mut snapshot = serde_json::to_value(room).unwrap();
+    let goal = &mut snapshot["goal"];
+    let updated = goal["updatedAt"].as_str().unwrap().to_owned();
+    assert!(jait_gateway::services::provider_reset_windows::parse_iso(&updated).is_some());
+    goal["updatedAt"] = json!("<timestamp>");
+    for milestone in goal["milestones"].as_array_mut().unwrap() {
+        if let Some(timestamp) = milestone.get_mut("updatedAt") {
+            assert_eq!(timestamp.as_str(), Some(updated.as_str()));
+            *timestamp = json!("<timestamp>");
+        }
+    }
+    snapshot
+}
+
 #[test]
 fn goal_lifecycle_matches_live_typescript_vectors() {
     let vectors = goals_vectors();
@@ -639,7 +657,7 @@ fn goal_lifecycle_matches_live_typescript_vectors() {
     let goal = service
         .set_goal("u1", "r", "  Ship fix  ", vec!["pass tests".into()], &root)
         .unwrap();
-    assert_eq!(serde_json::to_value(goal).unwrap(), vectors["goal.set"]);
+    assert_eq!(goal_snapshot(goal), vectors["goal.set"]);
     for (key, result) in [
         (
             "goal.manageDenied",
@@ -682,10 +700,7 @@ fn goal_lifecycle_matches_live_typescript_vectors() {
     let completed = service
         .complete_goal("u1", "r", vec!["ok".into()], &user)
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(completed).unwrap(),
-        vectors["goal.userComplete"]
-    );
+    assert_eq!(goal_snapshot(completed), vectors["goal.userComplete"]);
     assert!(
         service
             .complete_goal("u1", "r", vec!["ok".into()], &user)

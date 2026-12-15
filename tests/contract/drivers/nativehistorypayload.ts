@@ -1,7 +1,15 @@
 /** Real extraction/stubbing/persistence exports; fixture SQLite, no provider execution. */
-import {extractSubAgentPayloads,stripSubAgentPayloads,persistSubAgentHistories} from '../../../packages/gateway/src/lib/sub-agent-persistence.ts';
+import {extractSubAgentPayloads,stripSubAgentPayloads,persistSubAgentHistories,prepareCheckpointCalls} from '../../../packages/gateway/src/lib/sub-agent-persistence.ts';
+import {createCheckpointSerializer} from '../../../packages/gateway/src/lib/persisted-tool-calls.ts';
 import {openDatabase,migrateDatabase} from '../../../packages/gateway/src/db/connection.ts';
 export async function dispatch(call:any) {
+  if (call.op === 'nativehistorypayload.checkpoints') {
+    // Use one serializer across saves, expanding the large output inside the fixture.
+    const serialize = createCheckpointSerializer();
+    return call.steps.map((raw: string | null) =>
+      prepareCheckpointCalls(raw?.replace('<large-output>', 'x'.repeat(520_000)), serialize)
+    );
+  }
   if(call.op==='nativehistorypayload.json') {try{return {ok:true,wire:JSON.stringify(JSON.parse(call.text))};}catch{return {ok:false};}}
   if(call.op==='nativehistorypayload.pure')return {extracted:JSON.stringify(extractSubAgentPayloads(call.text)),stripped:stripSubAgentPayloads(call.text)??null};
   const log=console.log;console.log=(...args)=>console.error(...args);

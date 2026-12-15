@@ -455,6 +455,7 @@ pub struct DeviceLogin {
 }
 #[derive(Clone)]
 pub struct AuthCommandPool {
+    account: Option<super::account_process::AccountScope>,
     permits: Arc<Semaphore>,
     inherited: AuthEnvironment,
     home: PathBuf,
@@ -462,9 +463,18 @@ pub struct AuthCommandPool {
 impl AuthCommandPool {
     pub fn new(parallelism: NonZeroU16, inherited: AuthEnvironment, home: PathBuf) -> Self {
         Self {
+            account: None,
             permits: Arc::new(Semaphore::new(parallelism.get() as usize)),
             inherited,
             home,
+        }
+    }
+    pub(super) fn for_account(&self, scope: super::account_process::AccountScope) -> Self {
+        Self {
+            account: Some(scope),
+            permits: self.permits.clone(),
+            inherited: Vec::new(),
+            home: PathBuf::new(),
         }
     }
     pub fn close(&self) {
@@ -477,18 +487,37 @@ impl AuthCommandPool {
                 "auth process capacity unavailable",
             )
         })?;
-        let env = build_provider_auth_env(
-            &self.inherited,
-            &options.env,
-            &options.unset_env,
-            &self.home,
-        );
-        let mut cmd = Command::new(&spec.command);
-        cmd.args(&spec.args)
-            .args(&options.args)
-            .env_clear()
-            .envs(env.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))))
-            .stdin(Stdio::piped())
+        let (mut cmd, guard) = if let Some(account) = &self.account {
+            let args = spec
+                .args
+                .iter()
+                .chain(&options.args)
+                .cloned()
+                .collect::<Vec<_>>();
+            let prepared = account
+                .prepare_auth(
+                    &spec.command,
+                    &args,
+                    &options.env,
+                    super::provider_isolation::AgentIsolationKind::Probe,
+                )
+                .map_err(io::Error::other)?;
+            (prepared.command, Some(prepared.guard))
+        } else {
+            let env = build_provider_auth_env(
+                &self.inherited,
+                &options.env,
+                &options.unset_env,
+                &self.home,
+            );
+            let mut cmd = Command::new(&spec.command);
+            cmd.args(&spec.args)
+                .args(&options.args)
+                .env_clear()
+                .envs(env.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))));
+            (cmd, None)
+        };
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -505,7 +534,7 @@ impl AuthCommandPool {
         let (state, receive) = watch::channel(ProcessSnapshot::default());
         tokio::spawn(async move {
             let _permit = permit;
-            observe(child, requests, kills, state).await;
+            observe(child, requests, kills, state, guard).await;
         });
         Ok(AuthChild {
             owner: Arc::new(ProcessOwner {
@@ -711,7 +740,14 @@ async fn observe(
     mut controls: mpsc::Receiver<Control>,
     mut kills: watch::Receiver<bool>,
     sender: watch::Sender<ProcessSnapshot>,
+    guard: Option<super::account_process::Guard>,
 ) {
+    let closing = guard
+        .as_ref()
+        .map(super::account_process::Guard::closing)
+        .unwrap_or_default();
+    let mut closing_seen = false;
+    let mut reaped = false;
     let mut stdin = child.stdin.take();
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
@@ -736,7 +772,16 @@ async fn observe(
         tokio::select! {
          result=stdout.read(&mut out),if out_open=>match result{Ok(0)|Err(_)=>out_open=false,Ok(n)=>{append(&mut snapshot,&out[..n]);sender.send_replace(snapshot.clone());}},
          result=stderr.read(&mut err),if err_open=>match result{Ok(0)|Err(_)=>err_open=false,Ok(n)=>{append(&mut snapshot,&err[..n]);sender.send_replace(snapshot.clone());}},
-         status=child.wait(),if exit.is_none()=>{exit=Some(status.ok().and_then(|s|s.code()));stdin.take();drain_deadline=Some(Instant::now()+Duration::from_secs(2));},
+         _=closing.wait_cancelled(),if !closing_seen && exit.is_none()=>{
+            closing_seen=true;
+            #[cfg(unix)]
+            if let Some(pid)=child.id(){
+                // SAFETY: private auth commands are started in their own process group.
+                unsafe {libc::kill(-(pid as libc::pid_t),libc::SIGKILL);}
+            }
+            let _=child.start_kill();
+         },
+         status=child.wait(),if exit.is_none()=>{reaped=status.is_ok();exit=Some(status.ok().and_then(|s|s.code()));stdin.take();drain_deadline=Some(Instant::now()+Duration::from_secs(2));},
          request=controls.recv(),if owner=>match request{
           Some(Control::Input(data))=>if let Some(stdin)=stdin.as_mut(){let _=tokio::time::timeout(Duration::from_secs(2),stdin.write_all(&data)).await;},
           None=>{owner=false;let _=child.start_kill();},
@@ -744,6 +789,9 @@ async fn observe(
          changed=kills.changed(),if kill_open=>{if changed.is_err(){kill_open=false}else{terminate(&mut child)}},
          _=tokio::time::sleep_until(deadline),if exit.is_some()=>{},
         }
+    }
+    if let Some(guard) = guard {
+        guard.finish(reaped).await;
     }
 }
 fn terminate(child: &mut Child) {

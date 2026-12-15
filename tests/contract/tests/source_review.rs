@@ -216,6 +216,7 @@ fn reviewed_sources_pass_and_reject_mutations() {
             "tests/contract/vectors/sourcereview.json",
             "tests/contract/tests/source_review.rs",
             "tests/contract/src/internal_driver.rs",
+            "tests/contract/src/bun_cache.rs",
             "tests/contract/src/source_review_reuse.rs",
             "tests/contract/tests/tail_static.rs",
             "tests/contract/tests/support/tail_assertions.rs",

@@ -66,6 +66,42 @@ export function serializePersistedToolCalls(
   const maxBytes = Math.max(1_024, Math.floor(options.maxBytes ?? DEFAULT_MAX_BYTES));
   if (!options.forceCompact && Buffer.byteLength(toolCalls, "utf8") <= maxBytes) return toolCalls;
 
+  return compactToolCalls(parsed, maxBytes, options);
+}
+
+interface CachedCall {
+  source: string;
+  passes: string[];
+}
+
+/** One cache per assistant turn. Compare exact JSON, since live calls (including
+ * nested arguments, approvals and results) can change in place between saves. */
+export function createCheckpointSerializer() {
+  const cache: CachedCall[] = [];
+  return (calls: unknown[]): string => {
+    const parts: string[] = [];
+    let bytes = 2;
+    for (const [index, call] of calls.entries()) {
+      const source = JSON.stringify(call);
+      bytes += Buffer.byteLength(source) + (index ? 1 : 0);
+      // Stop preparing keys once the cache budget is exhausted. The remaining
+      // calls still go through normal compaction, including the metadata fallback.
+      if (bytes > 8 * 1024 * 1024) break;
+      parts.push(source);
+      if (cache[index]?.source !== source) cache[index] = { source, passes: [] };
+    }
+    cache.length = parts.length;
+    if (bytes <= DEFAULT_MAX_BYTES) return `[${parts.join(",")}]`;
+    return compactToolCalls(calls, DEFAULT_MAX_BYTES, {}, cache);
+  };
+}
+
+function compactToolCalls(
+  parsed: unknown[],
+  maxBytes: number,
+  options: PersistedToolCallSerializationOptions,
+  cache?: CachedCall[],
+): string {
   const initialDetailBytes = Math.max(128, Math.floor(options.detailBytes ?? 32_000));
   const initialTextBytes = Math.max(128, Math.floor(options.textBytes ?? 8_000));
   const passes = [
@@ -76,13 +112,15 @@ export function serializePersistedToolCalls(
 
   // Encode each entry once per pass and stop as soon as the pass cannot fit.
   // Re-stringifying the growing prefix made long checkpoint writes quadratic.
-  const encode = (detailBytes: number, textBytes: number, metadataOnly: boolean): string | null => {
+  const encode = (pass: number, detailBytes: number, textBytes: number, metadataOnly: boolean): string | null => {
     const parts: string[] = [];
     let bytes = 2; // []
     for (const [index, entry] of parsed.entries()) {
-      const part = JSON.stringify(compactPersistedToolCall(
+      const cached = cache?.[index];
+      const part = cached?.passes[pass] ?? JSON.stringify(compactPersistedToolCall(
         entry, index, detailBytes, textBytes, options.markCompacted === true, metadataOnly,
       ));
+      if (cached) cached.passes[pass] = part;
       const nextBytes = bytes + (parts.length ? 1 : 0) + Buffer.byteLength(part, "utf8");
       if (nextBytes > maxBytes) return metadataOnly ? `[${parts.join(",")}]` : null;
       parts.push(part);
@@ -91,9 +129,9 @@ export function serializePersistedToolCalls(
     return `[${parts.join(",")}]`;
   };
 
-  for (const [detailBytes, textBytes] of passes) {
-    const serialized = encode(detailBytes, textBytes, false);
+  for (const [pass, [detailBytes, textBytes]] of passes.entries()) {
+    const serialized = encode(pass, detailBytes, textBytes, false);
     if (serialized !== null) return serialized;
   }
-  return encode(128, 128, true);
+  return encode(passes.length, 128, 128, true)!;
 }

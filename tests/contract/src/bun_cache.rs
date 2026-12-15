@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn transpiler_cache(root: &Path) -> Result<PathBuf> {
+pub fn transpiler_cache(root: &Path) -> Result<PathBuf> {
     #[cfg(unix)]
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 

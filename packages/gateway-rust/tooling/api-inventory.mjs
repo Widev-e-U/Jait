@@ -306,9 +306,7 @@ const FAIL_CLOSED = new Set([]);
 const FAIL_CLOSED_ROUTES = new Set([]);
 // Mounted endpoints with a working subset and missing production collaborators. An empty
 // success is not evidence that the omitted backend has no data. Keys use normalized paths.
-const INCOMPLETE_ROUTES = new Set([
-  'POST /api/browser-profiles', // Routes, lease, viewer proxy and relay revocation are mounted and tested through the env-command launcher; the production sandbox launcher (BrowserStartupAuthority) is not implemented, so setup fails closed without JAIT_BROWSER_PROFILE_SETUP_CMD.
-]);
+const INCOMPLETE_ROUTES = new Set([]);
 // --- Rust routes (axum) ---
 const rustRoutes = new Set();
 const rustFile = new Map();
@@ -602,6 +600,7 @@ const composedServices = new Map([
   ['projectWatcher', 'runtime/application.rs'],
   ['scheduler', 'runtime/application.rs'],
   ['databaseRetention', 'runtime/application.rs'],
+  ['chatUsageRefresh', 'runtime/application.rs'],
   ['meetingJobs', 'runtime/application.rs'],
   ['planRunRecovery', 'runtime/application.rs'],
   ['threadRestartRecovery', 'runtime/application.rs'],

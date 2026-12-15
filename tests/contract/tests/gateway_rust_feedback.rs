@@ -583,6 +583,7 @@ async fn acp_retry_can_follow_session_metadata_and_fences_output_consent_and_can
                             _ => {}
                         }
                     }
+                    AcpOwnerEvent::Steering(_) => trace.push(json!(["steering"])),
                     AcpOwnerEvent::Approval(_) => trace.push(json!(["approval"])),
                 }
             }

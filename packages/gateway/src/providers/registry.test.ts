@@ -124,3 +124,18 @@ describe("buildOmniRouteMcpServerRef", () => {
     expect(ref?.env).toBeUndefined();
   });
 });
+
+it("disposes every provider on shutdown even when one rejects", async () => {
+  const registry = new ProviderRegistry();
+  const stopped: boolean[] = [];
+  const provider = { id: "codex", dispose: async (options?: { shutdown?: boolean }) => { stopped.push(!!options?.shutdown); } };
+  type Adapter = Parameters<ProviderRegistry["register"]>[0];
+  registry.register({ id: "claude", dispose: async () => { throw new Error("offline"); } } as Adapter);
+  registry.register(provider as Adapter);
+  expect(registry.getOrThrow("codex")).toBe(provider);
+  await registry.disposeAll({ shutdown: true });
+  expect(stopped).toEqual([true]);
+  expect(await registry.unregister("codex")).toBe(true);
+  expect(await registry.unregister("codex")).toBe(false);
+  expect(() => registry.getOrThrow("codex")).toThrow("Unknown provider");
+});

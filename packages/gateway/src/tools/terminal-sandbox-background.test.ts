@@ -16,11 +16,12 @@ describe("sandbox background terminal", () => {
     vi.useFakeTimers();
     let finish!: (value: unknown) => void;
     const completion = new Promise(resolve => { finish = resolve; });
+    let emit!: (chunk: string) => void;
     const manager = {
       execInContainer: vi.fn(() => new Promise(() => {})),
       startBackgroundCommand: vi.fn(() => ({
         containerName: context.sandboxContainerName, output: "server listening",
-        completion, stop: vi.fn(), onOutput: vi.fn(() => () => {}),
+        completion, stop: vi.fn(), onOutput: (listener: typeof emit) => { emit = listener; return () => {}; },
       })),
     };
     const notify = vi.fn();
@@ -30,7 +31,13 @@ describe("sandbox background terminal", () => {
       let result: Awaited<ReturnType<typeof tool.execute>> | undefined;
       const pending = tool.execute({ command: "bun run dev", sandbox: true, isBackground: true }, context)
         .then(value => { result = value; });
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(0);
+      emit("starting");
+      await vi.advanceTimersByTimeAsync(400);
+      emit("listening");
+      await vi.advanceTimersByTimeAsync(499);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
       expect(result, "background startup must release before process exit").toBeDefined();
       expect(result!.data).toMatchObject({ output: "server listening", isBackground: true, watched: true, exitCode: null });
       expect(notify).not.toHaveBeenCalled();

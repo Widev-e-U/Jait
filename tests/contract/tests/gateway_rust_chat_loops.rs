@@ -285,14 +285,12 @@ fn goal() -> Value {
 }
 #[test]
 fn measured_checkpoints_match_reference_across_restart_and_scope_changes() {
-    compare(
-        json!({"steps":[goal(),
+    compare(json!({"steps":[goal(),
         {"op":"check","user":"owner","input":{"revision":1,"outcome":"continue","summary":"Run","nextMessage":"Review","measurement":{"workId":"suite","unit":"tests","completed":18,"total":32,"milestone":0}}},
         {"op":"restart"},{"op":"get","user":"owner"},
         {"op":"check","user":"owner","input":{"revision":2,"outcome":"continue","summary":"Review","nextMessage":"Inspect","completedMilestones":1}},
         {"op":"check","user":"owner","input":{"revision":3,"outcome":"continue","summary":"Invalid","nextMessage":"Inspect","measurement":{"workId":"suite","unit":"tests","completed":33,"total":32}}},
-        {"op":"get","user":"owner"}]}),
-    );
+        {"op":"get","user":"owner"}]}));
 }
 #[test]
 fn lifecycle_revisions_completion_and_manual_resumption_match_reference() {

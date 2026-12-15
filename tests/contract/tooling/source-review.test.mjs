@@ -11,7 +11,7 @@ function fixture() {
   for (const byte of source) fingerprint = BigInt.asUintN(64, (fingerprint ^ BigInt(byte)) * 0x100000001b3n);
   const manifest = { source_files: [{ path, fingerprint: fingerprint.toString(16).padStart(16, '0'), status: 'pending' }] };
   const hash = createHash('sha256').update(source).digest('hex');
-  const all = [path, 'tests/contract/source-reviews.json', 'tests/contract/vectors/sourcereview.json', 'tests/contract/drivers/sourcereview.ts', 'tests/contract/tests/source_review.rs', 'tests/contract/src/internal_driver.rs', 'tests/contract/src/fixture_internal_contracts.rs', 'tests/contract/drivers/internals.ts', 'tests/source-review/Cargo.toml', 'tests/source-review/Cargo.lock', 'tests/contract/src/source_review_reuse.rs', 'tests/contract/tests/tail_static.rs', 'tests/contract/tests/support/tail_assertions.rs', 'tests/contract/tests/support/tail_stream.rs', 'tests/contract/tests/support/tail_text_pattern.rs', 'tests/contract/drivers/tailstatic.ts', 'tests/contract/drivers/tailstream.ts', 'tests/contract/drivers/tailtransport.ts', 'tests/contract/drivers/tail-peer.test.ts', 'tests/contract/drivers/tail-node-loader.mjs'];
+  const all = [path, 'tests/contract/source-reviews.json', 'tests/contract/vectors/sourcereview.json', 'tests/contract/drivers/sourcereview.ts', 'tests/contract/tests/source_review.rs', 'tests/contract/src/internal_driver.rs', 'tests/contract/src/bun_cache.rs', 'tests/contract/src/fixture_internal_contracts.rs', 'tests/contract/drivers/internals.ts', 'tests/source-review/Cargo.toml', 'tests/source-review/Cargo.lock', 'tests/contract/src/source_review_reuse.rs', 'tests/contract/tests/tail_static.rs', 'tests/contract/tests/support/tail_assertions.rs', 'tests/contract/tests/support/tail_stream.rs', 'tests/contract/tests/support/tail_text_pattern.rs', 'tests/contract/drivers/tailstatic.ts', 'tests/contract/drivers/tailstream.ts', 'tests/contract/drivers/tailtransport.ts', 'tests/contract/drivers/tail-peer.test.ts', 'tests/contract/drivers/tail-node-loader.mjs'];
   const report = { profile: 'source-runtime-review', backend_label: 'typescript', success: true, build_manifest: 'tests/source-review/Cargo.toml', cases: [{ id: 'exact-value', status: 'passed' }], mutations: [{ path, case: 'exact-value', before: 'passed', mutated: 'assertion-failed', restored: 'passed', error: 'equality assertion failed at /0: 2' }], source_sha256: Object.fromEntries(all.map(p => [p, hash])) };
   return { manifest, registry, report, read: () => source };
 }
@@ -109,4 +109,24 @@ test('source evidence binds its actual isolated Cargo inputs', () => {
   }
   f.report.build_manifest = 'tests/contract/Cargo.toml';
   assert.throws(() => check(f), /isolated reference build required/);
+});
+
+test('requires fresh hashes for runtime dependencies and restricts them to their reviewed subject', () => {
+  const f = fixture();
+  const subject = 'packages/gateway/src/services/provider-accounts.ts';
+  const dependency = 'packages/gateway/src/providers/registry.ts';
+  const hash = f.report.source_sha256['packages/gateway/src/check.ts'];
+  f.registry.sources[0].evidence_files = [dependency];
+  f.report.source_sha256[dependency] = hash;
+  assert.throws(() => check(f), /extra evidence/);
+
+  f.registry.sources[0].path = subject;
+  f.manifest.source_files[0].path = subject;
+  f.report.mutations[0].path = subject;
+  f.report.source_sha256[subject] = hash;
+  assert.equal(check(f).source_files[0].status, 'verified');
+  f.report.source_sha256[dependency] = 'stale';
+  assert.throws(() => check(f), /stale or absent evidence/);
+  delete f.report.source_sha256[dependency];
+  assert.throws(() => check(f), /stale or absent evidence/);
 });

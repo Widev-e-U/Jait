@@ -2148,11 +2148,6 @@ export function registerThreadRoutes(
     const selection = parseSessionTurnSelection(body);
     const selectionChanged = sessionTurnSelectionDiffers(thread, selection);
     const handoff = threadService.handoffAuthority(authUser.id, id);
-    if ((handoff?.allowedTools && (selection.providerId ?? thread.providerId) !== "jait") ||
-      (handoff?.runtimeMode === "supervised" && (thread.runtimeMode !== "supervised" ||
-        (thread.providerSessionId && supervisedSessions.get(id) !== thread.providerSessionId)))) {
-      return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
-    }
     const provider = resolveThreadStopProvider(thread, authUser.id);
     // Providers with in-memory sessions (jait, ACP) lose them when the gateway
     // process dies, while the DB still points at the dead session id.
@@ -2160,6 +2155,14 @@ export function registerThreadRoutes(
     const recordedSessionId = thread.providerSessionId;
     const staleNativeSession = recordedSessionId != null
       && provider && "hasSession" in provider && provider.hasSession?.(recordedSessionId) === false;
+    // A previous gateway's session cannot be trusted for a supervised handoff.
+    // Only a confirmed dead session can skip the live-session check: it goes
+    // straight to /start, which verifies the replacement's mode before sending.
+    if ((handoff?.allowedTools && (selection.providerId ?? thread.providerId) !== "jait") ||
+      (handoff?.runtimeMode === "supervised" && (thread.runtimeMode !== "supervised" ||
+        (recordedSessionId && !staleNativeSession && supervisedSessions.get(id) !== recordedSessionId)))) {
+      return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
+    }
     if (!thread.providerSessionId || staleNativeSession || (selectionChanged && thread.status !== "running")) {
       if (thread.status === "running") {
         // DB says running but the provider session is provably gone: a zombie

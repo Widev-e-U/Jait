@@ -1,9 +1,12 @@
+import { loadFrontend } from './helpers/load-frontend'
 import { registerTestUser } from './helpers/agent-user'
 import { test, expect } from '@playwright/test'
 
 const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
 test('manager pages have separate routes and keep server saved agents', async ({ page, request }) => {
+  // This flow boots the app twice and waits for both the agent and task to persist.
+  test.setTimeout(90_000)
   const registration = await registerTestUser(request, API_URL, {
     data: { username: `manager-pages-${Date.now()}`, password: 'manager-pages-test-password' },
   })
@@ -17,15 +20,8 @@ test('manager pages have separate routes and keep server saved agents', async ({
     localStorage.setItem('jait-gateway-url', api)
   }, { token, api: API_URL })
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await page.goto('/agents', { waitUntil: 'domcontentloaded', timeout: 60_000 })
-    try {
-      await expect(page.getByRole('button', { name: 'New agent' })).toBeVisible({ timeout: 20_000 })
-      break
-    } catch (error) {
-      if (attempt === 1) throw error
-    }
-  }
+  const newAgent = page.getByRole('button', { name: 'New agent' })
+  await loadFrontend(page, () => page.goto('/agents', { waitUntil: 'domcontentloaded' }), newAgent)
   const mainNav = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(mainNav.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
   await expect(mainNav.getByRole('button', { name: 'Threads', exact: true })).toBeVisible()
@@ -38,7 +34,7 @@ test('manager pages have separate routes and keep server saved agents', async ({
   await expect(page).toHaveURL(/\/threads$/)
   await page.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(page).toHaveURL(/\/agents$/)
-  await page.getByRole('button', { name: 'New agent' }).click()
+  await newAgent.click()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Researcher')
   await page.getByRole('textbox', { name: 'Role and responsibilities' }).fill('Research web topics and write reports')
   await Promise.all([
@@ -60,9 +56,9 @@ test('manager pages have separate routes and keep server saved agents', async ({
     page.getByRole('button', { name: 'Add task' }).click(),
   ])
   await expect(page.getByText('Weekly brief', { exact: true })).toBeVisible()
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Open Researcher', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Open Researcher', exact: true }).click()
+  const savedAgent = page.getByRole('button', { name: 'Open Researcher', exact: true })
+  await loadFrontend(page, () => page.reload({ waitUntil: 'domcontentloaded' }), savedAgent)
+  await savedAgent.click()
   await expect(page.getByRole('heading', { name: 'Researcher', exact: true })).toBeVisible()
   await sections.getByRole('button', { name: 'Tasks & runs' }).click()
   await expect(page.getByText('Weekly brief', { exact: true })).toBeVisible()

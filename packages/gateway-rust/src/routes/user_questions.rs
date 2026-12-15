@@ -1,6 +1,9 @@
 //! Explicitly mounted authenticated question request API.
 use super::auth::{self, AuthState, response};
-use crate::{services::input_requests::UserQuestionService, text::js_trim};
+use crate::{
+    services::input_requests::{SubmitOutcome, UserQuestionService},
+    text::js_trim,
+};
 use axum::{
     Router,
     extract::{Request, State},
@@ -89,19 +92,24 @@ async fn handle(State(state): State<UserQuestionRoutes>, request: Request) -> Re
     let remainder = path.trim_start_matches("/api/user-questions/requests/");
     let (id, operation) = remainder.rsplit_once('/').expect("matched route");
     let id = percent_encoding::percent_decode_str(id).decode_utf8_lossy();
-    let ok = if operation == "submit" {
+    let outcome = if operation == "submit" {
         let Some(answers) = normalize_answers(&body["answers"]) else {
             return response(400, json!({"error":"answers object is required"}));
         };
         state
             .questions
-            .submit(&id, json!({"answers":answers}), Some(&user.id))
+            .submit_outcome(&id, json!({"answers":answers}), Some(&user.id))
     } else {
-        state.questions.cancel(&id, Some(&user.id))
+        state.questions.cancel_outcome(&id, Some(&user.id))
     };
-    if ok {
-        response(200, json!({"ok":true}))
-    } else {
-        response(404, json!({"error":"Question request not found"}))
+    match outcome {
+        SubmitOutcome::Submitted => response(200, json!({"ok":true})),
+        SubmitOutcome::Forbidden => response(
+            403,
+            json!({"error":"Question request belongs to another user"}),
+        ),
+        SubmitOutcome::Answered => {
+            response(409, json!({"error":"Question request already resolved"}))
+        }
     }
 }

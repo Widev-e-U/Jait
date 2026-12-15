@@ -54,3 +54,16 @@ describe("startLiveView", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 });
+
+it("stops a host display in reverse order even when a child already exited", async () => {
+  const { stopLiveView } = await import("./live-view-manager.js");
+  const order: number[] = [];
+  const processes = [1, 2].map(id => ({ kill() {
+    order.push(id);
+    if (id === 2) throw new Error("already exited");
+    return true;
+  } })) as import("node:child_process").ChildProcess[];
+  await stopLiveView({ kind: "host", display: ":99", vncPort: 1, websockifyPort: 2, novncUrl: "", processes });
+  expect(order).toEqual([2, 1]);
+  expect(processes).toHaveLength(0);
+});

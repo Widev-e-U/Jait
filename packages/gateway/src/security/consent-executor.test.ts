@@ -436,3 +436,11 @@ describe("action-specific disclosure consent", () => {
     expect(consentManager.pendingCount).toBe(0);
   });
 });
+
+it("rejects cancelled actions and mail without an explicit recipient before approval", async () => {
+  const execute = vi.fn();
+  const { executor } = createExecutor([createMockTool("email_send", execute)]);
+  expect(await executor.execute("email_send", { to: "  " }, context)).toMatchObject({ ok: false, message: expect.stringContaining("recipient") });
+  expect(await executor.execute("email_send", {}, { ...context, signal: AbortSignal.abort() })).toMatchObject({ ok: false, message: "Cancelled" });
+  expect(execute).not.toHaveBeenCalled();
+});

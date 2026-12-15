@@ -95,3 +95,20 @@ it("queues no notification when the direct message could not be saved", async ()
   expect(await tool.execute({ message: "Update" }, { ...context, userId: "owner" })).toMatchObject({ ok: false });
   expect(publish).not.toHaveBeenCalled();
 });
+
+it("rejects blank notifications before delivery", async () => {
+  const publish = vi.fn();
+  const tool = createUserNotifyTool({ destination: vi.fn(), deliverToChat: vi.fn(), publish });
+  expect(await tool.execute({ message: " " }, { ...context, userId: "owner" })).toMatchObject({ ok: false, message: expect.stringContaining("800") });
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it("requires a title for unnamed agents and rejects non-text messages before delivery", async () => {
+  const publish = vi.fn();
+  const tool = createUserNotifyTool({ destination: () => ({ link: "/threads", agent: { id: "j", name: "" } }),
+    deliverToChat: vi.fn(), publish });
+  const owner = { ...context, userId: "owner" };
+  expect(await tool.execute({ message: "Ready" }, owner)).toMatchObject({ ok: false, message: expect.stringContaining("title") });
+  expect(await tool.execute({ message: null as unknown as string, title: "Ready" }, owner)).toMatchObject({ ok: false });
+  expect(publish).not.toHaveBeenCalled();
+});

@@ -3,8 +3,42 @@ name: Rust gateway contracts
 on:
   push:
     branches: [main]
+    paths: &inputs
+      - ".cargo/**"
+      - ".github/actions/contract-setup/**"
+      - ".github/scripts/release-git.sh"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/contract.yml"
+      - ".github/workflows/release.yml"
+      - "apps/web/package.json"
+      - "apps/web/public/**"
+      - "apps/web/vite.config.*"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "docker/**"
+      - "package.json"
+      - "packages/api-client/**"
+      - "packages/cli/**"
+      - "packages/gateway-rust/**"
+      - "packages/gateway/**"
+      - "packages/screen-share/**"
+      - "packages/shared/**"
+      - "packages/ui-shared/**"
+      - "patches/**"
+      - "rust-toolchain*"
+      - "scripts/**"
+      - "tests/contract/**"
+      - "tests/e2e/scripts/run-isolated.mjs"
+      - "tests/e2e/scripts/start-dev-stack.mjs"
+      - "tests/fixtures/local-deploy-digest.json"
+      - "tests/shims/**"
+      - "tests/source-review/**"
+      - "tests/vitest-state.ts"
+      - "tsconfig*.json"
+      - "vitest.config.ts"
   pull_request:
     branches: [main]
+    paths: *inputs
   workflow_dispatch: {}
 
 permissions:

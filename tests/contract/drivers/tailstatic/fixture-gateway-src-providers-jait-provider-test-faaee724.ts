@@ -51,75 +51,12 @@ await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/too
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
-try {
-await (async()=>{
-
-    __jait_capture(0, (prepareJaitThreadSandboxToolInput("execute", {
-      command: "bun test",
-      explanation: "Run tests",
-    })));
-
-    __jait_capture(1, (prepareJaitThreadSandboxToolInput("terminal.run", {
-      command: "git status",
-      sandbox: false,
-    })));
-  
-})();
-
-} finally {
-
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_40_3": {
-const runAgentLoopMock = vi.hoisted(() => vi.fn());
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../tools/index.js")>()),
-  runAgentLoop: runAgentLoopMock,
-}));
-const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
-  runAgentLoopMock.mockReset();
-};
-/*__jait_scope_open__*/{
-await __jait_hook_556();
-try {
-await (async()=>{
-
-    const input = { path: "packages/gateway/src/providers/jait-provider.ts" };
-    __jait_capture(0, (prepareJaitThreadSandboxToolInput("file.read", input)), (input));
-  
-})();
-
-} finally {
-
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_47_3": {
-const runAgentLoopMock = vi.hoisted(() => vi.fn());
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../tools/index.js")>()),
-  runAgentLoop: runAgentLoopMock,
-}));
-const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
-  runAgentLoopMock.mockReset();
-};
-/*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -149,8 +86,12 @@ await (async()=>{
     await provider.sendTurn(session.id, "test");
 
     __jait_capture(0, (runAgentLoopMock.mock.calls));
-    __jait_capture(1, (runAgentLoopMock.mock.calls[0]?.[0].auth.reasoningEffort));
-  
+    __jait_capture(1, (runAgentLoopMock.mock.calls[0]?.[0]), ({
+      sessionId: session.id,
+      toolSessionId: "thread-1",
+      auth: { reasoningEffort: "high" },
+    }));
+
 })();
 
 } finally {
@@ -160,19 +101,19 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_79_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_55_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -224,7 +165,7 @@ await (async()=>{
     __jait_capture(0, (contextEvents));
     __jait_capture(1, (serializedContextBytes));
     __jait_capture(2, (contextEvents[0]));
-  
+
 })();
 
 } finally {
@@ -234,19 +175,19 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_139_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_115_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -272,7 +213,7 @@ await (async()=>{
       (provider as any).emit({ type: "token", sessionId: "blocked-session", content: "late" });
       __jait_capture(4, (events.map(event => event.type)));
     } finally { release(); await stop; }
-  
+
 })();
 
 } finally {
@@ -282,19 +223,19 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_164_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_140_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -339,7 +280,7 @@ await (async()=>{
 
     await (provider as any).executeTool(
       "terminal.run",
-      { command: "pwd", sandbox: false },
+      { command: "pwd", sandbox: true },
       "session-1",
       undefined,
       undefined,
@@ -359,11 +300,14 @@ await (async()=>{
     __jait_capture(0, (starts));
     __jait_capture(1, (executions[0].input));
     __jait_capture(2, (executions[0].context.sandboxContainerName));
-    __jait_capture(3, (executions[1].context.sandboxContainerName));
+    // Without an explicit sandbox request the command runs host-side:
+    // no sandbox is started and the input is passed through unchanged.
+    __jait_capture(3, (executions[1].input));
+    __jait_captureType(4, (executions[1].context.sandboxContainerName));
 
     await provider.stopSession("session-1");
-    __jait_capture(4, (stops));
-  
+    __jait_capture(5, (stops));
+
 })();
 
 } finally {
@@ -373,15 +317,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each0": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each0": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -400,7 +344,7 @@ function setup(kind = "delivery") {
   }
 /*__jait_scope_open__*/{
 const kind = "delivery";
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -416,21 +360,14 @@ await (async()=>{
     });
     const session = await provider.startSession({ threadId: "persistent-thread", workingDirectory: "/repo-worktree", mode: "full-access" });
     await provider.sendTurn(session.id, "Continue progressing");
-    if (kind === "delivery") {
-      __jait_capture(1, (executor.mock.calls));
-      __jait_capture(2, (events.filter(event => event.type === "turn.completed")));
-      await provider.sendTurn(session.id, "Continue the next item");
-      __jait_capture(3, (executor.mock.calls));
-      __jait_capture(4, (events.filter(event => event.type === "turn.completed")));
-    } else {
-      __jait_capture(5, (executor.mock.calls));
-      __jait_capture(6, (events.filter(event => event.type === "turn.completed")));
-      __jait_capture(7, (events), ({ type: "session.error", sessionId: session.id,
-        error: "Execution stopped at 120 tool calls. Review the checkpoint before resuming." }));
-    }
-  
+    __jait_capture(1, (executor.mock.calls));
+    __jait_capture(2, (events.filter(event => event.type === "turn.completed")));
+    await provider.sendTurn(session.id, "Continue the next item");
+    __jait_capture(3, (executor.mock.calls));
+    __jait_capture(4, (events.filter(event => event.type === "turn.completed")));
+
 })();
-__jait_record({slot:8,completed:true});
+
 } finally {
 
 }
@@ -439,15 +376,15 @@ __jait_record({slot:8,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each1": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each1": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -466,7 +403,7 @@ function setup(kind = "delivery") {
   }
 /*__jait_scope_open__*/{
 const kind = "delegation";
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -482,21 +419,14 @@ await (async()=>{
     });
     const session = await provider.startSession({ threadId: "persistent-thread", workingDirectory: "/repo-worktree", mode: "full-access" });
     await provider.sendTurn(session.id, "Continue progressing");
-    if (kind === "delivery") {
-      __jait_capture(1, (executor.mock.calls));
-      __jait_capture(2, (events.filter(event => event.type === "turn.completed")));
-      await provider.sendTurn(session.id, "Continue the next item");
-      __jait_capture(3, (executor.mock.calls));
-      __jait_capture(4, (events.filter(event => event.type === "turn.completed")));
-    } else {
-      __jait_capture(5, (executor.mock.calls));
-      __jait_capture(6, (events.filter(event => event.type === "turn.completed")));
-      __jait_capture(7, (events), ({ type: "session.error", sessionId: session.id,
-        error: "Execution stopped at 120 tool calls. Review the checkpoint before resuming." }));
-    }
-  
+    __jait_capture(1, (executor.mock.calls));
+    __jait_capture(2, (events.filter(event => event.type === "turn.completed")));
+    await provider.sendTurn(session.id, "Continue the next item");
+    __jait_capture(3, (executor.mock.calls));
+    __jait_capture(4, (events.filter(event => event.type === "turn.completed")));
+
 })();
-__jait_record({slot:8,completed:true});
+
 } finally {
 
 }
@@ -505,15 +435,15 @@ __jait_record({slot:8,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_279_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_250_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -530,7 +460,7 @@ function setup(kind = "delivery") {
     provider.onEvent(event => events.push(event));
     return { provider, events, executor };
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -538,7 +468,7 @@ await (async()=>{
     const session = await provider.startSession({ threadId: "persistent-thread", workingDirectory: "/tmp", mode: "supervised" });
     await (provider as any).executeTool("team.chat", { action: "send" }, session.id, { userId: "user-1" }, undefined, undefined, "/tmp");
     __jait_capture(0, (executor.mock.calls[0]?.[2]));
-  
+
 })();
 
 } finally {
@@ -548,15 +478,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_286_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_257_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -573,7 +503,7 @@ function setup(kind = "delivery") {
     provider.onEvent(event => events.push(event));
     return { provider, events, executor };
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -586,7 +516,7 @@ await (async()=>{
     await provider.sendTurn(session.id, "Implement the fix");
     __jait_capture(0, (events.filter(event => event.type === "turn.completed")));
     __jait_capture(1, (events), ({ type: "session.error", sessionId: session.id, error: "Provider quota exhausted" }));
-  
+
 })();
 
 } finally {
@@ -596,15 +526,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_314_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_285_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -615,7 +545,7 @@ function registryStub(message: string, names: string[] = []) {
       listNames: vi.fn(() => names),
     } as any;
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -635,7 +565,7 @@ await (async()=>{
     __jait_capture(0, (late.execute.mock.calls));
     __jait_capture(1, (early.execute.mock.calls));
     __jait_capture(2, (result));
-  
+
 })();
 
 } finally {
@@ -645,15 +575,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_333_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_304_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -664,7 +594,7 @@ function registryStub(message: string, names: string[] = []) {
       listNames: vi.fn(() => names),
     } as any;
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -700,7 +630,7 @@ await (async()=>{
     const names = advertised.map(schema => schema.function.name);
     __jait_capture(0, (names));
     __jait_capture(1, (names));
-  
+
 })();
 
 } finally {
@@ -710,15 +640,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_368_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_339_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -729,7 +659,7 @@ function registryStub(message: string, names: string[] = []) {
       listNames: vi.fn(() => names),
     } as any;
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -742,7 +672,7 @@ await (async()=>{
 
     __jait_capture(0, (early.execute.mock.calls));
     __jait_capture(1, (result));
-  
+
 })();
 
 } finally {
@@ -752,15 +682,15 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_380_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_351_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
@@ -771,7 +701,7 @@ function registryStub(message: string, names: string[] = []) {
       listNames: vi.fn(() => names),
     } as any;
   }
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
@@ -780,7 +710,7 @@ await (async()=>{
       "agent.github", { action: "status" }, "session-1", undefined, undefined, undefined, "/tmp",
     );
     __jait_capture(0, (result));
-  
+
 })();
 
 } finally {
@@ -790,26 +720,79 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_390_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_361_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
+try {
+await (async()=>{
+
+    runAgentLoopMock.mockResolvedValue({ content: "ok", executedToolCalls: [] });
+    const provider = new JaitProvider({
+      config: {
+        openaiApiKey: "test",
+        openaiBaseUrl: "http://localhost:11434/v1",
+        openaiModel: "test",
+        ollamaUrl: "http://localhost:11434",
+        ollamaModel: "test",
+        ollamaContextWindow: 0,
+        agentMaxRounds: 0,
+      } as any,
+      threadService: { getById: () => ({ userId: "user-1" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama" }) } as any,
+    });
+    const session = await provider.startSession({
+      threadId: "thread-1", workingDirectory: "/repo-worktree", mode: "full-access",
+    });
+    let continued: Promise<void> | undefined;
+    let completions = 0;
+    provider.onEvent((event) => {
+      if (event.type === "turn.completed" && ++completions === 1) {
+        continued = provider.sendTurn(session.id, "continue");
+      }
+    });
+    await provider.sendTurn(session.id, "first");
+    await continued;
+    __jait_capture(0, (runAgentLoopMock.mock.calls));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_393_3": {
+const runAgentLoopMock = vi.hoisted(() => vi.fn());
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tools/index.js")>()),
+  runAgentLoop: runAgentLoopMock,
+}));
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
+  runAgentLoopMock.mockReset();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_521();
 try {
 await (async()=>{
 
     __jait_capture(0, (prepareThreadFileInput("file.read", { path: "src/parser.ts", limit: 20 }, "/tmp/delivery")));
     __jait_capture(1, (prepareThreadFileInput("edit", { path: "/project/src/parser.ts" }, "/tmp/delivery")));
     __jait_capture(2, (prepareThreadFileInput("file.read", { path: "/home/owner/skills/SKILL.md" }, "/tmp/delivery")));
-  
+
 })();
 
 } finally {
@@ -819,25 +802,175 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_398_3": {
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_401_3": {
 const runAgentLoopMock = vi.hoisted(() => vi.fn());
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tools/index.js")>()),
   runAgentLoop: runAgentLoopMock,
 }));
 const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const { JaitProvider, prepareJaitThreadSandboxToolInput, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
-const __jait_hook_556 = () => {
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
   runAgentLoopMock.mockReset();
 };
 /*__jait_scope_open__*/{
-await __jait_hook_556();
+await __jait_hook_521();
 try {
 await (async()=>{
 
     __jait_thrown(0, () => prepareThreadFileInput("file.write", { path: "../main/owned.ts" }, "/tmp/delivery"));
     __jait_thrown(1, () => prepareThreadFileInput("file.read", { path: "/project/../../etc/passwd" }, "/tmp/delivery"));
-  
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_405_3": {
+const runAgentLoopMock = vi.hoisted(() => vi.fn());
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tools/index.js")>()),
+  runAgentLoop: runAgentLoopMock,
+}));
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
+  runAgentLoopMock.mockReset();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_521();
+try {
+await (async()=>{
+
+    __jait_capture(0, (prepareThreadFileInput("file.read", { path: "/repo/packages/gateway/src/index.ts" }, "/tmp/worktree-1", "/repo")));
+    __jait_capture(1, (prepareThreadFileInput("file.read", { path: "/other/file.ts" }, "/tmp/worktree-1", "/repo")));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_414_3": {
+const runAgentLoopMock = vi.hoisted(() => vi.fn());
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tools/index.js")>()),
+  runAgentLoop: runAgentLoopMock,
+}));
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
+  runAgentLoopMock.mockReset();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_521();
+try {
+await (async()=>{
+
+    runAgentLoopMock.mockResolvedValue({ content: "ok", executedToolCalls: [] });
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama", disabledTools: ["web.search"] }) } as any,
+    });
+    const session = await provider.startSession({ threadId: "thread-loop-filter", workingDirectory: "/repo", mode: "full-access" });
+    await provider.sendTurn(session.id, "Check status");
+    const loopOptions = runAgentLoopMock.mock.calls.at(-1)?.[0];
+    __jait_capture(0, (loopOptions.disabledTools.has("loop.check")));
+    __jait_capture(1, (loopOptions.disabledTools.has("loop.goal")));
+    __jait_capture(2, (loopOptions.disabledTools.has("web.search")));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_429_3": {
+const runAgentLoopMock = vi.hoisted(() => vi.fn());
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tools/index.js")>()),
+  runAgentLoop: runAgentLoopMock,
+}));
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
+  runAgentLoopMock.mockReset();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_521();
+try {
+await (async()=>{
+
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama" }) } as any,
+    });
+    const events: any[] = [];
+    provider.onEvent(e => events.push(e));
+    await provider.startSession({ threadId: "thread-shutdown", workingDirectory: "/repo", mode: "full-access" });
+    await provider.dispose({ shutdown: true });
+    __jait_capture(0, (events.some(e => e.type === "session.completed")));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_providers_jait_provider_test_ts_442_3": {
+const runAgentLoopMock = vi.hoisted(() => vi.fn());
+await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/tools/index.ts",import.meta.url)), async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tools/index.js")>()),
+  runAgentLoop: runAgentLoopMock,
+}));
+const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
+const { JaitProvider, prepareThreadFileInput } = await import("../../../../packages/gateway/src/providers/jait-provider.js");
+const __jait_hook_521 = () => {
+  runAgentLoopMock.mockReset();
+};
+/*__jait_scope_open__*/{
+await __jait_hook_521();
+try {
+await (async()=>{
+
+    const sandboxManager = {
+      startCommandSandbox: vi.fn(async () => ({ containerName: "jait-agent-sb-default", projectRoot: "/repo", sandboxProjectRoot: "/project" })),
+      stopContainer: vi.fn(async () => {}),
+    };
+    const executor = vi.fn(async () => ({ ok: true, message: "ok" }));
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "http://localhost:11434/v1", openaiModel: "test", ollamaUrl: "http://localhost:11434", ollamaModel: "test", ollamaContextWindow: 0, agentMaxRounds: 0 } as any,
+      threadService: { getById: () => ({ userId: "user-1", kind: "delivery" }) } as any,
+      userService: { getSettings: () => ({ apiKeys: {}, jaitBackend: "ollama", defaultAgentSandbox: true }) } as any,
+      toolRegistry: new ToolRegistry(),
+      toolExecutor: executor,
+      sandboxManager,
+    });
+    const session = await provider.startSession({ threadId: "thread-sb-default", workingDirectory: "/repo", mode: "full-access" });
+    await (provider as any).executeTool("execute", { command: "echo hi" }, session.id, { userId: "user-1" }, undefined, undefined, "/repo");
+    __jait_capture(0, (sandboxManager.startCommandSandbox.mock.calls));
+    __jait_capture(1, (executor.mock.calls[0]?.[1]));
+    __jait_capture(2, (executor.mock.calls[0]?.[2]));
+
+    await (provider as any).executeTool("execute", { command: "echo host", sandbox: false }, session.id, { userId: "user-1" }, undefined, undefined, "/repo");
+    __jait_captureType(3, (executor.mock.calls[1]?.[2]?.sandboxContainerName));
+    await provider.dispose({ shutdown: true });
+
 })();
 
 } finally {

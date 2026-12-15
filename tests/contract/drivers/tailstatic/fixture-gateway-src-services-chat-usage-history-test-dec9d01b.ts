@@ -1,5 +1,6 @@
 // Translated fixture from packages/gateway/src/services/chat-usage-history.test.ts; expected literals are in tail_static.rs.
 import { migrateDatabase, openDatabase } from "../../../../packages/gateway/src/db/connection.js";
+import { refreshChatUsage } from "../../../../packages/gateway/src/services/chat-usage-refresh.js";
 import { getChatUsageHistory } from "../../../../packages/gateway/src/services/chat-usage-history.js";
 import { createRequire as __jait_createRequire } from 'node:module';
 import { observe as __jait_observe } from '../tailtransport.ts';
@@ -71,6 +72,7 @@ await (async()=>{
     add("zero", "2025-12-08", { rounds: [{ metrics: { totalTokens: 0 } }] });
     add("malformed", "2025-12-08", "{");
     const now = new Date("2025-12-08T11:00:00Z");
+    await refreshChatUsage(sqlite);
     const month = getChatUsageHistory(db, "u1", "month", now);
     __jait_capture(0, (month.buckets));
     __jait_capture(1, (month.buckets[0]));

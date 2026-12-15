@@ -22,6 +22,7 @@ pub mod team_chat_mount;
 pub mod tools_mount;
 
 mod acp_mcp;
+mod browser_tools;
 pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;

@@ -96,10 +96,10 @@ async function scenario(call: any) {
     };
     const act = (action: any) => {
       if (action.op === 'submit') {
-        return { ok: service.submit(idOf(action.request), action.value ?? null, action.userId ?? null) };
+        return { ok: service.submit(idOf(action.request), action.value ?? null, action.userId ?? null) === 'submitted' };
       }
       if (action.op === 'cancel') {
-        return { ok: service.cancel(idOf(action.request), action.userId ?? null) };
+        return { ok: service.cancel(idOf(action.request), action.userId ?? null) === 'submitted' };
       }
       throw new Error(`unknown action ${action.op}`);
     };

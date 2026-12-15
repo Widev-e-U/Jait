@@ -403,19 +403,24 @@ fn no_store_json(status: u16, body: Value) -> Response {
     resp
 }
 
-fn build_response(state: &BrowserProfileState, owner: &str) -> Result<Value, ProfileError> {
-    let saved = state.profiles.read(owner)?;
+fn inventory(store: &BrowserProfiles, owner: &str) -> Result<Value, ProfileError> {
+    let saved = store.read(owner)?;
     let profiles: Vec<Value> = saved
         .profiles
         .into_iter()
         .map(|p| {
             let mut item = json!({ "id": p.id, "name": p.name });
-            if let Some(busy) = state.profiles.busy(owner, &p.id) {
+            if let Some(busy) = store.busy(owner, &p.id) {
                 item["busy"] = serde_json::to_value(busy).unwrap_or(Value::Null);
             }
             item
         })
         .collect();
+    Ok(json!({"profiles":profiles,"agents":saved.agents,"teams":saved.teams}))
+}
+
+fn build_response(state: &BrowserProfileState, owner: &str) -> Result<Value, ProfileError> {
+    let mut result = inventory(&state.profiles, owner)?;
     let setup = state
         .sessions
         .lock()
@@ -427,12 +432,61 @@ fn build_response(state: &BrowserProfileState, owner: &str) -> Result<Value, Pro
                 "source": format!("/noVNC/vnc_lite.html?path=api/live-view/{}/websockify", s.port),
             })
         });
-    Ok(json!({
-        "profiles": profiles,
-        "agents": saved.agents,
-        "teams": saved.teams,
-        "setup": setup,
-    }))
+    result["setup"] = json!(setup);
+    Ok(result)
+}
+
+pub(crate) fn tool_definition() -> Value {
+    json!({"name":"browser.profiles","page":"settings","tier":"standard","category":"browser","source":"builtin",
+    "description":"List, create, rename or select saved Chromium profiles for agents and Teams. Changes require individual approval. Private setup is available only in Settings.",
+    "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
+        "action":{"type":"string","enum":["list","create","rename","select"]},
+        "id":{"type":["string","null"],"description":"Profile ID. Use null to select a fresh browser."},
+        "name":{"type":"string"},"target":{"type":"string","enum":["agents","teams"]}
+    }}})
+}
+
+// Keep private setup launch, stop, and viewer URLs outside the agent interface.
+pub(crate) fn tool_change(input: &Value) -> Result<Option<ProfileChange>, &'static str> {
+    const INVALID: &str = "Invalid browser profile action or arguments.";
+    let count = input.as_object().ok_or(INVALID)?.len();
+    if input["action"] == "list" && count == 1 {
+        return Ok(None);
+    }
+    match parse_action(input) {
+        Some(ParsedAction::Change(change))
+            if count
+                == if matches!(change, ProfileChange::Create { .. }) {
+                    2
+                } else {
+                    3
+                } =>
+        {
+            Ok(Some(change))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+pub(crate) fn execute_tool(store: &BrowserProfiles, owner: &str, input: &Value) -> Value {
+    let change = match tool_change(input) {
+        Ok(value) => value,
+        Err(message) => return json!({"ok":false,"message":message}),
+    };
+    let message = if change.is_some() {
+        "Browser profiles updated."
+    } else {
+        "Browser profiles"
+    };
+    match change
+        .map(|change| store.update(owner, change))
+        .transpose()
+        .and_then(|_| inventory(store, owner))
+    {
+        Ok(data) => json!({"ok":true,"message":message,"data":data}),
+        Err(ProfileError::Conflict(message)) => json!({"ok":false,"message":message}),
+        Err(ProfileError::Io(_)) => json!({"ok":false,"message":"Browser profiles unavailable."}),
+    }
 }
 
 enum ParsedAction {

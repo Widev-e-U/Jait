@@ -189,7 +189,6 @@ case "gateway-src-seq-gate-test-9ed0f780": return await (await import('./tailsta
 case "gateway-src-server-test-26a1b6c5": return await (await import('./tailstatic/fixture-gateway-src-server-test-26a1b6c5.ts')).run(call.name);
 case "gateway-src-services-agent-control-test-ff5efc09": return await (await import('./tailstatic/fixture-gateway-src-services-agent-control-test-ff5efc09.ts')).run(call.name);
 case "gateway-src-services-agent-github-apps-test-956581cf": return await (await import('./tailstatic/fixture-gateway-src-services-agent-github-apps-test-956581cf.ts')).run(call.name);
-case "gateway-src-services-architecture-diagrams-test-d6e1c508": return await (await import('./tailstatic/fixture-gateway-src-services-architecture-diagrams-test-d6e1c508.ts')).run(call.name);
 case "gateway-src-services-attention-test-154f0488": return await (await import('./tailstatic/fixture-gateway-src-services-attention-test-154f0488.ts')).run(call.name);
 case "gateway-src-services-audit-test-b8149806": return await (await import('./tailstatic/fixture-gateway-src-services-audit-test-b8149806.ts')).run(call.name);
 case "gateway-src-services-background-command-continuation-test-bb836943": return await (await import('./tailstatic/fixture-gateway-src-services-background-command-continuation-test-bb836943.ts')).run(call.name);
@@ -361,7 +360,6 @@ case "gateway-src-tools-agent-message-tool-test-04f20475": return await (await i
 case "gateway-src-tools-agent-tool-execution-test-3aadc34e": return await (await import('./tailstatic/fixture-gateway-src-tools-agent-tool-execution-test-3aadc34e.ts')).run(call.name);
 case "gateway-src-tools-agent-tools-consent-test-b12a8eae": return await (await import('./tailstatic/fixture-gateway-src-tools-agent-tools-consent-test-b12a8eae.ts')).run(call.name);
 case "gateway-src-tools-agent-tools-test-094089a1": return await (await import('./tailstatic/fixture-gateway-src-tools-agent-tools-test-094089a1.ts')).run(call.name);
-case "gateway-src-tools-architecture-tools-test-417d6ba4": return await (await import('./tailstatic/fixture-gateway-src-tools-architecture-tools-test-417d6ba4.ts')).run(call.name);
 case "gateway-src-tools-browser-chat-test-c78f6ae9": return await (await import('./tailstatic/fixture-gateway-src-tools-browser-chat-test-c78f6ae9.ts')).run(call.name);
 case "gateway-src-tools-browser-fast-click-integration-test-832fdae3": return await (await import('./tailstatic/fixture-gateway-src-tools-browser-fast-click-integration-test-832fdae3.ts')).run(call.name);
 case "gateway-src-tools-browser-fast-click-test-8c584145": return await (await import('./tailstatic/fixture-gateway-src-tools-browser-fast-click-test-8c584145.ts')).run(call.name);

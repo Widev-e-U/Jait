@@ -1,4 +1,5 @@
 /** Test-only transport. Rust owns inputs and expected behavior; no real model calls. */
+import { computeContextUsage } from '../../../packages/gateway/src/tools/token-estimator.ts';
 import { compactActiveTurnHistory, generateLLMConversationSummary, pruneHistory, runAgentLoop, toolDefsToSchemas, type AgentMessage } from '../../../packages/gateway/src/tools/agent-loop.ts';
 
 export async function dispatch(call: any): Promise<unknown> {
@@ -39,7 +40,8 @@ export async function dispatch(call: any): Promise<unknown> {
     }
     if (call.op === 'compaction.summary') {
       const summary = await generateLLMConversationSummary(history, llm, abort.signal);
-      return { summary, requests };
+      const inputTokens = requests.map(request => computeContextUsage(request.messages, [], llm.contextWindow).total);
+      return { summary, requests, inputTokens };
     }
     if (call.op === 'compaction.prune') {
       const changes = [];

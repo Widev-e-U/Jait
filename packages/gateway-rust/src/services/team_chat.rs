@@ -183,6 +183,8 @@ pub struct TeamRoom {
     pub root_agent_id: String,
     pub project_id: Option<String>,
     pub project_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
     pub goal: Option<Value>,
 }
 
@@ -856,6 +858,7 @@ impl<'a> TeamChatService<'a> {
             root_agent_id: member_ids[0].clone(),
             project_id: source.as_ref().and_then(|s| s.project_id.clone()),
             project_path: source.as_ref().and_then(|s| s.project_path.clone()),
+            owner_user_id: None,
             goal: None,
         };
         self.store.insert_room(user_id, &room);
@@ -914,6 +917,7 @@ impl<'a> TeamChatService<'a> {
             root_agent_id: root,
             project_id: source.as_ref().and_then(|s| s.project_id.clone()),
             project_path: source.as_ref().and_then(|s| s.project_path.clone()),
+            owner_user_id: None,
             goal: None,
         };
         self.store.insert_room(user_id, &room);
@@ -928,9 +932,14 @@ impl<'a> TeamChatService<'a> {
     }
 
     pub fn get(&self, user_id: &str, room_id: &str) -> TeamChatResult<TeamRoom> {
-        self.store
+        let mut room = self
+            .store
             .find_room(user_id, room_id)
-            .ok_or(TeamChatError::RoomNotFound)
+            .ok_or(TeamChatError::RoomNotFound)?;
+        // Match the TypeScript lookup. The owner comes from the scoped row,
+        // even when an older room payload omits it or contains a stale value.
+        room.owner_user_id = Some(user_id.to_owned());
+        Ok(room)
     }
 
     /// Delete a team room with its messages and deliveries. Refuses while
@@ -1620,13 +1629,16 @@ impl<'a> TeamChatService<'a> {
             })
             .collect();
         let sections = vec![
-        if leads_work { "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion as met, not-yet-met or blocked with evidence in the task thread or work record, not as a team-room ledger. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval.".to_string() } else { String::new() },
+        if leads_work { "Leadership completion check: As a coordinator or manager with direct reports, you are accountable for verifying delegated work. After each result, review or failure, and before ending your turn, inspect the actual work and acceptance evidence. Record each applicable criterion with team.chat action=milestone so the team goal ledger moves one milestone at a time, and keep the detailed verification record in the task thread. A finished worker turn or claimed success is not verified completion. Continue the next executable step in existing persona-linked Threads. If waiting, record the remaining criterion, owner, thread and expected resumption event. If blocked, keep work incomplete and report what is needed without retry loops. Confirm your delegated task outcome to your manager; only claim Done after the required checks and independent verification pass. Only the room coordinator may close the overall team goal, with evidence for every criterion. Preserve scope, consent, pause state and required merge or deployment approval.".to_string() } else { String::new() },
         identity[0].clone(),
         identity[1].clone(),
+        identity[2].clone(),
+        if room.as_ref().is_some_and(|room| room.goal.is_none()) { "No team goal is recorded. If the user gave the team a request, set it with team.chat action=goal before delegating. The user is the root parent above every coordinator.".to_string() } else { String::new() },
         if work.is_none() { "This is a direct chat with the user. Apply the team coordination instructions only when the user asks for team work.".to_string() } else { String::new() },
         "Coordinate through team.chat, not by starting other agents.".to_string(),
         "Address team-room recipients by @display name in the text and their listed ID in recipientIds when they need to act. Examples: 'Hey @Captain, my fix is ready for review; the checks pass.' 'Hey @Developer, could you fix the upload bug in ticket #123?' 'Hey @Reviewer, I checked your change; one edge case still fails.' Use these only when the facts support them.".to_string(),
         "Give the room the outcome, needed action or blocker and a useful work link, with detailed plans and evidence in the task thread or issue. Avoid repeated goal summaries and acknowledgement-only wakeups; a brief reply that resolves a question or confirms a handoff is useful. Before finishing, explicitly post your room update with team.chat so your detailed final report is not used as the chat message.".to_string(),
+        "For notifications from saved agent threads, follow this rule. Stay quiet by default. Use user.notify only for a result or alert the user asked for, a problem that needs their action, or a significant change that affects their plans. Skip routine progress, internal handoffs, repeated news and thread completion alone.".to_string(),
         format!("Coordinator: {}. Your manager: {}. Your direct reports: {}", root_agent_id, manager, reports.join(", ")),
         "Delegate to the member whose role fits the task. Escalate blockers, conflicts and decisions beyond your role to your manager; the coordinator resolves cross-team priorities. Use recipientIds with the listed IDs, and preserve existing authorization boundaries. Paused members cannot take work.".to_string(),
         format!("{}. Members: {}", match &room {
@@ -1634,11 +1646,11 @@ impl<'a> TeamChatService<'a> {
             None => format!("Team room: not created yet; team.chat action=send with agentId={} creates it", agent.id),
         }, serde_json::to_string(&member_values).expect("member values serialize")),
         "Use team.chat action=send with recipientIds for assignments, questions and review requests. The harness executes assignments, questions and review requests in persona-linked Threads. Group chat is for coordination; Threads are the primary work surface.".to_string(),
-        "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Distinct tasks may be addressed to yourself with kind=assignment. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.".to_string(),
+        "Orchestrate independent work within the assigned scope and available provider/resource capacity. A saved identity may own concurrent persona-linked Threads. Claim each bounded task and use isolated worktrees for concurrent edits; coordinate dependencies and handoffs through team.chat. Do not address kind=assignment to yourself — continue work in your current thread instead of spawning a duplicate thread for yourself. Follow-ups within one thread are queued in order. Preserve consent, pause state and independent review; avoid duplicate execution and self-review.".to_string(),
         "Use targetSessionId with the threadId from action=get for follow-ups to existing work. Omit it only for a distinct new task. Legacy work chat IDs remain supported.".to_string(),
         "Use kind=assignment, question or review only when the recipient must do new work. Discussion, result, verification and blocked updates are passive mentions. Use recipientIds=[] for routine updates; do not send acknowledgement-only handoffs.".to_string(),
         "Do the assigned work in this thread; post one concise result with evidence or one actionable blocker. Ask one independent reviewer when needed. Do not repeat setup, tests or status requests without new evidence. Use kind=verification only after performing verification.".to_string(),
-        "The coordinator sets the goal and acceptance criteria with action=goal, then closes it with action=complete only after independent verification and evidence for every criterion.".to_string(),
+        "The coordinator sets the goal and acceptance criteria with action=goal, assigns each criterion to a direct report with action=milestone ownerId, and keeps evidence current as work lands. Every parent treats its manager's goal as its own, delegates the next part, and reports upward. Only the coordinator closes the goal with action=complete after independent verification and evidence for every criterion.".to_string(),
         "Do not claim success when blocked. Post kind=blocked and explain what is needed. User steering has priority.".to_string(),
         "Before coding or testing, inspect documented commands and manifests, then check the actual execution environment once: working directory, runtime versions, dependencies and tool access. Use the project's existing runtime and test configuration. Escalate missing access or repeated environment failures with the exact command and error; avoid repeated installation attempts.".to_string(),
         "Preserve failing command exit codes. Avoid piping tests through tail/head without pipefail; capture output to a log, retain the test exit code, then read the log. Different diagnostic output alone is not task completion.".to_string(),

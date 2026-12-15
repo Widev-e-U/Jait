@@ -471,6 +471,7 @@ export interface ChatMessage {
   kind?: 'system-notice'
   /** Local-only user message awaiting confirmation from a server snapshot. */
   optimistic?: boolean
+  replacesMessageId?: string
   /**
    * Delivery state of a locally inserted user message: `sending` until the
    * turn is accepted (or the restart round-trip lands), `sent` afterwards,
@@ -2522,6 +2523,7 @@ export function useChat(
         ...transcriptBeforeEditTarget(prev.messages, { messageId, messageIndex, messageFromEnd }),
         {
           id: optimisticUserMessageId,
+          replacesMessageId: messageId,
           role: 'user',
           content: trimmedContent,
           optimistic: true,

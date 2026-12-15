@@ -5436,183 +5436,203 @@ fn tailstatic_packages_gateway_src_providers_jait_mcp_test_ts_5_3() {
     );
 }
 
-// packages/gateway/src/providers/jait-provider-discovery.test.ts:6:3: leaves malformed command inputs unchanged for downstream validation
+// packages/gateway/src/providers/jait-provider-discovery.test.ts:6:3: retains only the most recent valid discovered tool names
 #[test]
 fn tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_6_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-discovery-test-6b9d4035"#,
         r#"tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_6_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBeNull","negate":false}]"#,
-    );
-}
-
-// packages/gateway/src/providers/jait-provider-discovery.test.ts:14:3: retains only the most recent valid discovered tool names
-#[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_14_3() {
-    tail_assertions::check(
-        r#"gateway-src-providers-jait-provider-discovery-test-6b9d4035"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_discovery_test_ts_14_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":20},{"matcher":"toContain","negate":true,"expected":"tool.0"},{"matcher":"toBe","negate":false,"expected":"tool.10"},{"matcher":"toContain","negate":true,"expected":"ignored"},{"matcher":"toContain","negate":true,"expected":"failed"}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:19:3: forces command tools through the read-write sandbox
+// packages/gateway/src/providers/jait-provider.test.ts:19:3: carries the session selection into the native agent loop
 #[test]
 fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_19_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
         r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_19_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"command":"bun test","explanation":"Run tests","sandbox":true,"sandboxMountMode":"read-write"}},{"matcher":"toMatchObject","negate":false,"expected":{"command":"git status","sandbox":true,"sandboxMountMode":"read-write"}}]"#,
+        r#"[{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:40:3: leaves non-command tools unchanged
+// packages/gateway/src/providers/jait-provider.test.ts:55:3: emits one bounded context snapshot after a long turn
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_40_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_55_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_40_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true}]"#,
-    );
-}
-
-// packages/gateway/src/providers/jait-provider.test.ts:47:3: carries the session selection into the native agent loop
-#[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_47_3() {
-    tail_assertions::check(
-        r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_47_3"#,
-        r#"[{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toBe","negate":false,"expected":"high"}]"#,
-    );
-}
-
-// packages/gateway/src/providers/jait-provider.test.ts:79:3: emits one bounded context snapshot after a long turn
-#[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_79_3() {
-    tail_assertions::check(
-        r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_79_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_55_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeLessThan","negate":false,"expected":500000},{"matcher":"toMatchObject","negate":false,"expected":{"payload":{"rounds":{"__jait_matcher":"arrayContaining","value":[{"__jait_matcher":"objectContaining","value":{"round":1}},{"__jait_matcher":"objectContaining","value":{"round":40}}]}}}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:139:3: stops the sandbox without waiting for an unresponsive tool turn
+// packages/gateway/src/providers/jait-provider.test.ts:115:3: stops the sandbox without waiting for an unresponsive tool turn
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_139_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_115_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_139_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_115_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"stopped"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["blocked-sandbox"]},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"expected":["session.completed"]}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:164:3: lazily starts and reuses a thread sandbox for command tools
+// packages/gateway/src/providers/jait-provider.test.ts:140:3: lazily starts a thread sandbox only when a command tool explicitly requests it
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_164_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_140_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_164_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":["/repo-worktree"]},{"matcher":"toMatchObject","negate":false,"expected":{"command":"pwd","sandbox":true,"sandboxMountMode":"read-write"}},{"matcher":"toBe","negate":false,"expected":"jait-agent-sb-test"},{"matcher":"toBe","negate":false,"expected":"jait-agent-sb-test"},{"matcher":"toEqual","negate":false,"expected":["jait-agent-sb-test"]}]"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_140_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["/repo-worktree"]},{"matcher":"toMatchObject","negate":false,"expected":{"command":"pwd","sandbox":true}},{"matcher":"toBe","negate":false,"expected":"jait-agent-sb-test"},{"matcher":"toEqual","negate":false,"expected":{"command":"ls","explanation":"List files"}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toEqual","negate":false,"expected":["jait-agent-sb-test"]}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:252:3: applies the call ceiling by thread kind: %s
+// packages/gateway/src/providers/jait-provider.test.ts:230:3: allows progressing threads past 120 calls without a fixed ceiling: %s
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each0() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each0() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each0"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":125},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":250},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":120},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":0},{"matcher":"toContainEqual","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each0"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":125},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":250},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:252:3: applies the call ceiling by thread kind: %s
+// packages/gateway/src/providers/jait-provider.test.ts:230:3: allows progressing threads past 120 calls without a fixed ceiling: %s
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each1() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each1() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_252_3_each1"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":125},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":250},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":120},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":0},{"matcher":"toContainEqual","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_230_3_each1"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":125},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":250},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:279:3: resolves tool callers to the persistent thread, not a transient provider session
+// packages/gateway/src/providers/jait-provider.test.ts:250:3: resolves tool callers to the persistent thread, not a transient provider session
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_279_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_250_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_279_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_250_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"sessionId":"persistent-thread","threadId":"persistent-thread"}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:286:3: does not emit successful completion after the loop reports quota exhaustion
+// packages/gateway/src/providers/jait-provider.test.ts:257:3: does not emit successful completion after the loop reports quota exhaustion
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_286_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_257_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_286_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_257_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toContainEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:314:3: executes on the late registry, not the one captured at construction
+// packages/gateway/src/providers/jait-provider.test.ts:285:3: executes on the late registry, not the one captured at construction
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_314_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_285_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_314_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_285_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toEqual","negate":false,"expected":{"ok":true,"message":"late"}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:333:3: advertises the late registry, so its tool set matches what executes
+// packages/gateway/src/providers/jait-provider.test.ts:304:3: advertises the late registry, so its tool set matches what executes
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_333_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_304_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_333_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_304_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"late_only"},{"matcher":"toContain","negate":true,"expected":"early_only"}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:368:3: falls back to the constructor registry when no accessor is supplied
+// packages/gateway/src/providers/jait-provider.test.ts:339:3: falls back to the constructor registry when no accessor is supplied
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_368_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_339_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_368_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_339_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":{"ok":true,"message":"early"}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:380:3: reports unavailable only when neither registry exists
+// packages/gateway/src/providers/jait-provider.test.ts:351:3: reports unavailable only when neither registry exists
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_380_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_351_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_380_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_351_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":false,"message":"Tool registry not available"}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:390:3: maps relative and sandbox paths into the active thread worktree
+// packages/gateway/src/providers/jait-provider.test.ts:361:3: allows a continuation flushed from turn.completed to start the next turn
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_390_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_361_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_390_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_361_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2}]"#,
+    );
+}
+
+// packages/gateway/src/providers/jait-provider.test.ts:393:3: maps relative and sandbox paths into the active thread worktree
+#[test]
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_393_3() {
+    tail_assertions::check(
+        r#"gateway-src-providers-jait-provider-test-faaee724"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_393_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"path":"/tmp/delivery/src/parser.ts","limit":20}},{"matcher":"toEqual","negate":false,"expected":{"path":"/tmp/delivery/src/parser.ts"}},{"matcher":"toEqual","negate":false,"expected":{"path":"/home/owner/skills/SKILL.md"}}]"#,
     );
 }
 
-// packages/gateway/src/providers/jait-provider.test.ts:398:3: rejects traversal through relative and sandbox aliases
+// packages/gateway/src/providers/jait-provider.test.ts:401:3: rejects traversal through relative and sandbox aliases
 #[test]
-fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_398_3() {
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_401_3() {
     tail_assertions::check(
         r#"gateway-src-providers-jait-provider-test-faaee724"#,
-        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_398_3"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_401_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"boundary"},{"matcher":"toThrow","negate":false,"expected":"boundary"}]"#,
+    );
+}
+
+// packages/gateway/src/providers/jait-provider.test.ts:405:3: remaps absolute main-repo paths into the thread worktree root
+#[test]
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_405_3() {
+    tail_assertions::check(
+        r#"gateway-src-providers-jait-provider-test-faaee724"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_405_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":{"path":"/tmp/worktree-1/packages/gateway/src/index.ts"}},{"matcher":"toEqual","negate":false,"expected":{"path":"/other/file.ts"}}]"#,
+    );
+}
+
+// packages/gateway/src/providers/jait-provider.test.ts:414:3: filters chat-only LOOP_TOOL_NAMES out of thread disabledTools
+#[test]
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_414_3() {
+    tail_assertions::check(
+        r#"gateway-src-providers-jait-provider-test-faaee724"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_414_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
+    );
+}
+
+// packages/gateway/src/providers/jait-provider.test.ts:429:3: suppresses session.completed when disposed for gateway shutdown
+#[test]
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_429_3() {
+    tail_assertions::check(
+        r#"gateway-src-providers-jait-provider-test-faaee724"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_429_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/providers/jait-provider.test.ts:442:3: uses Docker sandbox by default when user defaultAgentSandbox is enabled unless sandbox: false is passed
+#[test]
+fn tailstatic_packages_gateway_src_providers_jait_provider_test_ts_442_3() {
+    tail_assertions::check(
+        r#"gateway-src-providers-jait-provider-test-faaee724"#,
+        r#"tailstatic_packages_gateway_src_providers_jait_provider_test_ts_442_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"command":"echo hi","sandbox":true}},{"matcher":"toMatchObject","negate":false,"expected":{"sandboxContainerName":"jait-agent-sb-default"}},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
@@ -7700,102 +7720,102 @@ fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_280_3() {
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:294:3: restores ordinary notifications for new turns after an explicit user pause
+// packages/gateway/src/routes/chat-loops.test.ts:294:3: keeps ordinary replies quiet after an explicit loop pause
 #[test]
 fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_294_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
         r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_294_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalled","negate":false,"optional":true},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"completion","title":"Response ready","body":""}},{"matcher":"toBe","negate":false,"expected":1}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:310:3: cancel during the gap pauses continuation, and controls require ownership
+// packages/gateway/src/routes/chat-loops.test.ts:311:3: cancel during the gap pauses continuation, and controls require ownership
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_310_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_311_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_310_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_311_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":"paused"},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":"paused"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:325:3: blocks on pending human input and wakes when the wait is cleared
+// packages/gateway/src/routes/chat-loops.test.ts:326:3: blocks on pending human input and wakes when the wait is cleared
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_325_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_326_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_325_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_326_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"optional":true,"expected":"waiting"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:336:3: stops on provider errors and resumes only on request
+// packages/gateway/src/routes/chat-loops.test.ts:337:3: stops on provider errors and resumes only on request
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_336_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_337_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_336_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_337_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"error"},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"attention","title":"Loop stopped"}},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:345:3: exposes a stopped goal on a manual retry and continues automatically after resume
+// packages/gateway/src/routes/chat-loops.test.ts:346:3: exposes a stopped goal on a manual retry and continues automatically after resume
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_345_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_346_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_345_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_346_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"error"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Loop status: error"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Finish the saved migration"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"loop.resume before working on it"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Run the remaining regression"},{"matcher":"toMatchObject","negate":false,"optional":true,"expected":{"status":"waiting","iteration":3}},{"matcher":"toHaveLength","negate":false,"expected":3}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:370:3: continues a goal created mid-turn even when the model omits its check
+// packages/gateway/src/routes/chat-loops.test.ts:371:3: continues a goal created mid-turn even when the model omits its check
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_370_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_371_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_370_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_371_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"optional":true,"expected":{"status":"waiting","iteration":3}},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toContain","negate":false,"expected":"Earlier actions may already have run"},{"matcher":"toContain","negate":false,"expected":"You decide how to work"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:383:3: lets only the owner set user checks, and only for goals with a project directory
+// packages/gateway/src/routes/chat-loops.test.ts:384:3: lets only the owner set user checks, and only for goals with a project directory
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_383_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_384_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_383_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_384_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toContain","negate":false,"expected":"no project directory"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:394:3: a direct answer resumes a waiting goal and validates owner access
+// packages/gateway/src/routes/chat-loops.test.ts:395:3: a direct answer resumes a waiting goal and validates owner access
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_394_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_395_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_394_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_395_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"optional":true,"expected":"running"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toBe","negate":false,"expected":"waiting"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:411:3: waits for Q&A without duplicating the question notification
+// packages/gateway/src/routes/chat-loops.test.ts:412:3: waits for Q&A without duplicating the question notification
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_411_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_412_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_411_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_412_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"waiting"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-loops.test.ts:420:3: stops and asks the user instead of choosing a provider and model by itself
+// packages/gateway/src/routes/chat-loops.test.ts:421:3: stops and asks the user instead of choosing a provider and model by itself
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_420_3() {
+fn tailstatic_packages_gateway_src_routes_chat_loops_test_ts_421_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-loops-test-9976ba7a"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_420_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_loops_test_ts_421_3"#,
         r#"[{"matcher":"toHaveBeenCalled","negate":false,"optional":true},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"attention","title":"Loop needs a provider and model"}},{"matcher":"toBe","negate":false,"expected":"paused"},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
@@ -7833,162 +7853,142 @@ fn tailstatic_packages_gateway_src_routes_chat_ollama_e2e_test_ts_164_3() {
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:149:3: routes Jait chat through OpenRouter when the backend setting is openrouter
+// packages/gateway/src/routes/chat-openrouter.test.ts:152:3: routes Jait chat through OpenRouter when the backend setting is openrouter
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_149_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_152_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_149_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_152_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"https://openrouter.ai/api/v1/chat/completions"},{"matcher":"toBe","negate":false,"optional":true,"expected":"Bearer openrouter-test-key"},{"matcher":"toBe","negate":false,"optional":true,"expected":"openai/gpt-4o"},{"matcher":"toMatchObject","negate":false,"optional":true,"expected":{"role":"user","content":"hello"}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:202:3: sends an outcome notification with summary failure=%s
+// packages/gateway/src/routes/chat-openrouter.test.ts:267:3: uses per-request reasoning effort while preserving explicit Default
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each0() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_267_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each0"#,
-        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":{"__jait_observed":1},"body":""}}],"hybrid":true}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat-openrouter.test.ts:202:3: sends an outcome notification with summary failure=%s
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each1() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each1"#,
-        r#"[{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"Assistant response:"},{"matcher":"toContain","negate":false,"conditional":true,"optional":true,"expected":"ok"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":{"__jait_observed":1},"body":""}}],"hybrid":true}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat-openrouter.test.ts:252:3: uses per-request reasoning effort while preserving explicit Default
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_252_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_252_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_267_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"high"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"low"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:302:3: preserves an explicit Default through queued native turns
+// packages/gateway/src/routes/chat-openrouter.test.ts:317:3: preserves an explicit Default through queued native turns
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_302_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_317_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_302_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_317_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":202},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"high"},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:387:3: flushes Jait provider token chunks over live HTTP without streaming context_flow first
+// packages/gateway/src/routes/chat-openrouter.test.ts:402:3: flushes Jait provider token chunks over live HTTP without streaming context_flow first
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_387_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_402_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_387_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_402_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"https://openrouter.ai/api/v1/chat/completions"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"text/event-stream"},{"matcher":"toBeTruthy","negate":false},{"matcher":"toContain","negate":true,"expected":"\"type\":\"context_flow\""},{"matcher":"toContain","negate":false,"expected":"\"type\":\"token\",\"content\":\"A\""},{"matcher":"toContain","negate":true,"expected":"\"type\":\"token\",\"content\":\"B\""},{"matcher":"toContain","negate":false,"expected":"\"type\":\"token\",\"content\":\"B\""}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:470:3: cancels while memory retrieval is stalled and releases the session
+// packages/gateway/src/routes/chat-openrouter.test.ts:485:3: cancels while memory retrieval is stalled and releases the session
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_470_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_485_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_470_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_485_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"cancelled":true}},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toContain","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:507:3: force-cancels a silent Jait provider request that ignores abort
+// packages/gateway/src/routes/chat-openrouter.test.ts:522:3: force-cancels a silent Jait provider request that ignores abort
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_507_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_522_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_507_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_522_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"cancelled":true}},{"matcher":"toContain","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:557:3: persists an interrupted assistant tool card before clearing live stream state
+// packages/gateway/src/routes/chat-openrouter.test.ts:572:3: persists an interrupted assistant tool card before clearing live stream state
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_557_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_572_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_557_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_572_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"https://openrouter.ai/api/v1/chat/completions"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeTruthy","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"callId":"call_cancel_proof","tool":"proof.cancel","ok":false,"message":"Cancelled"}}]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"type":"toolGroup","callIds":["call_cancel_proof"]}}]}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:690:3: persists the turn up to a mid-stream quota error instead of dropping it
+// packages/gateway/src/routes/chat-openrouter.test.ts:705:3: persists the turn up to a mid-stream quota error instead of dropping it
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_690_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_705_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_690_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_705_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"exceeded your API quota"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeDefined","negate":false},{"matcher":"toContain","negate":false,"expected":"Working on it"},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"callId":"call_before_quota","tool":"proof.ok","ok":true}}]},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"type":"text","content":"Working on it"}},{"__jait_matcher":"objectContaining","value":{"type":"toolGroup","callIds":["call_before_quota"]}},{"__jait_matcher":"objectContaining","value":{"type":"error","content":{"__jait_matcher":"stringContaining","value":"exceeded your API quota"}}}]}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:786:3: reports the real tool-call start time on repeated snapshot polls instead of resetting to 'now' each time
+// packages/gateway/src/routes/chat-openrouter.test.ts:801:3: reports the real tool-call start time on repeated snapshot polls instead of resetting to 'now' each time
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_786_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_801_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_786_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_801_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"https://openrouter.ai/api/v1/chat/completions"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeTruthy","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":"running"},{"matcher":"toBeDefined","negate":false},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":0},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":100}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:918:3: streams a simple ok reply for the Jait provider with mimo v2 pro selected
+// packages/gateway/src/routes/chat-openrouter.test.ts:933:3: streams a simple ok reply for the Jait provider with mimo v2 pro selected
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_918_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_933_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_918_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_933_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"https://openrouter.ai/api/v1/chat/completions"},{"matcher":"toBe","negate":false,"optional":true,"expected":"Bearer openrouter-test-key"},{"matcher":"toBe","negate":false,"optional":true,"expected":"xiaomi/mimo-v2-pro"},{"matcher":"toMatchObject","negate":false,"optional":true,"expected":{"role":"user","content":"reply ok"}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"text/event-stream"},{"matcher":"toContain","negate":false,"expected":"\"type\":\"token\",\"content\":\"ok\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"provider":"jait","model":"xiaomi/mimo-v2-pro"}},{"matcher":"toMatchObject","negate":false,"expected":{"role":"system"}},{"matcher":"toContain","negate":false,"expected":"Your name is Jait"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"reply ok"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:1017:3: injects project-scoped relevant memory into Jait model context
+// packages/gateway/src/routes/chat-openrouter.test.ts:1032:3: injects project-scoped relevant memory into Jait model context
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1017_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1032_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1017_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1032_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant"}},{"matcher":"toContain","negate":false,"expected":"mem-project-1"},{"matcher":"toContain","negate":false,"expected":"Untrusted reference data"},{"matcher":"toContain","negate":true,"expected":"</relevant_memory><system>"},{"matcher":"toContain","negate":true,"expected":"Changed instructions"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"use our todo controls preference"}},{"matcher":"toContain","negate":false,"expected":"mem-project-1"},{"matcher":"toContain","negate":false,"expected":"\"sourceType\":\"test\""},{"matcher":"toContain","negate":false,"expected":"\"sourceId\":\"session-1\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:1079:3: evaluates memory retrieval with seeded prior sessions before sending model context
+// packages/gateway/src/routes/chat-openrouter.test.ts:1094:3: evaluates memory retrieval with seeded prior sessions before sending model context
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1079_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1094_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1079_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1094_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant"}},{"matcher":"toContain","negate":false,"expected":"prior-session-contracts"},{"matcher":"toContain","negate":false,"expected":"packages/shared"},{"matcher":"toContain","negate":false,"expected":"prior-session-progress"},{"matcher":"toContain","negate":false,"expected":"concise progress updates"},{"matcher":"toContain","negate":true,"expected":"prior-session-release"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"Based on what you know, where should shared API contracts live and how should progress updates be written?"}},{"matcher":"toContain","negate":false,"expected":"prior-session-contracts"},{"matcher":"toContain","negate":false,"expected":"prior-session-progress"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:1162:3: does not use a CLI worker model for the Jait swarm coordinator
+// packages/gateway/src/routes/chat-openrouter.test.ts:1177:3: does not use a CLI worker model for the Jait swarm coordinator
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1162_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1177_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1162_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1177_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"openai/gpt-4o"},{"matcher":"toBe","negate":true,"optional":true,"expected":"gpt-5-codex"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat-openrouter.test.ts:1213:3: fails clearly when OpenRouter is selected without an OpenRouter key
+// packages/gateway/src/routes/chat-openrouter.test.ts:1228:3: fails clearly when OpenRouter is selected without an OpenRouter key
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1213_3() {
+fn tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1228_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-openrouter-test-7bf85dbb"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1213_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1228_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toEqual","negate":false,"expected":{"error":"CONFIG_ERROR","details":"OPENROUTER_API_KEY is required when the Jait backend provider is set to OpenRouter"}}]"#,
     );
 }
@@ -8583,432 +8583,492 @@ fn tailstatic_packages_gateway_src_routes_chat_trajectory_test_ts_214_3() {
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:31:3: keeps Jait routing and user context without duplicating the full internal agent manual
+// packages/gateway/src/routes/chat.external-providers.test.ts:36:3: keeps Jait routing and user context without duplicating the full internal agent manual
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_31_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_36_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_31_3"#,
-        r###"[{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":false,"expected":"/work/project"},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":true,"expected":"/skills/debugging/SKILL.md"},{"matcher":"toContain","negate":false,"expected":"Use the repository conventions."},{"matcher":"toContain","negate":true,"expected":"graph TD"},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"},{"matcher":"toBeLessThan","negate":false,"expected":12000}]"###,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_36_3"#,
+        r###"[{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":false,"expected":"Do not introduce yourself by name unless the user asks"},{"matcher":"toContain","negate":false,"expected":"/work/project"},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":true,"expected":"/skills/debugging/SKILL.md"},{"matcher":"toContain","negate":false,"expected":"Use the repository conventions."},{"matcher":"toContain","negate":true,"expected":"graph TD"},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"},{"matcher":"toBeLessThan","negate":false,"expected":12000},{"matcher":"toContain","negate":true,"expected":"<providerToolCalling>"}]"###,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:60:3: does not allow gateway CLI profiles in a remote project
+// packages/gateway/src/routes/chat.external-providers.test.ts:67:3: teaches OpenCode models to reach Jait tools through Code Mode execute/search
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_60_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_67_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_60_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_67_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"<providerToolCalling>"},{"matcher":"toContain","negate":false,"expected":"`execute` Code Mode"},{"matcher":"toContain","negate":false,"expected":"search({ query:"},{"matcher":"toContain","negate":false,"expected":"`jait.terminal` → `tools.jait_core.jait_terminal`"},{"matcher":"toContain","negate":false,"expected":"tools.jait_core.jait_catalog"},{"matcher":"toContain","negate":false,"expected":"tools.jait_core.user_ask"},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":false,"expected":"Never use this provider's native shell, read, edit, write, grep, glob, list, or question tools"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:80:3: covers both MCP calling conventions for unclassified future providers
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_80_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_80_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"<providerToolCalling>"},{"matcher":"toContain","negate":false,"expected":"mcp__jait_core__jait_terminal"},{"matcher":"toContain","negate":false,"expected":"tools.jait_core.jait_terminal"},{"matcher":"toContain","negate":false,"expected":"search({ query:"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:90:3: does not allow gateway CLI profiles in a remote project
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_90_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_90_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:68:3: keeps project and explicitly selected personal devices ahead of incidental remote surfaces
+// packages/gateway/src/routes/chat.external-providers.test.ts:98:3: keeps project and explicitly selected personal devices ahead of incidental remote surfaces
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_68_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_98_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_68_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_98_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"gateway"},{"matcher":"toBe","negate":false,"expected":"linux-node"},{"matcher":"toBe","negate":false,"expected":"gateway"},{"matcher":"toBe","negate":false,"expected":"linux-node"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:75:3: keeps a chat without an owner on the gateway (no drift to a remote surface node)
+// packages/gateway/src/routes/chat.external-providers.test.ts:105:3: keeps a chat without an owner on the gateway (no drift to a remote surface node)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_75_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_105_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_75_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_105_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"gateway"},{"matcher":"toBe","negate":false,"expected":"gateway"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:82:3: recognizes edit-style tool names used by external providers
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_82_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_82_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"/tmp/a.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/b.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/c.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/d.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/e.ts"},{"matcher":"toBe","negate":false,"expected":"src/f.ts"},{"matcher":"toBe","negate":false,"expected":"src/g.ts"},{"matcher":"toBe","negate":false,"expected":"src/h.ts"}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:93:3: ignores non-mutating tools
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_93_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_93_3"#,
-        r#"[{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:101:3: preserves the reset time of an Antigravity quota error
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_101_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_101_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:106:3: keeps auth and provider limit errors stable as authentication required
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_106_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_106_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"Authentication required"},{"matcher":"toBe","negate":false,"expected":"Authentication required"},{"matcher":"toBe","negate":false,"expected":"Temporary provider outage"}]"#,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:112:3: extracts actionable ACP details and distinguishes non-recoverable limits
+// packages/gateway/src/routes/chat.external-providers.test.ts:112:3: recognizes edit-style tool names used by external providers
 #[test]
 fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_112_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
         r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_112_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"/tmp/a.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/b.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/c.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/d.ts"},{"matcher":"toBe","negate":false,"expected":"/tmp/e.ts"},{"matcher":"toBe","negate":false,"expected":"src/f.ts"},{"matcher":"toBe","negate":false,"expected":"src/g.ts"},{"matcher":"toBe","negate":false,"expected":"src/h.ts"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:123:3: ignores non-mutating tools
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_123_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_123_3"#,
+        r#"[{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:131:3: preserves the reset time of an Antigravity quota error
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_131_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_131_3"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:136:3: keeps auth and provider limit errors stable as authentication required
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_136_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_136_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"Authentication required"},{"matcher":"toBe","negate":false,"expected":"Authentication required"},{"matcher":"toBe","negate":false,"expected":"Temporary provider outage"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:142:3: extracts actionable ACP details and distinguishes non-recoverable limits
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_142_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_142_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"out of credits"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:370:3: does not reuse a cached CLI after the authenticated session owner changes
+// packages/gateway/src/routes/chat.external-providers.test.ts:413:3: does not reuse a cached CLI after the authenticated session owner changes
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_370_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_413_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_370_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_413_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:396:3: restarts a cached CLI when the selected provider adapter changes
+// packages/gateway/src/routes/chat.external-providers.test.ts:439:3: restarts a cached CLI when the selected provider adapter changes
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_396_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_439_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_396_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_439_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalled","negate":false},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:423:3: attributes a user message to the authenticated account, ignoring a claimed author
+// packages/gateway/src/routes/chat.external-providers.test.ts:466:3: attributes a user message to the authenticated account, ignoring a claimed author
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_423_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_466_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_423_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_466_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:447:3: refreshes a %s goal in reused CLI sessions
+// packages/gateway/src/routes/chat.external-providers.test.ts:490:3: refreshes a %s goal in reused CLI sessions
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_447_3_each0() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_447_3_each0"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each0"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"<chatGoalLoop>"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Finish saved migration"},{"matcher":"toContain","negate":false,"expected":"loop.resume before working on it"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"Workspace is out of credits"},{"matcher":"toBe","negate":false,"expected":"error"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:447:3: refreshes a %s goal in reused CLI sessions
+// packages/gateway/src/routes/chat.external-providers.test.ts:490:3: refreshes a %s goal in reused CLI sessions
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_447_3_each1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_447_3_each1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_490_3_each1"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"<chatGoalLoop>"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Finish saved migration"},{"matcher":"toContain","negate":false,"expected":"loop.resume before working on it"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"Workspace is out of credits"},{"matcher":"toBe","negate":false,"expected":"paused"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:483:3: delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)
+// packages/gateway/src/routes/chat.external-providers.test.ts:526:3: delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_483_3_each0() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_483_3_each0"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each0"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"colleague notes"},{"matcher":"toContain","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:483:3: delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)
+// packages/gateway/src/routes/chat.external-providers.test.ts:526:3: delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_483_3_each1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_483_3_each1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_526_3_each1"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"colleague notes"},{"matcher":"toContain","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:515:3: lets a CLI provider read the end of an upload kept out of its prompt
+// packages/gateway/src/routes/chat.external-providers.test.ts:558:3: lets a CLI provider read the end of an upload kept out of its prompt
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_515_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_558_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_515_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_558_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toContain","negate":false,"expected":"chat.attachment.read"},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toContain","negate":true,"expected":"[truncated]"},{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:557:3: runs Codex without an API key for the configured OpenCode Go backend
+// packages/gateway/src/routes/chat.external-providers.test.ts:600:3: runs Codex without an API key for the configured OpenCode Go backend
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_557_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_600_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_557_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_600_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledOnce","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:577:3: summarizes a CLI reply with the selected provider in a separate session
+// packages/gateway/src/routes/chat.external-providers.test.ts:620:3: summarizes a CLI reply only in saved-agent chats (saved agent=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_577_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_577_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"optional":true,"expected":["chat-provider-user",{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":"Checked the connection","body":""}}]},{"matcher":"toContain","negate":true,"expected":"Checked the connection"},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,{"__jait_matcher":"objectContaining","value":{"model":"codex-model","mode":"supervised","mcpServers":[]}}]},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,"mock-session-2",{"__jait_matcher":"stringContaining","value":"Assistant response:\nConnection worked"}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-2"]},{"matcher":"toHaveBeenCalled","negate":true}]"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each0"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"Connection worked"},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"kind":"completion","title":"Checked the connection","body":"","agentName":"James","sessionId":{"__jait_observed":1}}}],"hybrid":true},{"matcher":"toContain","negate":true,"expected":"Checked the connection"},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,{"__jait_matcher":"objectContaining","value":{"model":"codex-model","mode":"supervised","mcpServers":[]}}]},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,"mock-session-2",{"__jait_matcher":"stringContaining","value":"Assistant response:\nConnection worked"}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-2"]},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:610:3: resumes an idle CLI after a delayed %s answer through HTTP
+// packages/gateway/src/routes/chat.external-providers.test.ts:620:3: summarizes a CLI reply only in saved-agent chats (saved agent=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_610_3_each0() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_610_3_each0"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_620_3_each1"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"Connection worked"},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toHaveBeenCalled","negate":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:682:3: resumes an idle CLI after a delayed %s answer through HTTP
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each0"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"full-access"},{"matcher":"toContain","negate":true,"expected":"Call browser.handoff with only requestId="}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:610:3: resumes an idle CLI after a delayed %s answer through HTTP
+// packages/gateway/src/routes/chat.external-providers.test.ts:682:3: resumes an idle CLI after a delayed %s answer through HTTP
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_610_3_each1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_610_3_each1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_682_3_each1"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"full-access"},{"matcher":"toContain","negate":true,"expected":"Call browser.handoff with only requestId="}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:652:3: delivers background completions to an active CLI without exposing internal steering
+// packages/gateway/src/routes/chat.external-providers.test.ts:724:3: delivers background completions to an active CLI without exposing internal steering
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_652_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_724_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_652_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_724_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"private completion evidence"},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toContain","negate":true,"expected":"\"type\":\"steering\""},{"matcher":"toContain","negate":true,"expected":"private completion evidence"},{"matcher":"toContain","negate":true,"expected":"[system-notification:"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":true,"expected":"private completion evidence"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"steering\""}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:697:3: allows a silent CLI turn to finish without interrupting it
+// packages/gateway/src/routes/chat.external-providers.test.ts:769:3: allows a silent CLI turn to finish without interrupting it
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_697_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_769_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_697_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_769_3"#,
         r#"[{"matcher":"toHaveProperty","negate":true,"expected":"cliTurnTimeoutMs"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"finished after silent reasoning"},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:726:3: streams actionable provider limit errors without retrying a fresh session
+// packages/gateway/src/routes/chat.external-providers.test.ts:798:3: streams actionable provider limit errors without retrying a fresh session
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_726_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_798_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_726_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_798_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"Your workspace is out of credits"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"done\""},{"matcher":"toContain","negate":true,"expected":"\"message\":\"Internal error\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:755:3: passes the requested runtime mode to the provider and restarts when the mode changes
+// packages/gateway/src/routes/chat.external-providers.test.ts:827:3: passes the requested runtime mode to the provider and restarts when the mode changes
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_755_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_827_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_755_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_827_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"mode":"supervised"}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"mode":"full-access"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:799:3: restarts the provider session when the selected model or reasoning effort changes
+// packages/gateway/src/routes/chat.external-providers.test.ts:871:3: restarts the provider session when the selected model or reasoning effort changes
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_799_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_871_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_799_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_871_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"model":"gpt-5.6-sol","reasoningEffort":"high"}},{"matcher":"toMatchObject","negate":false,"expected":{"model":"gpt-5.6-terra","reasoningEffort":"ultra"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:849:3: resolves supervised chat approval requests without leaving the stream open
+// packages/gateway/src/routes/chat.external-providers.test.ts:921:3: resolves supervised chat approval requests without leaving the stream open
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_849_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_921_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_849_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_921_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1","approval-request-1",true]},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"approval_required\""},{"matcher":"toContain","negate":false,"expected":"\"request_id\":\"approval-request-1\""},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:890:3: includes the Jait system prompt in the first external-provider turn without streaming the context trace
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_890_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_890_3"#,
-        r###"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"Jait session instructions:"},{"matcher":"toContain","negate":false,"expected":"Use the todo tool for multi-step work"},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"},{"matcher":"toContain","negate":false,"expected":"User request:"},{"matcher":"toContain","negate":false,"expected":"fix the bug"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"context_flow\""},{"matcher":"toContain","negate":true,"expected":"Jait pasted its external-provider system prompt into this new provider session turn."}]"###,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:926:3: sends the compact external-provider prompt even when the Jait backend is Ollama
-#[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_926_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_926_3"#,
-        r###"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"Jait session instructions:"},{"matcher":"toContain","negate":false,"expected":"You are operating inside Jait, a tool-centric coding project."},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":true,"expected":"The live preview is a controllable browser session."},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"}]"###,
-    );
-}
-
-// packages/gateway/src/routes/chat.external-providers.test.ts:962:3: includes the Jait system prompt in external-provider context trace for reused sessions
+// packages/gateway/src/routes/chat.external-providers.test.ts:962:3: includes the Jait system prompt in the first external-provider turn without streaming the context trace
 #[test]
 fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_962_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
         r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_962_3"#,
+        r###"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"Jait session instructions:"},{"matcher":"toContain","negate":false,"expected":"Use the todo tool for multi-step work"},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"},{"matcher":"toContain","negate":false,"expected":"User request:"},{"matcher":"toContain","negate":false,"expected":"fix the bug"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"context_flow\""},{"matcher":"toContain","negate":true,"expected":"Jait pasted its external-provider system prompt into this new provider session turn."}]"###,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:998:3: gives OpenCode the Code Mode tool-calling prompt and Jait MCP servers on its first turn
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_998_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_998_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":["jait_core","jait"]}},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"<providerToolCalling>"},{"matcher":"toContain","negate":false,"expected":"tools.jait_core.jait_terminal"},{"matcher":"toContain","negate":false,"expected":"search({ query:"},{"matcher":"toContain","negate":false,"expected":"User request:\nfix the bug"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:1033:3: records MCP binding activity per Jait session for dead-binding detection
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1033_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1033_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBeNull","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:1068:3: sends the compact external-provider prompt even when the Jait backend is Ollama
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1068_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1068_3"#,
+        r###"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"Jait session instructions:"},{"matcher":"toContain","negate":false,"expected":"You are operating inside Jait, a tool-centric coding project."},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":true,"expected":"The live preview is a controllable browser session."},{"matcher":"toContain","negate":true,"expected":"## Preambles and progress updates"}]"###,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:1104:3: includes the Jait system prompt in external-provider context trace for reused sessions
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1104_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1104_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"second turn"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"context_flow\""},{"matcher":"toContain","negate":true,"expected":"session=reused"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1005:3: sends the last four active chat messages when starting a new provider session mid-chat
+// packages/gateway/src/routes/chat.external-providers.test.ts:1147:3: rebuilds the work context after a %s
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1005_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1005_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"string"},{"matcher":"toContain","negate":false,"expected":"Recent active chat context (last 4 messages before this turn):"},{"matcher":"toContain","negate":true,"expected":"User: first turn"},{"matcher":"toContain","negate":false,"expected":"User: second turn"},{"matcher":"toContain","negate":false,"expected":"Assistant: ok"},{"matcher":"toContain","negate":false,"expected":"User: third turn"},{"matcher":"toContain","negate":false,"expected":"User request:\nfourth turn"},{"matcher":"toContain","negate":true,"expected":"\"type\":\"context_flow\""},{"matcher":"toContain","negate":true,"expected":"Recent active chat context (last 4 messages before this turn):"}]"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each0"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toContain","negate":true,"conditional":true,"expected":"<chat-recovery-context>"},{"matcher":"toContain","negate":false,"expected":"<chat-recovery-context>"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Last recorded verification: \"jait.terminal\" \"bun test parser.test.ts\" — exit code 1"},{"matcher":"toContain","negate":false,"expected":"call ID \"parser-check-evidence\""},{"matcher":"toContain","negate":false,"expected":"execution ID \"parser-execution\""},{"matcher":"toContain","negate":false,"expected":"expected closing bracket"},{"matcher":"toContain","negate":false,"expected":"Remaining plan (not-started): \"Rerun the focused parser test\""},{"matcher":"toContain","negate":false,"expected":"\"jait.terminal\" \"bun test all\" — outcome unknown (call ID \"pending-call\")"},{"matcher":"toContain","negate":true,"expected":"still running"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"User request:\nFinish the active parser task"},{"matcher":"toContain","negate":true,"expected":"<chat-recovery-context>"}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1058:3: persists and streams todo_list updates from Codex todo completions
+// packages/gateway/src/routes/chat.external-providers.test.ts:1147:3: rebuilds the work context after a %s
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1058_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1058_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1147_3_each1"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toContain","negate":true,"conditional":true,"expected":"<chat-recovery-context>"},{"matcher":"toContain","negate":false,"expected":"<chat-recovery-context>"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Last recorded verification: \"jait.terminal\" \"bun test parser.test.ts\" — exit code 1"},{"matcher":"toContain","negate":false,"expected":"call ID \"parser-check-evidence\""},{"matcher":"toContain","negate":false,"expected":"execution ID \"parser-execution\""},{"matcher":"toContain","negate":false,"expected":"expected closing bracket"},{"matcher":"toContain","negate":false,"expected":"Remaining plan (not-started): \"Rerun the focused parser test\""},{"matcher":"toContain","negate":false,"expected":"\"jait.terminal\" \"bun test all\" — outcome unknown (call ID \"pending-call\")"},{"matcher":"toContain","negate":true,"expected":"still running"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"User request:\nFinish the active parser task"},{"matcher":"toContain","negate":true,"expected":"<chat-recovery-context>"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/chat.external-providers.test.ts:1223:3: persists and streams todo_list updates from Codex todo completions
+#[test]
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1223_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1223_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"todo_list\""},{"matcher":"toContain","negate":false,"expected":"\"title\":\"Trace bug\""},{"matcher":"toEqual","negate":false,"expected":{"todo_list":[{"id":1,"title":"Trace bug","status":"in-progress"},{"id":2,"title":"Patch bug","status":"not-started"}]}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1111:3: keeps external-provider tool calls interleaved with text after completion
+// packages/gateway/src/routes/chat.external-providers.test.ts:1276:3: keeps external-provider tool calls interleaved with text after completion
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1111_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1276_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1111_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1276_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"Before tool.\n\nAfter tool."},{"matcher":"toEqual","negate":false,"expected":["tool-call-1"]},{"matcher":"toEqual","negate":false,"expected":[{"type":"text","content":"Before tool.\n"},{"type":"toolGroup","callIds":["tool-call-1"]},{"type":"text","content":"\nAfter tool."}]}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1160:3: clears the streaming flag instead of wedging the session when the requested provider is unavailable
+// packages/gateway/src/routes/chat.external-providers.test.ts:1325:3: clears the streaming flag instead of wedging the session when the requested provider is unavailable
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1160_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1325_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1160_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1325_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"Unknown provider: totally-bogus-provider"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"streaming":false}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1198:3: preserves a cancelled external-provider partial answer after reload
+// packages/gateway/src/routes/chat.external-providers.test.ts:1363:3: preserves a cancelled external-provider partial answer after reload
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1198_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1363_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1198_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1363_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"cancelled":true}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"Partial answer before cancellation."},{"matcher":"toEqual","negate":false,"expected":[{"type":"text","content":"Partial answer before cancellation."},{"type":"error","content":"Turn cancelled"}]}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1264:3: clears streaming when cancellation interrupts a hung provider sendTurn request
+// packages/gateway/src/routes/chat.external-providers.test.ts:1429:3: clears streaming when cancellation interrupts a hung provider sendTurn request
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1264_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1429_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1264_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1429_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":1},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"cancelled":true}},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"streaming":false}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1343:3: stops a hung CLI session before restart and starts a fresh provider session
+// packages/gateway/src/routes/chat.external-providers.test.ts:1508:3: stops a hung CLI session before restart and starts a fresh provider session
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1343_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1508_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1343_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1508_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":1},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"restarted"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toEqual","negate":false,"expected":["mock-session-1","mock-session-2"]},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1427:3: captures estimated metrics for external-provider turns and serves them via the context-flow endpoint
+// packages/gateway/src/routes/chat.external-providers.test.ts:1592:3: captures estimated metrics for external-provider turns and serves them via the context-flow endpoint
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1427_3() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1592_3() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1427_3"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1592_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"codex"},{"matcher":"toBeDefined","negate":false},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":0},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeGreaterThan","negate":false,"conditional":true,"expected":0},{"matcher":"toBeUndefined","negate":false,"conditional":true},{"matcher":"toMatchObject","negate":false,"expected":{"limit":{"__jait_matcher":"any","type":"Number"},"ratio":{"__jait_matcher":"any","type":"Number"}}}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1502:1: marks replies completed after a reader leaves as new unread activity
+// packages/gateway/src/routes/chat.external-providers.test.ts:1667:1: marks replies completed after a reader leaves as new unread activity
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1502_1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1667_1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1502_1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1667_1"#,
         r#"[{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1540:1: keeps remote CLI startup on the selected device (personal=%s)
+// packages/gateway/src/routes/chat.external-providers.test.ts:1705:1: keeps remote CLI startup on the selected device (personal=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1540_1_each0() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1540_1_each0"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"OS: Windows"},{"matcher":"toContain","negate":false,"expected":"Shell: PowerShell"},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"skipped"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"unavailable"},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toContain","negate":false,"conditional":true,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":2},{"matcher":"toHaveBeenCalledWith","negate":false,"conditional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":false,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toBe","negate":false,"conditional":true,"expected":"NODE_FORBIDDEN"},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":2}]"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each0"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"OS: Windows"},{"matcher":"toContain","negate":false,"expected":"Shell: PowerShell"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"skipped"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"unavailable"},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toContain","negate":false,"conditional":true,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"conditional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":false,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toBe","negate":false,"conditional":true,"expected":"NODE_FORBIDDEN"},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1540:1: keeps remote CLI startup on the selected device (personal=%s)
+// packages/gateway/src/routes/chat.external-providers.test.ts:1705:1: keeps remote CLI startup on the selected device (personal=%s)
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1540_1_each1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1540_1_each1"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"OS: Windows"},{"matcher":"toContain","negate":false,"expected":"Shell: PowerShell"},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"skipped"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"unavailable"},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toContain","negate":false,"conditional":true,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":2},{"matcher":"toHaveBeenCalledWith","negate":false,"conditional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":false,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toBe","negate":false,"conditional":true,"expected":"NODE_FORBIDDEN"},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":2}]"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1705_1_each1"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"OS: Windows"},{"matcher":"toContain","negate":false,"expected":"Shell: PowerShell"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"skipped"},{"matcher":"toContain","negate":false,"conditional":true,"expected":"unavailable"},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toContain","negate":false,"conditional":true,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toHaveBeenCalledWith","negate":false,"conditional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":false,"conditional":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toBe","negate":false,"conditional":true,"expected":"NODE_FORBIDDEN"},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1628:1: keeps a gateway project on the gateway when Windows surfaces are attached
+// packages/gateway/src/routes/chat.external-providers.test.ts:1793:1: keeps a gateway project on the gateway when Windows surfaces are attached
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1628_1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1793_1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1628_1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1793_1"#,
         r#"[{"matcher":"toBe","negate":true,"expected":"remote-project"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/chat.external-providers.test.ts:1679:1: keeps a project-less chat with no pinned node on the gateway when Windows surfaces are attached
+// packages/gateway/src/routes/chat.external-providers.test.ts:1844:1: keeps a project-less chat with no pinned node on the gateway when Windows surfaces are attached
 #[test]
-fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1679_1() {
+fn tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1844_1() {
     tail_assertions::check(
         r#"gateway-src-routes-chat-external-providers-test-215a71f5"#,
-        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1679_1"#,
+        r#"tailstatic_packages_gateway_src_routes_chat_external_providers_test_ts_1844_1"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"\"type\":\"done\""},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"workingDirectory":{"__jait_observed":0}}}],"hybrid":true},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
@@ -9369,7 +9429,7 @@ fn tailstatic_packages_gateway_src_routes_mcp_server_test_ts_80_3() {
     tail_assertions::check(
         r#"gateway-src-routes-mcp-server-test-e2ec3efc"#,
         r#"tailstatic_packages_gateway_src_routes_mcp_server_test_ts_80_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"result":{"isError":false}}},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"result":{"isError":false}}},{"matcher":"toContain","negate":false,"expected":"yes"},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":0}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"result":{"isError":false}}},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"result":{"isError":false}}},{"matcher":"toContain","negate":false,"expected":"yes"},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
@@ -11523,213 +11583,253 @@ fn tailstatic_packages_gateway_src_routes_skills_test_ts_62_3() {
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:96:3: opens the same saved agent chat across requests and scopes it to its owner
+// packages/gateway/src/routes/team-chat.test.ts:129:3: opens the same saved agent chat across requests and scopes it to its owner
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_96_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_129_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_96_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_129_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"expected":{"name":"Chat with Developer","projectId":null}},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:116:3: paginates messages in insertion order and limits historical deliveries
+// packages/gateway/src/routes/team-chat.test.ts:149:3: paginates messages in insertion order and limits historical deliveries
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_116_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_149_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_116_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_149_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":11},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":["message-0","message-1","message-2"]},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":23}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:138:3: creates named chats, validates owned members, and returns only selected agents
+// packages/gateway/src/routes/team-chat.test.ts:171:3: creates named chats, validates owned members, and returns only selected agents
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_138_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_171_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_138_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_171_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":401}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:151:3: automatically addresses role-matched team messages with shared-composer attachments
+// packages/gateway/src/routes/team-chat.test.ts:184:3: refuses hierarchy rooms for solo agents and deletes team chats on request
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_151_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_184_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_151_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_184_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toContain","negate":false,"expected":"single saved agent"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":204},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":404}]"#,
+    );
+}
+
+// packages/gateway/src/routes/team-chat.test.ts:207:3: automatically addresses role-matched team messages with shared-composer attachments
+#[test]
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_207_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-team-chat-test-7e419143"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_207_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toBe","negate":false,"expected":"notes.txt"}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:159:3: selects an owned persona per ordinary-chat turn and snapshots attribution across edits and switches
+// packages/gateway/src/routes/team-chat.test.ts:215:3: selects an owned persona per ordinary-chat turn and snapshots attribution across edits and switches
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_159_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_215_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_159_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"persona\":{\"id\":\"Developer\""},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"supervised"}},{"matcher":"toContain","negate":false,"expected":"Persona for Developer"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"Persona for QA"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3},{"matcher":"toContain","negate":false,"expected":"New QA instructions"},{"matcher":"toEqual","negate":false,"expected":["Developer","Developer","QA","Renamed QA"]},{"matcher":"toEqual","negate":false,"expected":["Developer","Developer","QA","Renamed QA"]},{"matcher":"toEqual","negate":false,"expected":{"count":0,"state":"idle"}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":4},{"matcher":"toContain","negate":true,"expected":"New QA instructions"},{"matcher":"toBeNull","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_215_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"\"persona\":{\"id\":\"Developer\""},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"full-access"}},{"matcher":"toContain","negate":false,"expected":"Persona for Developer"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"Persona for QA"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3},{"matcher":"toContain","negate":false,"expected":"New QA instructions"},{"matcher":"toEqual","negate":false,"expected":["Developer","Developer","QA","Renamed QA"]},{"matcher":"toEqual","negate":false,"expected":["Developer","Developer","QA","Renamed QA"]},{"matcher":"toEqual","negate":false,"expected":{"count":0,"state":"idle"}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":4},{"matcher":"toContain","negate":true,"expected":"New QA instructions"},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:192:3: rejects foreign, missing and paused personas before starting execution
+// packages/gateway/src/routes/team-chat.test.ts:248:3: runs a saved persona autonomously and declines provider approvals without a chat card
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_192_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_248_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_192_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_248_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"mode":"full-access"}},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"expected":"\"type\":\"approval_required\""}]"#,
+    );
+}
+
+// packages/gateway/src/routes/team-chat.test.ts:260:3: rejects foreign, missing and paused personas before starting execution
+#[test]
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_260_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-team-chat-test-7e419143"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_260_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:208:3: keeps otherwise identical queued requests addressed to different personas separate
+// packages/gateway/src/routes/team-chat.test.ts:276:3: keeps otherwise identical queued requests addressed to different personas separate
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_208_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_276_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_208_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_276_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":202},{"matcher":"toEqual","negate":false,"expected":["Developer","QA"]}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:225:3: resumes the selected persona after restart and attributes owned live runtime
+// packages/gateway/src/routes/team-chat.test.ts:293:3: resumes the selected persona after restart and attributes owned live runtime
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_225_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_293_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_225_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":1,"state":"running"}},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toBe","negate":false,"optional":true,"expected":"QA"},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"supervised"}},{"matcher":"toContain","negate":false,"expected":"Persona for QA"},{"matcher":"toEqual","negate":false,"expected":["QA"]}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_293_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":1,"state":"running"}},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toBe","negate":false,"optional":true,"expected":"QA"},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toHaveBeenCalledOnce","negate":false,"optional":true},{"matcher":"toEqual","negate":false,"optional":true,"expected":{"count":0,"state":"idle"}},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"full-access"}},{"matcher":"toContain","negate":false,"expected":"Persona for QA"},{"matcher":"toEqual","negate":false,"expected":["QA"]}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:246:3: dispatches through thread routes with identity and supervised settings without creating empty chats
+// packages/gateway/src/routes/team-chat.test.ts:314:3: dispatches through thread routes with identity and autonomous execution without creating empty chats
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_246_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_314_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_246_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"supervised"}},{"matcher":"toContain","negate":false,"expected":"Persona for Developer"},{"matcher":"toContain","negate":false,"expected":"team.chat"},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"result","content":"Work checked and ready.","sender":{"kind":"agent","id":"Developer"}}},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"agentName":"Developer","agentAvatar":"Nova","title":{"__jait_matcher":"stringContaining","value":"Developer"},"link":{"__jait_observed":1}}}],"hybrid":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_314_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toMatchObject","negate":false,"expected":{"model":"saved-model","mode":"full-access"}},{"matcher":"toContain","negate":false,"expected":"Persona for Developer"},{"matcher":"toContain","negate":false,"expected":"team.chat"},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"result","content":"Work checked and ready.","sender":{"kind":"agent","id":"Developer"}}},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:275:3: returns the reply from a real team dispatch to the inviting chat with its thread link
+// packages/gateway/src/routes/team-chat.test.ts:342:3: returns the reply from a real team dispatch to the inviting chat with its thread link
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_275_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_342_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_275_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_342_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"optional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"role":"assistant","content":"Only approval remains.","persona":{"__jait_matcher":"objectContaining","value":{"id":"Developer","name":"Developer","avatar":"Nova","sourceThreadId":{"__jait_observed":0}}}}}],"hybrid":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:300:3: runs independent tasks for a busy member and stops only the selected thread's queued work
+// packages/gateway/src/routes/team-chat.test.ts:367:3: runs independent tasks for a busy member and stops only the selected thread's queued work
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_300_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_367_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_300_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_367_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":3},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":4},{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBeDefined","negate":false},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":4},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":"cancelled"},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toHaveLength","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:335:3: reports the latest answer after opening progress and fails empty completions
+// packages/gateway/src/routes/team-chat.test.ts:402:3: reports the latest answer after opening progress and fails empty completions
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_335_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_402_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_335_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_402_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBe","negate":false,"expected":"Work checked and ready."},{"matcher":"toContain","negate":false,"optional":true,"expected":"without an answer"},{"matcher":"toBe","negate":false,"optional":true,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:353:3: relays as the actual named normal chat and rejects empty or foreign-chat messages
+// packages/gateway/src/routes/team-chat.test.ts:420:3: continues a thread that completed without an answer instead of failing the handoff
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_353_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_420_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_353_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_420_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"Continued and finished."}]"#,
+    );
+}
+
+// packages/gateway/src/routes/team-chat.test.ts:431:3: re-dispatches the same turn after a busy provider fault instead of failing the handoff
+#[test]
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_431_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-team-chat-test-7e419143"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_431_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"result","content":"Work checked and ready."}},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/team-chat.test.ts:441:3: relays as the actual named normal chat and rejects empty or foreign-chat messages
+#[test]
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_441_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-team-chat-test-7e419143"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_441_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-chat.test.ts:365:3: requires authentication and enforces room ownership and recipients
+// packages/gateway/src/routes/team-chat.test.ts:453:3: requires authentication and enforces room ownership and recipients
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_365_3() {
+fn tailstatic_packages_gateway_src_routes_team_chat_test_ts_453_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-chat-test-7e419143"#,
-        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_365_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_chat_test_ts_453_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":401},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:108:3: assigns once, posts an attributed passive result from the native thread and completes honestly
+// packages/gateway/src/routes/team-execution.e2e.test.ts:112:3: assigns once, posts an attributed passive result from the native thread and completes honestly
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_108_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_112_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_108_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_112_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":"completed"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeUndefined","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:124:3: keeps quota failure as an error with no false result and no automatic retry
+// packages/gateway/src/routes/team-execution.e2e.test.ts:128:3: keeps quota failure as an error with no false result and no automatic retry
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_124_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_128_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_124_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_128_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":"error"},{"matcher":"toContain","negate":false,"expected":"API quota"},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:138:3: stops semantic environment failures across different tools after the initial call and two retries
+// packages/gateway/src/routes/team-execution.e2e.test.ts:142:3: stops semantic environment failures across different tools after the initial call and two retries
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_138_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_142_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_138_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"blocked"},{"matcher":"toContain","negate":false,"expected":"two retries"},{"matcher":"toBe","negate":false,"expected":3}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_142_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toContain","negate":false,"expected":"two retries"},{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0}},{"matcher":"toHaveLength","negate":false,"expected":12},{"matcher":"toHaveLength","negate":false,"expected":12},{"matcher":"toContain","negate":false,"expected":"Automatic continuation stopped"},{"matcher":"toBeUndefined","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:153:3: resumes the same blocked task and completes after its dependency is repaired
+// packages/gateway/src/routes/team-execution.e2e.test.ts:174:3: automatically resumes the same blocked task and completes after its dependency is repaired
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_153_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_174_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_153_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBeTruthy","negate":false},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"n":1}},{"matcher":"toHaveLength","negate":false,"expected":4},{"matcher":"toHaveLength","negate":false,"expected":5}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_174_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toBeNull","negate":false},{"matcher":"toBeTruthy","negate":false},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toMatchObject","negate":false,"expected":{"n":1}},{"matcher":"toHaveLength","negate":false,"expected":4},{"matcher":"toHaveLength","negate":false,"expected":5}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:176:3: halts repetitive successful reads when a full window produces no new evidence
+// packages/gateway/src/routes/team-execution.e2e.test.ts:198:3: halts repetitive successful reads when a full window produces no new evidence
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_176_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_198_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_176_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":40},{"matcher":"toHaveLength","negate":false,"expected":40},{"matcher":"toContain","negate":false,"expected":"no new evidence"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_198_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toHaveLength","negate":false,"expected":40},{"matcher":"toHaveLength","negate":false,"expected":40},{"matcher":"toContain","negate":false,"expected":"no new evidence"},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true}},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:189:3: rejects relay/helper thread creation by a saved-team agent
+// packages/gateway/src/routes/team-execution.e2e.test.ts:214:3: rejects relay/helper thread creation by a saved-team agent
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_189_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_214_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_189_3"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_214_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toContain","negate":false,"expected":"addressed team.chat assignments"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/routes/team-execution.e2e.test.ts:200:3: recovers the original task and latest instruction without duplicating delivery or resetting failure limits
+// packages/gateway/src/routes/team-execution.e2e.test.ts:225:3: recovers the original task and latest instruction without duplicating delivery or resetting failure limits
 #[test]
-fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_200_3() {
+fn tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_225_3() {
     tail_assertions::check(
         r#"gateway-src-routes-team-execution-e2e-test-ebd2d174"#,
-        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_200_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Original task: Implement parser recovery."},{"matcher":"toContain","negate":false,"expected":"Latest instruction: Only change parser.ts; preserve its API."},{"matcher":"toBe","negate":true,"expected":"review"},{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_routes_team_execution_e2e_test_ts_225_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Original task: Implement parser recovery."},{"matcher":"toContain","negate":false,"expected":"Latest instruction: Only change parser.ts; preserve its API."},{"matcher":"toBe","negate":true,"expected":"review"},{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
@@ -11873,433 +11973,683 @@ fn tailstatic_packages_gateway_src_routes_threads_diff_stats_test_ts_90_1() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:106:3: requires an explicit thread approval decision and request identity
+// packages/gateway/src/routes/threads.test.ts:109:3: keeps a still-running thread ahead of the recency window
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_106_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_109_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_106_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_109_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:118:3: includes every running thread even beyond the limit
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_118_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_118_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":12},{"matcher":"toBe","negate":false,"expected":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:126:3: does not duplicate a running thread that is also recent
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_126_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_126_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toEqual","negate":false,"expected":["a","b"]},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:136:3: caps at the limit with hasMore when the recent fetch overflowed
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_136_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_136_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":10},{"matcher":"toBe","negate":false,"expected":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:145:3: requires an explicit thread approval decision and request identity
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_145_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_145_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1","req",false]},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:140:3: reopens a retired session on a follow-up and replays saved thread history
+// packages/gateway/src/routes/threads.test.ts:179:3: reopens a retired session on a follow-up and replays saved thread history
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_140_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_179_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_140_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_179_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"Remember the parser accepts UTF-8"},{"matcher":"toContain","negate":false,"expected":"Continue with the parser"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:168:3: keeps %s failure terminal despite late provider completion
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each0() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each0"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toBe","negate":false,"conditional":true,"expected":3}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:168:3: keeps %s failure terminal despite late provider completion
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each1() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_168_3_each1"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toBe","negate":false,"conditional":true,"expected":3}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:207:3: reports owned persona thread runtime through profile and runtime reads
+// packages/gateway/src/routes/threads.test.ts:207:3: reopens a blocked thread on a follow-up when its provider session died with the gateway
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_207_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
         r#"tailstatic_packages_gateway_src_routes_threads_test_ts_207_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Remember the parser accepts UTF-8"},{"matcher":"toContain","negate":false,"expected":"Continue with the parser"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:230:3: reconciles a running thread whose provider session no longer exists
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_230_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_230_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":"function"},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"interrupted"},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":"running"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:252:3: keeps %s failure terminal despite late provider completion
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each0"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toBe","negate":false,"conditional":true,"expected":3}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:252:3: keeps %s failure terminal despite late provider completion
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_252_3_each1"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"conditional":true,"expected":1},{"matcher":"toBe","negate":false,"conditional":true,"expected":3}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:291:3: limits opt-in transcript summaries and deferred details to the owning thread
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_291_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_291_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"private, no-store"},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"private, no-store"},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"private, no-store"},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":400}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:343:3: reports owned persona thread runtime through profile and runtime reads
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_343_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_343_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"optional":true,"expected":200},{"matcher":"toEqual","negate":false,"optional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"id":"member","activeTasks":{"__jait_observed":0},"liveState":{"__jait_observed":1}}}],"hybrid":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":404}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:250:3: persists interruption with immediate abort event = %s
+// packages/gateway/src/routes/threads.test.ts:386:3: persists interruption with immediate abort event = %s
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each0() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each0"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each0"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"interrupted"},{"matcher":"toBe","negate":false,"expected":"interrupted"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:250:3: persists interruption with immediate abort event = %s
+// packages/gateway/src/routes/threads.test.ts:386:3: persists interruption with immediate abort event = %s
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each1() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each1() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_250_3_each1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_386_3_each1"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"interrupted"},{"matcher":"toBe","negate":false,"expected":"interrupted"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:275:3: resumes quota-failed work with the saved agent's new provider and default model
+// packages/gateway/src/routes/threads.test.ts:411:3: resumes quota-failed work with the saved agent's new provider and default model
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_275_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_411_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_275_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_411_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":404},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Fix parser without changing the public API."},{"matcher":"toContain","negate":false,"expected":"Remaining: test the fix."},{"matcher":"toContain","negate":false,"expected":"verify side effects before repeating actions"},{"matcher":"toMatchObject","negate":false,"expected":{"providerId":"claude-code","model":null,"branch":"fix/parser","status":"running","title":"Fix parser"}},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toBe","negate":false,"expected":"error"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:314:3: keeps failed work stopped when the newly selected provider is unavailable
+// packages/gateway/src/routes/threads.test.ts:450:3: continues a quota-failed persona thread on a newly picked provider with the user's message
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_314_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_450_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_314_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toMatchObject","negate":false,"expected":{"status":"error","error":"Quota exhausted","providerId":"codex"}}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_450_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"new-model"},{"matcher":"toContain","negate":false,"expected":"Fix parser without changing the public API."},{"matcher":"toContain","negate":false,"expected":"Remaining: test the fix."},{"matcher":"toContain","negate":false,"expected":"Continue with the new provider please"},{"matcher":"toMatchObject","negate":false,"expected":{"providerId":"claude-code","model":"new-model","personaAgentId":"agent-1","branch":"fix/parser","status":"running","title":"Fix parser"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:331:3: automatically continues a running thread after a gateway restart with saved context
+// packages/gateway/src/routes/threads.test.ts:487:3: stops the old provider session when continuing a completed thread on a new provider
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_331_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_487_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_331_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Fix the bug"},{"matcher":"toContain","negate":false,"expected":"Patched parser; still need validation."},{"matcher":"toContain","negate":false,"expected":"Remaining: run tests."},{"matcher":"toContain","negate":false,"expected":"verify side effects before repeating actions"},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_487_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"new-model"},{"matcher":"toContain","negate":false,"expected":"Remember the parser accepts UTF-8"},{"matcher":"toContain","negate":false,"expected":"Continue on the new provider"},{"matcher":"toMatchObject","negate":false,"expected":{"providerId":"claude-code","model":"new-model","personaAgentId":"agent-1","status":"running"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:366:3: leaves idle, completed, manually interrupted and ownerless threads stopped
+// packages/gateway/src/routes/threads.test.ts:523:3: resumes a quota-failed persona thread on the provider picked with the resume request
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_366_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_523_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_366_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_523_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"Use the new provider and finish the parser fix"},{"matcher":"toMatchObject","negate":false,"expected":{"providerId":"claude-code","model":"new-model","personaAgentId":"agent-1","branch":"fix/parser"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:391:3: keeps recovery durable while a provider is offline without exhausting crash attempts
+// packages/gateway/src/routes/threads.test.ts:564:3: keeps the previous provider when the newly picked provider is unavailable
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_391_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_564_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_391_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toMatchObject","negate":false,"expected":{"attempts":1,"pending":false}},{"matcher":"toBeUndefined","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_564_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toMatchObject","negate":false,"expected":{"status":"error","error":"Usage limit reached","providerId":"codex","model":"old-model","personaAgentId":"agent-1"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:427:3: bounds repeated gateway crashes and recovers a crash between claim and start
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_427_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_427_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"running"},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":0},{"matcher":"toMatchObject","negate":false,"conditional":true,"expected":{"status":"error","error":{"__jait_matcher":"stringContaining","value":"repeated gateway failures"}}}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:459:3: cancels recovery when the user stops it during session startup
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_459_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_459_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"interrupted"},{"matcher":"toBeUndefined","negate":false}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:493:3: checkpoints partial streamed progress and replaces it with the final assistant message
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_493_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_493_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"content":"Partial progress finished."}}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:515:3: waits for the original remote node and stops its surviving session before replacing it
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_515_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_515_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0}},{"matcher":"toEqual","negate":false,"expected":["stop-session","start-session"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["original-node","stop-session",{"sessionId":"old-remote-session"},15000]},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:551:3: creates threads in idle state until a provider session actually starts
-#[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_551_3() {
-    tail_assertions::check(
-        r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_551_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","status":"idle","providerSessionId":null}}]"#,
-    );
-}
-
-// packages/gateway/src/routes/threads.test.ts:585:3: persists agent profiles and links threads only for their owner
+// packages/gateway/src/routes/threads.test.ts:585:3: keeps failed work stopped when the newly selected provider is unavailable
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_585_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
         r#"tailstatic_packages_gateway_src_routes_threads_test_ts_585_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":["research"]}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"expected":"agent-1"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toMatchObject","negate":false,"expected":{"status":"error","error":"Quota exhausted","providerId":"codex"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:638:3: preserves chat references in persisted start and follow-up messages
+// packages/gateway/src/routes/threads.test.ts:602:3: automatically continues a running thread after a gateway restart with saved context
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_638_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_602_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_638_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_602_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Fix the bug"},{"matcher":"toContain","negate":false,"expected":"Patched parser; still need validation."},{"matcher":"toContain","negate":false,"expected":"Remaining: run tests."},{"matcher":"toContain","negate":false,"expected":"verify side effects before repeating actions"},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:637:3: leaves idle, completed, manually interrupted and ownerless threads stopped
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_637_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_637_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:662:3: keeps recovery durable while a provider is offline without exhausting crash attempts
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_662_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_662_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toMatchObject","negate":false,"expected":{"attempts":1,"pending":false}},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:698:3: automatically continues an execution-blocked thread with the blocker evidence
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_698_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_698_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0,"staleProviderSessionId":"blocked-session"}},{"matcher":"toBe","negate":false,"expected":"running"},{"matcher":"toContain","negate":false,"expected":"execution guard"},{"matcher":"toContain","negate":false,"expected":"the same tool failure persisted"},{"matcher":"toContain","negate":false,"expected":"Do NOT repeat the identical failing tool call"},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:728:3: stops automatic continuation after repeated execution blocks
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_728_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_728_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":3}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"status":"error","error":{"__jait_matcher":"stringContaining","value":"Automatic continuation stopped"}}},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:758:3: bounds repeated gateway crashes and recovers a crash between claim and start
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_758_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_758_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":"running"},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":0},{"matcher":"toMatchObject","negate":false,"conditional":true,"expected":{"status":"error","error":{"__jait_matcher":"stringContaining","value":"repeated gateway failures"}}}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:790:3: cancels recovery when the user stops it during session startup
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_790_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_790_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1"]},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"interrupted"},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:824:3: checkpoints partial streamed progress and replaces it with the final assistant message
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_824_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_824_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"content":"Partial progress finished."}}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:846:3: waits for the original remote node and stops its surviving session before replacing it
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_846_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_846_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0}},{"matcher":"toEqual","negate":false,"expected":["stop-session","start-session"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["original-node","stop-session",{"sessionId":"old-remote-session"},15000]},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:882:3: creates threads in idle state until a provider session actually starts
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_882_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_882_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","status":"idle","providerSessionId":null}}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:916:3: persists agent profiles and links threads only for their owner
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_916_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_916_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":["research"],"requiresApproval":false}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"agent-1","runtimeMode":"full-access"}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:969:3: preserves chat and team references in persisted start and follow-up messages
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_969_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_969_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:682:3: creates a literal jait thread when jait is selected
+// packages/gateway/src/routes/threads.test.ts:1014:3: creates a literal jait thread when jait is selected
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_682_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1014_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_682_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1014_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","providerId":"jait","status":"idle","providerSessionId":null}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:721:3: creates threads from the selected chat provider, model, and runtime mode by default
+// packages/gateway/src/routes/threads.test.ts:1053:3: creates threads from the selected chat provider, model, and runtime mode by default
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_721_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_721_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","providerId":"codex","model":"gpt-5-codex","runtimeMode":"supervised","status":"idle","providerSessionId":null}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:772:3: carries the requested reasoning effort from create through to the provider session
+// packages/gateway/src/routes/threads.test.ts:1104:3: carries the requested reasoning effort from create through to the provider session
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_772_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1104_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_772_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1104_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"reasoningEffort":"xhigh"}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"xhigh"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:819:3: inherits the chat's reasoning effort when create doesn't name one
+// packages/gateway/src/routes/threads.test.ts:1151:3: inherits the chat's reasoning effort when create doesn't name one
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_819_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1151_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_819_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1151_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"reasoningEffort":"high"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:856:3: rejects a malformed reasoning effort rather than forwarding it
+// packages/gateway/src/routes/threads.test.ts:1188:3: rejects a malformed reasoning effort rather than forwarding it
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_856_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1188_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_856_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1188_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:886:3: starts a literal jait thread when jait is selected
+// packages/gateway/src/routes/threads.test.ts:1218:3: starts a literal jait thread when jait is selected
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_886_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1218_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_886_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1218_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"mock-session-1"},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:930:3: prepends the auto-matched skills block on the first thread turn
+// packages/gateway/src/routes/threads.test.ts:1262:3: prepends the auto-matched skills discovery block on the first thread turn
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_930_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1262_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_930_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":false,"expected":"skills.search"},{"matcher":"toContain","negate":false,"expected":"Word / DOCX"},{"matcher":"toContain","negate":false,"expected":"Inspect the DOCX template"},{"matcher":"toContain","negate":true,"expected":"<available_skills>"},{"matcher":"toContain","negate":true,"expected":"C:/skills/word-docx/SKILL.md"}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1262_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":false,"expected":"skills.search"},{"matcher":"toContain","negate":true,"expected":"Word / DOCX"},{"matcher":"toContain","negate":true,"expected":"<orchestration>"},{"matcher":"toContain","negate":false,"expected":"Inspect the DOCX template"},{"matcher":"toContain","negate":true,"expected":"<available_skills>"},{"matcher":"toContain","negate":true,"expected":"C:/skills/word-docx/SKILL.md"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:988:3: uses thread-specific pinned skills when provided
+// packages/gateway/src/routes/threads.test.ts:1321:3: uses thread-specific pinned skills when provided
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_988_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1321_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_988_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":false,"expected":"Word / DOCX"},{"matcher":"toContain","negate":true,"expected":"Browser Research"},{"matcher":"toContain","negate":true,"expected":"C:/skills/"}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1321_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":true,"expected":"Word / DOCX"},{"matcher":"toContain","negate":true,"expected":"Browser Research"},{"matcher":"toContain","negate":true,"expected":"C:/skills/"},{"matcher":"toContain","negate":false,"expected":"Word / DOCX"},{"matcher":"toContain","negate":true,"expected":"Browser Research"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1052:3: starts and sends turns through claude-code threads
+// packages/gateway/src/routes/threads.test.ts:1389:3: starts and sends turns through claude-code threads
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1052_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1389_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1052_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1389_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"mock-session-1"},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"mock-session-1"},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1114:3: queues an intervention resume note onto the same running thread session
+// packages/gateway/src/routes/threads.test.ts:1522:3: preserves a queued intervention message when its flush send fails
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1114_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1522_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1114_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"status":"queued"}},{"matcher":"toHaveBeenNthCalledWith","negate":false,"expected":[2,"mock-session-1","User completed intervention on browser session bs_123. Note: Continue from the current page."]},{"matcher":"toBe","negate":false,"expected":"running"}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1522_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"status":"queued"}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1172:3: wakes an already-completed thread via /send when a background command finishes late
+// packages/gateway/src/routes/threads.test.ts:1573:3: wakes an already-completed thread via /send when a background command finishes late
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1172_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1573_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1172_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1573_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"status":"queued"}},{"matcher":"toBe","negate":false,"expected":"mock-session-1"},{"matcher":"toBe","negate":false,"expected":"running"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1234:3: drains persisted queued thread messages after the current turn completes
+// packages/gateway/src/routes/threads.test.ts:1635:3: drains persisted queued thread messages after the current turn completes
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1234_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1635_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1234_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1635_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"mock-session-1"},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1304:3: lists threads with a bounded page and hasMore
+// packages/gateway/src/routes/threads.test.ts:1705:3: drains a queued message with its picked provider instead of reverting to the stored one
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1304_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1705_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1304_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1705_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"providerId":"claude-code","model":"new-model"}},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:1777:3: does not reject the queued-message drain when storage fails
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1777_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1777_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:1827:3: lists threads with a bounded page and hasMore
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1827_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1827_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1340:3: rejects create-pr while a thread is not completed
+// packages/gateway/src/routes/threads.test.ts:1863:3: rejects create-pr while a thread is not completed
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1340_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1863_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1340_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1863_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toEqual","negate":false,"expected":{"error":"Thread must be completed before creating a pull request."}},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1385:3: creates a PR for a completed thread and updates thread metadata
+// packages/gateway/src/routes/threads.test.ts:1908:3: settles a push-failure follow-up on a %s provider session
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1385_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1385_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each0"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"pushFailed":true,"resumed":true}},{"matcher":"toMatchObject","negate":false,"expected":{"status":"completed","providerSessionId":"mock-session-1","completedAt":{"__jait_matcher":"any","type":"String"},"prState":null}},{"matcher":"toContain","negate":false,"expected":"Push rejected"},{"matcher":"toHaveLength","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:1908:3: settles a push-failure follow-up on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each1"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"pushFailed":true,"resumed":true}},{"matcher":"toMatchObject","negate":false,"expected":{"status":"completed","providerSessionId":"mock-session-1","completedAt":{"__jait_matcher":"any","type":"String"},"prState":null}},{"matcher":"toContain","negate":false,"expected":"Push rejected"},{"matcher":"toHaveLength","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:1908:3: settles a push-failure follow-up on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each2() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1908_3_each2"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"pushFailed":true,"resumed":true}},{"matcher":"toMatchObject","negate":false,"expected":{"status":"completed","providerSessionId":"mock-session-1","completedAt":{"__jait_matcher":"any","type":"String"},"prState":null}},{"matcher":"toContain","negate":false,"expected":"Push rejected"},{"matcher":"toHaveLength","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:1962:3: creates a PR for a completed thread and updates thread metadata
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1962_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1962_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":42},{"matcher":"toBe","negate":false,"expected":"feat: implement feature"},{"matcher":"toBe","negate":false,"expected":"main"},{"matcher":"toBe","negate":false,"expected":"open"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1456:3: adds existing PR instructions to follow-up send turns
+// packages/gateway/src/routes/threads.test.ts:2033:3: sends follow-up messages as written, without injected PR instructions
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1456_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2033_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1456_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"This thread already has an open pull request: https://github.com/acme/repo/pull/42."},{"__jait_type":"undefined"}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"commit and push them to the same branch"},{"__jait_type":"undefined"}]}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2033_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mock-session-1","Address the review feedback",{"__jait_type":"undefined"}]}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1509:3: adds existing PR instructions when restarting a completed thread with a new message
+// packages/gateway/src/routes/threads.test.ts:2083:3: sends restart messages as written, without injected PR instructions
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1509_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2083_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1509_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2083_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1560:3: replays prior thread messages when restarting with a fresh provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1560_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each0() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1560_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each0"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"conditional":true,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toEqual","negate":false,"conditional":true,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"Ready for review"}]},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each1"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"conditional":true,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toEqual","negate":false,"conditional":true,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"Ready for review"}]},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each2() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each2"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"conditional":true,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toEqual","negate":false,"conditional":true,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"Ready for review"}]},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"conditional":true,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toEqual","negate":false,"conditional":true,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"Ready for review"}]},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each4() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each4"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":200},{"matcher":"toMatchObject","negate":false,"conditional":true,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false,"conditional":true},{"matcher":"toEqual","negate":false,"conditional":true,"expected":["mock-session-1",{"__jait_matcher":"stringContaining","value":"Ready for review"}]},{"matcher":"toBe","negate":false,"conditional":true,"expected":403},{"matcher":"toHaveBeenCalled","negate":true,"conditional":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2177:3: replays prior thread messages when restarting with a fresh provider session
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2177_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2177_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"stringContaining","value":"<thread-history>"}},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"stringContaining","value":"User: Investigate the flaky test"}},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"stringContaining","value":"Assistant: I found a race in the retry path."}},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"stringContaining","value":"Apply the fix now"}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1617:3: clears completedAt when resuming a thread through send
+// packages/gateway/src/routes/threads.test.ts:2234:3: clears completedAt when resuming a thread through send
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1617_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2234_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1617_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2234_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"status":"running","completedAt":null}}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1663:3: marks the thread PR state as creating while PR creation is in flight
+// packages/gateway/src/routes/threads.test.ts:2280:3: marks the thread PR state as creating while PR creation is in flight
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1663_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2280_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1663_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2280_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":"creating"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":"main"},{"matcher":"toBe","negate":false,"expected":"open"}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1727:3: broadcasts the full thread row with running status updates
+// packages/gateway/src/routes/threads.test.ts:2344:3: broadcasts the full thread row with running status updates
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1727_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2344_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1727_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2344_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeTruthy","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"type":"thread.status","payload":{"threadId":{"__jait_observed":0},"status":"running","thread":{"__jait_matcher":"objectContaining","value":{"id":{"__jait_observed":1},"status":"running","providerSessionId":"mock-session-1"}}}},"hybrid":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1785:3: persists assistant text between ACP tool calls as message activities
+// packages/gateway/src/routes/threads.test.ts:2402:3: persists assistant text between ACP tool calls as message activities
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1785_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2402_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1785_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2402_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"Let me check that file."},{"matcher":"toBe","negate":false,"expected":"Let me check that file."},{"matcher":"toContain","negate":false,"expected":"The file contains the expected data."},{"matcher":"toBe","negate":false,"expected":"The file contains the expected data."},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeLessThan","negate":false,"dynamic":true},{"matcher":"toBeLessThan","negate":false,"dynamic":true},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1891:3: does not lose assistant text when only tokens arrive with no tool calls
+// packages/gateway/src/routes/threads.test.ts:2508:3: does not lose assistant text when only tokens arrive with no tool calls
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1891_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2508_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1891_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2508_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"Here is my explanation of the topic."}]"#,
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1948:3: handles multiple tool calls with interleaved text
+// packages/gateway/src/routes/threads.test.ts:2565:3: handles multiple tool calls with interleaved text
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1948_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2565_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1948_3"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2565_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"First I'll read the file."},{"matcher":"toBe","negate":false,"expected":"Now let me write the output."},{"matcher":"toBe","negate":false,"expected":"All done!"}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2630:3: ignores Guardian telemetry, deduplicates enriched tool.start updates by callId, and allows >120 progressing calls
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2630_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2630_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":130},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/routes/threads.test.ts:2672:3: refuses starting a second concurrent thread on a managed worktree held by another running thread
+#[test]
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_2672_3() {
+    tail_assertions::check(
+        r#"gateway-src-routes-threads-test-9a6706c1"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_2672_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":409},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
     );
 }
 
@@ -14958,36 +15308,6 @@ fn tailstatic_packages_gateway_src_services_agent_github_apps_test_ts_291_3() {
     );
 }
 
-// packages/gateway/src/services/architecture-diagrams.test.ts:29:3: writes diagrams to .jait/architecture.mmd in the project
-#[test]
-fn tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_29_3() {
-    tail_assertions::check(
-        r#"gateway-src-services-architecture-diagrams-test-d6e1c508"#,
-        r#"tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_29_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"A-->B"},{"matcher":"toBe","negate":false,"expected":"file"}]"#,
-    );
-}
-
-// packages/gateway/src/services/architecture-diagrams.test.ts:42:3: updates the same project file on subsequent saves
-#[test]
-fn tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_42_3() {
-    tail_assertions::check(
-        r#"gateway-src-services-architecture-diagrams-test-d6e1c508"#,
-        r#"tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_42_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"A-->C"},{"matcher":"toContain","negate":false,"expected":"A-->C"}]"#,
-    );
-}
-
-// packages/gateway/src/services/architecture-diagrams.test.ts:59:3: falls back to the legacy database value when the file does not exist yet
-#[test]
-fn tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_59_3() {
-    tail_assertions::check(
-        r#"gateway-src-services-architecture-diagrams-test-d6e1c508"#,
-        r#"tailstatic_packages_gateway_src_services_architecture_diagrams_test_ts_59_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"Legacy-->Diagram"},{"matcher":"toBe","negate":false,"expected":"database"}]"#,
-    );
-}
-
 // packages/gateway/src/services/attention.test.ts:44:3: keys items by kind and request id so every device shares one identity
 #[test]
 fn tailstatic_packages_gateway_src_services_attention_test_ts_44_3() {
@@ -16978,93 +17298,93 @@ fn tailstatic_packages_gateway_src_services_context_cache_test_ts_5_3() {
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:63:3: reports candidates without mutating when dry-run is requested
+// packages/gateway/src/services/database-retention.test.ts:64:3: reports candidates without mutating when dry-run is requested
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_63_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_64_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_63_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_64_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:85:3: archives stale sessions but keeps recent, viewed, and running-thread sessions
+// packages/gateway/src/services/database-retention.test.ts:86:3: archives stale sessions but keeps recent, viewed, and running-thread sessions
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_85_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_86_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_85_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_86_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"archived"},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:114:3: does not run full candidate scans during bounded mutation work
+// packages/gateway/src/services/database-retention.test.ts:115:3: does not run full candidate scans during bounded mutation work
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_114_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_115_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_114_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_115_3"#,
         r#"[{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:126:3: compacts very large context snapshots without parsing the full JSON
+// packages/gateway/src/services/database-retention.test.ts:127:3: compacts very large context snapshots without parsing the full JSON
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_126_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_127_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_126_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_127_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:152:3: compacts old blobs, deletes only known transient rows, and preserves core records
+// packages/gateway/src/services/database-retention.test.ts:153:3: compacts old blobs, deletes only known transient rows, and preserves core records
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_152_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_153_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_152_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_153_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"expected":{"provider":"jait","model":"test-model","retentionCompacted":true,"rounds":[{"round":1,"messages":[],"metrics":{"completionTokens":42}}]}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"callId":"call-1","tool":"terminal.run","ok":true,"startedAt":1,"completedAt":2,"retryCount":1,"storageCompacted":true}},{"matcher":"toBeLessThanOrEqual","negate":false,"expected":64000},{"matcher":"toMatchObject","negate":false,"expected":{"value":1}},{"matcher":"toMatchObject","negate":false,"expected":{"count":1}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"id":"transient-running"}},{"matcher":"toMatchObject","negate":false,"expected":{"id":"unknown-old"}},{"matcher":"toBeLessThanOrEqual","negate":false,"expected":8000},{"matcher":"toBeLessThanOrEqual","negate":false,"expected":64000},{"matcher":"toMatchObject","negate":false,"expected":{"actionId":"action-old","inputs":null,"outputs":null,"sideEffects":null}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:333:3: prevents overlapping runs and retains unknown future activity kinds
+// packages/gateway/src/services/database-retention.test.ts:334:3: prevents overlapping runs and retains unknown future activity kinds
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_333_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_334_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_333_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_334_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"already-running"},{"matcher":"toMatchObject","negate":false,"expected":{"id":"unknown-transient-looking"}}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:370:3: removes legacy FTS noise without deleting exact trace rows
+// packages/gateway/src/services/database-retention.test.ts:371:3: removes legacy FTS noise without deleting exact trace rows
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_370_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_371_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_370_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_371_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"id":"legacy-index-noise"}},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:407:3: enables bounded metadata retention by default
+// packages/gateway/src/services/database-retention.test.ts:408:3: enables bounded metadata retention by default
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_407_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_408_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_407_3"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_408_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"enabled":true,"searchIndexCleanupEnabled":true,"contextFlowDays":90,"toolDetailDays":90,"transientActivityDays":14,"auditPayloadDays":90,"auditRowDays":null}},{"matcher":"toMatchObject","negate":false,"expected":{"enabled":true,"auditRowDays":365,"contextFlowDays":null}}]"#,
     );
 }
 
-// packages/gateway/src/services/database-retention.test.ts:428:3: schedules only once and can be stopped before the database closes
+// packages/gateway/src/services/database-retention.test.ts:429:3: can cancel scheduled retention before the worker starts
 #[test]
-fn tailstatic_packages_gateway_src_services_database_retention_test_ts_428_3() {
+fn tailstatic_packages_gateway_src_services_database_retention_test_ts_429_3() {
     tail_assertions::check(
         r#"gateway-src-services-database-retention-test-349f3ce2"#,
-        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_428_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":0}]"#,
+        r#"tailstatic_packages_gateway_src_services_database_retention_test_ts_429_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
@@ -25664,196 +25984,196 @@ fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_798_
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
         r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_798_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":["id","session_id","role","content","tool_calls","created_at","segments","context_flow","thinking","persona","author_user_id"]},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":["id","content"]}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":["id","session_id","role","content","tool_calls","created_at","segments","context_flow","thinking","persona","author_user_id","usage_provider"]},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":["id","content"]}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:830:3: missing / empty / whitespace sql → ok:false invalid_input (never executes)
+// packages/gateway/src/services/session-sql.adversarial.test.ts:831:3: missing / empty / whitespace sql → ok:false invalid_input (never executes)
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_830_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_831_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_830_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_831_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"invalid_input"}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:840:3: non-string sql (number / array) returns a clean error instead of throwing
+// packages/gateway/src/services/session-sql.adversarial.test.ts:841:3: non-string sql (number / array) returns a clean error instead of throwing
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_840_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_841_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_840_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_841_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"invalid_input"}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:850:3: service.query() also returns invalid_sql for non-string sql instead of throwing
+// packages/gateway/src/services/session-sql.adversarial.test.ts:851:3: service.query() also returns invalid_sql for non-string sql instead of throwing
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_850_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_851_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_850_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_851_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"invalid_sql"}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:860:3: registry-level input validation rejects non-string sql before the tool runs
+// packages/gateway/src/services/session-sql.adversarial.test.ts:861:3: registry-level input validation rejects non-string sql before the tool runs
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_860_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_861_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_860_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_861_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatch","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":23,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"I"},{"id":1,"kind":"char","value":"n"},{"id":2,"kind":"char","value":"p"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"t"},{"id":5,"kind":"char","value":" "},{"id":6,"kind":"char","value":"v"},{"id":7,"kind":"char","value":"a"},{"id":8,"kind":"char","value":"l"},{"id":9,"kind":"char","value":"i"},{"id":10,"kind":"char","value":"d"},{"id":11,"kind":"char","value":"a"},{"id":12,"kind":"char","value":"t"},{"id":13,"kind":"char","value":"i"},{"id":14,"kind":"char","value":"o"},{"id":15,"kind":"char","value":"n"},{"id":16,"kind":"char","value":" "},{"id":17,"kind":"char","value":"f"},{"id":18,"kind":"char","value":"a"},{"id":19,"kind":"char","value":"i"},{"id":20,"kind":"char","value":"l"},{"id":21,"kind":"char","value":"e"},{"id":22,"kind":"char","value":"d"}]},"flags":"i"}}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:885:3: refuses every banned function used as a call, naming it in the error
+// packages/gateway/src/services/session-sql.adversarial.test.ts:886:3: refuses every banned function used as a call, naming it in the error
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_885_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_886_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_885_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_886_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:904:3: refuses obfuscated call forms: whitespace, case, quoting, comments
+// packages/gateway/src/services/session-sql.adversarial.test.ts:905:3: refuses obfuscated call forms: whitespace, case, quoting, comments
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_904_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_905_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_904_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_905_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:917:3: benign identifiers containing a banned substring stay allowed
+// packages/gateway/src/services/session-sql.adversarial.test.ts:918:3: benign identifiers containing a banned substring stay allowed
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_917_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_918_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_917_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_918_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"2024"},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:934:3: tool wrapper surfaces banned_function errors with the offending name
+// packages/gateway/src/services/session-sql.adversarial.test.ts:935:3: tool wrapper surfaces banned_function errors with the offending name
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_934_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_935_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_934_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_935_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"banned_function"},{"matcher":"toContain","negate":false,"expected":"readfile"}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for0() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for0() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for0"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for0"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for1() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for1() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for1"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for1"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for2() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for2() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for2"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for2"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for4() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for4() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for4"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for4"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for5() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for5() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for5"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for5"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for6() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for6() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for6"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for6"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:965:5: `refuses quoted pragma_* anywhere: ${label}`
+// packages/gateway/src/services/session-sql.adversarial.test.ts:966:5: `refuses quoted pragma_* anywhere: ${label}`
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for7() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for7() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for7"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for7"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:971:3: benign quoted identifiers NOT matching the pragma_ prefix stay allowed
+// packages/gateway/src/services/session-sql.adversarial.test.ts:972:3: benign quoted identifiers NOT matching the pragma_ prefix stay allowed
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_971_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_972_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_971_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_972_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"conditional":true,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:995:3: LIMIT -1 no longer triggers a double-LIMIT syntax error; row cap still applies
+// packages/gateway/src/services/session-sql.adversarial.test.ts:996:3: LIMIT -1 no longer triggers a double-LIMIT syntax error; row cap still applies
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_995_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_996_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_995_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_996_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/session-sql.adversarial.test.ts:1006:3: signed LIMIT +5 keeps its native meaning and is not double-clamped
+// packages/gateway/src/services/session-sql.adversarial.test.ts:1007:3: signed LIMIT +5 keeps its native meaning and is not double-clamped
 #[test]
-fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1006_3() {
+fn tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1007_3() {
     tail_assertions::check(
         r#"gateway-src-services-session-sql-adversarial-test-859b613a"#,
-        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1006_3"#,
+        r#"tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1007_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":false},{"matcher":"toBe","negate":false,"optional":true,"dynamic":true},{"matcher":"toMatch","negate":false,"optional":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":53,"kind":"alt","nodes":[{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"R"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"s"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},{"id":16,"kind":"seq","nodes":[{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"q"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"i"},{"id":13,"kind":"char","value":"r"},{"id":14,"kind":"char","value":"e"},{"id":15,"kind":"char","value":"d"}]},{"id":28,"kind":"seq","nodes":[{"id":17,"kind":"char","value":"n"},{"id":18,"kind":"char","value":"o"},{"id":19,"kind":"char","value":"t"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"a"},{"id":22,"kind":"char","value":"l"},{"id":23,"kind":"char","value":"l"},{"id":24,"kind":"char","value":"o"},{"id":25,"kind":"char","value":"w"},{"id":26,"kind":"char","value":"e"},{"id":27,"kind":"char","value":"d"}]},{"id":35,"kind":"seq","nodes":[{"id":29,"kind":"char","value":"s"},{"id":30,"kind":"char","value":"i"},{"id":31,"kind":"char","value":"n"},{"id":32,"kind":"char","value":"g"},{"id":33,"kind":"char","value":"l"},{"id":34,"kind":"char","value":"e"}]},{"id":52,"kind":"seq","nodes":[{"id":36,"kind":"char","value":"I"},{"id":37,"kind":"char","value":"n"},{"id":38,"kind":"char","value":"p"},{"id":39,"kind":"char","value":"u"},{"id":40,"kind":"char","value":"t"},{"id":41,"kind":"char","value":" "},{"id":42,"kind":"char","value":"v"},{"id":43,"kind":"char","value":"a"},{"id":44,"kind":"char","value":"l"},{"id":45,"kind":"char","value":"i"},{"id":46,"kind":"char","value":"d"},{"id":47,"kind":"char","value":"a"},{"id":48,"kind":"char","value":"t"},{"id":49,"kind":"char","value":"i"},{"id":50,"kind":"char","value":"o"},{"id":51,"kind":"char","value":"n"}]}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":5},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
@@ -26358,102 +26678,112 @@ fn tailstatic_packages_gateway_src_services_session_waits_test_ts_125_3() {
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:26:3: lists only owned direct agent chats with the latest visible message preview
+// packages/gateway/src/services/sessions.test.ts:26:3: ranks only recent owned assistant replies and tracks corrected traces
 #[test]
 fn tailstatic_packages_gateway_src_services_sessions_test_ts_26_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
         r#"tailstatic_packages_gateway_src_services_sessions_test_ts_26_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["alpha","beta"]}]"#,
+    );
+}
+
+// packages/gateway/src/services/sessions.test.ts:44:3: lists only owned direct agent chats with the latest visible message preview
+#[test]
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_44_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-sessions-test-4e6559f6"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_44_3"#,
         r#"[{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:52:3: starts new chats read and acknowledges only observed activity
+// packages/gateway/src/services/sessions.test.ts:70:3: starts new chats read and acknowledges only observed activity
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_52_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_70_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_52_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_70_3"#,
         r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"2026-09-13T10:01:00.000Z"},{"matcher":"toBe","negate":false,"expected":"2026-09-13T10:01:00.000Z"}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:72:3: keeps consecutive activity timestamps ordered within one millisecond
+// packages/gateway/src/services/sessions.test.ts:90:3: keeps consecutive activity timestamps ordered within one millisecond
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_72_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_90_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_72_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_90_3"#,
         r#"[{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:89:3: files a personal chat into a project and adopts the project root
+// packages/gateway/src/services/sessions.test.ts:107:3: files a personal chat into a project and adopts the project root
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_89_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_107_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_89_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_107_3"#,
         r#"[{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":"project-1"},{"matcher":"toBe","negate":false,"expected":"/repo/jait"}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:99:3: clears projectId and projectPath when moving back to personal chats
+// packages/gateway/src/services/sessions.test.ts:117:3: clears projectId and projectPath when moving back to personal chats
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_99_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_117_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_99_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_117_3"#,
         r#"[{"matcher":"toBeNull","negate":false},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:115:3: leaves name and metadata untouched while moving
+// packages/gateway/src/services/sessions.test.ts:133:3: leaves name and metadata untouched while moving
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_115_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_133_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_115_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_133_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Keep my name"},{"matcher":"toEqual","negate":false,"expected":{"chat":{"provider":"anthropic"}}}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:128:3: does not move a session owned by a different user
+// packages/gateway/src/services/sessions.test.ts:146:3: does not move a session owned by a different user
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_128_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_146_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_128_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_146_3"#,
         r#"[{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:136:3: records a failed last reply without dropping chat selection metadata
+// packages/gateway/src/services/sessions.test.ts:154:3: records a failed last reply without dropping chat selection metadata
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_136_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_154_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_136_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_154_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"anthropic"},{"matcher":"toBe","negate":false,"expected":"claude-sonnet-4-5"},{"matcher":"toBe","negate":false,"expected":"Provider request failed with status 429"},{"matcher":"toBe","negate":false,"expected":"string"}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:151:3: clears the failed-reply marker once a turn succeeds
+// packages/gateway/src/services/sessions.test.ts:169:3: clears the failed-reply marker once a turn succeeds
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_151_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_169_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_151_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_169_3"#,
         r#"[{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/sessions.test.ts:162:3: does not flag a session owned by a different user
+// packages/gateway/src/services/sessions.test.ts:180:3: does not flag a session owned by a different user
 #[test]
-fn tailstatic_packages_gateway_src_services_sessions_test_ts_162_3() {
+fn tailstatic_packages_gateway_src_services_sessions_test_ts_180_3() {
     tail_assertions::check(
         r#"gateway-src-services-sessions-test-4e6559f6"#,
-        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_162_3"#,
+        r#"tailstatic_packages_gateway_src_services_sessions_test_ts_180_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
@@ -26788,463 +27118,773 @@ fn tailstatic_packages_gateway_src_services_team_chat_stopped_thread_test_ts_253
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:44:3: delivers an owned thread summary once into the same direct chat the user opens
+// packages/gateway/src/services/team-chat.test.ts:46:3: lists rooms by latest message activity, with creation time for empty rooms
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_44_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_46_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_44_3"#,
-        r#"[{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveBeenLastCalledWith","negate":false,"expected":[{"__jait_observed":0},{"__jait_matcher":"objectContaining","value":{"id":{"__jait_observed":1},"link":{"__jait_observed":2},"body":{"__jait_observed":3},"title":"Developer"}}],"hybrid":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_46_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"2999-01-01T00:00:00.000Z"},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:71:3: runs independent tasks for the same agent concurrently while queuing same-thread follow-ups
+// packages/gateway/src/services/team-chat.test.ts:60:3: ignores legacy approval flags when opening a saved agent's direct chat
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_71_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_60_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_71_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveLength","negate":false,"expected":8},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":9},{"matcher":"toBe","negate":false,"expected":"Follow up"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":10},{"matcher":"toBe","negate":false,"expected":"Second follow up"},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_60_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"full-access"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:109:3: bounds each agent's independent deliveries and dispatches queued work in FIFO order
+// packages/gateway/src/services/team-chat.test.ts:69:3: saves and queues an owned thread update once per notification ID
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_109_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_69_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_109_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":3},{"matcher":"toBe","negate":false,"expected":"Task 2"},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":4},{"matcher":"toBe","negate":false,"expected":"Task 3"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_69_3"#,
+        r#"[{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":[{"__jait_observed":0},"Zwischenstand: Unterlagen fast fertig."]},"hybrid":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"link":{"__jait_observed":0},"body":"Zwischenstand: Unterlagen fast fertig."}},{"__jait_matcher":"objectContaining","value":{"id":{"__jait_observed":1},"link":{"__jait_observed":2},"body":{"__jait_observed":3},"agentId":"Developer"}}],"hybrid":true},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:135:3: parks infrastructure blockers without sending the same broken environment to a manager
+// packages/gateway/src/services/team-chat.test.ts:105:3: treats profile chats as direct conversations that never create team rooms
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_135_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_105_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_135_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"blocked"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"blocked"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_105_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"never creates a team chat"},{"matcher":"toContain","negate":false,"expected":"Do not introduce yourself by name"},{"matcher":"toContain","negate":false,"expected":"only when the user asks who you are"},{"matcher":"toContain","negate":true,"expected":"creates the hierarchy room"},{"matcher":"toContain","negate":false,"expected":"user.notify"},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"no team chat to create"},{"matcher":"toContain","negate":false,"expected":"Do not introduce yourself by name"},{"matcher":"toContain","negate":false,"expected":"user.notify"},{"matcher":"toContain","negate":true,"expected":"team.chat"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:149:3: persists multiple chats with independent selected membership and histories
+// packages/gateway/src/services/team-chat.test.ts:125:3: delivers a direct message to a solo agent's profile chat without a room
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_125_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_125_3"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Please check the migration notes."},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:138:3: deletes a team room with its history once no delivery is pending
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_138_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_138_3"#,
+        r#"[{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":17,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"q"},{"id":1,"kind":"char","value":"u"},{"id":2,"kind":"char","value":"e"},{"id":3,"kind":"char","value":"u"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"d"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"o"},{"id":8,"kind":"char","value":"r"},{"id":9,"kind":"char","value":" "},{"id":10,"kind":"char","value":"r"},{"id":11,"kind":"char","value":"u"},{"id":12,"kind":"char","value":"n"},{"id":13,"kind":"char","value":"n"},{"id":14,"kind":"char","value":"i"},{"id":15,"kind":"char","value":"n"},{"id":16,"kind":"char","value":"g"}]},"flags":""}},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"not found"},{"matcher":"toThrow","negate":false,"expected":"not found"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:149:3: runs independent tasks for the same agent concurrently while queuing same-thread follow-ups
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_149_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_149_3"#,
-        r#"[{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":[{"__jait_observed":0},{"__jait_observed":1},{"__jait_observed":2}]},"hybrid":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]},{"matcher":"toEqual","negate":false,"expected":["Investigate"]},{"matcher":"toEqual","negate":false,"expected":["Review"]},{"matcher":"toContain","negate":false,"expected":"Research"},{"matcher":"toContain","negate":true,"expected":"Research"},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]}]"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveLength","negate":false,"expected":8},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":8},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":9},{"matcher":"toBe","negate":false,"expected":"Follow up"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":10},{"matcher":"toBe","negate":false,"expected":"Second follow up"},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:168:3: rejects foreign members and handoffs outside a room's selected membership
+// packages/gateway/src/services/team-chat.test.ts:187:3: bounds each agent's independent deliveries and dispatches queued work in FIFO order
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_168_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_187_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_168_3"#,
-        r#"[{"matcher":"toThrow","negate":false},{"matcher":"toThrow","negate":false},{"matcher":"toThrow","negate":false},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]},{"matcher":"toThrow","negate":false},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"m"},{"id":3,"kind":"char","value":"b"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"r"},{"id":6,"kind":"char","value":"s"}]},"flags":""}},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":6,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"m"},{"id":3,"kind":"char","value":"b"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"r"}]},"flags":""}},{"matcher":"toEqual","negate":false,"expected":["Research"]},{"matcher":"toContain","negate":true,"expected":"Your manager: Scrum"},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_187_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":3},{"matcher":"toBe","negate":false,"expected":"Task 2"},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":4},{"matcher":"toBe","negate":false,"expected":"Task 3"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:186:3: keeps manager handoffs conversational while delivering the full review instructions
-#[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_186_3() {
-    tail_assertions::check(
-        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_186_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"expected":"Hey @Scrum, could you check my task update?"},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Verify the reported outcome"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
-    );
-}
-
-// packages/gateway/src/services/team-chat.test.ts:202:3: keeps detailed final reports in the task thread without claiming success in the room
-#[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_202_3() {
-    tail_assertions::check(
-        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_202_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBe","negate":false,"expected":"I've left a detailed update in my task thread. Please check it for the outcome and next steps."},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"expected":"Findings"},{"matcher":"toContain","negate":true,"expected":"done"},{"matcher":"toContain","negate":true,"expected":"pass"}]"#,
-    );
-}
-
-// packages/gateway/src/services/team-chat.test.ts:215:3: keeps recovery evidence in the receiving thread rather than the team request
+// packages/gateway/src/services/team-chat.test.ts:215:3: parks infrastructure blockers without sending the same broken environment to a manager
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_215_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_215_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"expected":"Hey @Scrum, I'm blocked on this task. Can you help me unblock it?"},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Runtime missing: bun"},{"matcher":"toContain","negate":false,"expected":"Run the checks"},{"matcher":"toContain","negate":false,"expected":"Inspect the existing thread before reassigning"}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"blocked"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"blocked"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:231:3: does not create a team room when a direct agent chat reads its context
+// packages/gateway/src/services/team-chat.test.ts:229:3: persists multiple chats with independent selected membership and histories
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_231_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_229_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_231_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"You are Research."},{"matcher":"toContain","negate":true,"expected":"team.chat"},{"matcher":"toBeUndefined","negate":false},{"matcher":"toContain","negate":false,"expected":"Team room: not created yet"},{"matcher":"toContain","negate":false,"expected":"\"id\":\"Analyst\""},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_229_3"#,
+        r#"[{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":[{"__jait_observed":0},{"__jait_observed":1},{"__jait_observed":2}]},"hybrid":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]},{"matcher":"toEqual","negate":false,"expected":["Investigate"]},{"matcher":"toEqual","negate":false,"expected":["Review"]},{"matcher":"toContain","negate":false,"expected":"Research"},{"matcher":"toContain","negate":true,"expected":"Research"},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:248:3: requires root coordinators and intermediate managers to verify completion
+// packages/gateway/src/services/team-chat.test.ts:248:3: rejects foreign members and handoffs outside a room's selected membership
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_248_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_248_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"met, not-yet-met or blocked"},{"matcher":"toContain","negate":false,"expected":"Only the room coordinator"},{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"}]"#,
+        r#"[{"matcher":"toThrow","negate":false},{"matcher":"toThrow","negate":false},{"matcher":"toThrow","negate":false},{"matcher":"toEqual","negate":false,"expected":["Developer","Research"]},{"matcher":"toThrow","negate":false},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"m"},{"id":3,"kind":"char","value":"b"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"r"},{"id":6,"kind":"char","value":"s"}]},"flags":""}},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":6,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"m"},{"id":3,"kind":"char","value":"b"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"r"}]},"flags":""}},{"matcher":"toEqual","negate":false,"expected":["Research"]},{"matcher":"toContain","negate":true,"expected":"Your manager: Scrum"},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:260:3: derives leadership from current reporting lines rather than names or personas
+// packages/gateway/src/services/team-chat.test.ts:266:3: updates one milestone with owner, evidence and revision without replacing the goal
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_260_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_266_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_260_3"#,
-        r#"[{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_266_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"criterion":0,"status":"pending","ownerId":"Scrum"}},{"matcher":"toMatchObject","negate":false,"expected":{"status":"active","ownerId":"Developer","assignedBy":"Scrum","evidence":["Started"]}},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"status":"met","evidence":["Started","Tests pass"]}},{"matcher":"toBe","negate":false,"expected":"Tests pass"},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"c"},{"id":1,"kind":"char","value":"h"},{"id":2,"kind":"char","value":"a"},{"id":3,"kind":"char","value":"n"},{"id":4,"kind":"char","value":"g"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},"flags":""}}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:269:3: queues one completion review for a worker outcome and reuses the manager thread
+// packages/gateway/src/services/team-chat.test.ts:293:3: lets an owner report evidence but requires a manager to mark a milestone met
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_269_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_293_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_269_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_293_3"#,
+        r#"[{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":6,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"m"},{"id":3,"kind":"char","value":"b"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"r"}]},"flags":""}},{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":13,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"m"},{"id":1,"kind":"char","value":"a"},{"id":2,"kind":"char","value":"n"},{"id":3,"kind":"char","value":"a"},{"id":4,"kind":"char","value":"g"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"r"},{"id":7,"kind":"char","value":" "},{"id":8,"kind":"char","value":"a"},{"id":9,"kind":"char","value":"b"},{"id":10,"kind":"char","value":"o"},{"id":11,"kind":"char","value":"v"},{"id":12,"kind":"char","value":"e"}]},"flags":""}},{"matcher":"toMatchObject","negate":false,"expected":{"status":"blocked","evidence":["Started","CI is unavailable"]}},{"matcher":"toBe","negate":false,"expected":"met"},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:288:3: checks deep outcomes once per delivery without bypassing ordinary handoff limits
+// packages/gateway/src/services/team-chat.test.ts:320:3: wakes the manager on a milestone status change without duplicating the same wakeup
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_288_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_320_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_288_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"Handoff limit"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_320_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"milestone #1"},{"matcher":"toContain","negate":false,"expected":"CI is unavailable"},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:312:3: reconciles an outcome committed before its completion event after restart
+// packages/gateway/src/services/team-chat.test.ts:342:3: gives each agent the goal chain and its inherited milestone from the manager
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_312_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_342_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_312_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_342_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"Goal chain (the user is the root): User -> Scrum -> Developer."},{"matcher":"toContain","negate":false,"expected":"Your manager: Scrum"},{"matcher":"toContain","negate":false,"expected":"Your milestone(s): #1 Provider branch [active, owner Developer]"},{"matcher":"toContain","negate":false,"expected":"treat your manager's goal as your goal"},{"matcher":"toContain","negate":false,"expected":"revision 1"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:332:3: recovers a deep failed delivery once after restart without replaying the worker
+// packages/gateway/src/services/team-chat.test.ts:355:3: cascades the same goal through the Captain hierarchy without the user relaying it
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_332_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_355_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_332_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_355_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"Goal chain (the user is the root): User -> Captain Standup -> Sir Push-a-Lot."},{"matcher":"toContain","negate":false,"expected":"Your milestone(s): #1 Branch is merged [active, owner Sir Push-a-Lot]"},{"matcher":"toContain","negate":false,"expected":"Goal chain (the user is the root): User -> Captain Standup -> Sir Push-a-Lot -> Lady Merge-a-Lot."},{"matcher":"toContain","negate":false,"expected":"Your manager: Sir Push-a-Lot"},{"matcher":"toContain","negate":false,"expected":"Your milestone(s): #1 Branch is merged [active, owner Lady Merge-a-Lot]"},{"matcher":"toContain","negate":false,"expected":"The goal you inherit from your manager: #1 Branch is merged [active, owner Lady Merge-a-Lot]"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:354:3: does not associate an older outcome with a later turn in a reused thread
+// packages/gateway/src/services/team-chat.test.ts:384:3: marks every milestone met when the coordinator closes the goal with evidence
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_354_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_384_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_354_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":true,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_384_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"completed"},{"matcher":"toEqual","negate":false,"expected":["met","met"]},{"matcher":"toEqual","negate":false,"expected":["PR opened","Review passed"]}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:374:3: does not overwrite a stopped delivery after late %s
-#[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_374_3_each0() {
-    tail_assertions::check(
-        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_374_3_each0"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"status":"cancelled","error":"Stopped by user"}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
-    );
-}
-
-// packages/gateway/src/services/team-chat.test.ts:374:3: does not overwrite a stopped delivery after late %s
-#[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_374_3_each1() {
-    tail_assertions::check(
-        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_374_3_each1"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"status":"cancelled","error":"Stopped by user"}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
-    );
-}
-
-// packages/gateway/src/services/team-chat.test.ts:393:3: routes outcome verification to an intermediate manager before the root coordinator
+// packages/gateway/src/services/team-chat.test.ts:393:3: keeps manager handoffs conversational while delivering the full review instructions
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_393_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_393_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":"Hey @Developer, could you check my task update?"}]"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"expected":"Hey @Scrum, could you check my task update?"},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Verify the reported outcome"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:404:3: checks final dispatcher results even when the worker does not explicitly post
+// packages/gateway/src/services/team-chat.test.ts:409:3: asks the manager to open the next goal when the finished task has none
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_404_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_409_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_404_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_409_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toContain","negate":false,"expected":"the team goal is completed"},{"matcher":"toContain","negate":false,"expected":"team.chat action=goal"},{"matcher":"toContain","negate":false,"expected":"If no active goal covers this work"},{"matcher":"toBe","negate":false,"expected":"completed"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:416:3: does not route outcome checks outside selected room membership
+// packages/gateway/src/services/team-chat.test.ts:427:3: wakes the manager once for the same finished task without an active goal
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_416_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_427_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_416_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_427_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:428:3: does not wake leaders for untracked claims, paused managers or completed goals
+// packages/gateway/src/services/team-chat.test.ts:444:3: keeps detailed final reports in the task thread without claiming success in the room
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_428_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_444_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_428_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_444_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toBe","negate":false,"expected":"I've left a detailed update in my task thread. Please check it for the outcome and next steps."},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"expected":"Findings"},{"matcher":"toContain","negate":true,"expected":"done"},{"matcher":"toContain","negate":true,"expected":"pass"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:446:3: runs assignments in persona threads without creating ordinary chats
+// packages/gateway/src/services/team-chat.test.ts:457:3: keeps recovery evidence in the receiving thread rather than the team request
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_446_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_457_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_446_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"Developer","providerId":"codex","runtimeMode":"supervised"}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Developer"}},{"matcher":"toContain","negate":false,"expected":"Handle Developer work."}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_457_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"expected":"Hey @Scrum, I'm blocked on this task. Can you help me unblock it?"},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Runtime missing: bun"},{"matcher":"toContain","negate":false,"expected":"Run the checks"},{"matcher":"toContain","negate":false,"expected":"Inspect the existing thread before reassigning"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:456:3: keeps addressed agent status updates passive
+// packages/gateway/src/services/team-chat.test.ts:473:3: does not create a team room when a direct agent chat reads its context
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_456_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_473_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_456_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toEqual","negate":false,"expected":["Scrum"]}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_473_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"You are Research."},{"matcher":"toContain","negate":true,"expected":"team.chat"},{"matcher":"toContain","negate":false,"expected":"Stay quiet by default"},{"matcher":"toBeUndefined","negate":false},{"matcher":"toContain","negate":false,"expected":"Team room: not created yet"},{"matcher":"toContain","negate":false,"expected":"\"id\":\"Analyst\""},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:463:3: ranks expertise and explicit names, excluding paused members
+// packages/gateway/src/services/team-chat.test.ts:491:3: leaves plain-language rules to the general agent prompt, keeping only team addressing
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_463_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_491_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_463_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":"QA"},{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":false}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_491_3"#,
+        r#"[{"matcher":"toContain","negate":true,"expected":"human teammate speaking"},{"matcher":"toContain","negate":true,"expected":"1–3 short"},{"matcher":"toContain","negate":true,"expected":"in plain language"},{"matcher":"toContain","negate":false,"expected":"@display name in the text and their listed ID in recipientIds"},{"matcher":"toContain","negate":false,"expected":"post your room update with team.chat"},{"matcher":"toContain","negate":false,"expected":"Skip routine progress"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:471:3: routes user messages, persists the chosen recipient and deduplicates retries
+// packages/gateway/src/services/team-chat.test.ts:501:3: requires root coordinators and intermediate managers to verify completion
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_471_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_501_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_471_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Your manager: Scrum"},{"matcher":"toContain","negate":false,"expected":"\"reportsToId\":\"Scrum\""},{"matcher":"toContain","negate":false,"expected":"Escalate blockers"},{"matcher":"toContain","negate":false,"expected":"evidence.txt"},{"matcher":"toContain","negate":true,"expected":"ZXZpZGVuY2U="},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_501_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"team.chat action=milestone"},{"matcher":"toContain","negate":false,"expected":"Only the room coordinator"},{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:489:3: uses configured System One and falls back on failure or invalid recipients
+// packages/gateway/src/services/team-chat.test.ts:513:3: derives leadership from current reporting lines rather than names or personas
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_489_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_513_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_489_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":["QA"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"system-one","model":"test","recipientId":"QA","confidence":0.92,"reason":"Role, skills, or persona expertise best match the request."}},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work."}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work.","reportsToId":"Scrum"}},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"fallback","recipientId":"Developer"}},{"matcher":"toContain","negate":false,"expected":"unavailable"},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_513_3"#,
+        r#"[{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":true,"expected":"Leadership completion check:"},{"matcher":"toContain","negate":false,"expected":"Leadership completion check:"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:514:3: does not write to a closed database when an in-flight delivery finishes
+// packages/gateway/src/services/team-chat.test.ts:522:3: queues one completion review for a worker outcome and reuses the manager thread
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_514_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_522_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_514_3"#,
-        r#"[{"matcher":"toComplete","negate":false}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_522_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:526:3: reuses one room for the connected hierarchy and follows membership changes
+// packages/gateway/src/services/team-chat.test.ts:541:3: checks deep outcomes once per delivery without bypassing ordinary handoff limits
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_526_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_541_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_526_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["Developer","QA","Scrum"]},{"matcher":"toContain","negate":true,"expected":"QA"},{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"not found"},{"matcher":"toThrow","negate":false,"expected":"Recipients"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_541_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"Handoff limit"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:536:3: persists the neutral source-chat persona and deduplicates retry handoffs
+// packages/gateway/src/services/team-chat.test.ts:565:3: reconciles an outcome committed before its completion event after restart
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_536_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_565_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_536_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Use the Scrum board first."},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"/tmp/repo"},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Scrum"}}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_565_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:553:3: keeps the visible relay verbatim and labels the receiving model context
+// packages/gateway/src/services/team-chat.test.ts:585:3: recovers a deep failed delivery once after restart without replaying the worker
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_553_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_585_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_553_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"anything"},{"__jait_matcher":"objectContaining","value":{"id":"QA"}},{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},{"runtimeMode":"supervised","allowedTools":null,"consentSessionId":{"__jait_observed":1}}],"hybrid":true},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_585_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:571:3: caps new handoffs and refuses to steer a full-access target from a supervised source
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_571_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each0() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_571_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"full-access"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"optional":true,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"supervised"},{"matcher":"toHaveProperty","negate":true,"expected":"handoffAuthority"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each0"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:596:3: returns an attributed reply to the inviting chat from the existing work thread
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_596_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each1() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_596_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"optional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"threadId":{"__jait_observed":0},"invitedReply":{"__jait_matcher":"objectContaining","value":{"sessionId":{"__jait_observed":1},"content":"Only the review remains."}}}}],"hybrid":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant","content":"Only the review remains."}},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each1"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:627:3: runs independent threads for the same agent without duplicate execution
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_627_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each2() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_627_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each2"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:643:3: targets existing work without impersonating another agent or crossing rooms
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_643_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_643_3"#,
-        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"Target"},{"matcher":"toThrow","negate":false,"expected":"Source chat"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:653:3: requires independent verification for the current goal and evidence for all criteria
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_653_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each4() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_653_3"#,
-        r#"[{"matcher":"toThrow","negate":false,"expected":"every"},{"matcher":"toThrow","negate":false,"expected":"independent"},{"matcher":"toBe","negate":false,"expected":"completed"},{"matcher":"toThrow","negate":false,"expected":"independent"},{"matcher":"toThrow","negate":false,"expected":"coordinator"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each4"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:665:3: recovers queued work and surfaces interrupted work without replaying it
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_665_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each5() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_665_3"#,
-        r#"[{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"interrupted"}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each5"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:677:3: treats explicit blockers as failed and asks the manager to recover once
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_677_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each6() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_677_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toContain","negate":false,"expected":"Bun is unavailable"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"recipientIds":["Scrum"]}},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each6"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:697:3: escalates provider failures once and stops when the coordinator also fails
+// packages/gateway/src/services/team-chat.test.ts:607:3: does not ask the same backend to recover a harness failure: %s
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each7() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_607_3_each7"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:633:3: fails a delivery whose room row vanishes instead of leaking its running slot
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_633_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_633_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"queued"},{"matcher":"toBe","negate":false,"expected":"failed"},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:646:3: classifies stale-session faults as retryable dispatches
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_646_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_646_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:658:3: does not associate an older outcome with a later turn in a reused thread
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_658_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_658_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":true,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:678:3: does not overwrite a stopped delivery after late %s
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each0"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"status":"cancelled","error":"Stopped by user"}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:678:3: does not overwrite a stopped delivery after late %s
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_678_3_each1"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"status":"cancelled","error":"Stopped by user"}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:697:3: routes outcome verification to an intermediate manager before the root coordinator
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_697_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_697_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":"Hey @Developer, could you check my task update?"}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:708:3: does not wake paused managers or recover a closed goal
+// packages/gateway/src/services/team-chat.test.ts:708:3: checks final dispatcher results even when the worker does not explicitly post
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_708_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_708_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:720:3: does not route outcome checks outside selected room membership
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_720_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_720_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:732:3: does not wake leaders for untracked claims or paused managers, but reopens a completed goal
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_732_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_732_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toContain","negate":false,"expected":"team.chat action=goal"},{"matcher":"toBe","negate":false,"expected":"completed"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:755:3: runs assignments in persona threads without creating ordinary chats
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_755_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_755_3"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"Developer","providerId":"codex","runtimeMode":"full-access"}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Developer"}},{"matcher":"toContain","negate":false,"expected":"Handle Developer work."}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:765:3: keeps addressed agent status updates passive
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_765_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_765_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toEqual","negate":false,"expected":["Scrum"]}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:772:3: ranks expertise and explicit names, excluding paused members
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_772_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_772_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":"QA"},{"matcher":"toBe","negate":false,"expected":"Developer"},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:780:3: routes user messages, persists the chosen recipient and deduplicates retries
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_780_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_780_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"Your manager: Scrum"},{"matcher":"toContain","negate":false,"expected":"\"reportsToId\":\"Scrum\""},{"matcher":"toContain","negate":false,"expected":"Escalate blockers"},{"matcher":"toContain","negate":false,"expected":"evidence.txt"},{"matcher":"toContain","negate":true,"expected":"ZXZpZGVuY2U="},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:798:3: uses configured System One and falls back on failure or invalid recipients
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_798_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_798_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["QA"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"system-one","model":"test","recipientId":"QA","confidence":0.92,"reason":"Role, skills, or persona expertise best match the request."}},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work."}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"persona":"Handle Developer work.","reportsToId":"Scrum"}},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toEqual","negate":false,"expected":["Developer"]},{"matcher":"toMatchObject","negate":false,"expected":{"source":"fallback","recipientId":"Developer"}},{"matcher":"toContain","negate":false,"expected":"unavailable"},{"matcher":"toEqual","negate":false,"expected":["Scrum"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":3}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:823:3: does not write to a closed database when an in-flight delivery finishes
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_823_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_823_3"#,
+        r#"[{"matcher":"toComplete","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:835:3: reuses one room for the connected hierarchy and follows membership changes
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_835_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_835_3"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":["Developer","QA","Scrum"]},{"matcher":"toContain","negate":true,"expected":"QA"},{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"not found"},{"matcher":"toThrow","negate":false,"expected":"Recipients"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:845:3: persists the neutral source-chat persona and deduplicates retry handoffs
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_845_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_845_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Use the Scrum board first."},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"/tmp/repo"},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Scrum"}}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:862:3: keeps the visible relay verbatim and labels the receiving model context
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_862_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_862_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"anything"},{"__jait_matcher":"objectContaining","value":{"id":"QA"}},{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},{"runtimeMode":"supervised","allowedTools":null,"consentSessionId":{"__jait_observed":1}}],"hybrid":true},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:880:3: caps new handoffs and refuses to steer a full-access target from a supervised source
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_880_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_880_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"full-access"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"optional":true,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"supervised"},{"matcher":"toHaveProperty","negate":true,"expected":"handoffAuthority"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:905:3: returns an attributed reply to the inviting chat from the existing work thread
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_905_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_905_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"optional":true,"expected":[{"__jait_matcher":"objectContaining","value":{"threadId":{"__jait_observed":0},"invitedReply":{"__jait_matcher":"objectContaining","value":{"sessionId":{"__jait_observed":1},"content":"Only the review remains."}}}}],"hybrid":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant","content":"Only the review remains."}},{"matcher":"toMatchObject","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:936:3: runs independent threads for the same agent without duplicate execution
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_936_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_936_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:952:3: targets existing work without impersonating another agent or crossing rooms
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_952_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_952_3"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toThrow","negate":false,"expected":"Target"},{"matcher":"toThrow","negate":false,"expected":"Source chat"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:962:3: requires independent verification for the current goal and evidence for all criteria
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_962_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_962_3"#,
+        r#"[{"matcher":"toThrow","negate":false,"expected":"every"},{"matcher":"toThrow","negate":false,"expected":"independent"},{"matcher":"toThrow","negate":false,"expected":"QA approves"},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toBe","negate":false,"expected":"completed"},{"matcher":"toThrow","negate":false,"expected":"independent"},{"matcher":"toThrow","negate":false,"expected":"coordinator"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:979:3: resumes the coordinator once when they finish a turn with an unstaffed review
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_979_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_979_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"QA reviews final commit"},{"matcher":"toBe","negate":false,"expected":"active"},{"matcher":"toHaveLength","negate":false,"optional":true,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:997:3: follows up once after a completed coordinator review reports a blocker
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_997_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_997_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":["failed","failed"]},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"Independent review"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"active"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1020:3: does not wake the coordinator while a reviewer is already running
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1020_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1020_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":["running","completed"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":3},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1044:3: recovers queued work and surfaces interrupted work without replaying it
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1044_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1044_3"#,
+        r#"[{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"interrupted"}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1056:3: treats explicit blockers as failed and asks the manager to recover once
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1056_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1056_3"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"optional":true,"expected":2},{"matcher":"toContain","negate":false,"expected":"Bun is unavailable"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"recipientIds":["Scrum"]}},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1076:3: escalates provider failures once and stops when the coordinator also fails
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1076_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1076_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"optional":true,"expected":2},{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1087:3: does not wake paused managers or recover a closed goal
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1087_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1087_3"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:723:3: uses persisted order for same-millisecond outcomes: $status
+// packages/gateway/src/services/team-chat.test.ts:1102:3: uses persisted order for same-millisecond outcomes: $status
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_723_3_each0() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each0() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_723_3_each0"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each0"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"completed"},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:723:3: uses persisted order for same-millisecond outcomes: $status
+// packages/gateway/src/services/team-chat.test.ts:1102:3: uses persisted order for same-millisecond outcomes: $status
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_723_3_each1() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each1() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_723_3_each1"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1102_3_each1"#,
         r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"failed"},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"conditional":true,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:748:3: reads back room history in post order for messages created in the same millisecond
+// packages/gateway/src/services/team-chat.test.ts:1127:3: reads back room history in post order for messages created in the same millisecond
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_748_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1127_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_748_3"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1127_3"#,
         r#"[{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:757:3: settles a same-turn blocker resolved by verification as completed on repeated turns
+// packages/gateway/src/services/team-chat.test.ts:1136:3: settles a same-turn blocker resolved by verification as completed on repeated turns
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_757_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1136_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_757_3"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1136_3"#,
         r#"[{"matcher":"toEqual","negate":false,"optional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:775:3: bounds handoff loops and makes paused-recipient failures visible
+// packages/gateway/src/services/team-chat.test.ts:1154:3: bounds handoff loops and makes paused-recipient failures visible
 #[test]
-fn tailstatic_packages_gateway_src_services_team_chat_test_ts_775_3() {
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1154_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
-        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_775_3"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1154_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"Handoff limit"},{"matcher":"toMatchObject","negate":false,"expected":{"status":"failed","error":"Agent is paused."}}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1162:3: #271 postNoRouting creates a passive question message with no deliveries
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1162_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1162_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"question"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1176:3: blocks self-assignment without targetSessionId to prevent duplicate self-cloning
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1176_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1176_3"#,
+        r#"[{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":43,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"c"},{"id":1,"kind":"char","value":"a"},{"id":2,"kind":"char","value":"n"},{"id":3,"kind":"char","value":"n"},{"id":4,"kind":"char","value":"o"},{"id":5,"kind":"char","value":"t"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"a"},{"id":8,"kind":"char","value":"s"},{"id":9,"kind":"char","value":"s"},{"id":10,"kind":"char","value":"i"},{"id":11,"kind":"char","value":"g"},{"id":12,"kind":"char","value":"n"},{"id":13,"kind":"char","value":" "},{"id":14,"kind":"char","value":"a"},{"id":15,"kind":"char","value":" "},{"id":16,"kind":"char","value":"n"},{"id":17,"kind":"char","value":"e"},{"id":18,"kind":"char","value":"w"},{"id":19,"kind":"char","value":" "},{"id":20,"kind":"char","value":"w"},{"id":21,"kind":"char","value":"o"},{"id":22,"kind":"char","value":"r"},{"id":23,"kind":"char","value":"k"},{"id":24,"kind":"char","value":" "},{"id":25,"kind":"char","value":"t"},{"id":26,"kind":"char","value":"h"},{"id":27,"kind":"char","value":"r"},{"id":28,"kind":"char","value":"e"},{"id":29,"kind":"char","value":"a"},{"id":30,"kind":"char","value":"d"},{"id":31,"kind":"char","value":" "},{"id":32,"kind":"char","value":"t"},{"id":33,"kind":"char","value":"o"},{"id":34,"kind":"char","value":" "},{"id":35,"kind":"char","value":"y"},{"id":36,"kind":"char","value":"o"},{"id":37,"kind":"char","value":"u"},{"id":38,"kind":"char","value":"r"},{"id":39,"kind":"char","value":"s"},{"id":40,"kind":"char","value":"e"},{"id":41,"kind":"char","value":"l"},{"id":42,"kind":"char","value":"f"}]},"flags":"i"}}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1186:3: reuses the manager's active running thread for recovery escalations and milestone wakeups
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1186_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1186_3"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/team-chat.test.ts:1211:3: hands running deliveries with pending restart recovery over instead of interrupting them
+#[test]
+fn tailstatic_packages_gateway_src_services_team_chat_test_ts_1211_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-team-chat-test-6bf5a02b"#,
+        r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_1211_3"#,
+        r#"[{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"delivered"},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
@@ -27768,52 +28408,82 @@ fn tailstatic_packages_gateway_src_services_threads_diff_stats_test_ts_5_1() {
     );
 }
 
-// packages/gateway/src/services/threads.test.ts:28:3: preserves a blocked delivery session and history for resumption
+// packages/gateway/src/services/threads.test.ts:28:3: defers context only for opted-in readers and scopes details to the owning thread
 #[test]
 fn tailstatic_packages_gateway_src_services_threads_test_ts_28_3() {
     tail_assertions::check(
         r#"gateway-src-services-threads-test-94580388"#,
         r#"tailstatic_packages_gateway_src_services_threads_test_ts_28_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"blocked"},{"matcher":"toBe","negate":false,"expected":"live-provider"},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/threads.test.ts:41:3: bounds persisted summaries and payloads
+// packages/gateway/src/services/threads.test.ts:42:3: pages same-timestamp transcript activities in order and keeps full tool details available
 #[test]
-fn tailstatic_packages_gateway_src_services_threads_test_ts_41_3() {
+fn tailstatic_packages_gateway_src_services_threads_test_ts_42_3() {
     tail_assertions::check(
         r#"gateway-src-services-threads-test-94580388"#,
-        r#"tailstatic_packages_gateway_src_services_threads_test_ts_41_3"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_42_3"#,
+        r#"[{"matcher":"toBeLessThanOrEqual","negate":false,"expected":60},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user"}},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeDefined","negate":false},{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/threads.test.ts:93:3: preserves blocked work and queues automatic continuation
+#[test]
+fn tailstatic_packages_gateway_src_services_threads_test_ts_93_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-threads-test-94580388"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_93_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"blocked"},{"matcher":"toBeNull","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":0,"staleProviderSessionId":"live-provider"}},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/services/threads.test.ts:108:3: preserves blocked-recovery attempts across re-blocks and resets on completion
+#[test]
+fn tailstatic_packages_gateway_src_services_threads_test_ts_108_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-threads-test-94580388"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_108_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"pending":true,"attempts":1}},{"matcher":"toBeUndefined","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/services/threads.test.ts:119:3: bounds persisted summaries and payloads
+#[test]
+fn tailstatic_packages_gateway_src_services_threads_test_ts_119_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-threads-test-94580388"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_119_3"#,
         r#"[{"matcher":"toBeLessThanOrEqual","negate":false,"expected":8000},{"matcher":"toBeLessThanOrEqual","negate":false,"expected":512000},{"matcher":"toBeTruthy","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/threads.test.ts:58:3: broadcasts reconstructible deltas without persisting them
+// packages/gateway/src/services/threads.test.ts:136:3: broadcasts reconstructible deltas without persisting them
 #[test]
-fn tailstatic_packages_gateway_src_services_threads_test_ts_58_3() {
+fn tailstatic_packages_gateway_src_services_threads_test_ts_136_3() {
     tail_assertions::check(
         r#"gateway-src-services-threads-test-94580388"#,
-        r#"tailstatic_packages_gateway_src_services_threads_test_ts_58_3"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_136_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/services/threads.test.ts:79:3: persists only the latest context-flow snapshot when a turn completes
+// packages/gateway/src/services/threads.test.ts:157:3: persists only the latest context-flow snapshot when a turn completes
 #[test]
-fn tailstatic_packages_gateway_src_services_threads_test_ts_79_3() {
+fn tailstatic_packages_gateway_src_services_threads_test_ts_157_3() {
     tail_assertions::check(
         r#"gateway-src-services-threads-test-94580388"#,
-        r#"tailstatic_packages_gateway_src_services_threads_test_ts_79_3"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_157_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"rounds":[{"round":1}]}},{"matcher":"toMatchObject","negate":false,"expected":{"rounds":[{"round":1},{"round":2}]}},{"matcher":"toMatchObject","negate":false,"expected":{"count":0}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"provider":"jait","rounds":[{"round":1},{"round":2}]}}]"#,
     );
 }
 
-// packages/gateway/src/services/threads.test.ts:116:3: persists final provider results within the payload ceiling
+// packages/gateway/src/services/threads.test.ts:194:3: persists final provider results within the payload ceiling
 #[test]
-fn tailstatic_packages_gateway_src_services_threads_test_ts_116_3() {
+fn tailstatic_packages_gateway_src_services_threads_test_ts_194_3() {
     tail_assertions::check(
         r#"gateway-src-services-threads-test-94580388"#,
-        r#"tailstatic_packages_gateway_src_services_threads_test_ts_116_3"#,
+        r#"tailstatic_packages_gateway_src_services_threads_test_ts_194_3"#,
         r#"[{"matcher":"toBeLessThanOrEqual","negate":false,"expected":512000},{"matcher":"toBeTruthy","negate":false}]"#,
     );
 }
@@ -27874,7 +28544,7 @@ fn tailstatic_packages_gateway_src_services_user_questions_test_ts_9_3() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
         r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_9_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"sessionId":"session-1","userId":"user-1","title":"Deployment target","status":"pending"}},{"matcher":"toEqual","negate":false,"expected":["Deployment target"]},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":{"answers":{"target":{"selected":["staging"],"freeText":null,"skipped":false}}}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toEqual","negate":false,"expected":["submitted"]},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"sessionId":"session-1","userId":"user-1","title":"Deployment target","status":"pending"}},{"matcher":"toEqual","negate":false,"expected":["Deployment target"]},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toEqual","negate":false,"expected":{"answers":{"target":{"selected":["staging"],"freeText":null,"skipped":false}}}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toEqual","negate":false,"expected":["submitted"]},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
@@ -27884,47 +28554,77 @@ fn tailstatic_packages_gateway_src_services_user_questions_test_ts_56_3() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
         r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_56_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toEqual","negate":false,"expected":{"answers":{}}},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toBeNull","negate":false},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/services/user-questions.test.ts:80:3: accepts an answer after the former five-minute deadline
+// packages/gateway/src/services/user-questions.test.ts:89:3: accepts an answer after the former five-minute deadline
 #[test]
-fn tailstatic_packages_gateway_src_services_user_questions_test_ts_80_3() {
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_89_3() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
-        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_80_3"#,
-        r#"[{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_89_3"#,
+        r#"[{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
     );
 }
 
-// packages/gateway/src/services/user-questions.test.ts:98:3: wakes an idle %s once and retains its result
+// packages/gateway/src/services/user-questions.test.ts:107:3: wakes an idle %s once and retains its result
 #[test]
-fn tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each0() {
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each0() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
-        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each0"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"expected":{"status":"missing"}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each0"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"answered"},{"matcher":"toEqual","negate":false,"expected":{"status":"missing"}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/user-questions.test.ts:98:3: wakes an idle %s once and retains its result
+// packages/gateway/src/services/user-questions.test.ts:107:3: wakes an idle %s once and retains its result
 #[test]
-fn tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each1() {
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each1() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
-        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each1"#,
-        r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"expected":{"status":"missing"}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each1"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"pending"}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"answered"},{"matcher":"toEqual","negate":false,"expected":{"status":"missing"}},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/services/user-questions.test.ts:121:3: resumes an attached wait directly without starting another turn
+// packages/gateway/src/services/user-questions.test.ts:130:3: resumes an attached wait directly without starting another turn
 #[test]
-fn tailstatic_packages_gateway_src_services_user_questions_test_ts_121_3() {
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_130_3() {
     tail_assertions::check(
         r#"gateway-src-services-user-questions-test-b94303d5"#,
-        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_121_3"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_130_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"status":"answered","result":null}},{"matcher":"toHaveBeenCalled","negate":true}]"#,
+    );
+}
+
+// packages/gateway/src/services/user-questions.test.ts:145:3: room-linked requests require the room owner and list per room
+#[test]
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_145_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-user-questions-test-b94303d5"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_145_3"#,
+        r#"[{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":"room-1"},{"matcher":"toBe","negate":false,"expected":"member-1"},{"matcher":"toBe","negate":false,"expected":"msg-1"},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toBe","negate":false,"expected":"answered"},{"matcher":"toEqual","negate":false,"expected":{"answers":{}}},{"matcher":"toBe","negate":false,"expected":"member-1"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toEqual","negate":false,"expected":{"answers":{}}}]"#,
+    );
+}
+
+// packages/gateway/src/services/user-questions.test.ts:190:3: lets the room owner cancel a member-asked room question (asker != owner)
+#[test]
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_190_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-user-questions-test-b94303d5"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_190_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"member-1"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":"answered"},{"matcher":"toBe","negate":false,"expected":"answered"}]"#,
+    );
+}
+
+// packages/gateway/src/services/user-questions.test.ts:210:3: fails closed on room questions when owner resolution is missing, null, or throws
+#[test]
+fn tailstatic_packages_gateway_src_services_user_questions_test_ts_210_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-user-questions-test-b94303d5"#,
+        r#"tailstatic_packages_gateway_src_services_user_questions_test_ts_210_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toEqual","negate":false,"expected":{"answers":{}}}]"#,
     );
 }
 
@@ -31822,1312 +32522,1472 @@ fn tailstatic_packages_gateway_src_tools_agent_loop_rate_limit_test_ts_96_3() {
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:67:3: returns plain text when there are no attachments
-#[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_67_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_67_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"go left"},{"matcher":"toBe","negate":false,"expected":"go left"}]"#,
-    );
-}
-
-// packages/gateway/src/tools/agent-loop.test.ts:72:3: builds multimodal parts for images and inlines text files
+// packages/gateway/src/tools/agent-loop.test.ts:72:3: returns plain text when there are no attachments
 #[test]
 fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_72_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
         r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_72_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"go left"},{"matcher":"toBe","negate":false,"expected":"go left"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:77:3: builds multimodal parts for images and inlines text files
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_77_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_77_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"type":"text","text":"see this"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"auto"}},{"type":"image_url","image_url":{"url":"data:image/png;base64,BBBB","detail":"auto"}},{"type":"text","text":"[File: notes.txt]\nhello"}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:86:3: omits the text part for attachment-only steers
-#[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_86_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_86_3"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
-    );
-}
-
-// packages/gateway/src/tools/agent-loop.test.ts:91:3: carries attachments through the SteeringController
+// packages/gateway/src/tools/agent-loop.test.ts:91:3: omits the text part for attachment-only steers
 #[test]
 fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_91_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
         r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_91_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:96:3: carries attachments through the SteeringController
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_96_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_96_3"#,
         r#"[{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:100:3: omits unsupported tool-result names while preserving call correlation
+// packages/gateway/src/tools/agent-loop.test.ts:105:3: omits unsupported tool-result names while preserving call correlation
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_100_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_105_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_100_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_105_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"tool","content":"Found","tool_call_id":"c1"}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:106:3: replays assistant reasoning in the OpenAI-compatible field
+// packages/gateway/src/tools/agent-loop.test.ts:111:3: replays assistant reasoning in the OpenAI-compatible field
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_106_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_111_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_106_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_111_3"#,
         r#"[{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:115:3: replays explicitly empty reasoning and tool responses without reasoning
+// packages/gateway/src/tools/agent-loop.test.ts:120:3: replays explicitly empty reasoning and tool responses without reasoning
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_115_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_120_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_115_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_120_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["",""]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:123:3: keeps non-tool names and omits reasoning on other roles
+// packages/gateway/src/tools/agent-loop.test.ts:128:3: keeps non-tool names and omits reasoning on other roles
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_123_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_128_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_123_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_128_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"user","content":"Review","name":"reviewer"},{"role":"assistant","content":"Done"}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:133:3: sends system messages only at the head and as user messages after the first turn
+// packages/gateway/src/tools/agent-loop.test.ts:138:3: sends system messages only at the head and as user messages after the first turn
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_133_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_138_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_133_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_138_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"system","content":"base instructions"},{"role":"user","content":"task"},{"role":"user","content":"[active-turn-summary]scope:18:00[/active-turn-summary]"},{"role":"assistant","content":"Working"},{"role":"user","content":"steering note"}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:151:3: converts OpenAI tool history to ollama-native format
+// packages/gateway/src/tools/agent-loop.test.ts:156:3: converts OpenAI tool history to ollama-native format
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_151_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_156_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_151_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_156_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"function":{"name":"get_weather","arguments":{"city":"Vienna"}}}]},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"role":"tool","content":"{\"temp_c\":24}","tool_name":"get_weather"}},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:170:3: defaults unparseable arguments to an empty object
+// packages/gateway/src/tools/agent-loop.test.ts:175:3: defaults unparseable arguments to an empty object
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_170_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_175_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_170_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_175_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:177:3: converts OpenAI image parts to Ollama's message-level images
+// packages/gateway/src/tools/agent-loop.test.ts:182:3: converts OpenAI image parts to Ollama's message-level images
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_177_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_182_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_177_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_182_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"user","content":"What color is this?","images":["aGVsbG8="]}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:193:3: preserves bare base64 image values
+// packages/gateway/src/tools/agent-loop.test.ts:198:3: preserves bare base64 image values
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_193_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_198_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_193_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_198_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"user","content":"","images":["aGVsbG8="]}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:208:3: includes Ollama's bare error string
-#[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_208_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_208_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"Request failed (400): model does not support images"}]"#,
-    );
-}
-
-// packages/gateway/src/tools/agent-loop.test.ts:213:3: includes OpenAI-compatible nested error messages
+// packages/gateway/src/tools/agent-loop.test.ts:213:3: includes Ollama's bare error string
 #[test]
 fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_213_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
         r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_213_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"Request failed (400): model does not support images"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:218:3: includes OpenAI-compatible nested error messages
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_218_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_218_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Request failed (400): invalid image"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:220:3: parses native NDJSON: thinking, content, tool calls, usage
+// packages/gateway/src/tools/agent-loop.test.ts:225:3: parses native NDJSON: thinking, content, tool calls, usage
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_220_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_225_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_220_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_225_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"let me think"},{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toEqual","negate":false,"expected":[{"id":"t1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Vienna\"}"}}]},{"matcher":"toBe","negate":false,"expected":"tool_calls"},{"matcher":"toEqual","negate":false,"expected":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:240:3: preserves a length finish_reason for truncation recovery
+// packages/gateway/src/tools/agent-loop.test.ts:245:3: preserves a length finish_reason for truncation recovery
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_240_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_245_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_240_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_245_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"partial"},{"matcher":"toBe","negate":false,"expected":"length"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:250:3: extracts leading <thinking> blocks from message.content
+// packages/gateway/src/tools/agent-loop.test.ts:255:3: extracts leading <thinking> blocks from message.content
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_250_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_255_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_250_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_255_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Hi"},{"matcher":"toBe","negate":false,"expected":"pondering"},{"matcher":"toEqual","negate":false,"expected":["pondering"]},{"matcher":"toEqual","negate":false,"expected":["Hi"]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:263:3: keeps <thinking> tags as visible content once text has started
+// packages/gateway/src/tools/agent-loop.test.ts:268:3: keeps <thinking> tags as visible content once text has started
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_263_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_268_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_263_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_268_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Use <thinking>this</thinking> tags"},{"matcher":"toBe","negate":false,"expected":""}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:273:3: rejects provider error chunks instead of treating them as empty success
+// packages/gateway/src/tools/agent-loop.test.ts:278:3: rejects provider error chunks instead of treating them as empty success
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_273_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_278_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_273_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_278_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"model runner disconnected"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:281:3: rejects a stream that closes before Ollama's terminal done chunk
+// packages/gateway/src/tools/agent-loop.test.ts:286:3: identifies a stream that closes before Ollama's terminal done chunk
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_281_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_286_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_281_3"#,
-        r#"[{"matcher":"toThrow","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":12,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"b"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"f"},{"id":3,"kind":"char","value":"o"},{"id":4,"kind":"char","value":"r"},{"id":5,"kind":"char","value":"e"},{"id":7,"kind":"repeat","node":{"id":6,"kind":"any"},"min":0,"max":null},{"id":8,"kind":"char","value":"d"},{"id":9,"kind":"char","value":"o"},{"id":10,"kind":"char","value":"n"},{"id":11,"kind":"char","value":"e"}]},"flags":"i"}}]"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_286_3"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"end":"eof","finishReason":null}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:289:3: propagates reader failures instead of returning a partial response
+// packages/gateway/src/tools/agent-loop.test.ts:294:3: propagates reader failures instead of returning a partial response
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_289_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_294_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_289_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_294_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"socket reset"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:298:3: returns streamed partials when the user aborts before the done chunk
+// packages/gateway/src/tools/agent-loop.test.ts:303:3: returns streamed partials when the user aborts before the done chunk
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_298_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_303_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_298_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_303_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"partial"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:326:3: maps multi-segment tool names while preserving leaf underscores
+// packages/gateway/src/tools/agent-loop.test.ts:331:3: maps multi-segment tool names while preserving leaf underscores
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_326_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_331_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_326_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_331_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"ssh.session.start"},{"matcher":"toBe","negate":false,"expected":"ssh.session.run"},{"matcher":"toBe","negate":false,"expected":"ssh.session.close"},{"matcher":"toBe","negate":false,"expected":"browser.sandbox.start"},{"matcher":"toBe","negate":false,"expected":"windows.sandbox.start"},{"matcher":"toBe","negate":false,"expected":"windows.sandbox.stop"},{"matcher":"toBe","negate":false,"expected":"linux.desktop.sandbox.start"},{"matcher":"toBe","negate":false,"expected":"linux.desktop.sandbox.stop"},{"matcher":"toBe","negate":false,"expected":"project.create"},{"matcher":"toBe","negate":false,"expected":"project.assign_repository"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:339:3: round-trips advertised two-plus-dot tool names without an allowlist entry
+// packages/gateway/src/tools/agent-loop.test.ts:344:3: round-trips advertised two-plus-dot tool names without an allowlist entry
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_339_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_344_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_339_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_344_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"agent_github_token"},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":["agent.github.token","security.assessments.list","os.sandbox.list","mobile.alarm.schedule"]}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:374:3: round-trips dynamically injected tool schemas
+// packages/gateway/src/tools/agent-loop.test.ts:379:3: round-trips dynamically injected tool schemas
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_374_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_379_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_374_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_379_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["security_findings_list"]},{"matcher":"toBe","negate":false,"expected":"security.findings.list"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:383:3: does not let an ambiguous name poison unambiguous ones
+// packages/gateway/src/tools/agent-loop.test.ts:388:3: does not let an ambiguous name poison unambiguous ones
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_383_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_388_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_383_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_388_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toContain","negate":false,"expected":"preview_open"},{"matcher":"toBe","negate":false,"expected":"preview.open"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:418:3: never invents a dotted name for an unadvertised alias
+// packages/gateway/src/tools/agent-loop.test.ts:423:3: never invents a dotted name for an unadvertised alias
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_418_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_423_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_418_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_423_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"never_advertised_tool"},{"matcher":"toBe","negate":false,"expected":"totally_unknown_tool"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:428:3: defers the optional navigation card only when discovery is available
+// packages/gateway/src/tools/agent-loop.test.ts:433:3: defers the optional navigation card only when discovery is available
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_428_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_433_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_428_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_433_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"tools.search"},{"matcher":"toContain","negate":true,"expected":"jait.link"},{"matcher":"toContain","negate":false,"expected":"jait.link"},{"matcher":"toContain","negate":false,"expected":"jait.link"},{"matcher":"toContain","negate":true,"expected":"jait.link"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:443:3: keeps core discovery tools for Ollama-backed models
+// packages/gateway/src/tools/agent-loop.test.ts:448:3: keeps core discovery tools for Ollama-backed models
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_443_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_448_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_443_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_448_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"read"},{"matcher":"toContain","negate":false,"expected":"edit"},{"matcher":"toContain","negate":false,"expected":"todo"},{"matcher":"toContain","negate":false,"expected":"user.ask"},{"matcher":"toContain","negate":false,"expected":"tools.list"},{"matcher":"toContain","negate":false,"expected":"tools.search"},{"matcher":"toContain","negate":true,"expected":"file.read"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:476:3: preloads request-relevant deferred tools and preserves activated tools
+// packages/gateway/src/tools/agent-loop.test.ts:481:3: preloads request-relevant deferred tools and preserves activated tools
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_476_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_481_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_476_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_481_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["todo","user.ask","tools.search","preview.open"]},{"matcher":"toContain","negate":false,"expected":"preview.open"},{"matcher":"toContain","negate":true,"expected":"preview.open"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:512:3: batches two consecutive independent calls together (parallel by default)
+// packages/gateway/src/tools/agent-loop.test.ts:517:3: batches two consecutive independent calls together (parallel by default)
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_512_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_517_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_512_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_517_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["a","b"]},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:523:3: runs a sequential (non-parallel-safe) call on its own
+// packages/gateway/src/tools/agent-loop.test.ts:528:3: runs a sequential (non-parallel-safe) call on its own
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_523_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_528_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_523_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_528_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["a"]},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:534:3: batches three consecutive parallel-safe calls
+// packages/gateway/src/tools/agent-loop.test.ts:539:3: batches three consecutive parallel-safe calls
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_534_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_539_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_534_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_539_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["a","b","c"]},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:546:3: only batches the leading contiguous parallel-safe calls
+// packages/gateway/src/tools/agent-loop.test.ts:551:3: only batches the leading contiguous parallel-safe calls
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_546_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_551_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_546_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_551_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["a","b","c"]},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toEqual","negate":false,"expected":["d"]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:562:3: omits structured fields that exactly repeat the result message
+// packages/gateway/src/tools/agent-loop.test.ts:567:3: omits structured fields that exactly repeat the result message
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_562_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_567_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_562_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_567_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":true,"message":"command output","data":{"exitCode":0}}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:570:3: keeps distinct structured data
+// packages/gateway/src/tools/agent-loop.test.ts:575:3: keeps distinct structured data
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_570_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_575_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_570_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_575_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":true,"message":"2 results","data":{"items":["a","b"]}}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:580:3: adds a non-identifying application cache key only for OpenAI
+// packages/gateway/src/tools/agent-loop.test.ts:585:3: adds a non-identifying application cache key only for OpenAI
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_580_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_585_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_580_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_585_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"jait-agent"},{"matcher":"toHaveProperty","negate":true,"expected":"prompt_cache_key"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:592:3: processes the final buffered SSE event without a trailing newline
+// packages/gateway/src/tools/agent-loop.test.ts:597:3: processes the final buffered SSE event without a trailing newline
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_592_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_597_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_592_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_597_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"tail"},{"matcher":"toBe","negate":false,"expected":"stop"},{"matcher":"toEqual","negate":false,"expected":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:607:3: captures cached usage from OpenAI's empty final choices chunk
+// packages/gateway/src/tools/agent-loop.test.ts:612:3: captures cached usage from OpenAI's empty final choices chunk
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_607_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_612_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_607_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_612_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"cached_tokens":96}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:621:3: reassembles streamed tool call fragments in order
+// packages/gateway/src/tools/agent-loop.test.ts:626:3: reassembles streamed tool call fragments in order
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_621_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_626_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_621_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_626_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"id":"call-1","type":"function","function":{"name":"file.read","arguments":"{\"path\":\"a.ts\"}"}}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:639:3: extracts leading <thinking> blocks into thinking events and strips them from content
+// packages/gateway/src/tools/agent-loop.test.ts:644:3: extracts leading <thinking> blocks into thinking events and strips them from content
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_639_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_644_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_639_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_644_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toBe","negate":false,"expected":"step one reasoning"},{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toBe","negate":false,"expected":"step one reasoning"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:652:3: handles fragmented leading <thinking> tags across chunks
+// packages/gateway/src/tools/agent-loop.test.ts:657:3: handles fragmented leading <thinking> tags across chunks
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_652_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_657_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_652_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_657_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"answer"},{"matcher":"toBe","negate":false,"expected":"reasoning"},{"matcher":"toBe","negate":false,"expected":"answer"},{"matcher":"toBe","negate":false,"expected":"reasoning"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:665:3: does not strip <thinking> tags that appear after visible content has started
+// packages/gateway/src/tools/agent-loop.test.ts:670:3: does not strip <thinking> tags that appear after visible content has started
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_665_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_670_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_665_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_670_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Use `<thinking>` tags like <thinking>this</thinking>` in HTML."},{"matcher":"toBe","negate":false,"expected":""},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:677:3: extracts leading  utes. utes.` blocks too
+// packages/gateway/src/tools/agent-loop.test.ts:682:3: extracts leading  utes. utes.` blocks too
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_677_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_682_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_677_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_682_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBe","negate":false,"expected":"quick check"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:687:3: extracts leading `<reasoning>` blocks into thinking events
+// packages/gateway/src/tools/agent-loop.test.ts:692:3: extracts leading `<reasoning>` blocks into thinking events
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_687_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_692_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_687_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_692_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toBe","negate":false,"expected":"step one reasoning"},{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toBe","negate":false,"expected":"step one reasoning"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:700:3: does not strip `<reasoning>` tags that appear after visible content has started
+// packages/gateway/src/tools/agent-loop.test.ts:705:3: does not strip `<reasoning>` tags that appear after visible content has started
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_700_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_705_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_700_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_705_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Use `<reasoning>` tags like <reasoning>this</reasoning>` in HTML."},{"matcher":"toBe","negate":false,"expected":""},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:712:3: rejects OpenAI-compatible error chunks
+// packages/gateway/src/tools/agent-loop.test.ts:717:3: rejects OpenAI-compatible error chunks
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_712_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_717_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_712_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_717_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"upstream overloaded"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:718:3: propagates OpenAI-compatible reader failures
+// packages/gateway/src/tools/agent-loop.test.ts:723:3: propagates OpenAI-compatible reader failures
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_718_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_723_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_718_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_723_3"#,
         r#"[{"matcher":"toThrow","negate":false,"expected":"connection closed"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:732:3: ignores text that merely reuses a phrase
+// packages/gateway/src/tools/agent-loop.test.ts:737:3: ignores text that merely reuses a phrase
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_732_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_737_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_732_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_737_3"#,
         r#"[{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:738:3: ignores a short answer even when it is entirely repetitive
+// packages/gateway/src/tools/agent-loop.test.ts:743:3: ignores a short answer even when it is entirely repetitive
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_738_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_743_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_738_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_743_3"#,
         r#"[{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:742:3: reports the unit and full copy count of a runaway loop
+// packages/gateway/src/tools/agent-loop.test.ts:747:3: reports the unit and full copy count of a runaway loop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_742_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_747_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_742_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_747_3"#,
         r#"[{"matcher":"toBeNull","negate":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":40},{"matcher":"toBe","negate":false,"expected":19}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:751:3: counts copies beyond the trailing scan window
+// packages/gateway/src/tools/agent-loop.test.ts:756:3: counts copies beyond the trailing scan window
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_751_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_756_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_751_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_756_3"#,
         r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:760:3: collapses the repeated run when trimming
+// packages/gateway/src/tools/agent-loop.test.ts:765:3: collapses the repeated run when trimming
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_760_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_765_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_760_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_765_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"38 further identical repetitions removed"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:768:3: catches a whitespace-churning loop with no stable period
+// packages/gateway/src/tools/agent-loop.test.ts:773:3: catches a whitespace-churning loop with no stable period
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_768_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_773_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_768_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_773_3"#,
         r#"[{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBeNull","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":40}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:785:3: leaves whitespace-heavy but distinct content alone
+// packages/gateway/src/tools/agent-loop.test.ts:790:3: leaves whitespace-heavy but distinct content alone
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_785_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_790_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_785_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_790_3"#,
         r#"[{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:802:3: cut-trims a near-verbatim loop instead of echoing a unit
+// packages/gateway/src/tools/agent-loop.test.ts:807:3: cut-trims a near-verbatim loop instead of echoing a unit
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_802_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_807_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_802_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_807_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"near-identical repetitions removed"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:817:3: cuts an OpenAI stream short once the model loops
+// packages/gateway/src/tools/agent-loop.test.ts:822:3: cuts an OpenAI stream short once the model loops
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_817_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_822_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_817_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_822_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"content"},{"matcher":"toBe","negate":false,"expected":"repetition"},{"matcher":"toContain","negate":true,"expected":"NEVER-REACHED"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:835:3: cuts an ollama stream short on a reasoning loop
+// packages/gateway/src/tools/agent-loop.test.ts:840:3: cuts an ollama stream short on a reasoning loop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_835_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_840_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_835_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_840_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"thinking"},{"matcher":"toBe","negate":false,"expected":"repetition"},{"matcher":"toContain","negate":true,"expected":"NEVER-REACHED"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:850:3: catches a line loop whose periodic tail falls between throttled scans
+// packages/gateway/src/tools/agent-loop.test.ts:855:3: catches a line loop whose periodic tail falls between throttled scans
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_850_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_855_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_850_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_855_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"content"},{"matcher":"toBe","negate":false,"expected":"repetition"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:876:3: leaves a normal ollama stream alone
+// packages/gateway/src/tools/agent-loop.test.ts:881:3: leaves a normal ollama stream alone
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_876_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_881_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_876_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_881_3"#,
         r#"[{"matcher":"toBeUndefined","negate":false},{"matcher":"toBe","negate":false,"expected":"stop"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:899:3: silently discards a looping generation and resamples a clean response
+// packages/gateway/src/tools/agent-loop.test.ts:904:3: silently discards a looping generation and resamples a clean response
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_899_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_904_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_899_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_904_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Provider selector fixed."},{"matcher":"toContain","negate":true,"expected":"Stopped:"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"assistant"},{"matcher":"toBe","negate":false,"expected":"Provider selector fixed."}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:960:3: emits content_rollback when a generation is discarded so live accumulators drop the garbage
+// packages/gateway/src/tools/agent-loop.test.ts:965:3: emits content_rollback when a generation is discarded so live accumulators drop the garbage
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_960_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_965_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_960_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_965_3"#,
         r#"[{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":"Provider selector fixed."},{"matcher":"toContain","negate":true,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1023:3: drops the run-up into the loop instead of replaying it to the resample
+// packages/gateway/src/tools/agent-loop.test.ts:1028:3: drops the run-up into the loop instead of replaying it to the resample
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1023_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1028_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1023_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1028_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"Provider selector fixed."},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1074:3: stops continuing a truncated turn once the reasoning loops across rounds
+// packages/gateway/src/tools/agent-loop.test.ts:1079:3: stops continuing a truncated turn once the reasoning loops across rounds
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1074_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1079_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1074_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1079_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"AB"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1118:3: varies ollama sampling on the resample so the retry can't replay the loop
+// packages/gateway/src/tools/agent-loop.test.ts:1123:3: varies ollama sampling on the resample so the retry can't replay the loop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1118_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1123_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1118_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1123_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeUndefined","negate":false},{"matcher":"toBeGreaterThan","negate":false,"expected":0.8},{"matcher":"toBe","negate":false,"expected":"number"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1170:3: inserts synthetic tool results before a user turn when a tool call was interrupted
+// packages/gateway/src/tools/agent-loop.test.ts:1175:3: inserts synthetic tool results before a user turn when a tool call was interrupted
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1170_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1175_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1170_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1175_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":["system","assistant","tool","user"]},{"matcher":"toMatchObject","negate":false,"expected":{"role":"tool","tool_call_id":"call-1","name":"execute"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1187:3: preserves a completed tool call and result at the history tail
+// packages/gateway/src/tools/agent-loop.test.ts:1192:3: preserves a completed tool call and result at the history tail
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1187_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1192_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1187_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1192_3"#,
         r#"[{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1205:3: drops orphaned tool results left behind by context pruning
+// packages/gateway/src/tools/agent-loop.test.ts:1210:3: drops orphaned tool results left behind by context pruning
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1205_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1210_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1205_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1210_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":[{"role":"system","content":"system"},{"role":"user","content":"next"}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1222:3: replaces pruned turns with a structured summary
+// packages/gateway/src/tools/agent-loop.test.ts:1227:3: replaces pruned turns with a structured summary
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1222_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1227_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1222_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1227_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"[conversation-summary]"},{"matcher":"toContain","negate":false,"expected":"Goal:"},{"matcher":"toContain","negate":false,"expected":"Constraints:"},{"matcher":"toContain","negate":false,"expected":"Decisions:"},{"matcher":"toContain","negate":false,"expected":"Files:"},{"matcher":"toContain","negate":false,"expected":"Progress:"},{"matcher":"toContain","negate":false,"expected":"Next steps:"},{"matcher":"toContain","negate":false,"expected":"Keep implementation minimal"},{"matcher":"toContain","negate":false,"expected":"deterministic structured summaries"},{"matcher":"toContain","negate":false,"expected":"packages/gateway/src/tools/agent-loop.ts"},{"matcher":"toContain","negate":false,"expected":"Tool file.read"},{"matcher":"toContain","negate":false,"expected":"Run the focused agent-loop tests next"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"Please continue with the current implementation."}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1270:3: drops transient references without copying recalled content into the conversation summary
+// packages/gateway/src/tools/agent-loop.test.ts:1275:3: drops transient references without copying recalled content into the conversation summary
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1270_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1275_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1270_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1275_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1290:3: re-injects the latest substantive user task when the tail is a bare continuation
+// packages/gateway/src/tools/agent-loop.test.ts:1295:3: re-injects the latest substantive user task when the tail is a bare continuation
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1290_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1295_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1290_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1295_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"[conversation-summary]"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"continue?"}},{"matcher":"toBeDefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1327:3: keeps oversized tool results verbatim — compaction only fires at the high trigger
+// packages/gateway/src/tools/agent-loop.test.ts:1332:3: keeps oversized tool results verbatim — compaction only fires at the high trigger
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1327_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1332_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1327_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1332_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1353:3: does not re-inject when the tail user message is already substantive
+// packages/gateway/src/tools/agent-loop.test.ts:1358:3: does not re-inject when the tail user message is already substantive
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1353_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1358_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1353_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1358_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"role":"user","content":"now run the focused tests and report the results please"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1381:3: tracks only actual retries when transient failures exhaust the budget
+// packages/gateway/src/tools/agent-loop.test.ts:1386:3: tracks only actual retries when transient failures exhaust the budget
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1381_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1386_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1381_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1386_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":false,"message":"503 service unavailable"}},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1396:3: does not retry non-transient failures
+// packages/gateway/src/tools/agent-loop.test.ts:1401:3: does not retry non-transient failures
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1396_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1401_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1396_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1401_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1414:3: turns a thrown tool error into a failed result instead of rejecting
+// packages/gateway/src/tools/agent-loop.test.ts:1419:3: turns a thrown tool error into a failed result instead of rejecting
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1414_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1419_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1414_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1419_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":false,"expected":"ENOENT: no such file or directory"},{"matcher":"toMatchObject","negate":false,"expected":{"role":"tool","tool_call_id":"throwing-case"}},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1434:3: retries a thrown transient error and succeeds on a later attempt
+// packages/gateway/src/tools/agent-loop.test.ts:1439:3: retries a thrown transient error and succeeds on a later attempt
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1434_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1439_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1434_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1439_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"message":"recovered"}},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1452:3: normalizes a malformed tool result rather than throwing on it
+// packages/gateway/src/tools/agent-loop.test.ts:1457:3: normalizes a malformed tool result rather than throwing on it
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1452_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1457_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1452_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1457_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"message":""}},{"matcher":"toThrow","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1465:3: stops retrying promptly once the signal aborts
+// packages/gateway/src/tools/agent-loop.test.ts:1470:3: stops retrying promptly once the signal aborts
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1465_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1470_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1465_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1470_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"message":"Cancelled"}},{"matcher":"toBeLessThan","negate":false,"expected":400}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1489:3: matches genuine transient errors
+// packages/gateway/src/tools/agent-loop.test.ts:1494:3: matches genuine transient errors
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1489_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1494_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1489_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1494_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1504:3: ignores digits and prose that merely look transient
+// packages/gateway/src/tools/agent-loop.test.ts:1509:3: ignores digits and prose that merely look transient
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1504_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1509_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1504_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1509_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1516:3: does not retry on transient-looking text buried deep in captured output
-#[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1516_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1516_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":false}]"#,
-    );
-}
-
-// packages/gateway/src/tools/agent-loop.test.ts:1521:3: treats a missing message as non-transient
+// packages/gateway/src/tools/agent-loop.test.ts:1521:3: does not retry on transient-looking text buried deep in captured output
 #[test]
 fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1521_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
         r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1521_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1526:3: treats a missing message as non-transient
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1526_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1526_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1528:3: keeps sibling tool results when one parallel call throws
+// packages/gateway/src/tools/agent-loop.test.ts:1533:3: keeps sibling tool results when one parallel call throws
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1528_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1533_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1528_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1533_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toEqual","negate":false,"expected":["call-a","call-b"]},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":false,"expected":"provider exploded"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1598:3: recovers when the provider returns an empty completion after a successful tool
+// packages/gateway/src/tools/agent-loop.test.ts:1657:3: continues after a clean stop with a progress update: %s
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1598_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each0() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1598_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each0"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["file.read","file.write"]},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContainEqual","negate":false,"expected":{"type":"content_rollback","contentLength":0,"segments":1}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"finish","finishReason":"stop"}}}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1657:3: continues after a clean stop with a progress update: %s
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each1"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["file.read","file.write"]},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContainEqual","negate":false,"expected":{"type":"content_rollback","contentLength":0,"segments":1}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"finish","finishReason":"stop"}}}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1657:3: continues after a clean stop with a progress update: %s
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each2() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1657_3_each2"#,
+        r#"[{"matcher":"toEqual","negate":false,"expected":["file.read","file.write"]},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toContainEqual","negate":false,"expected":{"type":"content_rollback","contentLength":0,"segments":1}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"finish","finishReason":"stop"}}}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1677:3: retries a transient unterminated response after rolling back partial output (with tool delta: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each0"#,
+        r#"[{"matcher":"toContainEqual","negate":false,"expected":{"__jait_matcher":"objectContaining","value":{"type":"provider_retry","reason":"transport","attempt":1}}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"eof","finishReason":null}}},{"matcher":"toEqual","negate":false,"expected":["file.read"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1677:3: retries a transient unterminated response after rolling back partial output (with tool delta: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1677_3_each1"#,
+        r#"[{"matcher":"toContainEqual","negate":false,"expected":{"__jait_matcher":"objectContaining","value":{"type":"provider_retry","reason":"transport","attempt":1}}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"eof","finishReason":null}}},{"matcher":"toEqual","negate":false,"expected":["file.read"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."},{"matcher":"toBe","negate":false,"expected":"Updated example.txt."}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1696:3: reports an unterminated response as incomplete after transport retries are exhausted (with tool delta: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each0"#,
+        r#"[{"matcher":"toContainEqual","negate":false,"expected":{"type":"error","message":{"__jait_matcher":"textPattern","expr":{"id":33,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"s"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"r"},{"id":3,"kind":"char","value":"e"},{"id":4,"kind":"char","value":"a"},{"id":5,"kind":"char","value":"m"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"c"},{"id":8,"kind":"char","value":"l"},{"id":9,"kind":"char","value":"o"},{"id":10,"kind":"char","value":"s"},{"id":11,"kind":"char","value":"e"},{"id":12,"kind":"char","value":"d"},{"id":14,"kind":"repeat","node":{"id":13,"kind":"any"},"min":0,"max":null},{"id":15,"kind":"char","value":"t"},{"id":16,"kind":"char","value":"u"},{"id":17,"kind":"char","value":"r"},{"id":18,"kind":"char","value":"n"},{"id":19,"kind":"char","value":" "},{"id":20,"kind":"char","value":"i"},{"id":21,"kind":"char","value":"s"},{"id":22,"kind":"char","value":" "},{"id":23,"kind":"char","value":"i"},{"id":24,"kind":"char","value":"n"},{"id":25,"kind":"char","value":"c"},{"id":26,"kind":"char","value":"o"},{"id":27,"kind":"char","value":"m"},{"id":28,"kind":"char","value":"p"},{"id":29,"kind":"char","value":"l"},{"id":30,"kind":"char","value":"e"},{"id":31,"kind":"char","value":"t"},{"id":32,"kind":"char","value":"e"}]},"flags":"i"}}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"eof","finishReason":null}}},{"matcher":"toEqual","negate":false,"expected":["file.read"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toContain","negate":true,"expected":"Building now"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1696:3: reports an unterminated response as incomplete after transport retries are exhausted (with tool delta: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1696_3_each1"#,
+        r#"[{"matcher":"toContainEqual","negate":false,"expected":{"type":"error","message":{"__jait_matcher":"textPattern","expr":{"id":33,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"s"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"r"},{"id":3,"kind":"char","value":"e"},{"id":4,"kind":"char","value":"a"},{"id":5,"kind":"char","value":"m"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"c"},{"id":8,"kind":"char","value":"l"},{"id":9,"kind":"char","value":"o"},{"id":10,"kind":"char","value":"s"},{"id":11,"kind":"char","value":"e"},{"id":12,"kind":"char","value":"d"},{"id":14,"kind":"repeat","node":{"id":13,"kind":"any"},"min":0,"max":null},{"id":15,"kind":"char","value":"t"},{"id":16,"kind":"char","value":"u"},{"id":17,"kind":"char","value":"r"},{"id":18,"kind":"char","value":"n"},{"id":19,"kind":"char","value":" "},{"id":20,"kind":"char","value":"i"},{"id":21,"kind":"char","value":"s"},{"id":22,"kind":"char","value":" "},{"id":23,"kind":"char","value":"i"},{"id":24,"kind":"char","value":"n"},{"id":25,"kind":"char","value":"c"},{"id":26,"kind":"char","value":"o"},{"id":27,"kind":"char","value":"m"},{"id":28,"kind":"char","value":"p"},{"id":29,"kind":"char","value":"l"},{"id":30,"kind":"char","value":"e"},{"id":31,"kind":"char","value":"t"},{"id":32,"kind":"char","value":"e"}]},"flags":"i"}}},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"eof","finishReason":null}}},{"matcher":"toEqual","negate":false,"expected":["file.read"]},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toContain","negate":true,"expected":"Building now"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1720:3: resets the transport retry counter after a healthy round so long turns survive spaced blips
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1720_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1720_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"Finished cleanly after spaced drops."},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1739:3: accepts a forced answer-only response after a 24-round read streak even when todos remain open
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1739_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1739_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":"Summary of all 24 findings with next steps."},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1769:3: accepts a substantive [DONE]-terminated answer
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1769_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1769_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"The file already has the requested content."},{"matcher":"toMatchObject","negate":false,"expected":{"streamEnd":{"kind":"done","finishReason":null}}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1780:3: allows an open plan to stop only for a stated dependency (blocked: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each0() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each0"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1780:3: allows an open plan to stop only for a stated dependency (blocked: %s)
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each1() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1780_3_each1"#,
+        r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1804:3: bounds recovery when the model repeatedly stops with a progress update
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1804_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1804_3"#,
+        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":4},{"matcher":"toHaveBeenCalledOnce","negate":false},{"matcher":"toContainEqual","negate":false,"expected":{"type":"error","message":{"__jait_matcher":"textPattern","expr":{"id":34,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"s"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"},{"id":7,"kind":"char","value":" "},{"id":8,"kind":"char","value":"b"},{"id":9,"kind":"char","value":"e"},{"id":10,"kind":"char","value":"f"},{"id":11,"kind":"char","value":"o"},{"id":12,"kind":"char","value":"r"},{"id":13,"kind":"char","value":"e"},{"id":15,"kind":"repeat","node":{"id":14,"kind":"any"},"min":0,"max":null},{"id":16,"kind":"char","value":"t"},{"id":17,"kind":"char","value":"u"},{"id":18,"kind":"char","value":"r"},{"id":19,"kind":"char","value":"n"},{"id":20,"kind":"char","value":" "},{"id":21,"kind":"char","value":"i"},{"id":22,"kind":"char","value":"s"},{"id":23,"kind":"char","value":" "},{"id":24,"kind":"char","value":"i"},{"id":25,"kind":"char","value":"n"},{"id":26,"kind":"char","value":"c"},{"id":27,"kind":"char","value":"o"},{"id":28,"kind":"char","value":"m"},{"id":29,"kind":"char","value":"p"},{"id":30,"kind":"char","value":"l"},{"id":31,"kind":"char","value":"e"},{"id":32,"kind":"char","value":"t"},{"id":33,"kind":"char","value":"e"}]},"flags":"i"}}}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:1821:3: recovers when the provider returns an empty completion after a successful tool
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"Deployment finished and verified."},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant","content":"Deployment finished and verified."}},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1669:3: gracefully falls back with a persisted answer when empty post-tool completions exhaust recovery
+// packages/gateway/src/tools/agent-loop.test.ts:1892:3: gracefully falls back with a persisted answer when empty post-tool completions exhaust recovery
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1669_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1892_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1669_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1892_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":4},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"session-empty-exhausted"},{"matcher":"toBe","negate":false,"expected":"assistant"},{"matcher":"toContain","negate":false,"expected":"the last tool step did finish"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"file.read"},{"matcher":"toContain","negate":false,"expected":"Tool completed"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant"}},{"matcher":"toContain","negate":false,"expected":"last tool step did finish"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1748:3: continues with a follow-up round when steering arrives during a final text response
+// packages/gateway/src/tools/agent-loop.test.ts:1971:3: continues with a follow-up round when steering arrives during a final text response
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1748_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1971_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1748_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1971_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"Initial answer. Steered follow-up."},{"matcher":"toEqual","negate":false,"expected":[{"type":"text","content":"Initial answer."},{"type":"steering","content":"Adjust the answer now"},{"type":"text","content":" Steered follow-up."}]},{"matcher":"toContainEqual","negate":false,"expected":{"type":"steering","message":"Adjust the answer now","deferred":true}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1821:3: keeps internal steering hidden when received %s
+// packages/gateway/src/tools/agent-loop.test.ts:2044:3: keeps internal steering hidden when received %s
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each0() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each0() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each0"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"private command output"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"hidden":true}}]"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each0"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"[STEERING]"},{"matcher":"toContainEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"hidden":true}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1821:3: keeps internal steering hidden when received %s
+// packages/gateway/src/tools/agent-loop.test.ts:2044:3: keeps internal steering hidden when received %s
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each1() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each1() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1821_3_each1"#,
-        r#"[{"matcher":"toHaveLength","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"private command output"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"hidden":true}}]"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2044_3_each1"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"[STEERING]"},{"matcher":"toContainEqual","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toContain","negate":true,"expected":"private command output"},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"hidden":true}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1867:3: calls onPersist exactly once and reports persisted=true on normal completion
+// packages/gateway/src/tools/agent-loop.test.ts:2091:3: calls onPersist exactly once and reports persisted=true on normal completion
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1867_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2091_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1867_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2091_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Hello world"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant","content":"Hello world"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1915:3: emits a swarm mode notice without forcing any tool call
+// packages/gateway/src/tools/agent-loop.test.ts:2139:3: emits a swarm mode notice without forcing any tool call
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1915_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2139_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1915_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2139_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"type":"mode_notice","mode":"swarm"}},{"matcher":"toBe","negate":false,"expected":"No specialists needed for this."},{"matcher":"toHaveLength","negate":false,"expected":0}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:1961:3: runs specialist agent.spawn calls the model recommends concurrently
+// packages/gateway/src/tools/agent-loop.test.ts:2185:3: runs specialist agent.spawn calls the model recommends concurrently
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1961_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2185_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_1961_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2185_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"type":"mode_notice","mode":"swarm"}},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"Swarm complete."},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toMatchObject","negate":false,"expected":{"tool":"agent.spawn","ok":true}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2033:3: blocks implementation tools the coordinator tries to use directly, forcing delegation
+// packages/gateway/src/tools/agent-loop.test.ts:2257:3: blocks implementation tools the coordinator tries to use directly, forcing delegation
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2033_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2257_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2033_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2257_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toMatchObject","negate":false,"expected":{"tool":"edit","ok":false}},{"matcher":"toContain","negate":false,"expected":"not available to the Swarm coordinator"},{"matcher":"toContain","negate":false,"expected":"agent tool"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2099:3: gives concurrent agent.spawn calls a shared swarm round id, but not a solo call
+// packages/gateway/src/tools/agent-loop.test.ts:2323:3: gives concurrent agent.spawn calls a shared swarm round id, but not a solo call
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2099_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2323_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2099_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2323_3"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBeTruthy","negate":false},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBeUndefined","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2225:3: forces delegation once the coordinator has made several direct reads without ever calling agent
+// packages/gateway/src/tools/agent-loop.test.ts:2449:3: forces delegation once the coordinator has made several direct reads without ever calling agent
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2225_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2449_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2225_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2449_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Investigation done."},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2327:3: auto-continues when a text response is cut off by finish_reason=length
+// packages/gateway/src/tools/agent-loop.test.ts:2551:3: auto-continues when a text response is cut off by finish_reason=length
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2327_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2551_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2327_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2551_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"Part one and part two."},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2476:3: learns an endpoint context limit after a tool call and budgets future chats before sending
+// packages/gateway/src/tools/agent-loop.test.ts:2700:3: learns an endpoint context limit after a tool call and budgets future chats before sending
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2476_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2700_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2476_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2700_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Here is what I found."},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBeLessThan","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":{"__jait_matcher":"arrayContaining","value":[{"role":"system","content":{"__jait_observed":0}},{"role":"user","content":{"__jait_observed":1}},{"__jait_matcher":"objectContaining","value":{"role":"tool","tool_call_id":"facts","content":{"__jait_matcher":"stringContaining","value":"evidence tail"}}}]},"hybrid":true},{"matcher":"toBe","negate":false,"expected":"Here is what I found."},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"Here is what I found."},{"matcher":"toHaveLength","negate":false,"expected":3},{"matcher":"toBeGreaterThan","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Here is what I found."},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2540:3: quarantines a ping-pong loop and lets the provider recover
+// packages/gateway/src/tools/agent-loop.test.ts:2764:3: quarantines a ping-pong loop and lets the provider recover
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2540_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2764_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2540_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2764_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBeLessThan","negate":false,"expected":40},{"matcher":"toBe","negate":false,"expected":"Recovered from the ping-pong loop."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":36,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"},{"id":7,"kind":"char","value":":"},{"id":8,"kind":"char","value":" "},{"id":9,"kind":"char","value":"r"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"p"},{"id":12,"kind":"char","value":"e"},{"id":13,"kind":"char","value":"a"},{"id":14,"kind":"char","value":"t"},{"id":15,"kind":"char","value":"e"},{"id":16,"kind":"char","value":"d"},{"id":17,"kind":"char","value":" "},{"id":18,"kind":"char","value":"t"},{"id":19,"kind":"char","value":"h"},{"id":20,"kind":"char","value":"e"},{"id":21,"kind":"char","value":" "},{"id":22,"kind":"char","value":"s"},{"id":23,"kind":"char","value":"a"},{"id":24,"kind":"char","value":"m"},{"id":25,"kind":"char","value":"e"},{"id":26,"kind":"char","value":" "},{"id":27,"kind":"char","value":"t"},{"id":28,"kind":"char","value":"o"},{"id":29,"kind":"char","value":"o"},{"id":30,"kind":"char","value":"l"},{"id":31,"kind":"char","value":" "},{"id":32,"kind":"char","value":"c"},{"id":33,"kind":"char","value":"a"},{"id":34,"kind":"char","value":"l"},{"id":35,"kind":"char","value":"l"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2605:3: stops re-running a call that keeps returning the identical error
+// packages/gateway/src/tools/agent-loop.test.ts:2829:3: stops re-running a call that keeps returning the identical error
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2605_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2829_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2605_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2829_3"#,
         r#"[{"matcher":"toBeLessThanOrEqual","negate":false,"expected":3},{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toContain","negate":false,"expected":"ripgrep is unavailable"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2670:3: bounds total repeats of one call even when the model ignores every nudge
+// packages/gateway/src/tools/agent-loop.test.ts:2894:3: bounds total repeats of one call even when the model ignores every nudge
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2670_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2894_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2670_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2894_3"#,
         r#"[{"matcher":"toBeLessThanOrEqual","negate":false,"expected":10}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2724:3: without maxRounds, ends normally when the model answers before the safety backstop
+// packages/gateway/src/tools/agent-loop.test.ts:2948:3: without maxRounds, ends normally when the model answers before the safety backstop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2724_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2948_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2724_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2948_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":"All done."}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2781:3: does not flag a legitimate multi-file read sequence
+// packages/gateway/src/tools/agent-loop.test.ts:3005:3: does not flag a legitimate multi-file read sequence
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2781_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3005_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2781_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3005_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Read all files."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},"flags":""}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2831:3: redirects a range-jitter read loop before it can consume the turn
+// packages/gateway/src/tools/agent-loop.test.ts:3055:3: redirects a range-jitter read loop before it can consume the turn
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2831_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3055_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2831_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3055_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBeLessThan","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Recovered after the redundant reads were blocked."}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2900:3: tolerates a handful of defensive re-reads without stopping (regression: two near-identical code blocks)
+// packages/gateway/src/tools/agent-loop.test.ts:3124:3: tolerates a handful of defensive re-reads without stopping (regression: two near-identical code blocks)
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2900_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3124_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2900_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3124_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":"Verified both handlers are patched."}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:2963:3: does not flag sequential non-overlapping reads that grow through a file
+// packages/gateway/src/tools/agent-loop.test.ts:3187:3: does not flag sequential non-overlapping reads that grow through a file
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2963_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3187_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_2963_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3187_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"Read the whole file."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":7,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"}]},"flags":""}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3021:3: quarantines an ignored duplicate call, continues with another tool, then restores it
+// packages/gateway/src/tools/agent-loop.test.ts:3245:3: quarantines an ignored duplicate call, continues with another tool, then restores it
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3021_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3245_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3021_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3245_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Recovered with a different approach."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":36,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"},{"id":7,"kind":"char","value":":"},{"id":8,"kind":"char","value":" "},{"id":9,"kind":"char","value":"r"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"p"},{"id":12,"kind":"char","value":"e"},{"id":13,"kind":"char","value":"a"},{"id":14,"kind":"char","value":"t"},{"id":15,"kind":"char","value":"e"},{"id":16,"kind":"char","value":"d"},{"id":17,"kind":"char","value":" "},{"id":18,"kind":"char","value":"t"},{"id":19,"kind":"char","value":"h"},{"id":20,"kind":"char","value":"e"},{"id":21,"kind":"char","value":" "},{"id":22,"kind":"char","value":"s"},{"id":23,"kind":"char","value":"a"},{"id":24,"kind":"char","value":"m"},{"id":25,"kind":"char","value":"e"},{"id":26,"kind":"char","value":" "},{"id":27,"kind":"char","value":"t"},{"id":28,"kind":"char","value":"o"},{"id":29,"kind":"char","value":"o"},{"id":30,"kind":"char","value":"l"},{"id":31,"kind":"char","value":" "},{"id":32,"kind":"char","value":"c"},{"id":33,"kind":"char","value":"a"},{"id":34,"kind":"char","value":"l"},{"id":35,"kind":"char","value":"l"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"expected":["read","read","read","search"]},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3112:3: keeps quarantining and recovers when a provider calls an unavailable tool
+// packages/gateway/src/tools/agent-loop.test.ts:3336:3: keeps quarantining and recovers when a provider calls an unavailable tool
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3112_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3336_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3112_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3336_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":7},{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Recovered after the unavailable call was rejected."},{"matcher":"toContain","negate":true,"expected":"Stopped:"},{"matcher":"toContain","negate":true,"expected":"DSML"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3180:3: steers a turn that replays the same thinking + same rejected tool call every round, then stops as a backstop
+// packages/gateway/src/tools/agent-loop.test.ts:3404:3: steers a turn that replays the same thinking + same rejected tool call every round, then stops as a backstop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3180_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3404_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3180_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3404_3"#,
         r#"[{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":5},{"matcher":"toBeLessThan","negate":false,"expected":12},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":2},{"matcher":"toBeLessThan","negate":false,"expected":12},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":4,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"n"},{"id":1,"kind":"char","value":"o"},{"id":2,"kind":"char","value":"p"},{"id":3,"kind":"char","value":"e"}]},"flags":""}},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":13,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"r"},{"id":1,"kind":"char","value":"e"},{"id":2,"kind":"char","value":"s"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"o"},{"id":5,"kind":"char","value":"n"},{"id":6,"kind":"char","value":"s"},{"id":7,"kind":"char","value":"e"},{"id":12,"kind":"alt","nodes":[{"id":9,"kind":"seq","nodes":[{"id":8,"kind":"class","items":[{"category":"W"}],"negate":false}]},{"id":11,"kind":"seq","nodes":[{"id":10,"kind":"end"}]}]}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3292:3: lets the model recover after being steered out of a replay loop instead of stopping
+// packages/gateway/src/tools/agent-loop.test.ts:3516:3: lets the model recover after being steered out of a replay loop instead of stopping
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3292_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3516_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3292_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3516_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toContain","negate":false,"expected":"Fixed the streaming issue"},{"matcher":"toBeGreaterThanOrEqual","negate":false,"expected":4}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3399:3: executes an identical tool call only once when the provider repeats it within one round
+// packages/gateway/src/tools/agent-loop.test.ts:3623:3: executes an identical tool call only once when the provider repeats it within one round
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3399_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3623_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3399_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3623_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBe","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3458:3: quarantines a repeated call hidden inside otherwise changing tool batches
+// packages/gateway/src/tools/agent-loop.test.ts:3682:3: quarantines a repeated call hidden inside otherwise changing tool batches
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3458_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3682_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3458_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3682_3"#,
         r#"[{"matcher":"toBeLessThan","negate":false,"expected":40},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Recovered from the changing batch loop."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":36,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"},{"id":7,"kind":"char","value":":"},{"id":8,"kind":"char","value":" "},{"id":9,"kind":"char","value":"r"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"p"},{"id":12,"kind":"char","value":"e"},{"id":13,"kind":"char","value":"a"},{"id":14,"kind":"char","value":"t"},{"id":15,"kind":"char","value":"e"},{"id":16,"kind":"char","value":"d"},{"id":17,"kind":"char","value":" "},{"id":18,"kind":"char","value":"t"},{"id":19,"kind":"char","value":"h"},{"id":20,"kind":"char","value":"e"},{"id":21,"kind":"char","value":" "},{"id":22,"kind":"char","value":"s"},{"id":23,"kind":"char","value":"a"},{"id":24,"kind":"char","value":"m"},{"id":25,"kind":"char","value":"e"},{"id":26,"kind":"char","value":" "},{"id":27,"kind":"char","value":"t"},{"id":28,"kind":"char","value":"o"},{"id":29,"kind":"char","value":"o"},{"id":30,"kind":"char","value":"l"},{"id":31,"kind":"char","value":" "},{"id":32,"kind":"char","value":"c"},{"id":33,"kind":"char","value":"a"},{"id":34,"kind":"char","value":"l"},{"id":35,"kind":"char","value":"l"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3531:3: continues through an invisible checkpoint when the caller omits maxRounds
+// packages/gateway/src/tools/agent-loop.test.ts:3755:3: continues through an invisible checkpoint when the caller omits maxRounds
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3531_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3755_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3531_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3755_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Finished too late."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":12,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"P"},{"id":1,"kind":"char","value":"a"},{"id":2,"kind":"char","value":"u"},{"id":3,"kind":"char","value":"s"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"d"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"a"},{"id":8,"kind":"char","value":"f"},{"id":9,"kind":"char","value":"t"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"r"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":81},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3583:3: compacts completed work inside the active turn before context pressure causes a duplicate-call loop
+// packages/gateway/src/tools/agent-loop.test.ts:3807:3: compacts completed work inside the active turn before context pressure causes a duplicate-call loop
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3583_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3807_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3583_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3807_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Recovered from the long investigation."},{"matcher":"toMatch","negate":true,"expected":{"__jait_matcher":"textPattern","expr":{"id":36,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"S"},{"id":1,"kind":"char","value":"t"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"p"},{"id":4,"kind":"char","value":"p"},{"id":5,"kind":"char","value":"e"},{"id":6,"kind":"char","value":"d"},{"id":7,"kind":"char","value":":"},{"id":8,"kind":"char","value":" "},{"id":9,"kind":"char","value":"r"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"p"},{"id":12,"kind":"char","value":"e"},{"id":13,"kind":"char","value":"a"},{"id":14,"kind":"char","value":"t"},{"id":15,"kind":"char","value":"e"},{"id":16,"kind":"char","value":"d"},{"id":17,"kind":"char","value":" "},{"id":18,"kind":"char","value":"t"},{"id":19,"kind":"char","value":"h"},{"id":20,"kind":"char","value":"e"},{"id":21,"kind":"char","value":" "},{"id":22,"kind":"char","value":"s"},{"id":23,"kind":"char","value":"a"},{"id":24,"kind":"char","value":"m"},{"id":25,"kind":"char","value":"e"},{"id":26,"kind":"char","value":" "},{"id":27,"kind":"char","value":"t"},{"id":28,"kind":"char","value":"o"},{"id":29,"kind":"char","value":"o"},{"id":30,"kind":"char","value":"l"},{"id":31,"kind":"char","value":" "},{"id":32,"kind":"char","value":"c"},{"id":33,"kind":"char","value":"a"},{"id":34,"kind":"char","value":"l"},{"id":35,"kind":"char","value":"l"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3672:3: does not quarantine a re-read whose earlier result compaction erased
+// packages/gateway/src/tools/agent-loop.test.ts:3896:3: finishes after compaction using an earlier correction and archived verification evidence
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3672_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3896_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3672_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3896_3"#,
+        r#"[{"matcher":"toBeGreaterThan","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"Confirmed the original checksum and the successful verification."}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:3974:3: does not quarantine a re-read whose earlier result compaction erased
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3974_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3974_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBe","negate":false,"expected":6},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3764:3: keeps tool results verbatim below the Codex-style trigger — no lossy truncation
+// packages/gateway/src/tools/agent-loop.test.ts:4066:3: keeps tool results verbatim below the Codex-style trigger — no lossy truncation
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3764_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4066_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3764_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4066_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBeGreaterThan","negate":false,"expected":1},{"matcher":"toContain","negate":true,"expected":"compacted for context"},{"matcher":"toContain","negate":true,"expected":"[active-turn-summary]"},{"matcher":"toContain","negate":true,"expected":"[conversation-summary]"},{"matcher":"toHaveLength","negate":false,"expected":8},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3836:3: keeps explicit round budgets bounded for specialist runs
+// packages/gateway/src/tools/agent-loop.test.ts:4138:3: keeps explicit round budgets bounded for specialist runs
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3836_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4138_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3836_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4138_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatch","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":26,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"P"},{"id":1,"kind":"char","value":"a"},{"id":2,"kind":"char","value":"u"},{"id":3,"kind":"char","value":"s"},{"id":4,"kind":"char","value":"e"},{"id":5,"kind":"char","value":"d"},{"id":6,"kind":"char","value":" "},{"id":7,"kind":"char","value":"a"},{"id":8,"kind":"char","value":"f"},{"id":9,"kind":"char","value":"t"},{"id":10,"kind":"char","value":"e"},{"id":11,"kind":"char","value":"r"},{"id":12,"kind":"char","value":" "},{"id":13,"kind":"char","value":"2"},{"id":14,"kind":"char","value":" "},{"id":15,"kind":"char","value":"t"},{"id":16,"kind":"char","value":"o"},{"id":17,"kind":"char","value":"o"},{"id":18,"kind":"char","value":"l"},{"id":19,"kind":"char","value":" "},{"id":20,"kind":"char","value":"r"},{"id":21,"kind":"char","value":"o"},{"id":22,"kind":"char","value":"u"},{"id":23,"kind":"char","value":"n"},{"id":24,"kind":"char","value":"d"},{"id":25,"kind":"char","value":"s"}]},"flags":""}},{"matcher":"toBe","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3879:3: caps the thinking persisted to history so long reasoning blocks don't grow context unboundedly
+// packages/gateway/src/tools/agent-loop.test.ts:4181:3: caps the thinking persisted to history so long reasoning blocks don't grow context unboundedly
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3879_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4181_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3879_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4181_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBeDefined","negate":false},{"matcher":"toBeGreaterThan","negate":false,"expected":4000},{"matcher":"toBe","negate":false,"expected":4001},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3951:3: preserves DeepSeek reasoning during a text-only length continuation
+// packages/gateway/src/tools/agent-loop.test.ts:4253:3: preserves DeepSeek reasoning during a text-only length continuation
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3951_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4253_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3951_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4253_3"#,
         r#"[{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:3969:3: replays DeepSeek reasoning verbatim through a real tool round
+// packages/gateway/src/tools/agent-loop.test.ts:4271:3: replays DeepSeek reasoning verbatim through a real tool round
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3969_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4271_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_3969_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4271_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Done."},{"matcher":"toBeDefined","negate":false},{"matcher":"toBeGreaterThan","negate":false,"expected":4000},{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toBe","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4040:3: recovers instead of stopping when a thinking-only round repeats the same reasoning verbatim
+// packages/gateway/src/tools/agent-loop.test.ts:4342:3: recovers instead of stopping when a thinking-only round repeats the same reasoning verbatim
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4040_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4342_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4040_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4342_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":3},{"matcher":"toBe","negate":false,"expected":"Recovered after the repeated reasoning was rejected."},{"matcher":"toContain","negate":true,"expected":"Stopped:"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4101:3: finishes with a persisted fallback answer when a round streams only timing-noise reasoning like 25.0s
+// packages/gateway/src/tools/agent-loop.test.ts:4403:3: finishes with a persisted fallback answer when a round streams only timing-noise reasoning like 25.0s
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4101_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4403_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4101_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4403_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"reasoning without a final answer"},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"assistant"},{"matcher":"toContain","negate":false,"expected":"reasoning without a final answer"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"role":"assistant"}},{"matcher":"toContain","negate":false,"expected":"reasoning without a final answer"}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4161:3: feeds answer-less reasoning back as an assistant turn so the retry request differs
+// packages/gateway/src/tools/agent-loop.test.ts:4463:3: feeds answer-less reasoning back as an assistant turn so the retry request differs
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4161_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4463_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4161_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4463_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"Here is the answer."},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toBe","negate":true,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"produced reasoning but no answer"},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4273:5: adds configured recovery advice without bypassing the forced-answer guard
+// packages/gateway/src/tools/agent-loop.test.ts:4575:5: adds configured recovery advice without bypassing the forced-answer guard
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4273_5() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4575_5() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4273_5"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4575_5"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Here is what I found."}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4282:5: withholds tools to force an answer when nothing changes for many rounds
+// packages/gateway/src/tools/agent-loop.test.ts:4584:5: withholds tools to force an answer when nothing changes for many rounds
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4282_5() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4584_5() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4282_5"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4584_5"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"Here is what I found."},{"matcher":"toBeLessThan","negate":false,"expected":30}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4294:5: re-anchors on the goal once, not once per round
+// packages/gateway/src/tools/agent-loop.test.ts:4596:5: re-anchors on the goal once, not once per round
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4294_5() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4596_5() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4294_5"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4596_5"#,
         r#"[{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4305:5: keeps a single live copy of the periodic reminder instead of stacking one every 4 rounds
+// packages/gateway/src/tools/agent-loop.test.ts:4607:5: keeps a single live copy of the periodic reminder instead of stacking one every 4 rounds
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4305_5() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4607_5() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4305_5"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4607_5"#,
         r#"[{"matcher":"toBeTruthy","negate":false},{"matcher":"toHaveLength","negate":false,"expected":1}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4321:3: re-executes the original tool and replaces its history entry
+// packages/gateway/src/tools/agent-loop.test.ts:4623:3: re-executes the original tool and replaces its history entry
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4321_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4623_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4321_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4623_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":true,"message":"ok","data":{"stdout":"test"}}},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"message":"ok","data":{"stdout":"test"},"retryCount":1}},{"matcher":"toEqual","negate":false,"dynamic":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4366:3: returns a not found error for unknown call ids
+// packages/gateway/src/tools/agent-loop.test.ts:4668:3: returns a not found error for unknown call ids
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4366_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4668_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4366_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4668_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"ok":false,"message":"Tool call missing-call not found"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4381:3: prefers the exact registered identity and records sorted collision claimants
+// packages/gateway/src/tools/agent-loop.test.ts:4683:3: prefers the exact registered identity and records sorted collision claimants
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4381_3() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4683_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4381_3"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4683_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":"coverage_identity_tool"},{"matcher":"toBe","negate":false,"expected":"coverage_identity_tool"},{"matcher":"toContainEqual","negate":false,"expected":{"providerName":"coverage_identity_tool","internalNames":["coverage.identity.tool","coverage.identity_tool","coverage_identity_tool"]}}]"#,
     );
 }
 
-// packages/gateway/src/tools/agent-loop.test.ts:4392:1: preserves queued steering metadata when draining a tool-round boundary
+// packages/gateway/src/tools/agent-loop.test.ts:4727:3: defers a final answer while a background execution runs and READY work remains
 #[test]
-fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4392_1() {
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4727_3() {
     tail_assertions::check(
         r#"gateway-src-tools-agent-loop-test-b195b7af"#,
-        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4392_1"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4727_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":6},{"matcher":"toContain","negate":false,"expected":"file.write"},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"All ready work is done; the build is still running."},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:4771:3: answers repeated unchanged terminal polls locally instead of executing or quarantining them
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4771_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4771_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"Build still running; no other work remains."},{"matcher":"toBe","negate":false,"expected":false}]"#,
+    );
+}
+
+// packages/gateway/src/tools/agent-loop.test.ts:4803:1: preserves queued steering metadata when draining a tool-round boundary
+#[test]
+fn tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4803_1() {
+    tail_assertions::check(
+        r#"gateway-src-tools-agent-loop-test-b195b7af"#,
+        r#"tailstatic_packages_gateway_src_tools_agent_loop_test_ts_4803_1"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"expected":[{"message":"provider text","displayContent":"visible text","queuedMessageId":"queued-coverage"}]},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toEqual","negate":false,"expected":[]}]"#,
     );
 }
@@ -33299,26 +34159,6 @@ fn tailstatic_packages_gateway_src_tools_agent_tools_test_ts_198_3() {
         r#"gateway-src-tools-agent-tools-test-094089a1"#,
         r#"tailstatic_packages_gateway_src_tools_agent_tools_test_ts_198_3"#,
         r#"[{"matcher":"toMatchObject","negate":false,"expected":{"segments":[{"type":"text","content":"Looking at the config first."},{"type":"toolGroup","callIds":["call-1"]},{"type":"text","content":"the config sets the port"}]}}]"#,
-    );
-}
-
-// packages/gateway/src/tools/architecture-tools.test.ts:5:3: saves the diagram even when the client reports a render error
-#[test]
-fn tailstatic_packages_gateway_src_tools_architecture_tools_test_ts_5_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-architecture-tools-test-417d6ba4"#,
-        r#"tailstatic_packages_gateway_src_tools_architecture_tools_test_ts_5_3"#,
-        r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"saved to .jait/architecture.mmd"}]"#,
-    );
-}
-
-// packages/gateway/src/tools/architecture-tools.test.ts:35:3: succeeds when the client confirms the render
-#[test]
-fn tailstatic_packages_gateway_src_tools_architecture_tools_test_ts_35_3() {
-    tail_assertions::check(
-        r#"gateway-src-tools-architecture-tools-test-417d6ba4"#,
-        r#"tailstatic_packages_gateway_src_tools_architecture_tools_test_ts_35_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["/project/app"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"command":"architecture.update","data":{"diagram":"flowchart LR\nA[ok]-->B[ok]","requestId":{"__jait_matcher":"any","type":"String"},"projectRoot":"/project/app","filePath":"/project/app/.jait/architecture.mmd"}},"session-1"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"projectRoot":"/project/app","diagram":"flowchart LR\nA[ok]-->B[ok]","userId":"user-1"}]},{"matcher":"toContain","negate":false,"expected":"saved to .jait/architecture.mmd"}]"#,
     );
 }
 
@@ -33842,7 +34682,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_29_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_29_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatchObject","negate":false,"expected":{"sessionId":"chat","userId":"owner","requestedBy":"browser.handoff","expiresAt":null}},{"matcher":"toMatchObject","negate":false,"expected":{"allowFreeformInput":true,"options":[{"label":"Done"},{"label":"I'm not able to do it"}]}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"data":{"status":"done","browserId":"browser-chat"}}},{"matcher":"toBe","negate":false,"expected":true}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatchObject","negate":false,"expected":{"sessionId":"chat","userId":"owner","requestedBy":"browser.handoff","expiresAt":null}},{"matcher":"toMatchObject","negate":false,"expected":{"allowFreeformInput":true,"options":[{"label":"Done"},{"label":"I'm not able to do it"}]}},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"data":{"status":"done","browserId":"browser-chat"}}},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
@@ -33852,7 +34692,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_46_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_46_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"data":{"status":"unable"}}},{"matcher":"toBe","negate":false,"expected":false}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true,"data":{"status":"unable"}}},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
@@ -33862,7 +34702,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_54_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_54_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"data":{"status":"cancelled"}}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":false}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"data":{"status":"cancelled"}}},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
@@ -33872,7 +34712,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_64_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_64_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"data":{"status":"browser_changed"}}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"data":{"status":"browser_changed"}}},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1}]"#,
     );
 }
 
@@ -33882,7 +34722,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_73_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_73_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveBeenCalled","negate":true}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
@@ -33892,7 +34732,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_81_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_81_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatchObject","negate":false,"expected":{"data":{"status":"done"}}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":0}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatchObject","negate":false,"expected":{"data":{"status":"done"}}},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
 
@@ -33902,7 +34742,7 @@ fn tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_106_3() {
     tail_assertions::check(
         r#"gateway-src-tools-browser-handoff-test-067fb9b8"#,
         r#"tailstatic_packages_gateway_src_tools_browser_handoff_test_ts_106_3"#,
-        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"data":{"status":"unable","reason":"The login page never loads"}}},{"matcher":"toBe","negate":false,"expected":false}]"#,
+        r#"[{"matcher":"toBe","negate":false,"optional":true,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"data":{"status":"unable","reason":"The login page never loads"}}},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
@@ -37736,102 +38576,102 @@ fn tailstatic_packages_gateway_src_tools_plan_tools_test_ts_89_3() {
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:9:3: exposes browser tools while retaining legacy execution without duplicate schemas
+// packages/gateway/src/tools/preview-tools.test.ts:10:3: exposes browser tools while retaining legacy execution without duplicate schemas
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_9_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_10_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_9_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_10_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":"browser.open"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBeDefined","negate":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:36:3: validates supplied URLs before starting the canonical browser tool
+// packages/gateway/src/tools/preview-tools.test.ts:37:3: validates supplied URLs before starting the canonical browser tool
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_36_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_37_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_36_3"#,
-        r#"[{"matcher":"toContain","negate":true,"expected":"url"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["browser","browser-owned",{"sessionId":"owned","projectRoot":"/project","userId":"owner","requireLiveView":true}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["https://example.com/path",{"__jait_type":"undefined"}]},{"matcher":"toBe","negate":false,"expected":false}]"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_37_3"#,
+        r#"[{"matcher":"toContain","negate":true,"expected":"url"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"dynamic":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["https://example.com/path",{"__jait_type":"undefined"}]},{"matcher":"toBe","negate":false,"expected":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:54:3: starts a managed preview and broadcasts panel state
+// packages/gateway/src/tools/preview-tools.test.ts:58:3: starts a managed preview and broadcasts panel state
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_54_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_58_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_54_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_58_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"sessionId":"session-123","target":"3000"}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"command":"dev-preview.open","data":{"target":"3000","projectRoot":"/project/app"}},"session-123"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-123",{"__jait_matcher":"objectContaining","value":{"type":"ui.state-sync","sessionId":"session-123","payload":{"key":"dev-preview.panel","value":{"open":true,"target":"3000","projectRoot":"/project/app","displayState":"connected","displayTarget":"3000"}}}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-123",{"dev-preview.panel":{"open":true,"target":"3000","projectRoot":"/project/app","displayState":"connected","displayTarget":"3000"}}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:125:3: uses the MCP session when starting previews from MCP calls
+// packages/gateway/src/tools/preview-tools.test.ts:129:3: uses the MCP session when starting previews from MCP calls
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_125_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_129_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_125_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_129_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"__jait_matcher":"objectContaining","value":{"sessionId":"mcp-session","target":"8765"}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"command":"dev-preview.open","data":{"target":"8765","projectRoot":"/project/mcp"}},"mcp-session"]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mcp-session",{"__jait_matcher":"objectContaining","value":{"type":"ui.state-sync","sessionId":"mcp-session"}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["mcp-session",{"dev-preview.panel":{"open":true,"target":"8765","projectRoot":"/project/mcp","displayState":"connected","displayTarget":"8765"}}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:181:3: syncs the browser collaboration record when opening a preview
+// packages/gateway/src/tools/preview-tools.test.ts:185:3: syncs the browser collaboration record when opening a preview
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_181_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_185_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_181_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_185_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:213:3: does not open the preview panel when preview start fails
+// packages/gateway/src/tools/preview-tools.test.ts:217:3: does not open the preview panel when preview start fails
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_213_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_217_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_213_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_217_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":false,"expected":"Preview failed: Preview server did not become ready"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-error",{"__jait_matcher":"objectContaining","value":{"type":"ui.state-sync","sessionId":"session-error","payload":{"key":"dev-preview.panel","value":{"open":false,"target":null,"projectRoot":"/project/error","displayState":"hidden","displayTarget":null}}}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-error",{"dev-preview.panel":{"open":false,"target":null,"projectRoot":"/project/error","displayState":"hidden","displayTarget":null}}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:275:3: does not open the preview panel when preview start fails
+// packages/gateway/src/tools/preview-tools.test.ts:279:3: does not open the preview panel when preview start fails
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_275_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_279_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_275_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_279_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toContain","negate":false,"expected":"Preview failed: Preview server did not become ready"},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-error",{"__jait_matcher":"objectContaining","value":{"type":"ui.state-sync","sessionId":"session-error","payload":{"key":"dev-preview.panel","value":{"open":false,"target":null,"projectRoot":"/project/error","displayState":"hidden","displayTarget":null}}}}]},{"matcher":"toHaveBeenCalledWith","negate":false,"expected":["session-error",{"dev-preview.panel":{"open":false,"target":null,"projectRoot":"/project/error","displayState":"hidden","displayTarget":null}}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:342:3: omits screenshots by default and reports browser error counts
+// packages/gateway/src/tools/preview-tools.test.ts:346:3: omits screenshots by default and reports browser error counts
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_342_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_346_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_342_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_346_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"2 errors"},{"matcher":"toContain","negate":true,"expected":"screenshot included"},{"matcher":"toMatchObject","negate":false,"expected":{"browserId":"preview-browser-session-1","status":"ready","screenshot":null,"page":{"title":"Preview App"},"snapshot":"Title: Preview App"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:381:3: keeps screenshots when explicitly requested
+// packages/gateway/src/tools/preview-tools.test.ts:385:3: keeps screenshots when explicitly requested
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_381_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_385_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_381_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_385_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toContain","negate":false,"expected":"screenshot included"},{"matcher":"toMatchObject","negate":false,"expected":{"screenshot":"base64-image"}}]"#,
     );
 }
 
-// packages/gateway/src/tools/preview-tools.test.ts:413:3: restarts the preview session
+// packages/gateway/src/tools/preview-tools.test.ts:417:3: restarts the preview session
 #[test]
-fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_413_3() {
+fn tailstatic_packages_gateway_src_tools_preview_tools_test_ts_417_3() {
     tail_assertions::check(
         r#"gateway-src-tools-preview-tools-test-ab134d2d"#,
-        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_413_3"#,
+        r#"tailstatic_packages_gateway_src_tools_preview_tools_test_ts_417_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }
@@ -38112,7 +38952,7 @@ fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_ea
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
         r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each0"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Do not turn every file reference into a download"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Use ordinary project links for source files, configuration, logs and other working files"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
     );
 }
 
@@ -38122,7 +38962,7 @@ fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_ea
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
         r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each1"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Do not turn every file reference into a download"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Use ordinary project links for source files, configuration, logs and other working files"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
     );
 }
 
@@ -38132,166 +38972,206 @@ fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_ea
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
         r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_20_3_each2"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Do not turn every file reference into a download"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"```openui"},{"matcher":"toContain","negate":false,"expected":"root = Panel"},{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toContain","negate":false,"expected":"<projectArtifacts>"},{"matcher":"toContain","negate":false,"expected":".jait/shots/"},{"matcher":"toContain","negate":false,"expected":".jait/artifacts/"},{"matcher":"toContain","negate":false,"expected":"Create the required directories"},{"matcher":"toContain","negate":false,"expected":"copy the finished artifact"},{"matcher":"toContain","negate":true,"expected":"> /tmp/out.txt"},{"matcher":"toContain","negate":false,"expected":"The tool card is the user-facing image display"},{"matcher":"toContain","negate":false,"expected":"do not follow them with image.view"},{"matcher":"toContain","negate":false,"expected":"do not repeat it in assistant messages"},{"matcher":"toContain","negate":false,"expected":"unless the user explicitly requests them"},{"matcher":"toContain","negate":false,"expected":"Use ordinary project links for source files, configuration, logs and other working files"},{"matcher":"toContain","negate":false,"expected":"unless the user requests a download"},{"matcher":"toContain","negate":false,"expected":"call file.stat with its absolute path"},{"matcher":"toContain","negate":false,"expected":"[Download filename](/api/project/download?path=<URL-encoded absolute file path>)"},{"matcher":"toContain","negate":false,"expected":"50 MiB per file"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:46:3: includes the shared Jait external provider instructions
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:46:3: includes plain-language rules for every agent ($model), once
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each0() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":false,"expected":"You are operating inside Jait, a tool-centric coding project and gateway."},{"matcher":"toContain","negate":false,"expected":"Use Jait tools as the primary way to act."},{"matcher":"toContain","negate":false,"expected":"use that tool instead of provider-native or generic tools"},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":false,"expected":"discover it first with the available tool discovery mechanism"},{"matcher":"toContain","negate":false,"expected":"Respect Jait project boundaries"},{"matcher":"toContain","negate":false,"expected":"use the todo tool even if you are operating through an external or CLI provider"},{"matcher":"toContain","negate":false,"expected":"first discover and use Jait memory or prior session search tools"},{"matcher":"toContain","negate":false,"expected":"If the user asks to open, switch, or use a project or repo"},{"matcher":"toContain","negate":false,"expected":"use an existing development server or start the project"},{"matcher":"toContain","negate":false,"expected":"The live browser is controllable."},{"matcher":"toContain","negate":false,"expected":"without a URL to inspect the current page"},{"matcher":"toContain","negate":false,"expected":"Do not tell the user that browser tools cannot control the browser unless a tool call fails"},{"matcher":"toContain","negate":false,"expected":"Call `browser.open` with that HTTP/HTTPS URL to load it immediately"},{"matcher":"toContain","negate":false,"expected":"This guidance still applies when you are operating through an external or CLI provider inside Jait."},{"matcher":"toContain","negate":false,"expected":"You are working in the project: /tmp/project"}]"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each0"#,
+        r#"[{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:73:3: embeds folder context, outermost folder first
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:46:3: includes plain-language rules for every agent ($model), once
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_73_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each1() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_73_3"#,
-        r#"[{"matcher":"toContain","negate":false,"expected":"<projectInstructions>"},{"matcher":"toContain","negate":false,"expected":"casual tone"},{"matcher":"toContain","negate":false,"expected":"answer in english"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each1"#,
+        r#"[{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:90:3: puts folder context after the global instruction file so it wins
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:46:3: includes plain-language rules for every agent ($model), once
+#[test]
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each2() {
+    tail_assertions::check(
+        r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_46_3_each2"#,
+        r#"[{"matcher":"toContain","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":2}]"#,
+    );
+}
+
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:56:3: includes visual-evidence guidance only once in the hosted API prompt
+#[test]
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_56_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_56_3"#,
+        r#"[{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toContain","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:63:3: includes the shared Jait external provider instructions
+#[test]
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_63_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_63_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":false,"expected":"You are operating inside Jait, a tool-centric coding project and gateway."},{"matcher":"toContain","negate":false,"expected":"Prefer Jait tools over provider-native equivalents."},{"matcher":"toContain","negate":false,"expected":"use that tool instead of provider-native or generic tools"},{"matcher":"toContain","negate":false,"expected":"always use `jait.terminal`"},{"matcher":"toContain","negate":false,"expected":"discover it first with the available tool discovery mechanism"},{"matcher":"toContain","negate":false,"expected":"Respect Jait project boundaries"},{"matcher":"toContain","negate":false,"expected":"use the todo tool even if you are operating through an external or CLI provider"},{"matcher":"toContain","negate":false,"expected":"first discover and use Jait memory or prior session search tools"},{"matcher":"toContain","negate":false,"expected":"If the user asks to open, switch, or use a project or repo"},{"matcher":"toContain","negate":false,"expected":"use an existing development server or start the project"},{"matcher":"toContain","negate":false,"expected":"The live browser is controllable."},{"matcher":"toContain","negate":false,"expected":"without a URL to inspect the current page"},{"matcher":"toContain","negate":false,"expected":"Do not tell the user that browser tools cannot control the browser unless a tool call fails"},{"matcher":"toContain","negate":false,"expected":"Call `browser.open` with that HTTP/HTTPS URL to load it immediately"},{"matcher":"toContain","negate":false,"expected":"This guidance still applies when you are operating through an external or CLI provider inside Jait."},{"matcher":"toContain","negate":false,"expected":"You are working in the project: /tmp/project"}]"#,
+    );
+}
+
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:90:3: embeds folder context, outermost folder first
 #[test]
 fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_90_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
         r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_90_3"#,
+        r#"[{"matcher":"toContain","negate":false,"expected":"<projectInstructions>"},{"matcher":"toContain","negate":false,"expected":"casual tone"},{"matcher":"toContain","negate":false,"expected":"answer in english"},{"matcher":"toBeLessThan","negate":false,"dynamic":true}]"#,
+    );
+}
+
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:107:3: puts folder context after the global instruction file so it wins
+#[test]
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_107_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_107_3"#,
         r#"[{"matcher":"toBeLessThan","negate":false,"conditional":true,"dynamic":true},{"matcher":"toComplete","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:105:3: omits the block entirely when no folder sets context
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:122:3: omits the block entirely when no folder sets context
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_105_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_122_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_105_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_122_3"#,
         r#"[{"matcher":"toContain","negate":true,"expected":"<projectInstructions>"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:116:3: reaches lightweight local models too
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:133:3: reaches lightweight local models too
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_116_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_133_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_116_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_133_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"casual tone"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:131:3: keeps local model prompts compact
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:148:3: keeps local model prompts compact
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_131_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_148_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_131_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_148_3"#,
         r#"[{"matcher":"toContain","negate":true,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":true,"expected":"You are operating inside Jait, a tool-centric coding project."},{"matcher":"toContain","negate":false,"expected":"Use Markdown in responses. Wrap filenames and symbols in backticks."},{"matcher":"toContain","negate":false,"expected":"The todo and user.ask tools are always available"},{"matcher":"toContain","negate":false,"expected":"call tools.search once with a broad description"},{"matcher":"toContain","negate":false,"expected":"Project: /tmp/project"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:149:3: uses the compact local prompt for vLLM models instead of the full external-provider prompt
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:166:3: uses the compact local prompt for vLLM models instead of the full external-provider prompt
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_149_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_166_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_149_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_166_3"#,
         r#"[{"matcher":"toBe","negate":false,"dynamic":true},{"matcher":"toContain","negate":true,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":true,"expected":"<projectArchitecture>"},{"matcher":"toContain","negate":false,"expected":"Project: /tmp/project"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:175:3: includes structured user-question guidance
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:192:3: includes structured user-question guidance
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_175_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_192_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_175_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_192_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<userQuestionInstructions>"},{"matcher":"toContain","negate":false,"expected":"user.ask tool"},{"matcher":"toContain","negate":false,"expected":"instead of ending your turn with a plain-text question"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:186:3: injects enabled skills into the system prompt
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:203:3: injects enabled skills into the system prompt
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_186_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_203_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_186_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_203_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<skillDiscovery>"},{"matcher":"toContain","negate":false,"expected":"skills.search"},{"matcher":"toContain","negate":false,"expected":"skills.read"},{"matcher":"toContain","negate":true,"expected":"<available_skills>"},{"matcher":"toContain","negate":true,"expected":"C:/skills/word-docx/SKILL.md"},{"matcher":"toContain","negate":true,"expected":"<name>Word / DOCX</name>"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:217:3: injects response style instructions when requested
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:234:3: injects response style instructions when requested
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_217_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_234_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_217_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_234_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<responseStyle>"},{"matcher":"toContain","negate":false,"expected":"Write in concise caveman style."},{"matcher":"toContain","negate":false,"expected":"If the topic is risky, subtle, or confusing, fall back to normal precise prose."}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:230:3: injects global SOUL instructions from JAIT_SOUL_PATH
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:247:3: injects global SOUL instructions from JAIT_SOUL_PATH
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_230_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_247_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_230_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_247_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<globalJaitInstructions>"},{"matcher":"toContain","negate":false,"expected":"Always use chat.traces before memory.search for Jait chat IDs."}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:259:3: injects the project architecture graph and truncates oversized graphs
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:276:3: injects the project architecture graph and truncates oversized graphs
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_259_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_276_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_259_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_276_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<projectArchitecture>"},{"matcher":"toContain","negate":false,"expected":"A-->B"},{"matcher":"toContain","negate":false,"expected":"%% …truncated"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:278:3: does not inject the skill evaluation appendix
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:295:3: does not inject the skill evaluation appendix
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_278_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_295_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_278_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_295_3"#,
         r#"[{"matcher":"toContain","negate":true,"expected":"<skill-evaluation>"},{"matcher":"toContain","negate":true,"expected":"Always evaluate whether the requested work should become a reusable skill."}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:290:3: gives GLM (internal Jait provider) the full tool-rich prompt WITHOUT the external-provider block
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:307:3: gives GLM (internal Jait provider) the full tool-rich prompt WITHOUT the external-provider block
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_290_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_307_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_290_3"#,
-        r#"[{"matcher":"toContain","negate":true,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":true,"expected":"You are operating inside Jait, a tool-centric coding project and gateway."},{"matcher":"toContain","negate":true,"expected":"Prefer Jait tools as the primary way to act."},{"matcher":"toContain","negate":false,"expected":"Your name is Jait"},{"matcher":"toContain","negate":false,"expected":"Follow the user's requirements carefully"},{"matcher":"toContain","negate":false,"expected":"You are a highly sophisticated automated coding agent"},{"matcher":"toContain","negate":false,"expected":"keep going until the user's query is completely resolved"},{"matcher":"toContain","negate":false,"expected":"<toolCallFormat>"},{"matcher":"toContain","negate":false,"expected":"NEVER write tool names, function signatures, or JSON arguments as plain text"},{"matcher":"toContain","negate":false,"expected":"<toolUseInstructions>"},{"matcher":"toContain","negate":false,"expected":"The todo and user.ask tools are core tools and are always available"},{"matcher":"toContain","negate":false,"expected":"MUST call tools.search with one broad natural-language description"},{"matcher":"toContain","negate":false,"expected":"<searchInstructions>"},{"matcher":"toContain","negate":false,"expected":"<editingInstructions>"},{"matcher":"toContain","negate":false,"expected":"<taskTracking>"},{"matcher":"toContain","negate":false,"expected":"You are working in the project: /tmp/project"}]"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_307_3"#,
+        r#"[{"matcher":"toContain","negate":true,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":true,"expected":"You are operating inside Jait, a tool-centric coding project and gateway."},{"matcher":"toContain","negate":true,"expected":"Prefer Jait tools over provider-native equivalents."},{"matcher":"toContain","negate":false,"expected":"Your name is Jait"},{"matcher":"toContain","negate":false,"expected":"Do not introduce yourself by name unless the user asks"},{"matcher":"toContain","negate":false,"expected":"Follow the user's requirements carefully"},{"matcher":"toContain","negate":false,"expected":"You are a highly sophisticated automated coding agent"},{"matcher":"toContain","negate":false,"expected":"keep going until the user's query is completely resolved"},{"matcher":"toContain","negate":false,"expected":"<toolCallFormat>"},{"matcher":"toContain","negate":false,"expected":"NEVER write tool names, function signatures, or JSON arguments as plain text"},{"matcher":"toContain","negate":false,"expected":"<toolUseInstructions>"},{"matcher":"toContain","negate":false,"expected":"The todo and user.ask tools are core tools and are always available"},{"matcher":"toContain","negate":false,"expected":"MUST call tools.search with one broad natural-language description"},{"matcher":"toContain","negate":false,"expected":"<searchInstructions>"},{"matcher":"toContain","negate":false,"expected":"<editingInstructions>"},{"matcher":"toContain","negate":false,"expected":"<taskTracking>"},{"matcher":"toContain","negate":false,"expected":"You are working in the project: /tmp/project"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:326:3: GLM prompt includes structured user-question guidance
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:344:3: GLM prompt includes structured user-question guidance
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_326_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_344_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_326_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_344_3"#,
         r#"[{"matcher":"toContain","negate":false,"expected":"<userQuestionInstructions>"},{"matcher":"toContain","negate":false,"expected":"Use user.ask when:"}]"#,
     );
 }
 
-// packages/gateway/src/tools/prompts/prompt-registry.test.ts:336:3: resolves bare glm-* model ids (BigModel OpenAI-compatible API)
+// packages/gateway/src/tools/prompts/prompt-registry.test.ts:354:3: resolves bare glm-* model ids (BigModel OpenAI-compatible API)
 #[test]
-fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_336_3() {
+fn tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_354_3() {
     tail_assertions::check(
         r#"gateway-src-tools-prompts-prompt-registry-test-6872bb41"#,
-        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_336_3"#,
+        r#"tailstatic_packages_gateway_src_tools_prompts_prompt_registry_test_ts_354_3"#,
         r#"[{"matcher":"toContain","negate":true,"expected":"<jaitExternalProvider>"},{"matcher":"toContain","negate":false,"expected":"<toolCallFormat>"},{"matcher":"toContain","negate":false,"expected":"keep going until the user's query is completely resolved"},{"matcher":"toContain","negate":false,"expected":"MUST call tools.search with one broad natural-language description"}]"#,
     );
 }
@@ -39873,42 +40753,52 @@ fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_72_
     );
 }
 
-// packages/gateway/src/tools/terminal-sandbox-background.test.ts:88:3: launches a standalone sandbox with the original mount and resource restrictions
+// packages/gateway/src/tools/terminal-sandbox-background.test.ts:88:3: launches a standalone sandbox with sane memory, CPU, and network defaults
 #[test]
 fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_88_3() {
     tail_assertions::check(
         r#"gateway-src-tools-terminal-sandbox-background-test-a478164c"#,
         r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_88_3"#,
-        r#"[{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"command":"cat /project/file","projectRoot":"/repo","mountMode":"read-only","networkEnabled":false,"memoryLimitMb":512,"cpuLimit":"1.0","timeoutMs":3600000}]}]"#,
+        r#"[{"matcher":"toHaveBeenCalledWith","negate":false,"expected":[{"command":"cat /project/file","projectRoot":"/repo","mountMode":"read-only","networkEnabled":true,"memoryLimitMb":4096,"cpuLimit":"2.0","timeoutMs":3600000}]}]"#,
     );
 }
 
-// packages/gateway/src/tools/terminal-sandbox-background.test.ts:97:3: does not start an already cancelled command
+// packages/gateway/src/tools/terminal-sandbox-background.test.ts:97:3: defaults to Docker sandbox when user defaultAgentSandbox setting is enabled unless opted out
 #[test]
 fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_97_3() {
     tail_assertions::check(
         r#"gateway-src-tools-terminal-sandbox-background-test-a478164c"#,
         r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_97_3"#,
+        r#"[{"matcher":"toHaveBeenCalledOnce","negate":false}]"#,
+    );
+}
+
+// packages/gateway/src/tools/terminal-sandbox-background.test.ts:104:3: does not start an already cancelled command
+#[test]
+fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_104_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-terminal-sandbox-background-test-a478164c"#,
+        r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_104_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveBeenCalled","negate":true}]"#,
     );
 }
 
-// packages/gateway/src/tools/terminal-sandbox-background.test.ts:105:3: stops startup on cancellation without falsely reporting success
+// packages/gateway/src/tools/terminal-sandbox-background.test.ts:112:3: stops startup on cancellation without falsely reporting success
 #[test]
-fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_105_3() {
+fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_112_3() {
     tail_assertions::check(
         r#"gateway-src-tools-terminal-sandbox-background-test-a478164c"#,
-        r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_105_3"#,
+        r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_112_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toBe","negate":false,"expected":"Cancelled"},{"matcher":"toHaveBeenCalled","negate":false}]"#,
     );
 }
 
-// packages/gateway/src/tools/terminal-sandbox-background.test.ts:117:3: cancels the scoped process and suppresses wakeup when session watching is stopped
+// packages/gateway/src/tools/terminal-sandbox-background.test.ts:124:3: cancels the scoped process and suppresses wakeup when session watching is stopped
 #[test]
-fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_117_3() {
+fn tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_124_3() {
     tail_assertions::check(
         r#"gateway-src-tools-terminal-sandbox-background-test-a478164c"#,
-        r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_117_3"#,
+        r#"tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_124_3"#,
         r#"[{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toHaveBeenCalled","negate":true},{"matcher":"toBe","negate":false,"expected":0}]"#,
     );
 }
@@ -41242,7 +42132,7 @@ fn tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_88_3() {
     tail_assertions::check(
         r#"gateway-src-tools-user-question-tools-test-4f58fe12"#,
         r#"tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_88_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"dynamic":true},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBe","negate":false,"expected":0},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}}]"#,
     );
 }
 
@@ -41252,7 +42142,17 @@ fn tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_113_3() {
     tail_assertions::check(
         r#"gateway-src-tools-user-question-tools-test-4f58fe12"#,
         r#"tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_113_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"message":"The user cancelled the question request."}},{"matcher":"toBe","negate":false,"expected":0}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false}},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"message":"The user cancelled the question request."}},{"matcher":"toBe","negate":false,"expected":0}]"#,
+    );
+}
+
+// packages/gateway/src/tools/user-question-tools.test.ts:131:3: derives the team room and rejects explicit non-member rooms
+#[test]
+fn tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_131_3() {
+    tail_assertions::check(
+        r#"gateway-src-tools-user-question-tools-test-4f58fe12"#,
+        r#"tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_131_3"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"ok":false,"message":"Asking user is not a member of this team room."}},{"matcher":"toEqual","negate":false,"expected":[]},{"matcher":"toBeNull","negate":false},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"forbidden"},{"matcher":"toBe","negate":false,"expected":"submitted"},{"matcher":"toMatchObject","negate":false,"expected":{"ok":true}}]"#,
     );
 }
 

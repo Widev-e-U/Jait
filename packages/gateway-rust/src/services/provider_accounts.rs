@@ -505,8 +505,22 @@ impl ProviderAccountService {
             })
             .await
             .map_err(|e| e.to_string())?;
+        // A broken home or stale record must not prevent other owners from
+        // recovering their adapters. Never let a saved id shadow a built-in
+        // provider or publish an account as an unowned, global adapter.
+        let mut unavailable = 0;
         for account in accounts {
-            self.register(&account).await?;
+            if account.user_id.trim().is_empty()
+                || self.registry.get(&account.id).is_some_and(|adapter| {
+                    adapter.owner_user_id() != Some(account.user_id.as_str())
+                })
+                || self.register(&account).await.is_err()
+            {
+                unavailable += 1;
+            }
+        }
+        if unavailable > 0 {
+            eprintln!("[providers] {unavailable} saved account(s) could not be restored");
         }
         Ok(())
     }

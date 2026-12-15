@@ -3625,6 +3625,22 @@ fn public_error(error: &SessionTurnError) -> &'static str {
         }
         SessionTurnError::Turn(TurnError::HistoryLimit) => "Chat history limit reached",
         SessionTurnError::Turn(TurnError::SettingRejected(message)) => message,
+        // Provider details can contain credentials. Expose only a fixed message
+        // for the same non-retryable limit from ACP and compatible HTTP APIs.
+        SessionTurnError::Turn(
+            TurnError::ProviderHttp {
+                status: 429,
+                message,
+            }
+            | TurnError::Provider(message),
+        ) if message == crate::providers::openai_stream::FREE_USAGE_LIMIT
+            || message
+                .to_ascii_lowercase()
+                .contains("free usage limit reached")
+            || message.contains("FreeUsageLimitError") =>
+        {
+            crate::providers::openai_stream::FREE_USAGE_LIMIT
+        }
         SessionTurnError::Turn(TurnError::ProviderHttp { status, .. }) => {
             credential_failure_message(*status).unwrap_or(DEFAULT_MESSAGE)
         }

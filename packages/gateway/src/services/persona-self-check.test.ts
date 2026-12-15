@@ -45,7 +45,7 @@ describe("saved-agent self-checks", () => {
     const chat = team.openProfileChat(owner, agentId)!;
     return database.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
   };
-  const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal) => {});
+  const startThread = vi.fn(async (_userId: string, _threadId: string, _prompt: string, _signal: AbortSignal, _teamWork: boolean) => {});
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -56,7 +56,7 @@ describe("saved-agent self-checks", () => {
     migrateDatabase(database.sqlite);
     threads = new ThreadService(database.db);
     const sessions = new SessionService(database.db);
-    team = new TeamChatService(database.db, sessions, threads);
+    team = new TeamChatService(database.db, sessions, threads, () => "/agent-project");
     control = new AgentControlService(database.db, { stopRunning: userId => runner.halt(userId) });
     team.setHaltGuard(userId => control.isHalted(userId));
     threads.savePersonaAgent(owner, profile);
@@ -314,6 +314,48 @@ describe("saved-agent self-checks", () => {
     return team.ensureRoom(owner, profile.id)!;
   }
 
+  it("checks each teammate every half hour and privately starts only the milestone owner's work", async () => {
+    vi.useFakeTimers();
+    const room = ensureTeam();
+    threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id });
+    const source = new SessionService(database.db).create({ userId: owner, name: "Project", projectPath: "/team-project" });
+    team.bindRoomProject(owner, room.id, source.id);
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    team.updateMilestone(owner, room.id, { criterion: 0, ownerId: "report", status: "active" }, sender);
+    const history = team.history(owner, room.id);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    runner.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const id = startThread.mock.calls[0]![1];
+    expect(threads.getById(id)).toMatchObject({ personaAgentId: "report", workingDirectory: "/team-project" });
+    threads.markRunning(id, "session");
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(reportDecision.mock.calls).toEqual([
+      [profile.id, "work", false], ["report", "work", false],
+      [profile.id, "work", false], ["report", "work", true],
+    ]);
+    expect(startThread).toHaveBeenCalledTimes(1);
+    expect(team.history(owner, room.id)).toEqual(history);
+    expect(team.deliveries(owner, room.id)).toEqual([]);
+  });
+
+  it("keeps team self-checks inside the agent's project boundary", async () => {
+    const room = ensureTeam();
+    const sessions = new SessionService(database.db);
+    const source = sessions.create({ userId: owner, name: "Project", projectPath: "/team-project" });
+    team.bindRoomProject(owner, room.id, source.id);
+    const chat = sessions.create({ userId: owner, name: "Direct", projectPath: "/other-project" });
+    threads.savePersonaAgent(owner, { ...profile, chatSessionId: chat.id });
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    const history = team.history(owner, room.id);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    await runner.sweep();
+    expect(startThread).not.toHaveBeenCalled();
+    expect(chatMessages()).toMatchObject([{ content: expect.stringContaining("different project") }]);
+    expect(team.history(owner, room.id)).toEqual(history);
+  });
+
   it("reviews live progress even when newer finished threads fill the history, without starting a second run", async () => {
     vi.useFakeTimers();
     const params = { userId: owner, personaAgentId: profile.id, providerId: profile.providerId, title: "Verify" };
@@ -352,8 +394,44 @@ describe("saved-agent self-checks", () => {
     expect(state).toContain("fetch failed");
     expect(state).not.toContain("private payload");
     expect(questions.next?.instructions).toContain("verify existing results");
-    expect(team.history(owner, room.id).at(-1)?.content).toContain("Check existing results");
-    expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    expect(startThread.mock.calls[0]?.[2]).toContain("Check existing results");
+    expect(team.deliveries(owner, room.id)).toHaveLength(0);
+  });
+
+  it("dispatches at the next half-hour tick when the previous review finished late", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-15T06:29:55Z"));
+    const room = ensureTeam();
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 10_000));
+      return decision("work");
+    }).mockResolvedValue(decision("work"));
+    runner.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    threads.markCompleted(startThread.mock.calls[0]![1]);
+    await runner.sweep(); // An immediate repeat must not duplicate the work.
+    expect(startThread).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30 * 60_000 - 10_000);
+    expect(startThread).toHaveBeenCalledTimes(2);
+    expect(team.deliveries(owner, room.id)).toHaveLength(0);
+  });
+
+  it("keeps an assignment in view when unrelated room messages arrive mid-check", async () => {
+    const room = ensureTeam();
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    team.post(owner, room.id, { sender: { kind: "agent", id: profile.id, name: profile.name, avatar: null },
+      content: "Still verifying the release", kind: "discussion", clientKey: "progress", recipientIds: [] });
+    const unrelated = (i: number) => team.post(owner, room.id, { sender, content: "Unrelated discussion",
+      kind: "discussion", recipientIds: [], clientKey: `unrelated-${i}` });
+    for (let i = 0; i < 29; i++) unrelated(i);
+    vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
+      unrelated(29);
+      return decision("work");
+    });
+    await runner.sweep();
+    expect(vi.mocked(evaluateDecision).mock.calls[0]![1]).toContain("Still verifying the release");
+    expect(startThread).toHaveBeenCalledTimes(1);
   });
 
   it("drops a stale choice when the agent reports new progress during the decision", async () => {
@@ -405,56 +483,84 @@ describe("saved-agent self-checks", () => {
     team.setGoal(owner, room.id, "New goal", ["Verify the new deliverable"], sender);
     vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
     await runner.sweep(); // The previous delivery is still queued.
-    expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    expect(startThread).not.toHaveBeenCalled();
 
     threads.markError(previous.sessionId, "Execution blocked: waiting for recovery");
     database.db.update(teamDeliveries).set({ status: "blocked" }).where(eq(teamDeliveries.id, previous.id)).run();
     await runner.sweep();
-    expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    expect(startThread).not.toHaveBeenCalled();
     expect(threads.claimRecovery(previous.sessionId)).toBe(true);
     await runner.sweep(); // Recovery claimed, provider hasn't started yet.
-    expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    expect(startThread).not.toHaveBeenCalled();
 
     if (status === "completed") threads.markCompleted(previous.sessionId);
     if (status === "error") threads.markError(previous.sessionId, "No retries left");
     if (status === "interrupted") threads.markInterrupted(previous.sessionId);
     await runner.sweep();
-    const deliveries = team.deliveries(owner, room.id);
-    expect(deliveries).toHaveLength(2);
-    expect(deliveries[0]?.status).toBe("blocked");
-    expect(deliveries[1]?.sessionId).not.toBe(previous.sessionId);
-    expect(threads.getById(deliveries[1]!.sessionId)?.runtimeMode).toBe("supervised");
+    expect(team.deliveries(owner, room.id)).toMatchObject([{ status: "blocked" }]);
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const next = startThread.mock.calls[0]![1];
+    expect(next).not.toBe(previous.sessionId);
+    expect(threads.getById(next)?.runtimeMode).toBe("supervised");
   });
 
   it.each([
     ["work", "Continue the next concrete step"],
     ["adjust", "Change approach"],
     ["clarify", "Resolve a specific ambiguity"],
-  ])("passes the %s decision to supervised team work for an owned open milestone", async (choice, instruction) => {
+  ])("keeps %s private for an owned open milestone", async (choice, instruction) => {
     const room = ensureTeam();
     team.setGoal(owner, room.id, "Finish the existing deliverable", ["Verify the deliverable"], sender);
     team.updateMilestone(owner, room.id, { criterion: 0, status: "active", evidence: ["Drafted", "Missing sample"] }, sender);
     team.post(owner, room.id, { sender: { kind: "agent", id: profile.id, name: profile.name, avatar: null },
       content: "Asked the reviewer for a sample", kind: "discussion", clientKey: "reply", recipientIds: [] });
+    const history = team.history(owner, room.id);
+    threads.savePersonaAgent(owner, { ...profile, allowedTools: ["file.read"] });
     vi.mocked(evaluateDecision).mockResolvedValue(decision(choice));
     await runner.sweep();
     const state = vi.mocked(evaluateDecision).mock.calls[0]![1];
     expect(state).toContain("Missing sample");
     expect(state).toContain("Asked the reviewer for a sample");
-    expect(team.history(owner, room.id).at(-1)?.content).toContain(instruction);
-    const delivery = team.deliveries(owner, room.id).at(-1)!;
-    expect(delivery.agentId).toBe(profile.id);
-    expect(threads.getById(delivery.sessionId)?.runtimeMode).toBe("supervised");
-    expect(startThread).not.toHaveBeenCalled();
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const [, id, prompt, , teamWork] = startThread.mock.calls[0]!;
+    expect(teamWork).toBe(true);
+    expect(prompt).toContain(instruction);
+    expect(prompt).toContain("Keep the check private");
+    expect(prompt).toContain("Missing sample");
+    expect(threads.getById(id)).toMatchObject({ personaAgentId: profile.id, runtimeMode: "supervised", workingDirectory: "/agent-project" });
+    expect(threads.handoffAuthority(owner, id)).toMatchObject({ selfCheck: true, allowedTools: expect.arrayContaining(["file.read"]) });
+    expect(team.workForSession(owner, id)).toBeNull();
+    expect(threads.getPersonaAgent(profile.id, owner)?.chatSessionId).toBeUndefined();
+    threads.markCompleted(id);
+    team.threadTurnSettled(id);
+    expect(team.history(owner, room.id)).toEqual(history);
+    expect(team.deliveries(owner, room.id)).toHaveLength(0);
+  });
+
+  it.each(["provider", "model", "matching"])("uses the current profile in a separate private thread (%s)", async change => {
+    const room = ensureTeam();
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    team.post(owner, room.id, { sender, clientKey: "old", content: "Previous review", recipientIds: [profile.id] });
+    const previous = team.deliveries(owner, room.id)[0]!;
+    threads.update(previous.sessionId, { runtimeMode: "supervised", status: "completed", providerSessionId: "old-session",
+      providerId: change === "provider" ? "codex" : profile.providerId, model: change === "model" ? "old-model" : profile.model });
+    database.db.update(teamDeliveries).set({ status: "completed" }).where(eq(teamDeliveries.id, previous.id)).run();
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
+    await runner.sweep();
+    expect(team.deliveries(owner, room.id)).toHaveLength(1);
+    const next = startThread.mock.calls[0]![1];
+    expect(next).not.toBe(previous.sessionId);
+    expect(threads.getById(next)).toMatchObject({ providerId: profile.providerId, model: profile.model, runtimeMode: "supervised" });
   });
 
   it("posts a direct chat error when a team self-check fails after dispatch", async () => {
     const room = ensureTeam();
     team.setGoal(owner, room.id, "Finish the existing deliverable", ["Verify the deliverable"], sender);
     vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
-    team.setDispatcher(async () => { throw new Error("Provider connection closed"); });
-
+    const history = team.history(owner, room.id);
     await runner.sweep();
+    threads.markError(startThread.mock.calls[0]![1], "Provider connection closed");
+    expect(team.history(owner, room.id)).toEqual(history);
     await vi.waitFor(() => expect(publishFailure).toHaveBeenCalledTimes(1));
     expect(chatMessages()).toMatchObject([{ role: "assistant", content: expect.stringContaining("Provider connection closed") }]);
     expect(threads.getPersonaAgent("report", owner)?.chatSessionId).toBeUndefined();

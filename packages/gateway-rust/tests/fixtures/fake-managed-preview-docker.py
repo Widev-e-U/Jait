@@ -205,8 +205,11 @@ elif command == 'start':
             else:
                 previous = urlsplit(current_url)
                 current_url = params['url']
-                assert current_url == location + 'fixture?startup=1#anchor'
-                assert urlsplit(current_url)._replace(fragment='') == previous
+                assert urlsplit(current_url)._replace(fragment='') == previous._replace(fragment='')
+                if current_url == location + 'fixture?startup=1#agent':
+                    Path.cwd().parent.joinpath('agent-navigation').touch(exist_ok=False)
+                else:
+                    assert current_url == location + 'fixture?startup=1#anchor'
                 controlled = True
                 history_index = 6
                 result = {'frameId': 'main-frame'}
@@ -239,10 +242,13 @@ elif command == 'start':
                 assert not block.exists(), 'inspection release missing'
             button = {'tagName': 'button', 'role': 'button', 'name': 'Save draft', 'selector': '#save-draft'}
             page = {'url': expected_url, 'title': 'Fixture page', 'text': 'Manage drafts',
-                    'activeElement': button, 'dialogs': [], 'elements': [button],
+                    'activeElement': button, 'dialogs': [], 'elements': [button, {'name': 'Cancel'}],
+                    'scrollPosition': {'x': 0, 'y': 10, 'height': 720}, 'documentTimeOrigin': 12345,
+                    'visualContent': {'canvas': False, 'iframe': True},
                     'obstruction': {'hasModal': False, 'dialogCount': 0, 'notes': [], 'topLayer': []}}
             target = None if selector is None else (
-                {**button, 'found': True, 'obscured': False} if selector == '#save-draft'
+                {**button, 'found': True, 'visible': selector == '#save-draft', 'obscured': False}
+                if selector in ('#save-draft', '#hidden')
                 else {'selector': selector, 'found': False})
             result = {'result': {'type': 'object', 'value': {'page': page, 'target': target}}}
         elif method == 'Page.captureScreenshot':

@@ -153,6 +153,21 @@ describe("browser page capture during navigation", () => {
 });
 
 describe("closed browser readiness", () => {
+  it("refreshes the snapshot and reports unsupported driver operations", async () => {
+    const reload = vi.fn(async () => {});
+    const driver = { reload, snapshot: async () => ({ url: "https://example.test/", title: "Refreshed", text: "", elements: [] }),
+      close: async () => {} } as unknown as BrowserDriver;
+    const surface = new BrowserSurface("reload-browser", { driverFactory: async () => driver });
+    await surface.start({ sessionId: "session-1", projectRoot: "/project" });
+    try {
+      expect(await surface.getDevToolsConnection()).toBeNull();
+      expect((await surface.reload()).title).toBe("Refreshed");
+      expect(reload).toHaveBeenCalledOnce();
+      delete driver.reload;
+      await expect(surface.reload()).rejects.toThrow("does not support refresh");
+    } finally { await surface.stop(); }
+  });
+
   it("uses the driver for history and reports unsupported drivers", async () => {
     const history = vi.fn().mockResolvedValue(undefined);
     const driver = {

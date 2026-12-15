@@ -199,7 +199,7 @@ test.describe('mobile header spacing', () => {
   test.use({ hasTouch: true })
 
   for (const width of [320, 390, 430]) {
-    test(`matches control gaps and edge insets at ${width}px`, async ({ page }) => {
+    test(`groups controls with composer spacing and equal edge insets at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 })
       await page.route('**/api/persona-agents', route => route.fulfill({ json: { agents: [] } }))
       await page.route('**/api/agent-control{,/**}', route => route.fulfill({ json: {
@@ -238,12 +238,19 @@ test.describe('mobile header spacing', () => {
       const notification = (await header.getByRole('button', { name: 'Notifications', exact: true }).boundingBox())!
       const agentFaces = (await header.locator('[data-agent-control] > span').first().boundingBox())!
       const agentBox = (await header.locator('[data-agent-control]').boundingBox())!
-      const controls = [voiceBox, agentBox, updateBox, notification, accountBox, menuBox]
-      if (!compactVoice) controls.unshift((await header.getByRole('button', { name: 'Start voice conversation' }).boundingBox())!)
-      const gaps = controls.slice(1).map((box, i) => box.x - controls[i].x - controls[i].width)
-      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0)
-      expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
-      expect(controls[0].x).toBeCloseTo(width - menuBox.x - menuBox.width, 0)
+      const attach = (await page.getByRole('button', { name: 'Attach files' }).boundingBox())!
+      const mic = (await page.getByRole('button', { name: 'Voice input' }).boundingBox())!
+      const composerGap = mic.x - attach.x - attach.width
+      const left = [voiceBox, agentBox]
+      if (!compactVoice) left.unshift((await header.getByRole('button', { name: 'Start voice conversation' }).boundingBox())!)
+      const right = [updateBox, notification, accountBox, menuBox]
+      for (const group of [left, right]) {
+        for (let i = 1; i < group.length; i++) {
+          expect(group[i].x - group[i - 1].x - group[i - 1].width).toBeCloseTo(composerGap, 0)
+        }
+      }
+      expect(menuBox.x - accountBox.x).toBeCloseTo(mic.x - attach.x, 0)
+      expect(left[0].x).toBeCloseTo(width - menuBox.x - menuBox.width, 0)
       expect(agentFaces.x).toBeGreaterThanOrEqual(agentBox.x)
       expect(agentFaces.x + agentFaces.width).toBeLessThanOrEqual(agentBox.x + agentBox.width)
       expect(updateBox.x).toBeGreaterThanOrEqual(agentBox.x + agentBox.width)

@@ -7,6 +7,7 @@ export interface MessageRailEntry {
   index: number | null
   prompt?: SessionPromptIndexEntry
   clientMessageId?: string
+  replacesMessageId?: string
   kind: 'user' | 'notice' | 'error'
   label: string
   preview: string
@@ -21,6 +22,12 @@ export function getMessageRailPreview(text = ''): string {
 }
 
 export function mergeMessageRailEntries(loaded: MessageRailEntry[], prompts?: readonly SessionPromptIndexEntry[]) {
+  // Restart truncates history immediately, before the saved prompt index refreshes.
+  const target = loaded.find(entry => entry.replacesMessageId)?.replacesMessageId
+  if (target && prompts) {
+    const cutoff = prompts.findIndex(prompt => prompt.id === target || prompt.clientMessageId === target)
+    if (cutoff >= 0) prompts = prompts.slice(0, cutoff)
+  }
   const positions = new Map<string | number, number>()
   prompts?.forEach((prompt, index) => {
     positions.set(prompt.id, index)

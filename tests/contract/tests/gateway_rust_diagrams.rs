@@ -3,7 +3,6 @@ mod internal_driver;
 use jait_gateway::security::path_guard::{PathGuard, PathTraversalError};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };

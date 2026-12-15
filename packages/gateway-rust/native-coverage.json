@@ -1,8 +1,8 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 512,
-  "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. After the 2026-12-11 reconciliation every inventoried path has a ledger row; absent and partial rows award no verified credit. Implementation and review are tracked per component.",
+  "inventory_total": 514,
+  "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
     {
@@ -1261,7 +1261,7 @@
     {
       "reference": "packages/gateway/src/lib/persisted-tool-calls.ts",
       "reference_sha256": "70d5177b69ead00392fc01d3521adef56173e80883a3f4477ff39f95c729304a",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/services/persisted_tool_calls.rs",
         "packages/gateway-rust/src/contracts/bounded_json.rs"
@@ -1278,7 +1278,7 @@
       "evidence": [
         "node tests/contract/run.mjs test --test gateway_rust_persisted -> 9 passed / 0 failed (2026-11-03)"
       ],
-      "remaining": null
+      "remaining": "The TypeScript checkpoint serializer now caches compaction passes across saves. The Rust serializer is stateless. Review cache behavior before restoring credit."
     },
     {
       "reference": "packages/gateway/src/lib/security/engines.ts",
@@ -1337,7 +1337,7 @@
     {
       "reference": "packages/gateway/src/lib/sub-agent-persistence.ts",
       "reference_sha256": "2ec0c53ecf001c6b5e1954e795fcfade2529d73030e8a3903c47102f7bd3e15e",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/services/sub_agent_history.rs",
         "packages/gateway-rust/src/contracts/ecmascript_json.rs"
@@ -1353,7 +1353,7 @@
       "review": "Full extraction, message stubs and SQLite persistence; iterative ECMAScript JSON domain, source-compatible UTF-16 binding bytes, raw hex and row comparisons, depth/partial-failure coverage and two caught/restored data-retention/timestamp mutations. Full gate controls credit; production message wiring is separate.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "The reference now prepares checkpoint calls and histories together. Verify the integrated checkpoint write path before restoring credit."
     },
     {
       "reference": "packages/gateway/src/lib/uuidv7.ts",
@@ -1763,7 +1763,12 @@
       "reference_sha256": "cf704279a3ed2ef280a90b52ba7a8e2098b12d8a9ee93789e3e2f8ccf07aa4d5",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/providers/acp_provider.rs"
+        "packages/gateway-rust/src/providers/acp_provider.rs",
+        "packages/gateway-rust/src/providers/acp_adapter.rs",
+        "packages/gateway-rust/src/providers/acp_adapter/models.rs",
+        "packages/gateway-rust/src/providers/account_process.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_b.rs"
@@ -1774,7 +1779,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/providers/acp-provider.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds Codex runtime resolution from the package store (CODEX_PATH) and a bounded path-free jaitDiagnostic record with stderr tail; packages/gateway-rust ACP code has no equivalent resolution or diagnostic persistence. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 9 focused checks in module(s) providers_acp; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Pure mapping layer only (no child process spawned): exit-label precedence signal>code>'unknown', trimmed stderr tail, tool-name/kind normalization, blank-title metadata detection, content stringification join, diff/location mapping, stdio vs http MCP descriptors, child env scrubbing of GITHUB/GH tokens unless explicitly passed. NOT claimed: worklist residue 'no Codex package-store resolution (CODEX_PATH) and no jaitDiagnostic persistence' — those gaps remain uncovered and unfixed.",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
+      "remaining": "The SDK handles RPC messages and typed session requests. Verify model discovery, login, cancellation and full live turns on the current provider versions. Re-run the differential contracts against the changed reference."
     },
     {
       "reference": "packages/gateway/src/providers/acp-registry.ts",
@@ -2023,9 +2028,11 @@
     {
       "reference": "packages/gateway/src/providers/provider-auth.ts",
       "reference_sha256": "1dc5c7c0e31da8bed1103169027cf19c13dc0e2fdc03308d4f1bc34484a1df2d",
-      "status": "verified",
+      "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/provider_auth.rs"
+        "packages/gateway-rust/src/providers/provider_auth.rs",
+        "packages/gateway-rust/src/providers/account_process.rs",
+        "packages/gateway-rust/src/providers/acp_adapter.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_provider_auth.rs",
@@ -2041,7 +2048,7 @@
       "review": "Native Linux authentication children with literal argument parsing, filtered/ordered environment, bounded UTF-16 output, timeout and device-login state, explicit process ownership, input and overload handling. Real child/reference comparisons, 37 TypeScript tests, ten native executions, strict Clippy and three restored mutations. Windows execution and live provider credential integration remain separate.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "The prior review covered the command pool before isolated account launch and code-entry ownership changed. Re-run gateway_rust_provider_auth and review the new child lifecycle on a supported Linux host."
     },
     {
       "reference": "packages/gateway/src/providers/provider-isolation.ts",
@@ -2062,21 +2069,24 @@
       "reference_sha256": "c0feed54a43424272dbdf9868213454229dce9c51611544889f95be4224cb299",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/login_terminal.rs"
+        "packages/gateway-rust/src/providers/login_terminal.rs",
+        "packages/gateway-rust/src/providers/account_process.rs"
       ],
       "contracts": [],
       "targets": [],
       "review": "Native ProviderLoginTerminal counterpart exists in login_terminal.rs, but I found no composition-root construction in the clean checkout, so this is implemented rather than verified and the live wiring still needs proof.",
       "reviewed_at": "2026-12-13",
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": "Re-review against the current TypeScript reference and rerun dedicated evidence before any verified credit."
+      "remaining": "Check cancellation and child cleanup for both operator and isolated account terminals on Linux. Windows private-account launch remains unavailable."
     },
     {
       "reference": "packages/gateway/src/providers/provider-retry.ts",
       "reference_sha256": "973165e7fa54b05944a2a5eee4c829fe91a41295d645b41359599e7423d0c5bd",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/provider_retry.rs"
+        "packages/gateway-rust/src/providers/provider_retry.rs",
+        "packages/gateway-rust/src/providers/openai_stream.rs",
+        "packages/gateway-rust/src/routes/chat.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_feedback.rs"
@@ -2087,14 +2097,15 @@
       "review": "Native provider_retry counterpart implements the retry classification/backoff surface and is exercised by gateway_rust_feedback (provider_retry_after_ignores_invalid_numbers_and_matches_reference_delays; provider_retry_classification_backoff_and_notices_match_reference). Not marked verified in this reconciliation because the live re-review has not been rerun.",
       "reviewed_at": "2026-12-13",
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": "Re-review against the current TypeScript reference and rerun dedicated evidence before any verified credit."
+      "remaining": "Verify provider error mapping against current reference behavior, including the free usage limit on OpenCode. Repeat live turns once capacity returns."
     },
     {
       "reference": "packages/gateway/src/providers/provider-snapshot.ts",
       "reference_sha256": "07448f1542663b848751cf5d7f81e5626063d6445ec2257a1ae646baac8ef9c1",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/snapshot.rs"
+        "packages/gateway-rust/src/providers/snapshot.rs",
+        "packages/gateway-rust/src/providers/registry_runtime.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_provider_helpers.rs",
@@ -2107,14 +2118,16 @@
       "review": "Native async snapshot cache and Linux credential persistence compared with real TypeScript, controlled deferred probes and exact filesystem effects; restored mutations fail then pass. See native-provider-helpers review. Provider execution remains unported. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
       "reviewed_at": "2026-12-13",
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Verify refresh, availability and auth caching across changes of owner and device. The shared cache contains only global commands."
     },
     {
       "reference": "packages/gateway/src/providers/registry.ts",
       "reference_sha256": "1dfb68769f093e502ea82ad6630d15080929116f8ec6f3b41e7e2b010796f528",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/registry.rs"
+        "packages/gateway-rust/src/providers/registry.rs",
+        "packages/gateway-rust/src/providers/registry_runtime.rs",
+        "packages/gateway-rust/src/providers/db_accounts.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_registry.rs",
@@ -2127,14 +2140,16 @@
       "review": "Native insertion-ordered provider registry, owner visibility, remove-before-dispose semantics, settled concurrent availability and current-membership races; explicit MCP ref construction and authenticated router opt-in. Two restored mutations; concrete process adapters remain separate. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
       "reviewed_at": "2026-12-13",
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Review owner visibility, startup restoration and account deletion under load. Dynamic ACP registry distribution still needs a production check."
     },
     {
       "reference": "packages/gateway/src/providers/remote-cli-provider.ts",
       "reference_sha256": "b6f377482bbcfce760e4790279d1254adfc0a7b77d9db40d589f220fa4370b77",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/providers/remote_cli.rs"
+        "packages/gateway-rust/src/providers/remote_cli.rs",
+        "packages/gateway-rust/src/routes/providers/remote.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_remote_provider.rs",
@@ -2147,7 +2162,7 @@
       "review": "Complete adapter engine behind authenticated deadline-enforcing typed transport: metadata/auth/models, session and turn lifecycle, operation deadlines, nested/direct/Codex events, multiplexed subscription and cancellation cleanup. Twelve actual-source differential schedules, native abandonment/watchdog checks, two caught/restored routing and identity mutations. Typed failure/input and live transport limits are documented in native-remote-provider.md. Production WS control plane and CLI engine credit remain separate. Full source-bound gate controls checkpoint credit. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
       "reviewed_at": "2026-12-13",
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Recheck paired-device login, model listing and thread operations with a real device and current clients."
     },
     {
       "reference": "packages/gateway/src/providers/session-idle.ts",
@@ -2460,7 +2475,10 @@
       "reference_sha256": "e2865bb036276d40c39e13d0ac7fda3c817d2a163bff68e751329ceb6c29e296",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/routes/chat.rs"
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -2471,7 +2489,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 9 focused checks in module(s) chat; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 9 contract tests in mod chat drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
+      "remaining": "Repeat the live browser turns with both a selected ACP adapter and an OpenAI-compatible backend, including tool approval, terminal output and streamed events. Re-run differential contracts."
     },
     {
       "reference": "packages/gateway/src/routes/code-graph.ts",
@@ -2948,7 +2966,11 @@
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/providers.rs",
-        "packages/gateway-rust/src/runtime/server.rs"
+        "packages/gateway-rust/src/runtime/server.rs",
+        "packages/gateway-rust/src/routes/providers/remote.rs",
+        "packages/gateway-rust/src/providers/registry_runtime.rs",
+        "packages/gateway-rust/src/providers/db_accounts.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -2959,7 +2981,7 @@
       "review": "Provider listing, account, usage and model-routing handlers over supplied provider adapters, with native focused tests. Mounted through `with_providers`. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 6 focused checks in module(s) providers; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 6 contract tests in mod providers drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
+      "remaining": "Re-run provider HTTP and paired-device tests after login and model discovery changes. Live private-account launch, usage refresh and device interoperability require additional evidence."
     },
     {
       "reference": "packages/gateway/src/routes/pull-requests.ts",
@@ -4326,7 +4348,7 @@
     },
     {
       "reference": "packages/gateway/src/services/chat-usage-history.ts",
-      "reference_sha256": "be3d831bf9bbdc6045f081a496312d3abdf34afb26fb53e9a2aa0fea10e2d896",
+      "reference_sha256": "8d03d9c9264677757895118dfa9004455c9c739e009b49d3609848cead1609ea",
       "status": "implemented",
       "native": [
         "packages/gateway-rust/src/services/chat_usage_history.rs",
@@ -4334,7 +4356,23 @@
       ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: dedicated Rust module(s) implement the TS surface (getChatUsageHistory) at module level. Not marked verified: focused contracts were not re-run against this revision in this increment, so no verified credit is claimed.",
+      "review": "The authenticated history route aggregates owner-scoped counters with period, provider, model and UTC end-date filters. Independent contract review is pending.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
+    },
+    {
+      "reference": "packages/gateway/src/services/chat-usage-refresh.ts",
+      "reference_sha256": "5730c31ba10172460a585aac460e50e1f94881fd3425b431158e93de975595c4",
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/chat_usage_history.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/db/migrations.json"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Startup and periodic refresh use the database worker with a durable import cursor and message mutation queue. Independent contract review is pending.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Add or re-run focused contracts on a frozen revision before verified credit."
@@ -4521,7 +4559,7 @@
     },
     {
       "reference": "packages/gateway/src/services/database-retention.ts",
-      "reference_sha256": "2e184a7429cb0a3117ab6cb3addf365c64ead07d3e15517eb5562a9fdc6b7799",
+      "reference_sha256": "c03e304ccbae22300148bcac1519787dd420f0cdcfc8de4fa149f8f631f375ea",
       "status": "implemented",
       "native": [
         "packages/gateway-rust/src/services/database_retention.rs"
@@ -5689,14 +5727,18 @@
       "native": [
         "packages/gateway-rust/src/services/preview_runner.rs",
         "packages/gateway-rust/src/services/preview_process.rs",
-        "packages/gateway-rust/src/routes/preview.rs"
+        "packages/gateway-rust/src/routes/preview.rs",
+        "packages/gateway-rust/src/runtime/preview_mount.rs",
+        "packages/gateway-rust/src/runtime/preview_managed.rs",
+        "packages/gateway-rust/src/runtime/preview_authority.rs",
+        "packages/gateway-rust/src/runtime/preview_docker.rs"
       ],
       "contracts": [],
       "targets": [],
       "review": "2026-02-14 audit verdict PARTIAL: Runner and process registered, but session/lifecycle drafts preview.rs and preview_host.rs are unregistered and no composer mounts routes/preview.rs.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Wiring and focused contract evidence still required. PreviewRoutes requires a scoped PreviewPort for browser operations; no production adapter is present, and PreviewHost only provides local process lifecycle operations. The TypeScript PreviewService also owns browser attachment, navigation, history, reload, screenshots and inspection; PreviewHost explicitly does not create browsers or implement HTTP APIs, so wiring it alone cannot implement this component."
+      "remaining": "The Unix application now mounts PreviewRuntime and can start a managed browser with Docker configured. Check sharing, event privacy, navigation, history, reload, screenshots and inspection against the reference and a real isolated browser. Verify device and platform coverage before cutover."
     },
     {
       "reference": "packages/gateway/src/services/primary-link.ts",
@@ -5837,14 +5879,16 @@
       "reference_sha256": "87ae4f612661790942f7d33ec3437ae874fdebb65730742797ff961dab9e1c24",
       "status": "implemented",
       "native": [
-        "packages/gateway-rust/src/services/provider_accounts.rs"
+        "packages/gateway-rust/src/services/provider_accounts.rs",
+        "packages/gateway-rust/src/providers/db_accounts.rs",
+        "packages/gateway-rust/src/providers/account_process.rs"
       ],
       "contracts": [],
       "targets": [],
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Account persistence and isolated ACP launch plans. The coordinator supplies\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reconciled but unverified: no focused contract target, differential comparison or TS-vs-Rust schema diff has been recorded for this path, so it stays implemented-but-unverified. The module docstring above is the current evidence; a focused gate is required before verification credit."
+      "remaining": "Verify descriptor-bound launches, cancellation, credential isolation and deletion with user namespaces enabled. Unsupported hosts must refuse local execution. Private account platform parity and quota refresh remain open."
     },
     {
       "reference": "packages/gateway/src/services/provider-quota-fetchers.ts",
@@ -6072,7 +6116,7 @@
     {
       "reference": "packages/gateway/src/services/session-state.ts",
       "reference_sha256": "970be0d190ff44aa3a0d7f9c57f8d030aefa6909b4f2e4892624b4fce8403577",
-      "status": "verified",
+      "status": "implemented",
       "native": [
         "packages/gateway-rust/src/services/json_state.rs"
       ],
@@ -6093,7 +6137,7 @@
       "review": "Real SQLite reads/upserts/deletes, per-session and optional-key isolation, cross-session key lookup, primitive/nested JSON, empty/invalid/nullable stored JSON and proto-key JSON behavior. Repository boundary has no route authority; HTTP adapters must authorize access. Extended exact stored-text, numeric key ordering, inherited legacy state, partial-failure and native database reopening contracts. Canonical implementation consolidated in json_state; no additional component credit.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "The reference now returns updatedAt on each getByKey row. Re-review timestamp parity before restoring credit."
     },
     {
       "reference": "packages/gateway/src/services/session-title.ts",
@@ -6600,14 +6644,19 @@
     {
       "reference": "packages/gateway/src/surfaces/browser.ts",
       "reference_sha256": "ade1c059a4933b945e5ff85a0f488ee32e34e49e475db7429b73a6059d292a58",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/preview_managed.rs",
+        "packages/gateway-rust/src/runtime/preview_mount.rs",
+        "packages/gateway-rust/src/runtime/preview_docker.rs",
+        "packages/gateway-rust/src/runtime/preview_authority.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: No BrowserSurface/CDP driver; browser ops delegate to JaitPort. browser_devtools is a different TS path.",
+      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: No BrowserSurface/CDP driver; browser ops delegate to JaitPort. browser_devtools is a different TS path. The composed Rust gateway now mounts the linked code. A new review is pending.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "remaining": "The shared managed preview implements a subset of the browser surface. Verify the remaining device, control and automation paths with a real browser before cutover."
     },
     {
       "reference": "packages/gateway/src/surfaces/contracts.ts",
@@ -6958,7 +7007,10 @@
       "reference_sha256": "70dd12d3b17977fc933d19320b5520029a4049c35c43e9782ba55df9f9040656",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/browser_tools.rs"
+        "packages/gateway-rust/src/tools/browser_tools.rs",
+        "packages/gateway-rust/src/runtime/browser_tools.rs",
+        "packages/gateway-rust/src/runtime/preview_mount.rs",
+        "packages/gateway-rust/src/runtime/preview_inspect.js"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_tools_evidence_e.rs"
@@ -6969,7 +7021,7 @@
       "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/browser-tools.ts` (reduced scope).\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds the browser.open tool with allowStart/requireLiveView guards and URL protocol validation; Rust lists browser.open in tool_names without an implementation and has no live-view gating. | Native contract target(s) gateway_rust_tools_evidence_e call jait_gateway directly through 5 focused checks in module(s) browser_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins the 7 browser/web tools in registration order, browser-vs-web metadata categories, required-argument sets, the search schema (query/provider/bounded limit) and the fetch schema (method enum, bounded body).",
       "reviewed_at": "2026-11-03T07:42:02Z",
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
+      "remaining": "Managed preview snapshot, inspection, wait and same-origin navigation require binary and live coverage for sharing revocation and secret-safe sessions. Remaining actions still need comparison with the TypeScript tools."
     },
     {
       "reference": "packages/gateway/src/tools/browser-workflow-tools.ts",
@@ -9207,50 +9259,69 @@
     {
       "reference": "packages/gateway/src/ws.ts",
       "reference_sha256": "54ea2376b6072d98703ced046bf1bfcb49cde615f0f4e89f4f52b83477f150f2",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/ws.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws_user_authority.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin.",
+      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin. The composed Rust gateway now mounts the linked code. A new review is pending.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
     },
     {
       "reference": "packages/gateway/src/routes/browser-profiles.ts",
       "reference_sha256": "54682d9f353d9a412a0a798a388e60988d39434ff2fd15b36ecedfa8c9c8f33e",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/routes/browser_profiles.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_profiles_and_services.rs"
+      ],
       "targets": [],
-      "review": "New source recorded pending native review.",
+      "review": "Authenticated private setup, cancellation, viewer ownership, expiry and shutdown are exercised through the composed gateway and focused tests.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Review native behavior against the new reference."
+      "remaining": "Independent comparison with the TypeScript reference is pending."
     },
     {
       "reference": "packages/gateway/src/security/profile-browser.ts",
       "reference_sha256": "da2c3b6e367fddbf315bd363cbfa4010522e6e414207acddb627a502bbcd5b09",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/preview_docker/profiles.rs",
+        "packages/gateway-rust/src/runtime/preview_docker/profile-browser.sh"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_profiles_and_services.rs"
+      ],
       "targets": [],
-      "review": "New source recorded pending native review.",
+      "review": "The pinned Docker launcher supports settings and store setup. Agent automation on the same saved profile remains open.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Review native behavior against the new reference."
+      "remaining": "Integrate automated profile use and confirm lease exclusion with private setup."
     },
     {
       "reference": "packages/gateway/src/services/browser-profiles.ts",
       "reference_sha256": "9cacf091f0c8a84a3f3fd261033a658420e18d78b4ebba615b539a522dfb2c37",
-      "status": "unreviewed",
-      "native": [],
-      "contracts": [],
+      "status": "implemented",
+      "native": [
+        "packages/gateway-rust/src/services/browser_profiles.rs"
+      ],
+      "contracts": [
+        "packages/gateway-rust/tests/binary_profiles_and_services.rs"
+      ],
       "targets": [],
-      "review": "New source recorded pending native review.",
+      "review": "Per-user profile storage and exclusive leases are covered by CRUD and isolation tests.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Review native behavior against the new reference."
+      "remaining": "Independent comparison with the TypeScript reference is pending."
     },
     {
       "reference": "packages/gateway/src/services/calendar/microsoft.ts",
@@ -9263,7 +9334,19 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Review native behavior against the new reference."
+    },
+    {
+      "reference": "packages/gateway/src/services/chat-history-checkpoints.ts",
+      "reference_sha256": "1a4033ee5503bc49cd48f9cffe9173936b000c385750de53b9837f3ddffa3905",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review checkpoint persistence and recovery across turns and gateway restarts."
     }
   ],
-  "updated_at": "2026-12-11T22:07:27Z"
+  "updated_at": "2026-12-15T09:37:25Z"
 }

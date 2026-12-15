@@ -1,8 +1,12 @@
+import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import type { JaitDB } from "../db/connection.js";
+import { messages } from "../db/schema.js";
 import type { ProviderId, RuntimeMode } from "../providers/contracts.js";
 import { isValidChatMode, type ChatMode } from "../tools/chat-modes.js";
 import { isResponseStyle, type ResponseStyle } from "../tools/prompts/shared-sections.js";
 import type { SessionStateService } from "./session-state.js";
 
+const STABLE_RECOVERY_MS = 5 * 60_000;
 const ACTIVE_TURN_STATE_KEY = "chat.activeTurn";
 const TURN_OUTCOME_STATE_KEY = "chat.turnOutcome";
 const TURN_OPTIONS_STATE_KEY = "loop.turn-options";
@@ -51,11 +55,42 @@ function parseDurableActiveTurn(value: unknown): DurableActiveTurn | null {
 export class ChatSessionTurns {
   constructor(private readonly state: SessionStateService) {}
 
-  pending() {
-    return this.state.getByKey(ACTIVE_TURN_STATE_KEY).flatMap(({ sessionId, value }) => {
+  pending(db: JaitDB | undefined, isActive: (id: string) => boolean) {
+    return this.state.getByKey(ACTIVE_TURN_STATE_KEY).flatMap(({ sessionId, value, updatedAt }) => {
       const marker = parseDurableActiveTurn(value);
-      return marker ? [{ id: sessionId, attempts: marker.recoveryAttempts ?? 0, marker }] : [];
+      if (!marker) return [];
+      const attempts = marker.recoveryAttempts ?? 0;
+      // Count consecutive crashes. A long-running recovered turn can span
+      // several deployments. Only durable tool success after the stability
+      // window counts, never elapsed downtime or a startup notice. Recording
+      // an attempt advances updatedAt, so a failed admission cannot reuse it.
+      const progressed = attempts > 0 && db && !isActive(sessionId)
+        && this.hasRecoveredProgress(db, sessionId, updatedAt > marker.startedAt ? updatedAt : marker.startedAt);
+      return [{ id: sessionId, attempts: progressed ? 0 : attempts, marker }];
     });
+  }
+
+  private hasRecoveredProgress(db: JaitDB, sessionId: string, since: string): boolean {
+    const start = Date.parse(since);
+    const now = Date.now();
+    if (!Number.isFinite(start) || now < start + STABLE_RECOVERY_MS) return false;
+    const row = db.select({ tools: messages.toolCalls }).from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.role, "assistant"),
+        gte(messages.createdAt, since), isNotNull(messages.toolCalls)))
+      .orderBy(desc(messages.createdAt)).limit(1).get();
+    if (!row?.tools) return false;
+    try {
+      const calls: unknown = JSON.parse(row.tools);
+      // Final CLI checkpoints omit the streaming status. Require a completed
+      // success in either format and never override an explicit non-success.
+      return Array.isArray(calls) && calls.some(call => call?.ok === true
+        && (call.status === undefined || call.status === "success")
+        && typeof call.startedAt === "number" && call.startedAt >= start
+        && typeof call.completedAt === "number" && call.completedAt >= call.startedAt
+        && call.completedAt >= start + STABLE_RECOVERY_MS && call.completedAt <= now);
+    } catch {
+      return false;
+    }
   }
 
   snapshot(sessionId: string) {

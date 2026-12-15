@@ -1,12 +1,11 @@
 {
   "summary": {
     "httpTotal": 537,
-    "native-tested": 536,
-    "mounted-incomplete": 1,
-    "nativeRouteReferencePct": 99.8,
-    "nativeTested": 735,
-    "nativeTestedDenominator": 736,
-    "nativeTestedPct": 99.86,
+    "native-tested": 537,
+    "nativeRouteReferencePct": 100,
+    "nativeTested": 737,
+    "nativeTestedDenominator": 737,
+    "nativeTestedPct": 100,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
@@ -18,12 +17,12 @@
     "clientRequestCalls": 462,
     "clientNonLiteralRequestCalls": 119,
     "clientReviewedRequestSites": 88,
-    "backgroundServices": 38,
+    "backgroundServices": 39,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 536,
+      "native-tested": 537,
       "native-untested": 0,
-      "missing": 1
+      "missing": 0
     },
     "wsRustStatus": {
       "native-tested": 161,
@@ -31,7 +30,7 @@
       "missing": 0
     },
     "serviceRustStatus": {
-      "native-tested": 38,
+      "native-tested": 39,
       "native-untested": 0,
       "missing": 0
     }
@@ -5205,11 +5204,20 @@
       "nodeFiles": [
         "routes/browser-profiles.ts"
       ],
-      "status": "mounted-incomplete",
+      "status": "native-tested",
       "testPathReference": true,
       "rustFile": "routes/browser_profiles.rs",
-      "binaryTests": [],
-      "rustStatus": "missing"
+      "binaryTests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "browser_profiles_routes_persist_and_enforce_isolation_through_the_binary"
+        },
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
     },
     {
       "method": "POST",
@@ -11786,7 +11794,7 @@
       "name": "planRunRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "server.ts:471 orchestration.recoverAfterRestart"
+        "server.ts:477 orchestration.recoverAfterRestart"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11800,11 +11808,30 @@
       "rustStatus": "native-tested"
     },
     {
+      "name": "chatUsageRefresh",
+      "kind": "service",
+      "nodeSites": [
+        "server.ts:324 startChatUsageRefresh",
+        "services/chat-usage-refresh.ts:95 setInterval",
+        "services/chat-usage-refresh.ts:86 while (!signal?.aborted && batch.immediate())"
+      ],
+      "rustKeywordHint": true,
+      "rustFile": "runtime/application.rs",
+      "status": "native-tested",
+      "binaryTests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
       "name": "personaSelfCheck",
       "kind": "service",
       "nodeSites": [
-        "server.ts:537 personaSelfCheck?.start",
-        "services/persona-self-check.ts:68 setInterval"
+        "server.ts:552 personaSelfCheck?.start",
+        "services/persona-self-check.ts:102 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11821,7 +11848,7 @@
       "name": "teamsCalendarAuthorization",
       "kind": "service",
       "nodeSites": [
-        "server.ts:328 deps.calendarService?.startTeamsCalendar"
+        "server.ts:334 deps.calendarService?.startTeamsCalendar"
       ],
       "rustKeywordHint": true,
       "rustFile": "services/calendar/service.rs",
@@ -11855,7 +11882,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3190 wakeLoop"
+        "routes/chat.ts:3196 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12085,7 +12112,7 @@
       "name": "messengerBridgeStatusProbe",
       "kind": "service",
       "nodeSites": [
-        "server.ts:315 setInterval"
+        "server.ts:317 setInterval"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12136,7 +12163,7 @@
       "name": "threadRecoverySweep",
       "kind": "service",
       "nodeSites": [
-        "services/execution-sessions.ts:42 setInterval"
+        "services/execution-sessions.ts:43 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12374,7 +12401,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:733 setTimeout"
+        "routes/providers.ts:740 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -12402,14 +12429,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4912 setInterval",
-        "routes/chat.ts:7163 setInterval",
-        "routes/chat.ts:7277 setInterval",
-        "routes/chat.ts:7285 setInterval",
-        "routes/chat.ts:7373 setInterval",
-        "routes/chat.ts:7407 setInterval",
-        "routes/chat.ts:7485 setInterval",
-        "routes/chat.ts:7501 setInterval"
+        "routes/chat.ts:4966 setInterval",
+        "routes/chat.ts:7240 setInterval",
+        "routes/chat.ts:7354 setInterval",
+        "routes/chat.ts:7362 setInterval",
+        "routes/chat.ts:7450 setInterval",
+        "routes/chat.ts:7484 setInterval",
+        "routes/chat.ts:7562 setInterval",
+        "routes/chat.ts:7578 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12452,7 +12479,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5796 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5850 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12586,14 +12613,14 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1488 while (true)"
+        "tools/agent-loop.ts:1495 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1926 while (true)"
+        "tools/agent-loop.ts:1933 while (true)"
       ],
       "reason": "parses one provider stream"
     },

@@ -78,13 +78,19 @@ test('General settings shows daily and monthly chat usage', async ({ page }) => 
       return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
     }
     if (url.pathname === '/api/chat/usage') {
-      const monthly = url.searchParams.get('period') === 'year'
+      const period = url.searchParams.get('period')
+      const monthly = period === 'year'
+      const until = new Date(url.searchParams.get('end') || new Date().toISOString())
+      const length = monthly ? 12 : period === 'week' ? 7 : period === 'quarter' ? 90 : 30
       return route.fulfill({ json: {
-        buckets: Array.from({ length: monthly ? 12 : 30 }, (_, index) => ({
-          date: new Date(monthly ? Date.UTC(2026, index, 1) : Date.UTC(2026, 10, 9 + index)).toISOString().slice(0, 10),
+        buckets: Array.from({ length }, (_, index) => ({
+          date: new Date(monthly ? Date.UTC(until.getUTCFullYear(), until.getUTCMonth() - 11 + index, 1) : until.getTime() - (length - 1 - index) * 86_400_000).toISOString().slice(0, 10),
           reportedTokens: monthly && index < 3 ? 0 : (1 + index % 5) * (monthly ? 720_000 : 116_000),
           estimatedTokens: monthly && index < 3 ? 0 : (index * 7 % 13) * (monthly ? 180_000 : 27_000),
         })),
+        providers: ['OpenAI', 'Anthropic'],
+        models: url.searchParams.get('provider') === 'OpenAI' ? ['GPT-5'] : ['GPT-5', 'Claude'],
+        refreshedAt: new Date().toISOString(),
         trackedReplies: monthly ? 1881 : 380,
         costs: monthly ? [{ currency: 'USD', amount: 27.1, replies: 65 }] : [],
       } })
@@ -120,6 +126,27 @@ test('General settings shows daily and monthly chat usage', async ({ page }) => 
   await month.click()
   await expect(page.getByText('No cost estimates recorded for this period.')).toBeVisible()
   const card = title.locator('../..')
+  await card.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-usage-filters.png') })
+  await card.getByRole('button', { name: '7 days' }).click()
+  await card.getByText('Show token counts').click()
+  await expect(card.getByRole('row')).toHaveCount(8)
+  await card.getByRole('combobox', { name: 'Provider' }).click()
+  await page.getByRole('option', { name: 'OpenAI' }).click()
+  await card.getByRole('combobox', { name: 'Model' }).click()
+  await expect(page.getByRole('option', { name: 'Claude' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'GPT-5' }).click()
+  const request = page.waitForRequest(req => req.url().includes('/api/chat/usage?') && req.url().includes('end='))
+  await card.getByLabel('Through (UTC)').fill('2025-11-30')
+  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({
+    period: 'week', provider: 'OpenAI', model: 'GPT-5', end: '2025-11-30',
+  })
+  await card.getByRole('button', { name: '90 days' }).click()
+  await card.getByText('Show token counts').click()
+  await expect(card.getByRole('row')).toHaveCount(91)
+  await card.getByRole('button', { name: 'Reset filters' }).click()
+  await expect(month).toHaveAttribute('aria-pressed', 'true')
+  await expect(card.getByText('All providers').first()).toBeVisible()
+  await expect(card.getByText('All models').first()).toBeVisible()
   const search = page.getByRole('searchbox', { name: 'Search settings' })
   await expect(search).toBeVisible()
   // The production shell omits the desktop sidebar on mobile.

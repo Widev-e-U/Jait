@@ -22,8 +22,8 @@ export interface UseVoiceRecordingOptions {
   token: string | null
   /** Active chat session id, used to scope server-side transcription. */
   activeSessionId: string | null
-  /** Configured speech-to-text provider. */
-  sttProvider: SttProvider
+  /** Omit to use the account’s saved speech-to-text provider on the gateway. */
+  sttProvider?: SttProvider
   /** A chat draft's identity. Enables chat dictation and scopes pending audio to that draft. */
   chatDictationScope?: string
   onTranscriptionError?: (message: string) => void

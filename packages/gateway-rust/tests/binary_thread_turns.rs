@@ -4558,11 +4558,16 @@ while IFS= read -r line; do
     *'"method":"session/new"'*)
       if [ "$2" = none ]; then
         printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agent"}}\n' "$id"
+      elif [ "$2" = dynamic ]; then
+        [ "$AGENT_FIXTURE" = 'selected' ] && [ -z "${JAIT_ACP_PROVIDERS+x}" ] || exit 35
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agent","configOptions":[{"id":"vendor.model","type":"select","category":"model","currentValue":"agent-default","options":[{"value":"agent-model","name":"Agent model"}]}]}}\n' "$id"
       else
         printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agent","configOptions":[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"agent-default","options":[{"value":"agent-default","name":"Agent default"},{"value":"agent-model","name":"Agent model"}]},{"id":"effort","name":"Effort","type":"select","category":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}\n' "$id"
       fi ;;
     *'"method":"session/set_config_option"'*)
       case "$line" in
+        *'"configId":"vendor.model"'*)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"vendor.depth","type":"select","category":"thought_level","currentValue":"low","options":[{"value":"high","name":"High"}]}]}}\n' "$id" ;;
         *'"value":"rejected-model"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"model not available"}}\n' "$id" ;;
         *) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
       esac ;;
@@ -5306,6 +5311,46 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
         "{records:?}"
     );
     assert!(text.ends_with(&format!("Current request:\n{follow_up}")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn acp_turn_uses_agent_specific_environment_and_efforts_after_model_switch() {
+    let mut definition = fake_acp_providers("dynamic");
+    definition[0]["env"] = json!({"AGENT_FIXTURE":"selected"});
+    let gateway = Gateway::start_with(&[("JAIT_ACP_PROVIDERS", definition.to_string())]);
+    let client = client();
+    let base = &gateway.base;
+    let owner = register(&client, base).await;
+    let session = new_chat_session(&client, base, &owner, &gateway.directory).await;
+    let (status, events) = acp_turn(
+        &client,
+        base,
+        &owner,
+        &session,
+        "plain turn",
+        "user-acpdyn001",
+        json!({"model":"agent-model", "reasoningEffort":"high"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let requests = acp_requests(&gateway.directory);
+    let settings = requests
+        .iter()
+        .filter(|request| request["method"] == "session/set_config_option")
+        .map(|request| request["params"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        settings,
+        vec![
+            json!({"sessionId":"agent","configId":"vendor.model","value":"agent-model"}),
+            json!({"sessionId":"agent","configId":"vendor.depth","value":"high"})
+        ]
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.to_string().contains("ACP answered."))
+    );
 }
 
 #[tokio::test]

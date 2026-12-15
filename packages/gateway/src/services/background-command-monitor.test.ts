@@ -483,3 +483,15 @@ describe("BackgroundCommandMonitor cancellation during output delivery", () => {
     expect(backgroundCommandMonitor.activeCount).toBe(0);
   });
 });
+
+it("detaches active listeners on shutdown without reporting a completion", () => {
+  const handler = vi.fn();
+  const surface = new FakeSurface();
+  backgroundCommandMonitor.setCompletionHandler(handler);
+  backgroundCommandMonitor.track({ sessionId: "s", terminalId: "t", executionId: "e", command: "test", surface });
+  expect(backgroundCommandMonitor.activeCount).toBe(1);
+  backgroundCommandMonitor.shutdown();
+  surface.emit(oscDone(0));
+  expect(handler).not.toHaveBeenCalled();
+  expect(backgroundCommandMonitor.activeCount).toBe(0);
+});

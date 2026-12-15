@@ -228,6 +228,44 @@ impl WsHub {
         .await
     }
 
+    fn provider_timeout(op: Option<&str>) -> Duration {
+        match op {
+            Some("update") => {
+                Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
+            }
+            Some("list-models" | "start-login" | "logout") => Duration::from_secs(90),
+            Some("auth-status" | "login-input") => Duration::from_secs(60),
+            Some("start-session") => crate::providers::remote_cli::START_SESSION_TIMEOUT,
+            Some("stop-session") => crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
+            Some("send-turn") => crate::providers::remote_cli::SEND_TURN_TIMEOUT,
+            _ => REMOTE_OP_TIMEOUT,
+        }
+    }
+
+    /// Check the persisted account binding again at socket delivery. A queued
+    /// login input or update must never outlive a removed or reassigned account.
+    pub(crate) async fn request_bound_provider_account(
+        &self,
+        user: &str,
+        node: &str,
+        op: &str,
+        mut params: Value,
+        check: ProviderDispatchCheck,
+    ) -> Result<Value, FilesystemRequestError> {
+        params["op"] = json!(op);
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            "",
+            params,
+            Self::provider_timeout(Some(op)),
+            Some(check),
+        )
+        .await
+    }
+
     pub(crate) async fn request_bound_provider_turn(
         &self,
         user: &str,
@@ -279,20 +317,10 @@ impl WsHub {
         session_id: &str,
         payload: Value,
     ) -> Result<Value, FilesystemRequestError> {
-        let timeout = match (kind, payload["op"].as_str()) {
-            (RemoteOpKind::Provider, Some("update")) => {
-                Duration::from_millis(crate::services::provider_updates::UPDATE_TIMEOUT_MS)
-            }
-            (RemoteOpKind::Provider, Some("start-session")) => {
-                crate::providers::remote_cli::START_SESSION_TIMEOUT
-            }
-            (RemoteOpKind::Provider, Some("stop-session")) => {
-                crate::providers::remote_cli::STOP_SESSION_TIMEOUT
-            }
-            (RemoteOpKind::Provider, Some("send-turn")) => {
-                crate::providers::remote_cli::SEND_TURN_TIMEOUT
-            }
-            _ => REMOTE_OP_TIMEOUT,
+        let timeout = if kind == RemoteOpKind::Provider {
+            Self::provider_timeout(payload["op"].as_str())
+        } else {
+            REMOTE_OP_TIMEOUT
         };
         self.request_paired_remote_op_with_timeout(
             user, node, kind, capability, session_id, payload, timeout, None,

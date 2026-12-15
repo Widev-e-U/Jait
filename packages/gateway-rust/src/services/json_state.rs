@@ -295,9 +295,9 @@ impl<'a> SessionStateService<'a> {
         self.0
             .storage
             .db
-            .prepare("SELECT session_id,value FROM session_state WHERE key=?")?
+            .prepare("SELECT session_id,value,updated_at FROM session_state WHERE key=?")?
             .query_map([key], |r| {
-                Ok(json!({"sessionId":r.get::<_,String>(0)?,"value":parse(r.get(1)?)}))
+                Ok(json!({"sessionId":r.get::<_,String>(0)?,"value":parse(r.get(1)?),"updatedAt":r.get::<_,String>(2)?}))
             })?
             .collect()
     }

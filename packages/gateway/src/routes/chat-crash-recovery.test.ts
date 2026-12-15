@@ -122,10 +122,21 @@ describe("gateway crash chat recovery", () => {
 
     try {
       const turn = app.inject({ method: "POST", url: "/api/chat", headers, payload: {
+        displaySegments: [
+          { type: "chat", sessionId: "linked", avatar: " Nova " },
+          { type: "team", roomId: "team", avatars: [" Ada ", null, "", "Ben"] },
+          { type: "terminal", terminalId: "term", lineRange: { startLine: 1.5, endLine: 3 } },
+        ],
         sessionId: chat.id, content: "Finish the pending work", mode: "agent",
         provider: "codex", model: "gpt-5-codex", runtimeMode: "full-access",
       } }).then(response => response);
       await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledTimes(1));
+      const saved = db.select().from(messages).where(eq(messages.sessionId, chat.id)).all().find(row => row.role === "user");
+      expect(JSON.parse(saved!.segments!)).toMatchObject([
+        { type: "chat", avatar: "Nova" },
+        { type: "team", avatars: ["Ada", "Ben"] },
+        { type: "terminal", lineRange: { startLine: 1, endLine: 3 } },
+      ]);
       const [providerSessionId] = provider.sendTurn.mock.calls[0]!;
       if (explicitStop) {
         const stop = await app.inject({ method: "POST", url: `/api/sessions/${chat.id}/cancel`, headers });
@@ -520,6 +531,56 @@ describe("gateway crash chat recovery", () => {
       expect(persisted.filter((row) => row.id === "gateway-interruption-turn-before-oom")).toHaveLength(1);
     } finally {
       await app.close();
+    }
+  });
+
+  it("counts consecutive failures separately from a recovered chat that made sustained progress", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new RecoveryCliProvider();
+    providerRegistry.register(provider);
+    const user = userService.createUser("productive-recovery", "password123");
+    const started = Date.now() - 10 * 60_000;
+    const startedAt = new Date(started).toISOString();
+    const recovered = ["progress", "cli"];
+    const chats = [...recovered, "rapid", "failed", "earlier", "retry", "corrupt", "unfinished", "running", "error"].map(name => {
+      const chat = sessionService.create({ userId: user.id, name });
+      sessionState.set(chat.id, {
+        "chat.provider": "codex", "chat.cliModels": { codex: "test-model" },
+        "chat.activeTurn": { turnId: name, startedAt, mode: "agent", responseStyle: "normal", recoveryAttempts: 3,
+          provider: "codex", runtimeMode: "full-access" },
+      });
+      // A retry already recorded against the same marker must not get credit
+      // for the original turn's progress again.
+      if (name !== "retry") sqlite.prepare("UPDATE session_state SET updated_at = ? WHERE session_id = ? AND key = 'chat.activeTurn'").run(startedAt, chat.id);
+      const completedAt = started + (name === "rapid" ? 5_000 : 6 * 60_000);
+      db.insert(messages).values({ id: `result-${name}`, sessionId: chat.id, role: "assistant", content: "Checking progress",
+        createdAt: new Date(started + (name === "earlier" ? -1000 : 1000)).toISOString(),
+        toolCalls: name === "corrupt" ? "[malformed" : JSON.stringify([{ callId: "tool-1", tool: "jait.terminal", ok: name !== "failed",
+          // Final CLI results carry ok and timestamps but no streaming status.
+          status: name === "cli" || name === "unfinished" ? undefined
+            : name === "running" || name === "error" ? name : "success",
+          startedAt: completedAt - 1000, completedAt: name === "unfinished" ? undefined : completedAt }]),
+      }).run();
+      return chat;
+    });
+    const app = await createServer(testConfig, { db, sqlite, userService, sessionService, sessionState, providerRegistry });
+    try {
+      await (app as typeof app & { recoverInterruptedChatTurns: () => Promise<number> }).recoverInterruptedChatTurns();
+      const expected = chats.slice(0, recovered.length);
+      expect(provider.startSession.mock.calls.map(([options]) => options.threadId).sort())
+        .toEqual(expected.map(chat => chat.id).sort());
+      for (const chat of chats) {
+        expect(sessionState.get(chat.id, ["chat.turnOutcome"])["chat.turnOutcome"])
+          .toBe(expected.includes(chat) ? "completed" : "interrupted");
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
     }
   });
 

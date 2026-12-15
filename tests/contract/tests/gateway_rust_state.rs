@@ -348,6 +348,8 @@ fn session_json_state_roundtrips_filters_deletes_and_recovers_malformed_legacy_v
             json!({"op":"get","id":"s1"}),
             json!({"op":"set","id":"s1","entries":{"nested":{"資料":[1,true,"🦀"]},"false":false,"zero":0,"string":"","emptyArray":[],"":1}}),
             json!({"op":"set","id":"s2","entries":{"nested":{"other":1}}}),
+            // Make both clocks deterministic for exact per-session timestamp comparisons.
+            json!({"op":"mutate","sql":"UPDATE session_state SET updated_at=CASE session_id WHEN 's1' THEN '2026-01-01T00:00:00.000Z' ELSE '2026-01-02T00:00:00.000Z' END WHERE key='nested'"}),
             json!({"op":"byKey","key":"nested"}),
             json!({"op":"get","id":"s1","keys":["nested","missing"]}),
             json!({"op":"get","id":"s1","keys":[]}),

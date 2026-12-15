@@ -1,4 +1,5 @@
 import { migrateDatabase, openDatabase } from '../../../packages/gateway/src/db/connection.ts';
+import { refreshChatUsage } from '../../../packages/gateway/src/services/chat-usage-refresh.ts';
 import { getChatUsageHistory } from '../../../packages/gateway/src/services/chat-usage-history.ts';
 
 type UsageCall = {
@@ -24,6 +25,7 @@ export async function dispatch(call: UsageCall) {
       session.run(owner, owner, at, at);
       message.run(id, owner, role, at, flow);
     }
+    await refreshChatUsage(sqlite);
     return getChatUsageHistory(db, call.user, call.period, new Date(call.now));
   } finally {
     console.log = originalLog;

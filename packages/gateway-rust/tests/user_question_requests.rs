@@ -133,7 +133,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         post(submit.clone(), bob.clone(), body.clone())
             .await
             .status(),
-        404
+        403
     );
     assert_eq!(
         post(
@@ -143,7 +143,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
         )
         .await
         .status(),
-        404
+        403
     );
     assert_eq!(listed(alice.clone()).await, 1);
 
@@ -162,7 +162,7 @@ async fn pending_questions_are_answered_and_cancelled_by_their_owner_only() {
     assert_eq!(listed(alice.clone()).await, 0);
     assert_eq!(
         post(submit, alice.clone(), body).await.status(),
-        404,
+        409,
         "already resolved"
     );
 

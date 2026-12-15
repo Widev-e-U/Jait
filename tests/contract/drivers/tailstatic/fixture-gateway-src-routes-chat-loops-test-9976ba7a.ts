@@ -171,7 +171,7 @@ await (async()=>{
     __jait_capture(4, (readMessages().filter(message => message.role === "user")));
     __jait_capture(5, (readMessages().filter(message => message.role === "assistant")));
     __jait_capture(6, (publish.mock.calls));
-  
+
 })();
 
 } finally {
@@ -306,7 +306,7 @@ await (async()=>{
     loops.control(sessionId, "resume", userId);
     await vi.waitFor(() => __jait_capture(3, (loops.get(sessionId))), { timeout: 5000 });
     __jait_capture(4, (calls));
-  
+
 })();
 
 } finally {
@@ -448,7 +448,7 @@ await (async()=>{
     __jait_capture(10, (readMessages()));
     __jait_capture(11, (JSON.stringify(parentTurns.at(-1))));
     __jait_capture(12, (calls));
-  
+
 })();
 
 } finally {
@@ -573,7 +573,7 @@ await (async()=>{
     __jait_capture(5, (JSON.stringify(completionTurns[0])));
     __jait_capture(6, (readMessages().filter(message => message.role === "system")));
     __jait_capture(7, (sessions.list("active", userId).filter(session => session.id !== sessionId)));
-  
+
 })();
 
 } finally {
@@ -687,7 +687,7 @@ await (async()=>{
     await vi.waitFor(() => __jait_capture(0, (loops.get(sessionId)?.status)), { timeout: 10000 });
     __jait_capture(1, (calls));
     __jait_capture(2, (publish.mock.calls));
-  
+
 })();
 
 } finally {
@@ -804,7 +804,7 @@ await (async()=>{
     __jait_capture(1, (calls[0]?.model));
     __jait_capture(2, (JSON.stringify(calls[0])));
     __jait_capture(3, (JSON.stringify(calls[0])));
-  
+
 })();
 
 } finally {
@@ -919,11 +919,12 @@ await (async()=>{
     __jait_capture(1, (publish.mock.calls));
     loops.control(sessionId, "pause");
     sessionWaits.clear("question:fixture");
-    await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
-    await vi.waitFor(() => __jait_capture(2, (publish.mock.calls)));
-    __jait_capture(3, (publish.mock.calls[0]?.[1]));
-    __jait_capture(4, (loops.get(sessionId)?.iteration));
-  
+    const reply = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
+    __jait_capture(2, (reply.statusCode));
+    __jait_capture(3, (reply.body));
+    __jait_capture(4, (publish.mock.calls));
+    __jait_capture(5, (loops.get(sessionId)?.iteration));
+
 })();
 
 } finally {
@@ -933,7 +934,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_310_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_311_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1041,7 +1042,7 @@ await (async()=>{
     await new Promise(resolve => setTimeout(resolve, 350));
     __jait_capture(3, (calls));
     __jait_capture(4, ((await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/loop`, headers })).json().loop.status));
-  
+
 })();
 
 } finally {
@@ -1051,7 +1052,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_325_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_326_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1155,7 +1156,7 @@ await (async()=>{
     sessionWaits.clear("loop-question");
     await vi.waitFor(() => __jait_capture(1, (loops.get(sessionId)?.status)), { timeout: 10000 });
     __jait_capture(2, (calls));
-  
+
 })();
 
 } finally {
@@ -1165,7 +1166,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_336_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_337_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1267,7 +1268,7 @@ await (async()=>{
     __jait_capture(1, (publish.mock.calls[0]?.[1]));
     await new Promise(resolve => setTimeout(resolve, 350));
     __jait_capture(2, (calls));
-  
+
 })();
 
 } finally {
@@ -1277,7 +1278,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_345_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_346_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1395,7 +1396,7 @@ await (async()=>{
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Continue the saved migration goal" } });
     await vi.waitFor(() => __jait_capture(5, (loops.get(sessionId))), { timeout: 10000 });
     __jait_capture(6, (calls));
-  
+
 })();
 
 } finally {
@@ -1405,7 +1406,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_370_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_371_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1511,7 +1512,7 @@ await (async()=>{
     // New goals leave the process to the agent: a skipped check gets a neutral nudge, not a review script.
     __jait_capture(2, (JSON.stringify(calls[1])));
     __jait_capture(3, (JSON.stringify(calls[1])));
-  
+
 })();
 
 } finally {
@@ -1521,7 +1522,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_383_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_384_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1625,7 +1626,7 @@ await (async()=>{
     const conflict = await app.inject({ method: "PUT", url, headers, payload: { checks } });
     __jait_capture(2, (conflict.statusCode));
     __jait_capture(3, (conflict.json().details));
-  
+
 })();
 
 } finally {
@@ -1635,7 +1636,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_394_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_395_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1745,7 +1746,7 @@ await (async()=>{
     await vi.waitFor(() => __jait_capture(4, (loops.get(sessionId)?.iteration)));
     __jait_capture(5, (loops.get(sessionId)?.status));
     __jait_capture(6, (calls));
-  
+
 })();
 
 } finally {
@@ -1755,7 +1756,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_411_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_412_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1857,7 +1858,7 @@ await (async()=>{
     __jait_capture(1, (calls));
     __jait_capture(2, (publish.mock.calls));
     __jait_capture(3, (loops.get(sessionId)?.status));
-  
+
 })();
 
 } finally {
@@ -1867,7 +1868,7 @@ await __jait_hook_5641();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_420_3": {
+case "tailstatic_packages_gateway_src_routes_chat_loops_test_ts_421_3": {
 
 const { eq } = await import((typeof Bun!=="undefined"?Bun.resolveSync("drizzle-orm", __jait_original_dir):__jait_require.resolve("drizzle-orm")));
 /*__jait_scope_open__*/{
@@ -1971,7 +1972,7 @@ await (async()=>{
     // No provider was ever contacted: the loop did not pick one on its own.
     __jait_capture(3, (calls));
     sessionWaits.clearSession(unselected);
-  
+
 })();
 
 } finally {

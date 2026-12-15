@@ -580,6 +580,16 @@ describe("terminal.run tool status reporting", () => {
     expect(registry.listSurfaces()).toEqual([]);
   });
 
+  it("cancels a running foreground command while waiting for the prompt", async () => {
+    const { tool, writes } = makePromptFallbackTool([]);
+    const controller = new AbortController();
+    const pending = tool.execute({ command: "slow", terminalId: "term-existing", timeout: 5000 },
+      { ...makeContext(), signal: controller.signal });
+    await vi.waitFor(() => expect(writes.length).toBeGreaterThan(0));
+    controller.abort();
+    expect(await pending).toMatchObject({ ok: false, message: expect.stringContaining("Cancelled") });
+  });
+
   it("completes when a non-OSC shell prompt returns", async () => {
     const { tool } = makePromptFallbackTool([
       "rg\r\nCommand 'rg' not found, but can be installed with:\r\nsudo apt install ripgrep\r\nalice@dev-host:~/jait$ ",
@@ -739,4 +749,10 @@ describe("interactive prompt detection", () => {
   it("does not flag regular command output", () => {
     expect(detectInteractivePrompt("build finished successfully")).toBe(false);
   });
+});
+
+it("leaves a command intact without a sandbox root and ignores empty prompt output", () => {
+  expect(rewriteProjectPathForSandboxCommand("pwd", "   ")).toBe("pwd");
+  expect(detectInteractivePrompt("")).toBe(false);
+  expect(getManagedTerminalExecutions("missing-terminal")).toEqual([]);
 });

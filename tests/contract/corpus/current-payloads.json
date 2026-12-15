@@ -192,6 +192,13 @@
       "config": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "updated_at": "2026-10-19T00:00:00.000Z"
     },
+    "chat_history_checkpoints": {
+      "session_id": "sessions:id:α🙂",
+      "user_id": "users:id:α🙂",
+      "first_retained_id": "messages:id:α🙂",
+      "source_prompt_id": "messages:id:α🙂",
+      "summary": "checkpoint:α🙂"
+    },
     "code_graph_indexes": {
       "id": "code_graph_indexes:id:α🙂",
       "user_id": "users:id:α🙂",
@@ -222,6 +229,11 @@
       "session_id": "consent_session_approvals:session_id:α🙂",
       "approve_all": 0,
       "updated_at": "2026-10-19T00:00:00.000Z"
+    },
+    "consent_tool_approvals": {
+      "user_id": "users:id:α🙂",
+      "tool_name": "fixture.tool",
+      "approved_at": "2026-10-19T00:00:00.000Z"
     },
     "device_calendar_snapshots": {
       "account_id": "calendar_accounts:id:α🙂",
@@ -265,7 +277,7 @@
       "tool_calls": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "created_at": "2026-10-19T00:00:00.000Z",
       "segments": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
-      "context_flow": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
+      "context_flow": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\",\"provider\":\"fixture-provider\"}",
       "thinking": "messages:thinking:α🙂",
       "persona": "messages:persona:α🙂",
       "author_user_id": "users:id:α🙂"
@@ -558,7 +570,8 @@
       "navigation_order": "[\"chat\",\"agents\"]",
       "model_favorites": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
       "model_recents": "{\"fixture\":\"α🙂\",\"zero\":0,\"empty\":\"\"}",
-      "default_chat_runtime_mode": "user_settings:default_chat_runtime_mode:α🙂"
+      "default_chat_runtime_mode": "user_settings:default_chat_runtime_mode:α🙂",
+      "default_agent_sandbox": 1
     },
     "users": {
       "id": "users:id:α🙂",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatLoopSchema, readChatLoop } from "./chat-loop.js";
+import { ChatLoopSchema, readChatLoop, readChatLoopHistory } from "./chat-loop.js";
 
 const loop = { id: "loop", goal: "Verify fix", criteria: ["Checks pass"], status: "running", iteration: 0, revision: 0, checkedIteration: -1, summary: "", nextMessage: "", evidence: [], updatedAt: "2026-10-25T00:00:00Z" };
 const monitor = { status: "accepted", reviewedRevision: 0, reviewedAt: loop.updatedAt, criteriaPassed: [true], progress: "progress", reason: "Checks passed", model: "test" };
@@ -23,4 +23,11 @@ describe("persisted chat loops", () => {
     expect(ChatLoopSchema.safeParse({ ...loop, monitor: { ...monitor, criteriaPassed: Array(21).fill(true) } }).success).toBe(false);
     expect(ChatLoopSchema.safeParse({ ...loop, monitor: { ...monitor, status: "made-up" } }).success).toBe(false);
   });
+});
+
+it("recovers valid loop history entries and ignores corrupt persisted metadata", () => {
+  const history = { loopHistory: [loop, { ...loop, iteration: -1 }, { ...loop, id: "second" }] };
+  expect(readChatLoopHistory(JSON.stringify(history))).toEqual([loop, { ...loop, id: "second" }]);
+  expect(readChatLoopHistory({ loopHistory: null })).toEqual([]);
+  expect(readChatLoopHistory("{")).toEqual([]);
 });

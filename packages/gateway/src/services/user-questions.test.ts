@@ -247,3 +247,18 @@ describe("detached question continuation", () => {
     await expect(asked).resolves.toEqual({ answers: {} });
   });
 });
+
+it("orders pending questions within their room by creation time", () => {
+  vi.useFakeTimers();
+  const service = new UserQuestionService();
+  const ask = (roomId: string, time: number) => {
+    vi.setSystemTime(time);
+    return service.startResumable({ sessionId: "s", roomId, requestedBy: "user.ask", title: "Choice",
+      questions: [{ id: "q", header: "Choice", question: "Proceed?", options: [{ label: "Yes" }] }] });
+  };
+  const later = ask("one", 2000);
+  const other = ask("two", 1500);
+  const earlier = ask("one", 1000);
+  expect(service.listPendingForRoom("one").map(item => item.id)).toEqual([earlier, later]);
+  for (const id of [earlier, later, other]) service.cancel(id);
+});

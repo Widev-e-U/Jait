@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "118044202bd29f1aeec2af55229d745664870bb260389bf22af8f6b0f0bbc32c",
+  "source_sha256": "2df9dd7a2c92843419d0f7afe66b925f95882a60187139da811721fd248c84e6",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1982,6 +1982,17 @@
         {
           "kind": "sql",
           "sql": "\n        CREATE TABLE IF NOT EXISTS chat_history_checkpoints (\n          session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n          first_retained_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n          source_prompt_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n          summary TEXT NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS idx_checkpoint_retained ON chat_history_checkpoints(first_retained_id);\n        CREATE INDEX IF NOT EXISTS idx_checkpoint_source ON chat_history_checkpoints(source_prompt_id);\n\n        CREATE TRIGGER IF NOT EXISTS checkpoint_delete AFTER DELETE ON messages BEGIN\n          DELETE FROM chat_history_checkpoints WHERE session_id = OLD.session_id\n            AND (OLD.created_at, OLD.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);\n        END;\n        CREATE TRIGGER IF NOT EXISTS checkpoint_insert AFTER INSERT ON messages BEGIN\n          DELETE FROM chat_history_checkpoints WHERE session_id = NEW.session_id\n            AND (NEW.created_at, NEW.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);\n        END;\n        CREATE TRIGGER IF NOT EXISTS checkpoint_update AFTER UPDATE OF content, role, tool_calls, created_at, session_id, id ON messages BEGIN\n          DELETE FROM chat_history_checkpoints\n            WHERE (session_id = OLD.session_id AND\n              (source_prompt_id = OLD.id OR (OLD.created_at, OLD.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id)))\n            OR (session_id = NEW.session_id AND\n              (NEW.created_at, NEW.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id));\n        END;\n      ",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 99,
+      "name": "chat_usage_history",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS chat_usage (\n          message_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at TEXT NOT NULL,\n          provider TEXT NOT NULL, model TEXT NOT NULL,\n          reported INTEGER NOT NULL, estimated INTEGER NOT NULL, currency TEXT, amount REAL\n        );\n        CREATE INDEX IF NOT EXISTS idx_chat_usage_session ON chat_usage(session_id, created_at);\n        CREATE TABLE IF NOT EXISTS chat_usage_pending (message_id TEXT PRIMARY KEY);\n        CREATE TABLE IF NOT EXISTS chat_usage_refresh (\n          id INTEGER PRIMARY KEY CHECK (id = 1), before_id TEXT, refreshed_at TEXT\n        );\n        INSERT OR IGNORE INTO chat_usage_refresh (id) VALUES (1);\n        CREATE TRIGGER IF NOT EXISTS chat_usage_insert AFTER INSERT ON messages BEGIN\n          DELETE FROM chat_usage WHERE message_id = NEW.id;\n          INSERT INTO chat_usage_pending SELECT NEW.id WHERE NEW.role = 'assistant' AND NEW.context_flow IS NOT NULL\n            ON CONFLICT DO NOTHING;\n        END;\n        CREATE TRIGGER IF NOT EXISTS chat_usage_update\n        AFTER UPDATE OF id, session_id, created_at, role, context_flow ON messages BEGIN\n          DELETE FROM chat_usage WHERE message_id = OLD.id;\n          DELETE FROM chat_usage_pending WHERE message_id = OLD.id;\n          INSERT INTO chat_usage_pending SELECT NEW.id WHERE NEW.role = 'assistant' AND NEW.context_flow IS NOT NULL\n            ON CONFLICT DO NOTHING;\n        END;\n        CREATE TRIGGER IF NOT EXISTS chat_usage_delete AFTER DELETE ON messages BEGIN\n          DELETE FROM chat_usage WHERE message_id = OLD.id;\n          DELETE FROM chat_usage_pending WHERE message_id = OLD.id;\n        END;\n      ",
           "ignore_errors": false
         }
       ]

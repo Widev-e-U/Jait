@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { JaitClient } from '@jait/api-client'
 import type { ChatUsageHistory, ChatUsagePeriod } from '@jait/shared'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card } from '@/components/ui/card'
 import { getApiUrl } from '@/lib/gateway-url'
 import { LoadingState } from '@/components/ui/loading-state'
@@ -35,7 +37,7 @@ function TokenChart({ buckets, period }: { buckets: ChatUsageHistory['buckets'];
           </div>
           <div className="relative h-36 border-y border-border">
             <div className="absolute inset-x-0 top-1/2 border-t border-border" />
-            <div className="absolute inset-0 grid gap-px sm:gap-1" style={grid}>
+            <div className={`absolute inset-0 grid gap-px ${period === 'quarter' ? '' : 'sm:gap-1'}`} style={grid}>
               {buckets.map(({ date, reportedTokens, estimatedTokens }) => (
                 <div key={date} className="flex min-w-0 flex-col justify-end"
                   title={`${dateLabel.format(new Date(date))} · ${integer.format(reportedTokens)} reported · ${integer.format(estimatedTokens)} estimated`}>
@@ -74,8 +76,35 @@ function TokenChart({ buckets, period }: { buckets: ChatUsageHistory['buckets'];
   )
 }
 
+const periods: Record<ChatUsagePeriod, string> = { week: '7 days', month: '30 days', quarter: '90 days', year: '12 months' }
+
+function UsageFilter({ label, value, options = [], onChange }: {
+  label: string
+  value: string
+  options?: string[]
+  onChange: (value: string) => void
+}) {
+  const choices = value && !options.includes(value) ? [value, ...options] : options
+  return (
+    <div className="min-w-0 space-y-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <Select value={`:${value}`} onValueChange={next => onChange(next.slice(1))}>
+        <SelectTrigger aria-label={label} className="h-9 [&>span]:truncate"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value=":">All {label.toLowerCase()}s</SelectItem>
+          {choices.map(option => <SelectItem key={option} value={`:${option}`}>{option}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
 export function ChatUsageCard({ token, title }: { token: string | null; title: React.ReactNode }) {
   const [period, setPeriod] = useState<ChatUsagePeriod>('month')
+  const [provider, setProvider] = useState('')
+  const [model, setModel] = useState('')
+  const [end, setEnd] = useState('')
+  const today = new Date().toISOString().slice(0, 10)
   const [retry, setRetry] = useState(0)
   const [history, setHistory] = useState<ChatUsageHistory | null>(null)
   const [failed, setFailed] = useState(false)
@@ -83,15 +112,25 @@ export function ChatUsageCard({ token, title }: { token: string | null; title: R
 
   useEffect(() => {
     const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
     setHistory(null)
     setFailed(false)
-    client.getChatUsageHistory(period, controller.signal).then(result => {
-      if (!controller.signal.aborted) setHistory(result)
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true)
-    })
-    return () => controller.abort()
-  }, [client, period, retry])
+    const load = async () => {
+      try {
+        const result = await client.getChatUsageHistory(period, controller.signal, { provider, model, end })
+        if (controller.signal.aborted) return
+        setHistory(result)
+        timer = setTimeout(load, result.refreshedAt === null ? 3000 : 15 * 60_000)
+      } catch {
+        if (!controller.signal.aborted) setFailed(true)
+      }
+    }
+    void load()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [client, period, provider, model, end, retry])
 
   const total = history?.buckets.reduce((sum, bucket) => sum + bucket.reportedTokens + bucket.estimatedTokens, 0) ?? 0
 
@@ -100,12 +139,36 @@ export function ChatUsageCard({ token, title }: { token: string | null; title: R
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h2 className="text-base font-medium">{title}</h2>
         <div role="group" aria-label="Chat usage period" className="flex flex-wrap gap-1">
-          <Button size="sm" variant={period === 'month' ? 'selected' : 'ghost'} aria-pressed={period === 'month'} onClick={() => setPeriod('month')}>30 days</Button>
-          <Button size="sm" variant={period === 'year' ? 'selected' : 'ghost'} aria-pressed={period === 'year'} onClick={() => setPeriod('year')}>12 months</Button>
+          {(Object.keys(periods) as ChatUsagePeriod[]).map(key => (
+            <Button key={key} size="sm" variant={period === key ? 'selected' : 'ghost'}
+              aria-pressed={period === key} onClick={() => setPeriod(key)}>{periods[key]}</Button>
+          ))}
         </div>
       </div>
+      <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-3">
+        <UsageFilter label="Provider" options={history?.providers} value={provider}
+          onChange={value => { setProvider(value); setModel('') }} />
+        <UsageFilter label="Model" options={history?.models} value={model} onChange={setModel} />
+        <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
+          <span>Through (UTC)</span>
+          <Input className="h-9 min-w-0 text-foreground" type="date" value={end || today} max={today}
+            onChange={event => { if (event.target.validity.valid) setEnd(event.target.value) }} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>{history?.refreshedAt ? `Updated ${new Date(history.refreshedAt).toLocaleString()} · ` : ''}Refreshes every 15 minutes</span>
+        <Button size="sm" variant="ghost" disabled={!provider && !model && !end && period === 'month'}
+          onClick={() => { setPeriod('month'); setProvider(''); setModel(''); setEnd('') }}>Reset filters</Button>
+      </div>
+      {failed && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
+          <span>Chat usage could not be loaded.</span>
+          <Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry</Button>
+        </div>
+      )}
       {history ? (
         <>
+          {history.refreshedAt === null && <p role="status" className="text-sm text-muted-foreground">Importing chat usage… Totals may be incomplete.</p>}
           {total > 0 ? (
             <>
               <div>
@@ -122,14 +185,9 @@ export function ChatUsageCard({ token, title }: { token: string | null; title: R
                 )) : <p>No cost estimates recorded for this period.</p>}
               </div>
             </>
-          ) : <p role="status" className="text-sm text-muted-foreground">No token usage recorded for this period.</p>}
+          ) : history.refreshedAt !== null && <p role="status" className="text-sm text-muted-foreground">No token usage recorded for these filters.</p>}
         </>
-      ) : failed ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm" role="status">
-          <span>Chat usage could not be loaded.</span>
-          <Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry</Button>
-        </div>
-      ) : <LoadingState label="Loading chat usage…" className="min-h-36" />}
+      ) : !failed && <LoadingState label="Loading chat usage…" className="min-h-36" />}
     </Card>
   )
 }

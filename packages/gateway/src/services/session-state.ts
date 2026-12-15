@@ -46,7 +46,7 @@ export class SessionStateService {
     return result;
   }
 
-  getByKey(key: string): Array<{ sessionId: string; value: unknown }> {
+  getByKey(key: string): Array<{ sessionId: string; value: unknown; updatedAt: string }> {
     const rows = this.db
       .select()
       .from(sessionState)
@@ -60,7 +60,7 @@ export class SessionStateService {
       } catch {
         value = row.value;
       }
-      return { sessionId: row.sessionId, value };
+      return { sessionId: row.sessionId, value, updatedAt: row.updatedAt };
     });
   }
 

@@ -67,9 +67,7 @@ fn reader(stream: impl Read + Send + 'static) -> mpsc::Receiver<std::io::Result<
     receive
 }
 
-#[path = "bun_cache.rs"]
-mod bun_cache;
-use bun_cache::transpiler_cache;
+use jait_contract_cache::transpiler_cache;
 
 /// Sends a programmatically built request. Object key order follows `serde_json`'s
 /// ordering, so prefer [`call_request`] whenever vector-authored key order is observable.

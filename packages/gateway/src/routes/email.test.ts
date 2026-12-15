@@ -69,3 +69,13 @@ describe("email account routes", () => {
     expect(email.listAccounts("owner")).toHaveLength(1);
   });
 });
+
+it("protects provider configuration and rejects partial credential updates", async () => {
+  const url = "/api/email/config";
+  expect((await app.inject({ url })).statusCode).toBe(401);
+  expect((await app.inject({ url, headers })).json()).toHaveProperty("providers");
+  for (const provider of ["unknown", "gmail"]) {
+    const response = await app.inject({ method: "POST", url: `${url}/${provider}`, headers, payload: { clientId: "id", clientSecret: " " } });
+    expect(response.statusCode).toBe(400);
+  }
+});

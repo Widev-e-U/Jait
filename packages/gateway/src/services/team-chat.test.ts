@@ -6,7 +6,7 @@ import { ThreadService } from "./threads.js";
 import { SessionService } from "./sessions.js";
 import { SessionStateService } from "./session-state.js";
 import { UserNotifications } from "./user-notifications.js";
-import { TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "./team-chat.js";
+import { readTeamWork, teamRoot, TeamChatService, isHarnessFailure, isRetryableDispatchFailure, rankTeamRecipients } from "./team-chat.js";
 import { createUserNotifyTool, threadCompletionNotificationId } from "../tools/user-notify-tool.js";
 import { createTeamChatTool } from "../tools/team-chat-tools.js";
 import { personaAgentProfileSchema, type TeamSender, type TeamRoom } from "@jait/shared";
@@ -42,6 +42,31 @@ describe("persistent team coordination", () => {
   });
   afterEach(() => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); });
   const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
+
+  it("resolves work by either delivery or thread and keeps room access owner-scoped", () => {
+    post("Implement fix", "room-resolution", ["Developer"]);
+    const [delivery] = service.deliveries(owner, room.id);
+    expect(service.roomIdForSession(owner, delivery!.sessionId)).toBe(room.id);
+    expect(service.roomIdForSession(owner, "other", delivery!.sessionId)).toBe(room.id);
+    expect(service.roomIdForSession("other", delivery!.sessionId)).toBeNull();
+    expect(service.roomIdForSession(owner, "unrelated")).toBeNull();
+    expect(service.isRoomMember(owner, room.id)).toBe(true);
+    expect(service.isRoomMember("other", room.id)).toBe(false);
+    expect(service.isRoomMember(owner, "")).toBe(false);
+    expect(() => service.threadActivities("other", delivery!.sessionId)).toThrow("Thread not found");
+  });
+
+  it("rejects invalid goal updates without changing the saved milestone", () => {
+    const update = (criterion: number, ownerId?: string) => service.updateMilestone(owner, room.id,
+      { criterion, status: "active", ownerId }, human);
+    expect(() => update(0)).toThrow("no active team goal");
+    const initial = service.setGoal(owner, room.id, "Review", ["Verify build"], human);
+    expect(() => update(1)).toThrow("valid criterion");
+    expect(() => update(0, "Research")).toThrow("active member");
+    expect(() => service.updateMilestone(owner, room.id, { criterion: 0, status: "met" }, human)).toThrow("evidence");
+    expect(() => service.updateMilestone(owner, room.id, { criterion: 0, status: "blocked" }, human)).toThrow("reason");
+    expect(service.get(owner, room.id).goal).toEqual(initial.goal);
+  });
 
   it("lists rooms by latest message activity, with creation time for empty rooms", () => {
     const other = service.createRoom(owner, { name: "Review crew", memberIds: ["Developer", "QA"] });
@@ -1224,4 +1249,13 @@ describe("persistent team coordination", () => {
     expect(restored.history(owner, room.id).filter(m => m.kind === "blocked")).toHaveLength(0);
     restored.close();
   });
+});
+
+it("rejects malformed work metadata and cyclic reporting chains", () => {
+  const teamWork = { roomId: "r", agentId: "a", deliveryId: "d", messageId: "m" };
+  expect(readTeamWork(JSON.stringify({ teamWork }))).toEqual(teamWork);
+  expect(readTeamWork(JSON.stringify({ teamWork: { roomId: "r" } }))).toBeNull();
+  expect(readTeamWork("{bad")).toBeNull();
+  expect(() => teamRoot("missing", [])).toThrow("Agent not found");
+  expect(() => teamRoot("a", [profile("a", "b"), profile("b", "a")])).toThrow("cycle");
 });

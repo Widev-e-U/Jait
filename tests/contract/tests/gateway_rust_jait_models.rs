@@ -1193,7 +1193,7 @@ fn compatible_context_windows_follow_reference_overrides_and_ollama_limit() {
                 .flatten()
                 .map(str::to_owned)
         };
-        let config = load_with(&lookup);
+        let config = load_with(lookup);
         let defaults = JaitLlmConfig::from_lookup(lookup);
         let resolve = |backend, model| {
             resolve_jait_llm_config(ResolveJaitLlmOptions {

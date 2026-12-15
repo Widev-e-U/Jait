@@ -50,17 +50,18 @@ if [[ "$5" == start && "$#" == 8 ]]; then
     [[ "$6" == --attach && "$7" == --interactive ]]
     printf '%s' "$$" > child.pid
     /usr/bin/head -c 262145 /dev/zero >&2
+    # serde_json uses sorted or insertion order depending on enabled features.
     IFS= read -r -d '' request
-    [[ "$request" == '{"id":1,"method":"Browser.getVersion"}' ||
-        "$request" == '{"method":"Browser.getVersion","id":1}' ]]
+    [[ "$request" == '{"id":1,"method":"Browser.getVersion","params":{}}' ||
+        "$request" == '{"method":"Browser.getVersion","params":{},"id":1}' ]]
     case "$8" in
         a*)
             printf '%s\0%s' '{"method":"Target.targetCreated","params":{}}' '{"id":1,"res'
             /bin/sleep 0.02
             printf '%s\0' 'ult":{"protocolVersion":"1.3"}}'
             IFS= read -r -d '' request
-            [[ "$request" == '{"id":2,"method":"Browser.getVersion"}' ||
-                "$request" == '{"method":"Browser.getVersion","id":2}' ]]
+            [[ "$request" == '{"id":2,"method":"Browser.getVersion","params":{}}' ||
+                "$request" == '{"method":"Browser.getVersion","params":{},"id":2}' ]]
             printf '%s\0' '{"id":2,"result":{"protocolVersion":"1.3"}}'
             # Keep the fake attached client open until the lease closes stdin.
             if IFS= read -r -d '' request; then exit 69; fi

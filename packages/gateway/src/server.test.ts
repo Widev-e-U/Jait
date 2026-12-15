@@ -75,6 +75,33 @@ describe("production asset cache", () => {
 });
 
 describe("@jait/gateway health", () => {
+  it("restricts node credentials and socket access to the signed-in owner", async () => {
+    const owns = (id: string, user: string) => id === "mine" && user === "test-user";
+    const ws = {
+      registerGatewayFsNode() {},
+      canAccessNode: owns,
+      nodeCredentials: { issue: (id: string, user: string) => owns(id, user) ? "test-token" : null },
+      revokeNodeCredentials: owns,
+    } as any;
+    const app = await createServer(testConfig, { ws });
+    const token = await signAuthToken({ id: "test-user", username: "tester" }, testConfig.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    try {
+      const credential = (method: "POST" | "DELETE", node: string) =>
+        app.inject({ method, url: `/api/nodes/${node}/credential`, headers });
+      expect((await credential("POST", "mine")).json()).toEqual({ credential: "test-token" });
+      expect((await credential("DELETE", "mine")).json()).toEqual({ ok: true });
+      for (const method of ["POST", "DELETE"] as const) {
+        expect((await credential(method, "other")).statusCode).toBe(404);
+      }
+      const denied = await app.inject({ method: "POST", url: "/api/git/checkout", headers, payload: { nodeId: "other" } });
+      expect(denied.json()).toEqual({ error: "Node not found" });
+      expect(ws.canAccessSession("missing", "test-user")).toBe(false);
+      expect(ws.canAccessTerminal("missing", "test-user")).toBe(false);
+      expect(ws.canAccessConsent("missing", "test-user")).toBe(false);
+    } finally { await app.close(); }
+  });
+
   it("GET /health returns healthy status", async () => {
     const app = await createServer(testConfig);
     const response = await app.inject({
@@ -394,5 +421,38 @@ describe("@jait/gateway health", () => {
 
     await app.close();
     await new Promise<void>((resolveClose, rejectClose) => upstream.close((error) => error ? rejectClose(error) : resolveClose()));
+  });
+
+  it("rejects previews of non-HTML files and invalid preview grants", async () => {
+    const { app, headers } = await createRegisteredPreviewServer();
+    try {
+      const file = Buffer.from(devFileSvg).toString("base64url");
+      const unsupported = await app.inject({ method: "GET", url: `/api/dev-file/${file}`, headers });
+      expect(unsupported.statusCode).toBe(400);
+      expect(unsupported.json().error).toBe("UNSUPPORTED_FILE");
+
+      const page = Buffer.from(devFileHtml).toString("base64url");
+      const denied = await app.inject({ method: "GET", url: `/preview/invalid/file/${page}` });
+      expect(denied.statusCode).toBe(401);
+      expect(denied.json()).toEqual({ detail: "preview_access_required" });
+    } finally { await app.close(); }
+  });
+
+  it("distinguishes missing preview assets from forbidden file types", async () => {
+    const { app, headers } = await createRegisteredPreviewServer();
+    try {
+      const page = Buffer.from(devFileHtml).toString("base64url");
+      const asset = (name: string) => app.inject({ method: "GET", url: `/api/dev-file/${page}/${name}`, headers });
+      mkdirSync(join(devFileFixtureDir, "images"));
+      for (const name of ["images", "missing.png"]) {
+        const response = await asset(name);
+        expect(response.statusCode).toBe(404);
+        expect(response.json().error).toBe("NOT_FOUND");
+      }
+      writeFileSync(join(devFileFixtureDir, "private.sqlite"), "fixture");
+      const forbidden = await asset("private.sqlite");
+      expect(forbidden.statusCode).toBe(403);
+      expect(forbidden.json()).toEqual({ error: "PATH_FORBIDDEN" });
+    } finally { await app.close(); }
   });
 });

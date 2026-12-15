@@ -42,6 +42,15 @@ pub trait PreviewPipeControl: Send {
     fn navigate_page<'a>(&'a mut self, url: &'a Url) -> BoxFuture<'a, Result<()>> {
         self.navigate(url)
     }
+    fn navigate_shared<'a>(
+        &'a mut self,
+        _url: &'a Url,
+        _authority: &'a dyn PreviewBrowserAuthority,
+        _revoked: &'a ProcessCancellation,
+        _cancel: &'a ProcessCancellation,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(error("Shared preview navigation is unavailable")) })
+    }
     fn reload(&mut self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(error("Preview browser reload is unavailable")) })
     }
@@ -95,6 +104,23 @@ impl IsolatedPreviewBrowser {
     pub(crate) async fn navigate_page(&mut self, url: &Url) -> Result<Option<PreviewPageMetrics>> {
         self.rfb_access.authority.authorize_start().await?;
         self.control.navigate_page(url).await?;
+        self.page_metrics().await
+    }
+
+    pub(crate) async fn navigate_shared(
+        &mut self,
+        url: &Url,
+        revoked: &ProcessCancellation,
+        cancel: &ProcessCancellation,
+    ) -> Result<Option<PreviewPageMetrics>> {
+        let authority = self.rfb_access.authority.as_ref();
+        authority.authorize_start().await?;
+        self.control
+            .navigate_shared(url, authority, revoked, cancel)
+            .await?;
+        if revoked.is_cancelled() || cancel.is_cancelled() {
+            return Ok(None);
+        }
         self.page_metrics().await
     }
 

@@ -127,6 +127,7 @@ interface PromptInputProps {
   isLoading?: boolean
   /** Locks just the submit button and shows a spinner while chat state is still becoming ready. */
   submitLoading?: boolean
+  submitDisabled?: boolean
   /** Locks the provider/model selector and shows a spinner while the chat's saved provider is loading. */
   providerLoading?: boolean
   disabled?: boolean
@@ -1100,6 +1101,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   onThreadSubmit,
   isLoading,
   submitLoading,
+  submitDisabled,
   providerLoading,
   disabled,
   controlsDisabled,
@@ -2101,7 +2103,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     if (clearOnSubmit) resetComposer()
   }, [clearOnSubmit, clearSubmittedAttachments, onSubmit, resetComposer, segments])
 
-  const canSendDictation = !submitLoading && !composerDisabled && readingAttachments === 0
+  const submitBlocked = submitLoading || submitDisabled
+  const canSendDictation = !submitBlocked && !composerDisabled && readingAttachments === 0
     && (!isLoading || sendTarget === 'thread' || submitAction !== 'submit')
   const voiceSendState = { draftStateKey, sendTarget, canSendDictation, submitAction, submitDraft, handleSendAction }
   const voiceSendStateRef = useRef(voiceSendState)
@@ -2140,7 +2143,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       setSlashOpen(false)
       return
     }
-    if (composerDisabled || submitLoading) return
+    if (composerDisabled) return
     if (isMobile && e.key === 'Enter') {
       if (applyLineBreak()) e.preventDefault()
       return
@@ -2281,6 +2284,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       return
     }
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (submitBlocked) {
+        e.preventDefault()
+        return
+      }
       if (voiceTranscribing || (onVoiceSend && voiceRecording)) {
         e.preventDefault()
         if (!voiceTranscribing) handleVoiceSend()
@@ -2322,7 +2329,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       }
       runSendAction(action, { chips, segments: nextSegments })
     }
-  }, [composerDisabled, submitLoading, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
+  }, [composerDisabled, submitBlocked, isMobile, mentionOpen, searchResults, mentionIndex, insertMention, memberMentionsEnabled, memberMentionResults, activeMentionCount, insertMemberMention, slashOpen, slashResults, slashIndex, insertSkill, value, isLoading, sendTarget, defaultStreamingAction, onQueue, onSteer, onThreadSubmit, onAskInParallel, onSubmit, clearOnSubmit, attachments, segments, resetComposer, clearSubmittedAttachments, restoreSnapshot, runSendAction, readingAttachments, syncComposerSegments, applyLineBreak, onVoiceSend, voiceRecording, voiceTranscribing, handleVoiceSend])
 
   const readFileAsAttachment = useCallback((file: File): Promise<ChatAttachment> => {
     return new Promise((resolve, reject) => {
@@ -2779,7 +2786,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showVoiceSend = Boolean(onVoiceSend && voiceRecording && (canSendDictation || !stopGenerating))
   const alignDictationMicAndSend = !compactLayout && Boolean(onVoiceStop) && showVoiceSend && !stopAction && !footerTrailingContent
   const showStreamingSend = sending && !voiceTranscribing && !submitEmpty && hasStreamingSendAction
-    && !submitLoading && !composerDisabled && readingAttachments === 0
+    && !submitBlocked && !composerDisabled && readingAttachments === 0
   const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
   const compactToolbar = isMobile && compactFooterControls && hasFooterLeftContent
   const stopButton = stopAction ? (
@@ -2807,10 +2814,11 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         size="icon"
         className={sendButtonClass}
         disabled={!canSendDictation}
+        aria-busy={submitLoading || undefined}
         aria-label="Stop recording and send"
         onClick={handleVoiceSend}
       >
-        <ArrowUp className="h-4 w-4" aria-hidden="true" />
+        {submitLoading ? <LoadingIndicator /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
       </Button>
     </TooltipHint>
   ) : sending ? (
@@ -2833,7 +2841,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
         type="button"
         size={submitLabel ? "sm" : "icon"}
         className={sendButtonClass}
-        disabled={Boolean(submitLoading) || submitEmpty || composerDisabled || voiceTranscribing}
+        disabled={Boolean(submitBlocked) || submitEmpty || composerDisabled || voiceTranscribing}
         aria-label={submitLabel ?? "Send message"}
         aria-busy={submitLoading || undefined}
         onClick={submitDraft}
@@ -2848,7 +2856,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   // In the compact layout, the mic stays in the trailing controls. When the draft is empty it takes
   // the send slot; send appears beside it once there is text, a chip reference, or an attachment.
   const showComposerMic = compactLayout && Boolean(onVoiceInput) && !voiceRecording && !voiceTranscribing && !isLoading
-  const showComposerSend = !(showComposerMic && submitEmpty)
+  const showComposerSend = submitLoading || !(showComposerMic && submitEmpty)
 
   const controlsBeforeSend = (
     <>

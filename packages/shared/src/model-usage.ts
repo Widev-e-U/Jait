@@ -26,7 +26,7 @@ export interface UsageSummary {
   requestCount?: number;
 }
 
-export type ChatUsagePeriod = "month" | "year";
+export type ChatUsagePeriod = "week" | "month" | "quarter" | "year";
 
 export interface ChatUsageCost {
   currency: string;
@@ -36,6 +36,9 @@ export interface ChatUsageCost {
 
 export interface ChatUsageHistory {
   buckets: Array<{ date: string; reportedTokens: number; estimatedTokens: number }>;
+  providers: string[];
+  models: string[];
+  refreshedAt: string | null;
   trackedReplies: number;
   costs: ChatUsageCost[];
 }

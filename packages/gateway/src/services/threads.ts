@@ -9,7 +9,7 @@
 import { resolve } from "node:path";
 import { AgentControlService } from "./agent-control.js";
 import { isManagedWorktreePath } from "./git.js";
-import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority } from "./team-handoff-authority.js";
+import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority, teamProfileToolScope } from "./team-handoff-authority.js";
 import { and, eq, desc, getTableColumns, gt, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import type { ExecutionCheckpoint } from "./execution-guard.js";
 import type { JaitDB } from "../db/connection.js";
@@ -221,10 +221,11 @@ export class ThreadService {
     return this.getById(id)!;
   }
 
-  createSelfCheck(params: CreateThreadParams): ThreadRow {
+  createSelfCheck(params: CreateThreadParams & { allowedTools?: string[] }): ThreadRow {
     return this.db.transaction(tx => {
       const thread = this.create({ ...params, runtimeMode: "supervised" });
-      tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: "true", updatedAt: thread.createdAt }).run();
+      const tools = teamProfileToolScope(params.allowedTools);
+      tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: JSON.stringify(tools ?? true), updatedAt: thread.createdAt }).run();
       return thread;
     });
   }

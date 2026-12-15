@@ -361,6 +361,35 @@ fn suite(root: &Path, directory: &Path, profile: Profile) -> Result<(Vec<Value>,
     Ok((observed_cases(&output, &expected)?, status.success()))
 }
 
+fn failure_reason(
+    error: &Value,
+    cases: &[Value],
+    process_succeeded: bool,
+    sources_unchanged: bool,
+) -> String {
+    if let Some(message) = error.as_str() {
+        return message.to_owned();
+    }
+    let mut reasons = Vec::new();
+    if !sources_unchanged {
+        reasons.push("sources changed during the run".to_owned());
+    }
+    let failed = cases
+        .iter()
+        .filter(|case| case["status"] == "failed")
+        .filter_map(|case| case["id"].as_str())
+        .take(5)
+        .collect::<Vec<_>>();
+    if !failed.is_empty() {
+        reasons.push(format!("failing tests include {}", failed.join(", ")));
+    } else if !process_succeeded {
+        reasons.push("test process exited unsuccessfully".to_owned());
+    } else if reasons.is_empty() {
+        reasons.push("required tests did not run".to_owned());
+    }
+    reasons.join("; ")
+}
+
 fn run() -> Result<bool> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let profile = Profile::parse(&arguments)?;
@@ -412,7 +441,10 @@ fn run() -> Result<bool> {
         report_path.display()
     );
     if !success {
-        eprintln!("Translated evidence failed: {}", report["error"]);
+        eprintln!(
+            "Translated evidence failed: {}",
+            failure_reason(&error, &cases, process_succeeded, sources_unchanged)
+        );
     }
     Ok(success)
 }
@@ -635,6 +667,20 @@ mod tests {
                 .to_string(),
             "incomplete test results: 1/2"
         );
+    }
+
+    #[test]
+    fn failed_reports_explain_missing_evidence_even_without_a_setup_error() {
+        let cases = observed_cases("test one ... ok\ntest two ... FAILED", &expected()).unwrap();
+        let reason = failure_reason(&Value::Null, &cases, false, false);
+        assert!(reason.contains("sources changed"));
+        assert!(reason.contains("failing tests include two"));
+        assert_eq!(
+            failure_reason(&json!("build failed"), &[], false, true),
+            "build failed"
+        );
+        assert!(failure_reason(&Value::Null, &[], false, true).contains("process exited"));
+        assert!(failure_reason(&Value::Null, &[], true, true).contains("did not run"));
     }
 
     #[test]

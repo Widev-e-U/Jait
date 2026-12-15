@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "latest": 79,
+  "latest": 99,
   "migrations": [
     {
       "id": 1,
@@ -317,16 +317,96 @@
     {
       "id": 79,
       "name": "plan_orchestration_runs"
+    },
+    {
+      "id": 80,
+      "name": "project_members_and_shared_chats"
+    },
+    {
+      "id": 81,
+      "name": "chat_message_author"
+    },
+    {
+      "id": 82,
+      "name": "meeting_recordings"
+    },
+    {
+      "id": 83,
+      "name": "archive_completed_terminal_forks"
+    },
+    {
+      "id": 84,
+      "name": "meeting_transcript_review"
+    },
+    {
+      "id": 85,
+      "name": "meeting_auto_save"
+    },
+    {
+      "id": 86,
+      "name": "messages_session_pagination_indexes"
+    },
+    {
+      "id": 87,
+      "name": "default_chat_runtime_mode"
+    },
+    {
+      "id": 88,
+      "name": "repo_todo_work"
+    },
+    {
+      "id": 89,
+      "name": "project_skill_proposals"
+    },
+    {
+      "id": 90,
+      "name": "scheduled_job_approval_digest"
+    },
+    {
+      "id": 91,
+      "name": "gateway_sign_in_methods"
+    },
+    {
+      "id": 92,
+      "name": "meeting_notes"
+    },
+    {
+      "id": 93,
+      "name": "meeting_attachments"
+    },
+    {
+      "id": 94,
+      "name": "model_pins"
+    },
+    {
+      "id": 95,
+      "name": "indexed_provider_usage"
+    },
+    {
+      "id": 96,
+      "name": "default_agent_sandbox"
+    },
+    {
+      "id": 97,
+      "name": "consent_tool_approvals"
+    },
+    {
+      "id": 98,
+      "name": "chat_history_checkpoints"
+    },
+    {
+      "id": 99,
+      "name": "chat_usage_history"
     }
   ],
   "sourceSha256": {
-    "packages/gateway/src/db/migrations.ts": "422caf229a4c4dacd059ae49850ddfa9080dfb0c5900ddd319fb79c4c5912f6d",
+    "packages/gateway/src/db/migrations.ts": "2df9dd7a2c92843419d0f7afe66b925f95882a60187139da811721fd248c84e6",
     "packages/gateway/src/db/connection.ts": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
     "packages/gateway/src/db/sqlite-shim.ts": "910cc9a8d0448693e9a5e147f3af3e0fb61f65db1e0f175709147320cad44ba3"
   },
   "prefixCoverage": {
     "first": 0,
-    "last": 79,
+    "last": 99,
     "classification": "synthetic current-definition prefixes, not archived released databases",
     "skippedPrefixes": []
   },
@@ -346,7 +426,21 @@
     "message_context_metadata",
     "orchestration_attempts",
     "orchestration_runs",
-    "orchestration_task_runs"
+    "orchestration_task_runs",
+    "auth_oidc_identities",
+    "auth_passkeys",
+    "chat_history_checkpoints",
+    "chat_usage",
+    "chat_usage_pending",
+    "chat_usage_refresh",
+    "consent_tool_approvals",
+    "meeting_attachments",
+    "meeting_notes",
+    "meeting_recording_chunks",
+    "meeting_recordings",
+    "project_members",
+    "project_skill_proposals",
+    "repo_todo_work"
   ],
   "requiredIndexes": [
     "idx_messages_session",
@@ -356,7 +450,13 @@
     "idx_orchestration_attempts_no",
     "idx_orchestration_attempts_run",
     "idx_orchestration_runs_owner",
-    "idx_orchestration_task_runs_state"
+    "idx_orchestration_task_runs_state",
+    "idx_project_members_user",
+    "idx_messages_session_visible",
+    "idx_messages_provider_usage",
+    "idx_checkpoint_retained",
+    "idx_checkpoint_source",
+    "idx_chat_usage_session"
   ],
   "rollbackPolicy": {
     "supported": "quiesce all writers; restore a pre-upgrade SQLite snapshot to a fresh database path and run the matching old application version",
@@ -394,6 +494,8 @@
     "architecture_diagrams": "structural-only",
     "assistant_profiles": "structural-only",
     "audit_log": "representative-payload-retention",
+    "auth_oidc_identities": "structural-only",
+    "auth_passkeys": "structural-only",
     "automation_plans": "structural-only",
     "automation_repo_proposals": "structural-only",
     "automation_repositories": "structural-only",
@@ -403,13 +505,22 @@
     "browser_workflows": "structural-only",
     "calendar_accounts": "structural-only",
     "channels": "structural-only",
+    "chat_history_checkpoints": "structural-only",
+    "chat_usage": "structural-only",
+    "chat_usage_pending": "structural-only",
+    "chat_usage_refresh": "structural-only",
     "code_graph_indexes": "structural-only",
     "consent_log": "structural-only",
     "consent_session_approvals": "structural-only",
+    "consent_tool_approvals": "structural-only",
     "device_calendar_snapshots": "structural-only",
     "email_accounts": "structural-only",
     "github_intake_decisions": "structural-only",
     "github_intake_policies": "structural-only",
+    "meeting_attachments": "structural-only",
+    "meeting_notes": "structural-only",
+    "meeting_recording_chunks": "structural-only",
+    "meeting_recordings": "structural-only",
     "memories": "representative-payload-retention",
     "message_context_metadata": "FK-behavior",
     "messages": "representative-payload-retention",
@@ -429,11 +540,14 @@
     "orchestration_task_runs": "structural-only",
     "persona_agents": "structural-only",
     "plugins": "structural-only",
+    "project_members": "structural-only",
+    "project_skill_proposals": "structural-only",
     "project_state": "structural-only",
     "projects": "structural-only",
     "provider_accounts": "structural-only",
     "provider_usage": "structural-only",
     "reminders": "structural-only",
+    "repo_todo_work": "structural-only",
     "scheduled_job_runs": "structural-only",
     "scheduled_jobs": "representative-payload-retention",
     "security_artifacts": "structural-only",
@@ -464,6 +578,11 @@
       "migration": 73,
       "effect": "Normalizes steer settings to queue; corpus asserts retained dark theme and resulting queue setting",
       "gap": "Explicit thread selection and additional settings combinations not exercised"
+    },
+    {
+      "migration": 83,
+      "effect": "Archives active background terminal sessions with a matching completion receipt in the parent chat",
+      "gap": "The recovery corpus checks schema and ordinary session retention. It does not seed completed terminal sessions."
     }
   ]
 }

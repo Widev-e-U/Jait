@@ -468,6 +468,20 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/browser-profiles",
+      "tests": [
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "browser_profiles_routes_persist_and_enforce_isolation_through_the_binary"
+        },
+        {
+          "file": "tests/binary_profiles_and_services.rs",
+          "name": "browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/browser/screenshot",
       "tests": [
@@ -7414,6 +7428,15 @@
         {
           "file": "tests/binary_thread_routes.rs",
           "name": "gateway_restart_claims_and_runs_the_saved_local_thread"
+        }
+      ]
+    },
+    {
+      "name": "chatUsageRefresh",
+      "tests": [
+        {
+          "file": "tests/binary_chat_session_routes.rs",
+          "name": "chat_usage_reports_owner_history_from_retained_context_flow"
         }
       ]
     },

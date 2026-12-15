@@ -93,6 +93,7 @@ impl Drop for ProfileLease {
 #[derive(Clone)]
 pub struct BrowserProfiles {
     directory: PathBuf,
+    writes: Arc<Mutex<()>>,
     locks: Arc<Mutex<HashMap<String, ProfileUse>>>,
 }
 
@@ -100,6 +101,7 @@ impl BrowserProfiles {
     pub fn new(state_dir: &Path) -> Self {
         Self {
             directory: state_dir.join("browser-profiles"),
+            writes: Arc::new(Mutex::new(())),
             locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -137,6 +139,7 @@ impl BrowserProfiles {
     }
 
     pub fn update(&self, owner: &str, change: ProfileChange) -> Result<(), ProfileError> {
+        let _write = self.writes.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = self.read(owner)?;
         match change {
             ProfileChange::Select { target, id } => {

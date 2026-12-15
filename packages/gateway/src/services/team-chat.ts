@@ -271,30 +271,17 @@ export class TeamChatService {
     await this.directChatDispatch(userId, profile, session.id, prompt, authority);
     return { sessionId: session.id, agent: profile };
   }
-  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string, action: string): void {
-    if (this.closed || this.isHalted(userId)) return;
-    const session = this.openProfileChat(userId, agent.id);
-    if (!session) return;
-    const authority: TeamHandoffAuthority = {
-      runtimeMode: "supervised", allowedTools: teamProfileToolScope(agent.allowedTools), consentSessionId: session.id, selfCheck: true,
-    };
-    const target = this.preferredAgentRoomThread(userId, roomId, agent, authority);
-    this.post(userId, roomId, {
-      sender: { kind: "system", id: "persona-self-check", name: "Agent self-check", avatar: null, sourceSessionId: session.id },
-      kind: "assignment", recipientIds: [agent.id], handoffAuthority: authority,
-      clientKey: `persona-self-check:${agent.id}:${Math.floor(Date.now() / (30 * 60_000))}`,
-      ...(target ? { targetSessionId: target.id } : {}),
-      content: [
-        action,
-        "Check progress against your assigned milestones and prior work. Take only the next step you already have authority to take.",
-        "If a required tool needs approval, stop without retrying or seeking another route.",
-        "Consider who needs a result, decision or clarification. Stop quietly if nothing is actionable. Do not repeat a question or unchanged status.",
-      ].join(" "),
-    });
-  }
-
-  selfCheckWorkspace(userId: string, agent: PersonaAgentProfile): string | undefined {
-    return this.workspaceForAgent?.(userId, agent);
+  selfCheckWorkspace(userId: string, agent: PersonaAgentProfile, room?: TeamRoom): string | undefined {
+    if (!room) return this.workspaceForAgent?.(userId, agent);
+    // Preserve the project boundary of a team handoff without opening a chat or posting an assignment.
+    const chat = typeof agent.chatSessionId === "string" ? this.sessions.getById(agent.chatSessionId, userId) : undefined;
+    const source = chat?.status === "active" ? chat.projectPath : undefined;
+    if (source && room.projectPath && normalizeProjectPathForScope(source) !== normalizeProjectPathForScope(room.projectPath)) {
+      throw new Error("This self-check is scoped to a different project than the team room.");
+    }
+    const workspace = room.projectPath ?? source ?? this.workspaceForAgent?.(userId, agent);
+    if (!workspace) throw new Error("Assign a project or repository before running team work.");
+    return workspace;
   }
 
   /** True when the session is a one-to-one chat with a saved agent (never a work thread). */
@@ -432,6 +419,16 @@ export class TeamChatService {
     const rows = this.db.select().from(teamMessages).where(sql`${teamMessages.roomId} = ${roomId}${cursor}`)
       .orderBy(sql`${teamMessages}.rowid desc`).limit(limit + 1).all();
     return { messages: rows.slice(0, limit).reverse().map(row => publicTeamMessage(row.data)), hasMore: rows.length > limit };
+  }
+  /** Apply the limit after filtering. Unrelated traffic must not evict an
+   * assignment or make an in-flight self-check look stale. */
+  recentAgentMessages(userId: string, roomId: string, agentId: string): TeamRoomMessage[] {
+    this.get(userId, roomId);
+    const data = teamMessages.data;
+    return this.db.select({ data }).from(teamMessages).where(and(eq(teamMessages.roomId, roomId), or(
+      sql`(json_extract(${data}, '$.sender.kind') = 'agent' and json_extract(${data}, '$.sender.id') = ${agentId})`,
+      sql`exists (select 1 from json_each(${data}, '$.recipientIds') where value = ${agentId})`,
+    ))).orderBy(sql`${teamMessages}.rowid desc`).limit(30).all().reverse().map(row => publicTeamMessage(row.data));
   }
   deliveriesFor(userId: string, roomId: string, messageIds: ReadonlySet<string>): TeamDelivery[] {
     this.get(userId, roomId);
@@ -1002,6 +999,9 @@ export class TeamChatService {
   ): ThreadRow | undefined {
     const compatible = (thread: ThreadRow | undefined): thread is ThreadRow => Boolean(
       thread
+      // Automatic work must use the current profile, even if an older room
+      // thread was supervised under a different model or provider account.
+      && (!sourceAuthority?.selfCheck || (thread.providerId === agent.providerId && thread.model === (agent.model ?? null)))
       && !this.abandonedByStop(thread.id)
       && (sourceAuthority?.runtimeMode !== "supervised" || thread.runtimeMode === "supervised")
       && (!(agent.allowedTools.length || sourceAuthority?.allowedTools) || thread.providerId === "jait"),

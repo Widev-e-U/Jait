@@ -1,3 +1,4 @@
+import { installSyntheticMicrophone } from './helpers/synthetic-microphone'
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -28,20 +29,7 @@ for (const variant of ['assistant', 'messenger']) {
 async function openDictationComposer(page: Page, running = false) {
   await page.goto(`/src/e2e-fixtures/index.html?dictation${running ? '&running' : ''}`)
   await page.evaluate(() => import('/src/e2e-fixtures/voice-meter.tsx'))
-  await page.evaluate(() => {
-    const audio = new AudioContext()
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      configurable: true,
-      value: async () => {
-        const tone = audio.createOscillator()
-        const destination = audio.createMediaStreamDestination()
-        tone.connect(destination)
-        tone.start()
-        await audio.resume()
-        return destination.stream
-      },
-    })
-  })
+  await installSyntheticMicrophone(page)
 }
 
 test('chat send stops the microphone and sends one cleaned message', async ({ page }) => {

@@ -14,6 +14,7 @@ use crate::{
     },
     tools::core_io::HostError,
 };
+use ferridriver_cdp_proto::{self as cdp, page, runtime, target};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
@@ -777,10 +778,20 @@ enum CdpFrameState {
     DiscardingIdle,
 }
 
+// Ferridriver supplies the command schema. The Docker pipe retains ownership
+// of framing, event ordering, response limits and cancellation on timeout.
+fn browser_command<C: cdp::Command>(session: Option<&str>, command: C) -> Value {
+    let mut request = json!({"method": C::METHOD, "params": command});
+    if let Some(session) = session {
+        request["sessionId"] = json!(session);
+    }
+    request
+}
+
 impl PreviewCdpPipe {
     pub async fn probe(&mut self) -> Result<(), HostError> {
         let response = self
-            .request(json!({"method": "Browser.getVersion"}))
+            .request(browser_command(None, cdp::browser::GetVersion {}))
             .await?;
         if response["protocolVersion"]
             .as_str()
@@ -817,9 +828,15 @@ impl PreviewCdpPipe {
             return Ok(page.session_id.clone());
         }
         self.detach_page().await?;
-        let attached = self.request(json!({
-            "method": "Target.attachToTarget", "params": {"targetId": target_id, "flatten": true}
-        })).await?;
+        let attached = self
+            .request(browser_command(
+                None,
+                target::AttachToTarget {
+                    target_id,
+                    flatten: Some(true),
+                },
+            ))
+            .await?;
         let session = attached["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -828,19 +845,19 @@ impl PreviewCdpPipe {
             target_id: target_id.to_owned(),
             session_id: session.to_owned(),
         });
-        self.request(json!({"method": "Page.enable", "sessionId": session}))
+        self.request(browser_command(Some(session), page::Enable {}))
             .await?;
-        self.request(json!({
-            "method": "Page.setLifecycleEventsEnabled", "sessionId": session,
-            "params": {"enabled": true}
-        }))
+        self.request(browser_command(
+            Some(session),
+            page::SetLifecycleEventsEnabled { enabled: true },
+        ))
         .await?;
         if self.io.as_ref().is_some_and(|io| io.capture.is_some()) {
-            self.request(json!({"method": "Network.enable", "sessionId": session}))
+            self.request(browser_command(Some(session), cdp::network::Enable {}))
                 .await?;
             // Runtime.enable can replay previous console messages. Accept the active
             // context descriptions during setup and start recording at the reply.
-            self.request(json!({"method": "Runtime.enable", "sessionId": session}))
+            self.request(browser_command(Some(session), runtime::Enable {}))
                 .await?;
             if let Some(io) = self.io.as_mut()
                 && io
@@ -868,9 +885,13 @@ impl PreviewCdpPipe {
             if let Some(capture) = &mut io.capture {
                 capture.detached();
             }
-            self.request(json!({
-                "method": "Target.detachFromTarget", "params": {"sessionId": page.session_id}
-            }))
+            self.request(browser_command(
+                None,
+                target::DetachFromTarget {
+                    session_id: Some(&page.session_id),
+                    target_id: None,
+                },
+            ))
             .await?;
         }
         Ok(())
@@ -878,11 +899,21 @@ impl PreviewCdpPipe {
 
     async fn navigate(&mut self, url: &url::Url, require_document: bool) -> Result<(), HostError> {
         let session = self.attach_page().await?;
+        self.navigate_attached(&session, url, require_document)
+            .await
+    }
+
+    async fn navigate_attached(
+        &mut self,
+        session: &str,
+        url: &url::Url,
+        require_document: bool,
+    ) -> Result<(), HostError> {
         let mut io = self.take_io()?;
         self.id += 1;
         let navigated = timeout(
             NAVIGATION_TIMEOUT,
-            io.navigate(self.id, &session, url, require_document),
+            io.navigate(self.id, session, url, require_document),
         )
         .await
         .map_err(|_| cdp_error("navigation timed out"))??;
@@ -897,9 +928,7 @@ impl PreviewCdpPipe {
     async fn reload(&mut self) -> Result<(), HostError> {
         let session = self.attach_page().await?;
         let tree = self
-            .request(json!({
-                "method": "Page.getFrameTree", "sessionId": session
-            }))
+            .request(browser_command(Some(&session), page::GetFrameTree {}))
             .await?;
         let main = &tree["frameTree"]["frame"];
         let Some((frame, loader)) = main["id"].as_str().zip(main["loaderId"].as_str()) else {
@@ -926,7 +955,7 @@ impl PreviewCdpPipe {
     ) -> Result<(), HostError> {
         let session = self.attach_page().await?;
         let tree = self
-            .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
+            .request(browser_command(Some(&session), page::GetFrameTree {}))
             .await?;
         let Some(frame) = tree["frameTree"]["frame"]["id"].as_str() else {
             return Err(cdp_error("history could not identify the main document"));
@@ -975,10 +1004,14 @@ impl PreviewCdpPipe {
         let mut navigated = false;
         let mut captured = self
             .request_bounded(
-                json!({
-                    "method": "Page.captureScreenshot", "sessionId": session,
-                    "params": {"format": "png", "fromSurface": true}
-                }),
+                browser_command(
+                    Some(session),
+                    page::CaptureScreenshot {
+                        format: Some("png"),
+                        from_surface: Some(true),
+                        ..Default::default()
+                    },
+                ),
                 SCREENSHOT_FRAME_LIMIT,
                 |event| {
                     navigated |= event["sessionId"] == session
@@ -1043,25 +1076,39 @@ impl PreviewCdpPipe {
             return Ok(None);
         }
         let world = self
-            .request(json!({
-                "method": "Page.createIsolatedWorld", "sessionId": session,
-                "params": {"frameId": frame, "worldName": "jait-preview-inspection"}
-            }))
+            .request(browser_command(
+                Some(session),
+                page::CreateIsolatedWorld {
+                    frame_id: frame,
+                    world_name: Some("jait-preview-inspection"),
+                    grant_univeral_access: None,
+                },
+            ))
             .await?;
-        let Some(context) = world["executionContextId"].as_u64() else {
+        let Some(context) = world["executionContextId"].as_i64().filter(|id| *id > 0) else {
             return Ok(None);
         };
         authority.authorize_capture().await?;
         let mut response = self
-            .request(json!({
-                "method": "Runtime.callFunctionOn", "sessionId": session,
-                "params": {
-                    "functionDeclaration": include_str!("preview_inspect.js"),
-                    "executionContextId": context,
-                    "arguments": [{"value": expected_url}, {"value": selector}],
-                    "returnByValue": true,
-                }
-            }))
+            .request(browser_command(
+                Some(session),
+                runtime::CallFunctionOn {
+                    function_declaration: include_str!("preview_inspect.js"),
+                    execution_context_id: Some(context),
+                    arguments: Some(&[json!(expected_url), json!(selector)].map(|value| {
+                        runtime::CallArgument {
+                            value: Some(value),
+                            unserializable_value: None,
+                            object_id: None,
+                        }
+                    })),
+                    return_by_value: Some(true),
+                    object_id: None,
+                    await_promise: None,
+                    user_gesture: None,
+                    silent: None,
+                },
+            ))
             .await?;
         authority.authorize_capture().await?;
         let after = self.main_frame(session).await?;
@@ -1079,13 +1126,15 @@ impl PreviewCdpPipe {
 
     async fn main_frame(&mut self, session: &str) -> Result<Value, HostError> {
         let mut result = self
-            .request(json!({"method": "Page.getFrameTree", "sessionId": session}))
+            .request(browser_command(Some(session), page::GetFrameTree {}))
             .await?;
         Ok(result["frameTree"]["frame"].take())
     }
 
     async fn single_page(&mut self) -> Result<Value, HostError> {
-        let mut response = self.request(json!({"method": "Target.getTargets"})).await?;
+        let mut response = self
+            .request(browser_command(None, target::GetTargets {}))
+            .await?;
         let Some(targets) = response
             .get_mut("targetInfos")
             .and_then(Value::as_array_mut)
@@ -1153,9 +1202,14 @@ impl PreviewCdpIo {
         let result = self
             .exchange(
                 id,
-                json!({
-                    "method": "Page.navigate", "sessionId": session, "params": {"url": url.as_str()}
-                }),
+                browser_command(
+                    Some(session),
+                    page::Navigate {
+                        url: url.as_str(),
+                        referrer: None,
+                        frame_id: None,
+                    },
+                ),
                 |event| {
                     if let Some(load) = dom_ready(&event, session) {
                         if loaded.len() == 128 {
@@ -1212,7 +1266,7 @@ impl PreviewCdpIo {
         let mut ready = false;
         self.exchange(
             id,
-            json!({"method": "Page.reload", "sessionId": session}),
+            browser_command(Some(session), page::Reload::default()),
             |event| {
                 ready |= document_ready(&event);
             },
@@ -1440,7 +1494,7 @@ impl PreviewHistory<'_> {
             if self.cancel.is_cancelled() {
                 return Ok(());
             }
-            let history = self.command("Page.getNavigationHistory", json!({})).await?;
+            let history = self.command(page::GetNavigationHistory {}).await?;
             let (Some(entries), Some(index)) = (
                 history["entries"].as_array(),
                 history["currentIndex"]
@@ -1480,7 +1534,7 @@ impl PreviewHistory<'_> {
             }
             self.page.url = current_url.to_owned();
             let previous = self.page.commits;
-            self.command("Page.navigateToHistoryEntry", json!({"entryId": entry_id}))
+            self.command(page::NavigateToHistoryEntry { entry_id })
                 .await?;
             if !self
                 .until(|page| page.commits > previous && page.loading.is_none())
@@ -1534,12 +1588,14 @@ impl PreviewHistory<'_> {
 
     async fn view(&mut self) -> Result<Option<Value>, HostError> {
         let result = self
-            .command(
-                "Runtime.evaluate",
-                json!({
-                    "expression": HISTORY_VIEW, "returnByValue": true,
-                }),
-            )
+            .command(runtime::Evaluate {
+                expression: HISTORY_VIEW,
+                return_by_value: Some(true),
+                context_id: None,
+                await_promise: None,
+                user_gesture: None,
+                silent: None,
+            })
             .await?;
         Ok(result["result"]["value"]
             .as_array()
@@ -1547,13 +1603,13 @@ impl PreviewHistory<'_> {
             .map(|view| Value::Array(view.clone())))
     }
 
-    async fn command(&mut self, method: &str, params: Value) -> Result<Value, HostError> {
+    async fn command(&mut self, command: impl cdp::Command + Send) -> Result<Value, HostError> {
         *self.id += 1;
         timeout(
             CDP_TIMEOUT,
             self.io.exchange(
                 *self.id,
-                json!({"method": method, "sessionId": self.session, "params": params}),
+                browser_command(Some(self.session), command),
                 |event| self.page.observe(self.session, self.frame, &event),
             ),
         )
@@ -1610,6 +1666,24 @@ impl PreviewPipeControl for PreviewCdpPipe {
 
     fn navigate_page<'a>(&'a mut self, url: &'a url::Url) -> BoxFuture<'a, Result<(), HostError>> {
         Box::pin(PreviewCdpPipe::navigate(self, url, false))
+    }
+
+    fn navigate_shared<'a>(
+        &'a mut self,
+        url: &'a url::Url,
+        authority: &'a dyn PreviewBrowserAuthority,
+        revoked: &'a ProcessCancellation,
+        cancel: &'a ProcessCancellation,
+    ) -> BoxFuture<'a, Result<(), HostError>> {
+        Box::pin(async move {
+            let session = self.attach_page().await?;
+            // Attachment can take several exchanges. Check the grant just before dispatch.
+            authority.authorize_capture().await?;
+            if revoked.is_cancelled() || cancel.is_cancelled() {
+                return Err(cdp_error("shared navigation cancelled"));
+            }
+            self.navigate_attached(&session, url, false).await
+        })
     }
 
     fn reload(&mut self) -> BoxFuture<'_, Result<(), HostError>> {

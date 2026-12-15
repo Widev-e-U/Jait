@@ -117,19 +117,25 @@ fn consent_lifecycle_never_starts_cancelled_or_unapproved_effects() {
 fn mutation_root(directory: &Path, source: &str) -> PathBuf {
     let drivers = directory.join("tests/contract/drivers");
     fs::create_dir_all(&drivers).unwrap();
-    let permission = serde_json::to_string(
-        root()
-            .join("packages/gateway/src/security/tool-permissions.ts")
-            .to_str()
-            .unwrap(),
-    )
-    .unwrap();
+    // Resolve the executor's runtime imports from the original source tree.
+    let security = root().join("packages/gateway/src/security");
+    let mut executor = source.to_owned();
+    for module in [
+        "./tool-permissions",
+        "../tools/channel-tools",
+        "../tools/settings-tools",
+    ] {
+        let path = security
+            .join(format!("{module}.ts"))
+            .canonicalize()
+            .unwrap();
+        executor = executor.replace(
+            &format!("\"{module}.js\""),
+            &serde_json::to_string(&path).unwrap(),
+        );
+    }
     let executor_path = directory.join("consent-executor.ts");
-    fs::write(
-        &executor_path,
-        source.replace("\"./tool-permissions.js\"", &permission),
-    )
-    .unwrap();
+    fs::write(&executor_path, executor).unwrap();
     let mut adapter = fs::read_to_string(root().join("tests/contract/drivers/consent.ts")).unwrap();
     for name in ["consent-executor", "consent-manager", "trust-engine"] {
         let target = if name == "consent-executor" {
@@ -160,28 +166,49 @@ fn consent_oracle_catches_removed_safety_guards() {
     let source =
         fs::read_to_string(root().join("packages/gateway/src/security/consent-executor.ts"))
             .unwrap();
+    let cancel = r#"if (context.signal?.aborted) return { ok: false, message: "Cancelled" };"#;
+    let effect = r#"if (context.signal?.aborted) return Promise.resolve({ ok: false, message: "Cancelled" });"#;
+    // The first guard rejects an already cancelled turn. After approval, both
+    // the continuation and the effect boundary independently prevent execution.
+    assert_eq!(source.matches(cancel).count(), 2);
+    let (entry, after_approval) = source.split_once(cancel).unwrap();
+    let mutate = |text: &str, needle: &str, replacement: &str| {
+        assert_eq!(
+            text.matches(needle).count(),
+            1,
+            "mutation target changed: {needle}"
+        );
+        text.replacen(needle, replacement, 1)
+    };
     let mutations = [
         (
             "allow-already-cancelled-request",
-            "if (context.signal?.aborted) return { ok: false, message: \"Cancelled\" };",
-            "",
+            source.replacen(cancel, "", 1),
         ),
         (
             "allow-late-approval-after-cancellation",
-            "if (context.signal?.aborted) return Promise.resolve({ ok: false, message: \"Cancelled\" });",
-            "",
+            format!(
+                "{}{cancel}{}",
+                mutate(entry, effect, ""),
+                mutate(after_approval, cancel, "")
+            ),
         ),
         (
             "execute-after-rejection",
-            "if (!decision.approved) {",
-            "if (false) {",
+            mutate(&source, "!decision.approved", "false"),
         ),
         (
             "execute-before-decision",
-            "const decision = await this.consentManager.requestConsent({",
-            "void this.runTool(toolName, input, context);\n    const decision = await this.consentManager.requestConsent({",
+            mutate(
+                &source,
+                "const decision = await this.consentManager.requestConsent({",
+                "void this.runTool(toolName, input, context);\n    const decision = await this.consentManager.requestConsent({",
+            ),
         ),
-        ("ignore-dry-run", "if (options.dryRun) {", "if (false) {"),
+        (
+            "ignore-dry-run",
+            mutate(&source, "if (options.dryRun) {", "if (false) {"),
+        ),
     ];
     // The copied, unmodified source must obey the same oracle before mutation.
     let baseline = mutation_root(&directory.join("copy-baseline"), &source);
@@ -192,16 +219,8 @@ fn consent_oracle_catches_removed_safety_guards() {
         "source-copy harness changed baseline behavior"
     );
     let mut rows = Vec::new();
-    for (name, needle, replacement) in mutations {
-        assert_eq!(
-            source.matches(needle).count(),
-            1,
-            "mutation target changed: {name}"
-        );
-        let copy = mutation_root(
-            &directory.join(name),
-            &source.replacen(needle, replacement, 1),
-        );
+    for (name, mutated) in mutations {
+        let copy = mutation_root(&directory.join(name), &mutated);
         let reply = internal_driver::call(&copy, &copy.join("run"), request(), &|| false)
             .unwrap_or_else(|error| {
                 panic!("{name}: execution error is not a behavioral kill: {error:#}")

@@ -55,16 +55,14 @@ export function extractSubAgentPayloads(toolCallsJson: string | undefined | null
   } catch {
     return [];
   }
+  return collectPayloads(parsed);
+}
+
+function collectPayloads(parsed: unknown): SubAgentPayload[] {
   const out: SubAgentPayload[] = [];
-  if (Array.isArray(parsed)) {
-    for (const entry of parsed) {
-      const rec = asRecord(entry);
-      if (!rec) continue;
-      collectFromData(asRecord(rec["data"]), out);
-    }
-  } else {
-    const rec = asRecord(parsed);
-    if (rec) collectFromData(asRecord(rec["data"]), out);
+  for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
+    const record = asRecord(entry);
+    if (record) collectFromData(asRecord(record["data"]), out);
   }
   return out;
 }
@@ -78,22 +76,35 @@ export function stripSubAgentPayloads(toolCallsJson: string | undefined | null):
   } catch {
     return undefined;
   }
-  const rewrite = (entry: unknown): unknown => {
-    const rec = asRecord(entry);
-    if (!rec) return entry;
-    const data = asRecord(rec["data"]);
-    const subAgentId = data?.["subAgentId"];
-    if (typeof subAgentId !== "string" || !subAgentId) return entry;
-    const stub: Record<string, unknown> = { subAgentId };
-    if (typeof data["performative"] === "string") stub["performative"] = data["performative"];
-    if (typeof data["rounds"] === "number") stub["rounds"] = data["rounds"];
-    if (typeof data["durationMs"] === "number") stub["durationMs"] = data["durationMs"];
-    return { ...rec, data: stub };
-  };
-  if (Array.isArray(parsed)) {
-    return JSON.stringify(parsed.map(rewrite));
+  return JSON.stringify(Array.isArray(parsed) ? parsed.map(stripPayload) : stripPayload(parsed));
+}
+
+function stripPayload(entry: unknown): unknown {
+  const rec = asRecord(entry);
+  if (!rec) return entry;
+  const data = asRecord(rec["data"]);
+  const subAgentId = data?.["subAgentId"];
+  if (typeof subAgentId !== "string" || !subAgentId) return entry;
+  const stub: Record<string, unknown> = { subAgentId };
+  if (typeof data["performative"] === "string") stub["performative"] = data["performative"];
+  if (typeof data["rounds"] === "number") stub["rounds"] = data["rounds"];
+  if (typeof data["durationMs"] === "number") stub["durationMs"] = data["durationMs"];
+  return { ...rec, data: stub };
+}
+
+/** Parse a checkpoint once for both the parent row and the separate agent histories. */
+export function prepareCheckpointCalls(json: string | undefined, serialize: (calls: unknown[]) => string) {
+  if (!json) return { toolCalls: null, payloads: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return { toolCalls: null, payloads: [] };
   }
-  return JSON.stringify(rewrite(parsed));
+  return {
+    toolCalls: Array.isArray(parsed) ? serialize(parsed.map(stripPayload)) : "[]",
+    payloads: collectPayloads(parsed),
+  };
 }
 
 /** Persist each sub-agent payload into `sub_agent_history`, keyed by subAgentId. */
@@ -103,7 +114,15 @@ export function persistSubAgentHistories(
   messageId: string,
   toolCallsJson: string | undefined | null,
 ): void {
-  const payloads = extractSubAgentPayloads(toolCallsJson);
+  persistSubAgentPayloads(db, sessionId, messageId, extractSubAgentPayloads(toolCallsJson));
+}
+
+export function persistSubAgentPayloads(
+  db: JaitDB,
+  sessionId: string,
+  messageId: string,
+  payloads: SubAgentPayload[],
+): void {
   if (payloads.length === 0) return;
   const createdAt = new Date().toISOString();
   for (const p of payloads) {

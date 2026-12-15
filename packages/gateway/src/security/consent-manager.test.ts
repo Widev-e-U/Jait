@@ -60,3 +60,11 @@ describe("consent for stopped workflow actions", () => {
     await expect(decision).resolves.toMatchObject({ approved: true, decidedVia: "click" });
   });
 });
+
+it("does not persist permanent approvals without storage or a pending request", () => {
+  const manager = new ConsentManager();
+  expect(manager.approveForever("missing", "owner")).toBe("missing");
+  expect(manager.saveToolApproval("owner", "terminal.run")).toBe(false);
+  expect(manager.listToolApprovals("owner")).toEqual([]);
+  expect(manager.hasToolApproval("owner", "terminal.run")).toBe(false);
+});

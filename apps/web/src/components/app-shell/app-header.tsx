@@ -130,7 +130,7 @@ export function AppHeader(props: AppHeaderProps) {
             <header data-app-header
               className={
                 isMobile
-                  ? 'fixed mobile-header-safe-area z-40 flex items-center justify-between px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
+                  ? 'fixed mobile-header-safe-area z-40 flex items-center justify-between px-0.5 min-[360px]:px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
                   : `relative flex items-center gap-1 shrink-0 border-b bg-background px-2 sm:gap-2 sm:px-5 ${isDesktop ? 'h-10 !pl-[0.8rem]' : 'h-10'}`
               }
               data-tauri-drag-region={hasCustomTitleBar || undefined}
@@ -140,7 +140,7 @@ export function AppHeader(props: AppHeaderProps) {
               } as React.CSSProperties : undefined}
             >
           {/* Left: Logo + mobile mic */}
-          <div className={isMobile ? 'contents' : 'flex shrink-0 items-center gap-1'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
+          <div className={isMobile ? 'flex items-center' : 'flex shrink-0 items-center gap-1'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
             <span className={isMobile
               ? `ml-2 h-10 w-5 shrink-0 items-center justify-center ${agentSlotReserved ? 'hidden min-[470px]:flex' : 'flex'}`
               : 'inline-flex shrink-0'}>
@@ -152,7 +152,7 @@ export function AppHeader(props: AppHeaderProps) {
           </div>
 
           {/* Right: Context + Model + Account */}
-          <div className={isMobile ? 'contents' : 'flex shrink-0 items-center gap-2 sm:gap-1.5'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
+          <div className={isMobile ? 'flex items-center' : 'flex shrink-0 items-center gap-2 sm:gap-1.5'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
 
             {/* Desktop status items — hidden on mobile */}
             <div className="hidden md:flex items-center gap-1 sm:gap-1.5">
@@ -190,13 +190,13 @@ export function AppHeader(props: AppHeaderProps) {
             {/* Mobile avatar + menu group */}
             {isMobile ? (
               <div className="contents">
-                {isAuthenticated && <NotificationBell className="w-10" />}
+                {isAuthenticated && <NotificationBell className="w-11" />}
                 {isAuthLoading ? (
                   <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" aria-label="Loading account" />
                 ) : isAuthenticated ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <button aria-label="Account menu" className="inline-flex h-10 w-12 shrink-0 items-center justify-center rounded-full ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                      <button aria-label="Account menu" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                         <Avatar className="h-8 w-8">
                           <AvatarFallback className="text-sm font-medium leading-none tracking-normal">
                             {userInitial}

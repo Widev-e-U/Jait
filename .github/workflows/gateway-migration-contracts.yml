@@ -2,8 +2,25 @@ name: Gateway migration contracts
 on:
   push:
     branches: [main]
+    paths: &inputs
+      - ".cargo/**"
+      - ".github/workflows/gateway-migration-contracts.yml"
+      - "apps/web/public/**"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "package.json"
+      - "packages/gateway-rust/**"
+      - "packages/gateway/**"
+      - "packages/screen-share/**"
+      - "packages/shared/**"
+      - "patches/**"
+      - "rust-toolchain*"
+      - "scripts/**"
+      - "tests/contract/**"
+      - "tsconfig*.json"
   pull_request:
     branches: [main]
+    paths: *inputs
   workflow_dispatch:
     inputs:
       backend:

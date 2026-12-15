@@ -27,6 +27,10 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        Self::start_in(directory, extra)
+    }
+
+    fn start_in(directory: PathBuf, extra: &[(&str, String)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
@@ -73,12 +77,14 @@ impl Drop for Gateway {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.directory);
+        if !self.directory.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
     }
 }
 #[tokio::test]
 async fn provider_routes_through_the_binary() {
-    let gateway = Gateway::start();
+    let mut gateway = Gateway::start();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
@@ -548,6 +554,72 @@ async fn provider_routes_through_the_binary() {
     let (status, body) = call(M::GET, "/api/provider-accounts".into(), o, None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(saved(body)["label"], "Renamed account");
+
+    // Persisted records must be re-registered on restart, not just returned
+    // by the accounts table. A conflicting id must not replace Jait.
+    db.execute("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at)
+                SELECT 'jait',id,'codex','remote-node','Collision','2026-01-01','2026-01-01'
+                FROM users WHERE username='owner'", []).unwrap();
+    drop(db);
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let restarted = Gateway::start_in(std::mem::take(&mut gateway.directory), &[]);
+    for (token, visible) in [(&owner, true), (&other, false)] {
+        let body: Value = client
+            .get(format!("{}/api/providers", restarted.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let providers = body["providers"].as_array().unwrap();
+        assert!(
+            providers
+                .iter()
+                .any(|entry| entry["id"] == "jait" && entry["providerType"] != "codex")
+        );
+        assert_eq!(
+            providers
+                .iter()
+                .any(|entry| entry["id"] == "saved-account" && entry["nodeId"] == "gateway"),
+            visible,
+            "{body}"
+        );
+        // A disconnected account remains manageable, but it cannot run here.
+        assert!(
+            !providers
+                .iter()
+                .any(|entry| entry["id"] == "remote-account")
+        );
+        assert_eq!(
+            body["accounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "remote-account"),
+            visible,
+            "{body}"
+        );
+        let response = client
+            .get(format!(
+                "{}/api/providers/remote-account/models?nodeId=gateway",
+                restarted.base
+            ))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert!(!providers.iter().any(|entry| {
+            entry["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Collision"))
+        }));
+    }
 }
 
 /// Writes an executable `/bin/sh` script.
@@ -1005,7 +1077,8 @@ exit 9"#
     script(
         &bin.join("claude"),
         &format!(
-            r#"case "$1 $2" in
+            r#"[ "$LOGIN_FIXTURE" = "only-claude" ] && [ -z "${{JAIT_ACP_PROVIDERS+x}}" ] || exit 47
+case "$1 $2" in
   "auth status") exit 1 ;;
   "auth login") printf 'Paste the authorization code:\n'; IFS= read -r code; printf '%s' "$code" > "{s}/claude-code"; exit 0 ;;
   "auth logout") : > "{s}/claude-cli-logout"; exit 0 ;;
@@ -1023,7 +1096,7 @@ exit 9"#
          "command": agent("codex", json!({"protocolVersion":1,
             "authMethods":[{"id":"chat-gpt","name":"ChatGPT"}],
             "agentCapabilities":{"auth":{"logout":true}}}))},
-        {"id":"claude-account", "name":"Claude Code", "providerType":"claude-code",
+        {"id":"claude-account", "name":"Claude Code", "providerType":"claude-code", "env":{"LOGIN_FIXTURE":"only-claude"},
          "command": agent("claude", json!({"protocolVersion":1,
             "authMethods":[{"id":"claude-login","name":"Claude login",
               "_meta":{"terminal-auth":{"command":"claude","args":["auth","login"],"label":"Claude Code"}}}]}))},
@@ -1158,6 +1231,18 @@ exit 9"#
         body["inputPrompt"], "Paste the authorization code",
         "{body}"
     );
+    let other = client
+        .post(format!(
+            "{}/api/providers/claude-account/auth/login/input",
+            gateway.base
+        ))
+        .bearer_auth(&other_token)
+        .json(&json!({"code":"wrong-owner"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), 400);
+    assert!(!state.join("claude-code").exists());
     let (status, body) = post(
         "claude-account",
         "login/input",
@@ -2254,4 +2339,269 @@ async fn login_terminal_routes_through_the_binary() {
         .await
         .unwrap();
     assert_eq!(response.status(), 405);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn acp_models_are_discovered_without_a_prompt_or_a_tool_grant() {
+    // The provider observes only its own configured environment. It rejects
+    // discovery with terminal or filesystem capabilities or a real tool server.
+    let agent = r#"
+import json, os, sys
+from pathlib import Path
+assert os.environ.get('MODEL_FIXTURE') == 'only-this-agent'
+assert 'JAIT_ACP_PROVIDERS' not in os.environ
+root = Path.home()
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req['method']
+    p = req['params']
+    with (root / 'catalogue.log').open('a') as log:
+        print(method, file=log)
+    if method == 'initialize':
+        c = p['clientCapabilities']
+        assert not c.get('terminal') and not any(c.get('fs', {}).values())
+        result = {'protocolVersion':1, 'agentCapabilities':{'sessionCapabilities':{'close':{}}}}
+    elif method == 'session/new':
+        assert not p.get('mcpServers')
+        choice = {'id':'vendor.model','type':'select','category':'model','currentValue':'a',
+                  'options':[{'name':'group','options':[{'value':'a','name':' A '}, {'value':'  '}, {'value':'b','name':'','description':' B model '}]}]}
+        effort = {'id':'depth','category':'thought_level','type':'select','options':[{'value':'low'}]}
+        result = {'sessionId':'discovery', 'configOptions':[choice, effort]}
+        if (root / 'empty-once').exists():
+            (root / 'empty-once').unlink()
+            result = {'sessionId':'discovery'}
+    elif method == 'session/set_config_option':
+        assert p['sessionId']=='discovery' and p['configId']=='vendor.model' and p['value']=='b'
+        choice['currentValue'] = 'b'
+        effort['options'] = [{'options':[{'value':'high','description':' Deeper '}]}]
+        result = {'configOptions':[choice,effort]}
+    elif method == 'session/close':
+        assert p['sessionId']=='discovery'
+        result = {}
+    else:
+        raise AssertionError('no prompt or tools allowed')
+    print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':result}),flush=True)
+"#;
+    let gateway = Gateway::start_with(&[("JAIT_ACP_PROVIDERS", json!([
+        {"id":"catalogue","auth":false,"command":"/usr/bin/python3","args":["-c", agent],"env":{"MODEL_FIXTURE":"only-this-agent"}},
+        {"id":"other","command":"/bin/false","env":{"PRIVATE_MARKER":"other-agent-only"}}
+    ]).to_string())]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap();
+    let url = format!("{}/api/providers/catalogue/models", gateway.base);
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+    assert!(!gateway.directory.join("catalogue.log").exists());
+    let owner: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"catalogue-owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let get = || async {
+        client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let listing: Value = client
+        .get(format!("{}/api/providers?fresh=1", gateway.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let catalogue = listing["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "catalogue")
+        .unwrap();
+    assert_eq!(catalogue["available"], true);
+    assert_eq!(catalogue["installed"], true);
+    assert_eq!(catalogue["recentReplies"], 0);
+    assert!(!listing.to_string().contains("only-this-agent"));
+    assert!(!listing.to_string().contains("other-agent-only"));
+    assert!(!gateway.directory.join("catalogue.log").exists());
+    std::fs::write(gateway.directory.join("empty-once"), b"").unwrap();
+    assert_eq!(get().await, json!({"models":[]}));
+    let expected = json!({"models":[
+        {"id":"a","name":"A","isDefault":true,"reasoningEffortSupported":true,"supportedReasoningEfforts":[{"reasoningEffort":"low"}]},
+        {"id":"b","name":"b","description":"B model","isDefault":false,"reasoningEffortSupported":true,"supportedReasoningEfforts":[{"reasoningEffort":"high","description":"Deeper"}]}
+    ]});
+    let (a, b) = tokio::join!(get(), get());
+    assert_eq!(a, expected);
+    assert_eq!(b, expected);
+    let log = || std::fs::read_to_string(gateway.directory.join("catalogue.log")).unwrap();
+    let first = "initialize\nsession/new\nsession/close\n";
+    let probe = "initialize\nsession/new\nsession/set_config_option\nsession/close\n";
+    assert_eq!(log(), format!("{first}{probe}"));
+    client
+        .post(format!("{}/api/providers/models/reset", gateway.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(get().await, expected);
+    assert_eq!(log(), format!("{first}{probe}{probe}"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn owned_acp_account_binds_only_its_original_home_or_refuses_to_launch() {
+    // This fixture fails if an account ever falls back to the gateway process
+    // environment. Deliberately do not put credentials in the test command.
+    let fixture = r#"
+import json, os, sys
+from pathlib import Path
+assert str(Path.home()) == '/home/agent' and os.getcwd() == '/work'
+assert os.environ.get('FIXTURE_ACCOUNT_ENV') == 'owner-only'
+assert 'JWT_SECRET' not in os.environ and 'JAIT_ACP_PROVIDERS' not in os.environ
+for line in sys.stdin:
+    req=json.loads(line)
+    if req['method']=='initialize':
+        reply={'protocolVersion':1}
+    elif req['method']=='session/new':
+        assert req['params']['cwd']=='/work'
+        Path.home().joinpath('opened').write_text('private')
+        reply={'sessionId':'probe','configOptions':[{'id':'model','type':'select','category':'model','currentValue':'demo','options':[{'value':'demo','name':'Demo'}]}]}
+    else:
+        raise AssertionError('unexpected request')
+    print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':reply}),flush=True)
+"#;
+    let gateway=Gateway::start_with(&[("JAIT_ACP_PROVIDERS",json!([{"id":"bound","command":"/usr/bin/python3","args":["-c",fixture],"env":{"FIXTURE_ACCOUNT_ENV":"owner-only"}}]).to_string())]);
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let token = http
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"bound-user","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let create = http
+        .post(format!("{}/api/provider-accounts", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"providerType":"bound","label":"Mine"}))
+        .send()
+        .await
+        .unwrap();
+    let status = create.status();
+    let body = create.json::<Value>().await.unwrap();
+    assert_eq!(status, 201, "{body}");
+    let account = body["account"]["id"].as_str().unwrap();
+    let home = gateway.directory.join("provider-accounts").join(account);
+    assert!(home.is_dir());
+    let list = http
+        .get(format!("{}/api/providers?fresh=1", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let row = list["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == account)
+        .unwrap();
+    assert_eq!(row["nodeId"], "gateway");
+    assert!(!list.to_string().contains("owner-only"));
+    let models = || {
+        http.get(format!("{}/api/providers/{account}/models", gateway.base))
+            .bearer_auth(&token)
+            .send()
+    };
+    let response = models().await.unwrap();
+    let supports_namespace = std::process::Command::new("/usr/bin/bwrap")
+        .args([
+            "--unshare-user",
+            "--unshare-pid",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--ro-bind-try",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+            "--",
+            "/usr/bin/true",
+        ])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if supports_namespace {
+        assert_eq!(row["available"], true, "{row}");
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["models"][0]["id"],
+            "demo"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("opened")).unwrap(),
+            "private"
+        );
+    } else {
+        assert_eq!(row["available"], false, "{row}");
+        assert_eq!(response.status(), 502);
+        assert!(!home.join("opened").exists());
+    }
+    assert!(!gateway.directory.join("opened").exists());
+    // Even cached models must be fenced on directory substitution. Restore the
+    // fixture before exercising the normal account delete path.
+    let saved = home.with_extension("saved");
+    std::fs::rename(&home, &saved).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    assert_eq!(models().await.unwrap().status(), 502);
+    assert!(!home.join("opened").exists());
+    std::fs::remove_dir(&home).unwrap();
+    std::fs::rename(saved, &home).unwrap();
+    let removed = http
+        .delete(format!("{}/api/provider-accounts/{account}", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        removed.status().is_success(),
+        "{}",
+        removed.text().await.unwrap()
+    );
+    assert!(!home.exists());
+    assert_eq!(models().await.unwrap().status(), 404);
 }

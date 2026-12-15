@@ -67,7 +67,7 @@ await (async()=>{
     __jait_capture(0, (tool.tier));
     __jait_capture(1, (tool.parameters.properties));
     __jait_capture(2, (tool.description));
-  
+
 })();
 
 } finally {
@@ -128,7 +128,7 @@ await (async()=>{
     __jait_capture(1, (observedTitle));
     __jait_capture(2, (observedAttention));
     __jait_capture(3, (result.data));
-  
+
 })();
 
 } finally {
@@ -171,7 +171,7 @@ await (async()=>{
     }, context());
 
     __jait_capture(0, (result));
-  
+
 })();
 
 } finally {
@@ -221,7 +221,7 @@ await (async()=>{
     __jait_capture(5, (service.listPending()));
     __jait_capture(6, (vi.getTimerCount()));
     await __jait_captureResolved(7, (tool.execute({ requestId: request!.id }, mcpContext)));
-  
+
 })();
 
 } finally {
@@ -263,7 +263,56 @@ await (async()=>{
     __jait_capture(2, (service.cancel(request!.id, "user-1")));
     await __jait_captureResolved(3, (waiting));
     __jait_capture(4, (vi.getTimerCount()));
-  
+
+})();
+
+} finally {
+await __jait_hook_432();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_user_question_tools_test_ts_131_3": {
+
+
+function context(): ToolContext {
+  return {
+    sessionId: "session-1",
+    actionId: "action-1",
+    projectRoot: process.cwd(),
+    requestedBy: "agent",
+    userId: "user-1",
+  };
+}
+const __jait_hook_432 = () => vi.useRealTimers();
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    // #271 regression: asker is user-1 (member), room owner is owner-1.
+    const service = new UserQuestionService({ roomOwner: (r) => r === "room-1" ? "owner-1" : null });
+    const resolver = {
+      roomIdForSession: (userId: string, sessionId: string) => userId === "user-1" && sessionId === "session-1" ? "room-1" : null,
+      isRoomMember: (userId: string, roomId: string) => userId === "user-1" && roomId === "room-1",
+    };
+    const tool = createUserAskTool(service, () => resolver);
+    // Explicit unknown/non-member room fails visibly, creates nothing.
+    const rejected = await tool.execute({ roomId: "room-nope", questions: [{ id: "c", header: "C", question: "Pick?" }] }, context());
+    __jait_capture(0, (rejected));
+    __jait_capture(1, (service.listPending()));
+    // Derived room: question is room-linked and only the owner can answer it.
+    const waiting = tool.execute({ questions: [{ id: "c", header: "C", question: "Pick?" }] }, context());
+    const [request] = service.listPendingForRoom("room-1");
+    __jait_captureType(2, (request?.threadId));
+    __jait_capture(3, (service.submit(request!.id, { answers: {} })));
+    // Asker (user-1) cannot answer or cancel their own room question; owner-1 can.
+    __jait_capture(4, (service.submit(request!.id, { answers: {} }, "user-1")));
+    __jait_capture(5, (service.cancel(request!.id, "user-1")));
+    __jait_capture(6, (service.submit(request!.id, { answers: {} }, "owner-1")));
+    await __jait_captureResolved(7, (waiting));
+
 })();
 
 } finally {

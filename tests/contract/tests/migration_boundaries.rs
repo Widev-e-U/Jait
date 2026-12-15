@@ -49,7 +49,10 @@ fn seed(rows: &Value) -> String {
         (
             matches!(
                 t.as_str(),
-                "message_context_metadata" | "device_calendar_snapshots"
+                "message_context_metadata"
+                    | "device_calendar_snapshots"
+                    | "consent_tool_approvals"
+                    | "chat_history_checkpoints"
             ),
             t.as_str(),
         )
@@ -108,9 +111,14 @@ fn canonical_json(v: &Value) -> Value {
 }
 fn assert_rows(r: &Value, rows: &Value, prefix: &str) {
     for (table, row) in rows.as_object().unwrap() {
+        let mut expected = row.clone();
+        // SQLite derives this virtual column from context_flow. It cannot be seeded directly.
+        if table == "messages" {
+            expected["usage_provider"] = json!("fixture-provider");
+        }
         assert_eq!(
             canonical_json(ok(r, &format!("{prefix}:{table}"))),
-            canonical_json(&json!([row])),
+            canonical_json(&json!([expected])),
             "stored payload drift in {prefix}/{table}"
         );
     }

@@ -2,8 +2,31 @@ name: Rust component baseline
 on:
   push:
     branches: [main]
+    paths: &inputs
+      - ".github/scripts/release-git.sh"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/rust-component-baseline.yml"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "package.json"
+      - "packages/api-client/**"
+      - "packages/gateway/**"
+      - "packages/screen-share/**"
+      - "packages/shared/**"
+      - "packages/ui-shared/**"
+      - "patches/**"
+      - "scripts/**"
+      - "tests/contract/fixtures/provider-mcp-binding.ts"
+      - "tests/contract/tooling/component-*"
+      - "tests/e2e/scripts/start-dev-stack.mjs"
+      - "tests/shims/**"
+      - "tests/vitest-state.ts"
+      - "tsconfig*.json"
+      - "vitest.config.ts"
   pull_request:
     branches: [main]
+    paths: *inputs
   workflow_dispatch: {}
 permissions:
   contents: read

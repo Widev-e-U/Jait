@@ -97,8 +97,8 @@ async fn scenario(vector: &Value) -> Value {
         let user = action["user"].as_str();
         actions.push(match action["op"].as_str().unwrap() {
             "list" => json!(service.list_pending(action["session"].as_str(), user)),
-            "submit" => json!(service.submit(&id, action["value"].clone(), user)),
-            "cancel" => json!(service.cancel(&id, user)),
+            "submit" => json!(service.submit_outcome(&id, action["value"].clone(), user)),
+            "cancel" => json!(service.cancel_outcome(&id, user)),
             _ => panic!("unknown action"),
         });
         for _ in 0..8 {
@@ -122,12 +122,13 @@ async fn scenario(vector: &Value) -> Value {
 fn vectors() -> Vec<Value> {
     serde_json::from_str(include_str!("../vectors/native-user-ask.json")).unwrap()
 }
+#[path = "support/user_ask_metadata.rs"]
+mod user_ask_metadata;
+
 #[test]
 fn user_ask_metadata_matches_real_constructor() {
-    assert_eq!(
-        *user_ask::metadata(),
-        reference(json!({"op":"nativeask.metadata"}))
-    );
+    let reference = reference(json!({"op":"nativeask.metadata"}));
+    user_ask_metadata::assert_shared_metadata(user_ask::metadata(), reference);
     assert_eq!(user_ask::metadata()["name"], "user.ask");
 }
 #[tokio::test]
@@ -142,8 +143,8 @@ async fn user_ask_rejects_blank_fields_and_ordered_duplicate_ids_before_requesti
 #[tokio::test]
 async fn user_ask_normalizes_questions_and_uses_authenticated_context_then_returns_answers() {
     let v = scenario(&vectors()[5]).await;
-    assert_eq!(v["actions"][2], false);
-    assert_eq!(v["actions"][3], true);
+    assert_eq!(v["actions"][2], "forbidden");
+    assert_eq!(v["actions"][3], "submitted");
     assert_eq!(v["result"]["ok"], true);
     assert_eq!(v["events"][0]["request"]["sessionId"], "context-session");
     assert_eq!(v["events"][0]["request"]["userId"], "owner");

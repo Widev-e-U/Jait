@@ -118,16 +118,12 @@ async fn inputs(secret: bool, steps: Value, default_ms: Option<f64>) -> Value {
             } else {
                 questions.list_pending(step["session"].as_str(), user)
             }),
-            "submit" => json!(if secret {
-                secrets.submit(id, step["value"].as_str().unwrap().into(), user)
-            } else {
-                questions.submit(id, step["value"].clone(), user)
-            }),
-            "cancel" => json!(if secret {
-                secrets.cancel(id, user)
-            } else {
-                questions.cancel(id, user)
-            }),
+            "submit" if secret => {
+                json!(secrets.submit(id, step["value"].as_str().unwrap().into(), user))
+            }
+            "submit" => json!(questions.submit_outcome(id, step["value"].clone(), user)),
+            "cancel" if secret => json!(secrets.cancel(id, user)),
+            "cancel" => json!(questions.cancel_outcome(id, user)),
             "wait" => {
                 tokio::time::sleep(Duration::from_millis(step["ms"].as_u64().unwrap())).await;
                 Value::Null
@@ -155,13 +151,15 @@ async fn questions_preserve_order_filters_defaults_and_owner_resolution() {
         {"op":"ask","alias":"b","input":{"sessionId":"t","userId":"bob","title":"  Urgent \u{00a0}","attention":"urgent","questions":[]}},
         {"op":"ask","alias":"c","input":{"sessionId":"s","userId":"","title":"\u{FEFF}\u{2029}","attention":"unexpected","questions":[]}},
         {"op":"list"},{"op":"list","session":"s"},{"op":"list","user":"alice"},{"op":"list","session":"","user":""},
-        {"op":"submit","alias":"a","user":"bob","value":{"answers":{}}},{"op":"cancel","alias":"a"},
+        {"op":"submit","alias":"a","user":"bob","value":{"answers":{}}},{"op":"cancel","alias":"a","user":"bob"},
         {"op":"submit","alias":"a","user":"alice","value":{"answers":{"q":{"selected":["yes"],"freeText":null,"skipped":false}}}},
         {"op":"submit","alias":"a","user":"alice","value":{"answers":{}}},
         {"op":"cancel","alias":"b","user":"bob"},{"op":"cancel","alias":"c"},{"op":"list"}
     ]),None).await;
-    assert_eq!(v["results"][7], false);
-    assert_eq!(v["results"][9], true);
+    assert_eq!(v["results"][7], "forbidden");
+    assert_eq!(v["results"][8], "forbidden");
+    assert_eq!(v["results"][9], "submitted");
+    assert_eq!(v["results"][10], "answered");
     assert_eq!(v["events"][2]["request"]["title"], "Input requested");
     assert_eq!(v["results"][13], json!([]));
     assert!(

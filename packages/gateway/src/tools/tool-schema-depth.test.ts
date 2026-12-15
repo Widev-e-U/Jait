@@ -159,3 +159,11 @@ describe("pruneToolSchemaDepth", () => {
     expect(items.properties.options.items.properties.recommended).toEqual({ type: "boolean", description: "Whether this choice is recommended." });
   });
 });
+
+it("preserves scalar unions while pruning nested arrays at the depth limit", () => {
+  const schema = [null, "enum", 0, ["nested"], { type: ["string", "null"], description: "value", enum: [1] },
+    { type: ["number", 42], description: false }];
+  expect(pruneToolSchemaDepth(schema, MAX_TOOL_SCHEMA_DEPTH + 1)).toEqual([
+    null, "enum", 0, [], { type: ["string", "null"], description: "value" }, {},
+  ]);
+});

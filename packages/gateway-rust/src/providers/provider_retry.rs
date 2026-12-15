@@ -90,6 +90,7 @@ impl ProviderRetryClassification {
 }
 
 const NON_RETRYABLE_PATTERNS: &[&str] = &[
+    "freeusagelimiterror",
     "insufficient_quota",
     "billing_hard_limit_reached",
     "billing",
@@ -530,6 +531,13 @@ mod tests {
 
     #[test]
     fn quota_and_auth_failures_are_not_retryable() {
+        assert!(
+            classify(
+                Some(429),
+                Some(r#"{"error":{"type":"FreeUsageLimitError"}}"#)
+            )
+            .is_none()
+        );
         assert!(classify(Some(429), Some("insufficient_quota: out of credits")).is_none());
         assert!(classify(Some(400), Some("Invalid API key")).is_none());
         assert!(classify(Some(401), Some("not authenticated")).is_none());

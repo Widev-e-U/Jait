@@ -17,3 +17,23 @@ test('rejects failed, missing, skipped or borrowed execution evidence',()=>{
 test('rejects stale source, test source and source registry',()=>{
  for(const path of ['subject.ts','tests/contract/tests/native.rs','tests/contract/reviews/native-source-reconciliation.json']){const f=fixture();f.files[path]+='changed';assert.throws(()=>validateReview(f.registry,f.report,f.read));}
 });
+test('incomplete comparisons require passing evidence and cannot earn verification', () => {
+  const f = fixture();
+  f.registry.sources[0].comparison_only = 'partial';
+  const path = 'tests/contract/reviews/native-source-reconciliation.json';
+  f.files[path] = JSON.stringify(f.registry);
+  f.report.source_sha256[path] = sha(f.files[path]);
+  assert.deepEqual(validateReview(f.registry, f.report, f.read), []);
+  f.report.cases = [];
+  assert.throws(() => validateReview(f.registry, f.report, f.read), /missing passing case/);
+});
+test('invalid comparison statuses cannot award source credit', () => {
+  for (const status of [null, false, '', 'verified', 'unknown']) {
+    const f = fixture();
+    const path = 'tests/contract/reviews/native-source-reconciliation.json';
+    f.registry.sources[0].comparison_only = status;
+    f.files[path] = JSON.stringify(f.registry);
+    f.report.source_sha256[path] = sha(f.files[path]);
+    assert.throws(() => validateReview(f.registry, f.report, f.read), /Invalid comparison-only status/);
+  }
+});

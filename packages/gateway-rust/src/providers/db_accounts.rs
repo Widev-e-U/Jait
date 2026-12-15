@@ -22,7 +22,11 @@ use sha2::{Digest, Sha256};
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
-        acp_adapter::AcpDefinition,
+        account_process::AccountScope,
+        acp_adapter::{AcpAdapter, AcpDefinition, AcpLaunch},
+        acp_provider::AcpProviderConfig,
+        contracts::{ProviderAuthStatus, ProviderFuture},
+        provider_auth::{AuthCommandPool, AuthResult},
         registry::{ProviderAdapter, ProviderRegistry},
     },
     routes::{
@@ -50,11 +54,35 @@ struct PrivateAccountAdapter {
     display_name: RwLock<String>,
     auth_enabled: bool,
     fenced: AtomicBool,
-    lease: Mutex<Option<AccountHomeLease>>,
+    local: Option<AcpAdapter>,
 }
 
 impl PrivateAccountAdapter {
-    fn new(launch: AccountLaunch, lease: Option<AccountHomeLease>) -> Self {
+    fn new(
+        launch: AccountLaunch,
+        lease: Option<AccountHomeLease>,
+        commands: &AuthCommandPool,
+    ) -> Self {
+        // A paired device receives metadata only, never a gateway-side process.
+        let local = lease.map(|home| {
+            let scope = AccountScope::new(home);
+            AcpAdapter::new(AcpDefinition {
+                config: AcpProviderConfig {
+                    id: launch.account.id.clone(),
+                    provider_type: launch.account.provider_type.clone(),
+                    command: launch.command,
+                    args: launch.args,
+                    execution_node_id: None,
+                },
+                env: launch.env.into_iter().collect(),
+                name: launch.name.clone(),
+                description: String::new(),
+                availability_command: None,
+                auth_enabled: launch.auth,
+            })
+            .with_auth_commands(commands.for_account(scope.clone()))
+            .with_account(scope)
+        });
         Self {
             id: launch.account.id,
             owner_user_id: launch.account.user_id,
@@ -63,21 +91,24 @@ impl PrivateAccountAdapter {
             display_name: RwLock::new(launch.name),
             auth_enabled: launch.auth,
             fenced: AtomicBool::new(false),
-            lease: Mutex::new(lease),
+            local,
         }
     }
 
-    fn quiesce(&self) {
-        self.fenced.store(true, Ordering::SeqCst);
-        if let Ok(mut slot) = self.lease.lock() {
-            slot.take();
-        }
+    fn active(&self) -> Option<&AcpAdapter> {
+        self.local
+            .as_ref()
+            .filter(|_| !self.fenced.load(Ordering::SeqCst))
     }
 }
 
 impl ProviderAdapter for PrivateAccountAdapter {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn execution_node_id(&self) -> Option<&str> {
+        (self.node_id != "gateway").then_some(&self.node_id)
     }
 
     fn owner_user_id(&self) -> Option<&str> {
@@ -98,37 +129,61 @@ impl ProviderAdapter for PrivateAccountAdapter {
             "nodeId": self.node_id,
             "ownerUserId": self.owner_user_id,
             "available": available,
-            "auth": self.auth_enabled,
+            "modes":["full-access","supervised"],
+            "auth": {"login":self.auth_enabled,"logout":false,"deviceCode":self.auth_enabled,"authenticated":null},
         })
     }
 
     fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
-        let fenced = self.fenced.load(Ordering::SeqCst);
-        let lease_ok = self
-            .lease
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(|lease| lease.verify()));
-        Box::pin(async move {
-            if fenced {
-                return Err("Provider account is fenced for deletion".into());
-            }
-            if let Some(check) = lease_ok {
-                check?;
-            }
-            Ok(())
-        })
+        match self.active() {
+            Some(adapter) => adapter.check_availability(),
+            None => Box::pin(async { Err("The provider account cannot run locally".into()) }),
+        }
     }
-
+    fn auth_login(&self, user: &str) -> Option<ProviderFuture<'_, AuthResult>> {
+        if user != self.owner_user_id {
+            return None;
+        }
+        self.active()?.auth_login(user)
+    }
+    fn auth_logout(&self) -> Option<ProviderFuture<'_, AuthResult>> {
+        self.active()?.auth_logout()
+    }
+    fn get_auth_status(&self) -> Option<ProviderFuture<'_, ProviderAuthStatus>> {
+        self.active()?.get_auth_status()
+    }
+    fn forward_login_input(&self, user: &str, input: &str) -> bool {
+        user == self.owner_user_id
+            && self
+                .active()
+                .is_some_and(|adapter| adapter.forward_login_input(user, input))
+    }
+    fn acp_launch(&self) -> Option<AcpLaunch> {
+        self.active()?.acp_launch()
+    }
+    fn catalogue_models(&self) -> BoxFuture<'static, Result<Vec<Value>, String>> {
+        match self.active() {
+            Some(adapter) => adapter.catalogue_models(),
+            None => Box::pin(async { Err("The provider account cannot run locally".into()) }),
+        }
+    }
+    fn invalidate_catalogue(&self) {
+        if let Some(adapter) = self.active() {
+            adapter.invalidate_catalogue()
+        }
+    }
     fn dispose(&self) -> BoxFuture<'static, Result<(), String>> {
-        self.quiesce();
-        Box::pin(async { Ok(()) })
+        self.fenced.store(true, Ordering::SeqCst);
+        match &self.local {
+            Some(adapter) => adapter.dispose(),
+            None => Box::pin(async { Ok(()) }),
+        }
     }
 }
 
-#[derive(Default)]
 struct NativeAccountFactory {
-    adapters: Mutex<HashMap<String, Arc<PrivateAccountAdapter>>>,
+    commands: AuthCommandPool,
+    adapters: Arc<Mutex<HashMap<String, Arc<PrivateAccountAdapter>>>>,
 }
 
 impl AccountAdapterFactory for NativeAccountFactory {
@@ -137,7 +192,7 @@ impl AccountAdapterFactory for NativeAccountFactory {
             return Err("Descriptor-bound account launcher is required locally".into());
         }
         let id = launch.account.id.clone();
-        let adapter = Arc::new(PrivateAccountAdapter::new(launch, None));
+        let adapter = Arc::new(PrivateAccountAdapter::new(launch, None, &self.commands));
         self.adapters
             .lock()
             .map_err(|_| "Account factory lock poisoned")?
@@ -152,7 +207,11 @@ impl AccountAdapterFactory for NativeAccountFactory {
     ) -> Result<Arc<dyn ProviderAdapter>, String> {
         home.verify()?;
         let id = launch.account.id.clone();
-        let adapter = Arc::new(PrivateAccountAdapter::new(launch, Some(home)));
+        let adapter = Arc::new(PrivateAccountAdapter::new(
+            launch,
+            Some(home),
+            &self.commands,
+        ));
         self.adapters
             .lock()
             .map_err(|_| "Account factory lock poisoned")?
@@ -165,10 +224,26 @@ impl AccountAdapterFactory for NativeAccountFactory {
         id: &str,
         _cancel: ProcessCancellation,
     ) -> BoxFuture<'static, Result<(), String>> {
-        let adapter = self.adapters.lock().ok().and_then(|mut map| map.remove(id));
+        let id = id.to_owned();
+        let adapters = self.adapters.clone();
         Box::pin(async move {
+            // Keep the fence reachable on timeout so retry cannot skip a live child.
+            let adapter = adapters
+                .lock()
+                .map_err(|_| "Account factory lock poisoned")?
+                .get(&id)
+                .cloned();
             if let Some(adapter) = adapter {
-                adapter.quiesce();
+                adapter.dispose().await?;
+                let mut entries = adapters
+                    .lock()
+                    .map_err(|_| "Account factory lock poisoned")?;
+                if entries
+                    .get(&id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &adapter))
+                {
+                    entries.remove(&id);
+                }
             }
             Ok(())
         })
@@ -188,7 +263,15 @@ impl AccountAdapterFactory for NativeAccountFactory {
         Ok(())
     }
 
-    fn reset_models(&self, _id: &str) -> Result<(), String> {
+    fn reset_models(&self, id: &str) -> Result<(), String> {
+        if let Some(adapter) = self
+            .adapters
+            .lock()
+            .map_err(|_| "Account factory lock poisoned")?
+            .get(id)
+        {
+            adapter.invalidate_catalogue()
+        }
         Ok(())
     }
 }
@@ -204,7 +287,7 @@ fn definitions(acp: Vec<AcpDefinition>) -> Vec<AccountDefinition> {
             auth: d.auth_enabled,
             command: d.config.command,
             args: d.config.args,
-            env: Default::default(),
+            env: d.env.into_iter().collect(),
             registry: Value::Null,
         })
         .collect();
@@ -237,6 +320,7 @@ impl DbProviderDirectory {
         auth: &AuthState,
         registry: ProviderRegistry,
         acp: Vec<AcpDefinition>,
+        commands: AuthCommandPool,
         state_dir: &std::path::Path,
     ) -> Result<Self, String> {
         #[cfg(windows)]
@@ -256,7 +340,10 @@ impl DbProviderDirectory {
             host_home,
             None,
             BlockingLane::new(NonZeroU16::new(2).unwrap()),
-            Arc::new(NativeAccountFactory::default()),
+            Arc::new(NativeAccountFactory {
+                commands,
+                adapters: Arc::default(),
+            }),
         )?;
         Ok(Self { service })
     }

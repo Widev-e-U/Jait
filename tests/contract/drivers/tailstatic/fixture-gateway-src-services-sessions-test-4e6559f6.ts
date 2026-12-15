@@ -67,6 +67,54 @@ await __jait_hook_504();
 try {
 await (async()=>{
 
+    const sessionId = sessions.create({ userId }).id;
+    const foreign = sessions.create({ userId: "someone-else" }).id;
+    const createdAt = new Date().toISOString();
+    const base = { sessionId, content: "", role: "assistant", createdAt, contextFlow: '{"provider":"alpha"}' };
+    db.insert(messages).values([
+      { ...base, id: "first" }, { ...base, id: "second" },
+      { ...base, id: "old", createdAt: "2000-01-01T00:00:00.000Z" },
+      { ...base, id: "foreign", sessionId: foreign },
+      { ...base, id: "user", role: "user" },
+      { ...base, id: "broken", contextFlow: "{" },
+      { ...base, id: "number", contextFlow: '{"provider":7}' },
+    ]).run();
+    __jait_capture(0, (sessions.recentProviderUsage(userId)), ([{ providerId: "alpha", replies: 2, lastReply: createdAt }]));
+    sqlite.exec(`UPDATE messages SET context_flow = '{"provider":"beta"}' WHERE id = 'second'`);
+    __jait_capture(1, (sessions.recentProviderUsage(userId).map(row => row.providerId)));
+
+})();
+
+} finally {
+await __jait_hook_799();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_44_3": {
+
+
+/*__jait_scope_open__*/{
+let db: Awaited<ReturnType<typeof openDatabase>>["db"];
+let sqlite: Awaited<ReturnType<typeof openDatabase>>["sqlite"];
+let sessions: SessionService;
+let userId: string;
+const __jait_hook_504 = async () => {
+    const opened = await openDatabase(":memory:");
+    db = opened.db;
+    sqlite = opened.sqlite;
+    migrateDatabase(sqlite);
+    sessions = new SessionService(opened.db);
+    userId = new UserService(opened.db).createUser("session-owner", "password123").id;
+  };
+const __jait_hook_799 = () => {
+    sqlite.close();
+  };
+await __jait_hook_504();
+try {
+await (async()=>{
+
     const direct = sessions.create({ userId, projectId: "outside-sidebar-page" });
     const personal = sessions.create({ userId });
     const foreign = sessions.create({ userId: "someone-else" });
@@ -87,10 +135,10 @@ await (async()=>{
     ].map(message => ({ ...message, sessionId: direct.id, createdAt: direct.createdAt }))).run();
 
     __jait_capture(0, (sessions.listAgentChats(userId)), ([{
-      id: direct.id, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
+      id: direct.id, projectId: direct.projectId, createdAt: direct.createdAt, lastActiveAt: direct.lastActiveAt,
       viewedAt: direct.viewedAt, metadata: direct.metadata, preview: "Reply ".repeat(40),
     }]));
-  
+
 })();
 
 } finally {
@@ -100,7 +148,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_52_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_70_3": {
 
 
 /*__jait_scope_open__*/{
@@ -140,7 +188,7 @@ await (async()=>{
     } finally {
       vi.useRealTimers();
     }
-  
+
 })();
 
 } finally {
@@ -150,7 +198,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_72_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_90_3": {
 
 
 /*__jait_scope_open__*/{
@@ -187,7 +235,7 @@ await (async()=>{
     } finally {
       vi.useRealTimers();
     }
-  
+
 })();
 
 } finally {
@@ -197,7 +245,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_89_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_107_3": {
 
 
 /*__jait_scope_open__*/{
@@ -227,7 +275,7 @@ await (async()=>{
 
     __jait_capture(1, (moved?.projectId));
     __jait_capture(2, (moved?.projectPath));
-  
+
 })();
 
 } finally {
@@ -237,7 +285,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_99_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_117_3": {
 
 
 /*__jait_scope_open__*/{
@@ -273,7 +321,7 @@ await (async()=>{
     // A stale projectPath would keep pointing the chat at the folder of the
     // project it just left, since tool execution falls back to it.
     __jait_captureType(1, (moved?.projectPath));
-  
+
 })();
 
 } finally {
@@ -283,7 +331,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_115_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_133_3": {
 
 
 /*__jait_scope_open__*/{
@@ -316,7 +364,7 @@ await (async()=>{
 
     __jait_capture(0, (moved?.name));
     __jait_capture(1, (JSON.parse(moved?.metadata ?? "{}")));
-  
+
 })();
 
 } finally {
@@ -326,7 +374,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_128_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_146_3": {
 
 
 /*__jait_scope_open__*/{
@@ -354,7 +402,7 @@ await (async()=>{
     sessions.moveToProject(session.id, "project-1", "/repo/jait", "someone-else");
 
     __jait_captureType(0, (sessions.getById(session.id)?.projectId));
-  
+
 })();
 
 } finally {
@@ -364,7 +412,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_136_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_154_3": {
 
 
 /*__jait_scope_open__*/{
@@ -399,7 +447,7 @@ await (async()=>{
     __jait_capture(1, (chat.model));
     __jait_capture(2, (chat.lastError));
     __jait_capture(3, (typeof chat.lastErrorAt));
-  
+
 })();
 
 } finally {
@@ -409,7 +457,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_151_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_169_3": {
 
 
 /*__jait_scope_open__*/{
@@ -440,7 +488,7 @@ await (async()=>{
     const chat = JSON.parse(sessions.getById(session.id, userId)?.metadata ?? "{}").chat;
     __jait_captureType(0, (chat.lastError));
     __jait_captureType(1, (chat.lastErrorAt));
-  
+
 })();
 
 } finally {
@@ -450,7 +498,7 @@ await __jait_hook_799();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_sessions_test_ts_162_3": {
+case "tailstatic_packages_gateway_src_services_sessions_test_ts_180_3": {
 
 
 /*__jait_scope_open__*/{
@@ -479,7 +527,7 @@ await (async()=>{
 
     const metadata = sessions.getById(session.id, userId)?.metadata ?? "";
     __jait_capture(0, (metadata.includes("lastError")));
-  
+
 })();
 
 } finally {

@@ -118,7 +118,7 @@ await (async()=>{
     const result = svc.query({ sql: "WITH x AS (DELETE FROM messages RETURNING *) SELECT * FROM x" });
     refused(result, "readonly_violation");
     __jait_capture(3, (messageCount()), (before));
-  
+
 })();
 
 } finally {
@@ -197,7 +197,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "WITH x AS (DELETE FROM messages RETURNING id) SELECT * FROM x LIMIT 5" });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -278,7 +278,7 @@ await (async()=>{
       sql: "WITH x AS (INSERT INTO messages (id, session_id, role, content, created_at) VALUES ('adv-i', 'sess-a', 'user', 'pwned', '2026-01-01T00:00:00.000Z') RETURNING id) SELECT * FROM x",
     });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -357,7 +357,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "WITH x AS (UPDATE messages SET content = 'pwned' RETURNING id) SELECT * FROM x" });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -438,7 +438,7 @@ await (async()=>{
       sql: "WITH a AS (SELECT 1 AS v), b AS (DELETE FROM messages) SELECT v FROM a",
     });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -517,7 +517,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "WITH x AS (SELECT 1) DELETE FROM messages" });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -598,7 +598,7 @@ await (async()=>{
       sql: "WITH x AS (SELECT 1 /*)*/ ) DELETE FROM messages SELECT 1",
     });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -681,7 +681,7 @@ await (async()=>{
     // is the safe direction either way).
     const result = svc.query({ sql: "SELECT 1 --;\nDELETE FROM messages" });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -774,7 +774,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -867,7 +867,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -960,7 +960,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1053,7 +1053,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1146,7 +1146,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1239,7 +1239,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1332,7 +1332,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1425,7 +1425,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1518,7 +1518,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1611,7 +1611,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1704,7 +1704,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1797,7 +1797,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1890,7 +1890,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -1983,7 +1983,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -2076,7 +2076,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -2169,7 +2169,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "blocked_table");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -2261,7 +2261,7 @@ await (async()=>{
 
     const svc = await service();
     refused(svc.query({ sql: "SELECT id FROM messages UNION SELECT id FROM mobile_push_registrations" }), "blocked_table");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -2353,7 +2353,7 @@ await (async()=>{
 
     const svc = await service();
     refused(svc.query({ sql: "SELECT 1 FROM evil.user_secrets" }), "blocked_table");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -2452,7 +2452,7 @@ await (async()=>{
     if (result.ok) return;
     __jait_capture(4, (result.error));
     __jait_capture(5, (result.message));
-  
+
 })();
 
 } finally {
@@ -2545,7 +2545,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "SELECT 'user_secrets' AS literal" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -2639,7 +2639,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -2733,7 +2733,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -2827,7 +2827,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -2921,7 +2921,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -3015,7 +3015,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -3109,7 +3109,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -3203,7 +3203,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -3304,7 +3304,7 @@ await (async()=>{
       if (result.error === "sql_error") {
         __jait_capture(5, (result.message));
       }
-    
+
 })();
 
 } finally {
@@ -3405,7 +3405,7 @@ await (async()=>{
       if (result.error === "sql_error") {
         __jait_capture(5, (result.message));
       }
-    
+
 })();
 
 } finally {
@@ -3506,7 +3506,7 @@ await (async()=>{
       if (result.error === "sql_error") {
         __jait_capture(5, (result.message));
       }
-    
+
 })();
 
 } finally {
@@ -3607,7 +3607,7 @@ await (async()=>{
       if (result.error === "sql_error") {
         __jait_capture(5, (result.message));
       }
-    
+
 })();
 
 } finally {
@@ -3700,7 +3700,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "SELECT 1 /* outer /* INSERT */ INSERT */ ; DELETE FROM messages" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -3793,7 +3793,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "SELECT 1 /* DROP TABLE messages" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -3888,7 +3888,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (result.ok) return;
     __jait_capture(4, (["sql_error", "readonly_violation"]), (result.error));
-  
+
 })();
 
 } finally {
@@ -3976,7 +3976,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4064,7 +4064,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4152,7 +4152,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4240,7 +4240,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4328,7 +4328,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4416,7 +4416,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4504,7 +4504,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4592,7 +4592,7 @@ await (async()=>{
       __jait_capture(3, (result.ok));
       if (result.ok) return;
       __jait_capture(4, (["multi_statement", "readonly_violation"]), (result.error));
-    
+
 })();
 
 } finally {
@@ -4678,7 +4678,7 @@ await (async()=>{
     __jait_capture(3, (svc.query({ sql: "SELECT 1 AS one ;" }).ok));
     __jait_capture(4, (svc.query({ sql: "\r\n\t SELECT 1 AS one" }).ok));
     __jait_capture(5, (svc.query({ sql: "\u00A0SELECT 1 AS one" }).ok)); // NBSP: JS \s trims it
-  
+
 })();
 
 } finally {
@@ -4763,7 +4763,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "SELECT 'a;b' AS s, 2 AS n" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -4847,7 +4847,7 @@ await (async()=>{
 
     const svc = await service();
     refused(svc.query({ sql: "SELECT 1 -- intro\n; SELECT 2" }), "multi_statement");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -4933,7 +4933,7 @@ await (async()=>{
     __jait_capture(3, (svc.query({ sql: "-- just a comment" }).error));
     __jait_capture(4, (svc.query({ sql: ";" }).error));
     __jait_capture(5, (svc.query({ sql: "/* block */" }).error));
-  
+
 })();
 
 } finally {
@@ -5020,7 +5020,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (result.ok) return;
     __jait_capture(4, (result.error));
-  
+
 })();
 
 } finally {
@@ -5105,7 +5105,7 @@ await (async()=>{
     const d = await db();
     d.exec("CREATE TABLE IF NOT EXISTS updated_messages (id INTEGER PRIMARY KEY, note TEXT)");
     d.prepare("INSERT OR IGNORE INTO updated_messages (id, note) VALUES (1, 'probe')").run();
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -5191,7 +5191,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5277,7 +5277,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5363,7 +5363,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5449,7 +5449,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5535,7 +5535,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5621,7 +5621,7 @@ await (async()=>{
       const svc = await service();
       const result = svc.query({ sql });
       __jait_capture(3, (result.ok));
-    
+
 })();
 
 } finally {
@@ -5706,7 +5706,7 @@ await (async()=>{
     const svc = await service();
     const result = svc.query({ sql: "SELECT load_extension('x')" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -5795,7 +5795,7 @@ await (async()=>{
     const read = svc.query({ sql: "SELECT readfile('/etc/passwd') AS r" });
     __jait_capture(5, (read.ok));
     if (!read.ok) __jait_capture(6, (read.error));
-  
+
 })();
 
 } finally {
@@ -5881,7 +5881,7 @@ await (async()=>{
     refused(svc.query({ sql: "SELECT * FROM pragma_table_info('messages')" }), "readonly_violation");
     refused(svc.query({ sql: "SELECT * FROM pragma_journal_mode" }), "readonly_violation");
     refused(svc.query({ sql: "SELECT * FROM pragma_user_version" }), "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -5965,7 +5965,7 @@ await (async()=>{
 
     const svc = await service();
     refused(svc.query({ sql: "PRAGMA journal_mode = WAL" }), "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -6053,7 +6053,7 @@ await (async()=>{
     // the bare token everywhere → refuse. Safe direction; documented here.
     const result = svc.query({ sql: "SELECT replace('a-b', 'a', 'x') AS r" });
     refused(result, "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -6128,7 +6128,7 @@ await (async()=>{
     const svc = await service();
     refused(svc.query({ sql: "EXPLAIN SELECT * FROM messages" }), "readonly_violation");
     refused(svc.query({ sql: "EXPLAIN QUERY PLAN SELECT * FROM messages" }), "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -6202,7 +6202,7 @@ await (async()=>{
 
     const svc = await service();
     refused(svc.query({ sql: "VALUES (1), (2)" }), "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -6283,7 +6283,7 @@ await (async()=>{
     } else {
       __jait_capture(4, (result.ok));
     }
-  
+
 })();
 __jait_record({slot:5,completed:true});
 } finally {
@@ -6362,7 +6362,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rows: { total: number }[] }).rows[0]?.total));
-  
+
 })();
 
 } finally {
@@ -6439,7 +6439,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rows: { w: number }[] }).rows[0]?.w));
-  
+
 })();
 
 } finally {
@@ -6517,7 +6517,7 @@ await (async()=>{
     refused(svc.query({ sql: "BEGIN" }), "readonly_violation");
     refused(svc.query({ sql: "ATTACH ':memory:' AS evil" }), "readonly_violation");
     refused(svc.query({ sql: "VACUUM" }), "readonly_violation");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -6597,7 +6597,7 @@ await (async()=>{
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
     __jait_capture(6, (data.columns)); // column names inferred from clamped SQL + first row (note: loses 'filler' — report finding)
-  
+
 })();
 
 } finally {
@@ -6675,7 +6675,7 @@ await (async()=>{
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number; truncated: boolean }).rowCount));
     __jait_capture(5, ((result.data as { truncated: boolean }).truncated));
-  
+
 })();
 
 } finally {
@@ -6759,7 +6759,7 @@ await (async()=>{
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
     __jait_capture(6, (data.rows[0]?.id)); // OFFSET preserved after clamping
-  
+
 })();
 
 } finally {
@@ -6839,7 +6839,7 @@ await (async()=>{
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
     __jait_capture(6, (data.rows[0]?.id)); // comma-form offset preserved
-  
+
 })();
 
 } finally {
@@ -6918,7 +6918,7 @@ await (async()=>{
     const data = result.data as { rowCount: number; truncated: boolean };
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
-  
+
 })();
 
 } finally {
@@ -6996,7 +6996,7 @@ await (async()=>{
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number }).rowCount));
     __jait_capture(5, ((result.data as { truncated: boolean }).truncated));
-  
+
 })();
 
 } finally {
@@ -7073,7 +7073,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number; truncated: boolean }).truncated));
-  
+
 })();
 
 } finally {
@@ -7153,7 +7153,7 @@ await (async()=>{
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
     __jait_capture(6, (data.rows.map((r) => r.id)));
-  
+
 })();
 
 } finally {
@@ -7234,7 +7234,7 @@ await (async()=>{
     const data = result.data as { rowCount: number; rows: { id: number }[] };
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.rows.map((r) => r.id)));
-  
+
 })();
 
 } finally {
@@ -7311,7 +7311,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number }).rowCount));
-  
+
 })();
 
 } finally {
@@ -7392,7 +7392,7 @@ await (async()=>{
     const data = result.data as { rowCount: number; truncated: boolean };
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
-  
+
 })();
 
 } finally {
@@ -7469,7 +7469,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rows: { literal: string }[] }).rows[0]?.literal));
-  
+
 })();
 
 } finally {
@@ -7546,7 +7546,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number }).rowCount));
-  
+
 })();
 
 } finally {
@@ -7624,7 +7624,7 @@ await (async()=>{
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number }).rowCount));
     __jait_capture(5, ((result.data as { truncated: boolean }).truncated));
-  
+
 })();
 
 } finally {
@@ -7701,7 +7701,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rowCount: number }).rowCount));
-  
+
 })();
 
 } finally {
@@ -7782,7 +7782,7 @@ await (async()=>{
       __jait_capture(4, (data.rowCount));
       __jait_capture(5, (data.truncated));
     }
-  
+
 })();
 
 } finally {
@@ -7863,7 +7863,7 @@ await (async()=>{
     __jait_capture(5, (second.ok));
     if (!second.ok) return;
     __jait_capture(6, ("tables" in (second.data as object)));
-  
+
 })();
 
 } finally {
@@ -7959,7 +7959,7 @@ await (async()=>{
     const big = data.tables.find((t) => t.table === "adv_big");
     __jait_capture(10, (big?.columns.map((c) => c.name)));
     for (const t of data.tables) __jait_capture(11, (Array.isArray(t.columns)));
-  
+
 })();
 
 } finally {
@@ -8034,7 +8034,7 @@ await (async()=>{
     const svc = await service();
     refused(svc.query({ sql: "SELECT COUNT(*) AS n FROM user_secrets" }), "blocked_table");
     refused(svc.query({ sql: "SELECT username, password_hash FROM users LIMIT 1" }), "blocked_table");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -8112,7 +8112,7 @@ await (async()=>{
     // not row data). Flagged to the implementer as a defense-in-depth gap.
     const result = svc.query({ sql: "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name" });
     __jait_capture(3, (result.ok));
-  
+
 })();
 
 } finally {
@@ -8204,7 +8204,7 @@ await (async()=>{
     __jait_capture(8, (data.rows[1]));
     __jait_capture(9, (Array.isArray(data.tables))); // first query attaches table list
     __jait_capture(10, (typeof result.message));
-  
+
 })();
 
 } finally {
@@ -8284,7 +8284,7 @@ await (async()=>{
     if (!result.ok) return;
     const data = result.data as { rows: { day: string; n: number }[] };
     __jait_capture(4, (data.rows));
-  
+
 })();
 
 } finally {
@@ -8378,7 +8378,7 @@ await (async()=>{
     __jait_capture(7, (viaRegistry.ok));
     if (!viaRegistry.ok) return;
     __jait_capture(8, ((viaRegistry.data as { rowCount: number }).rowCount));
-  
+
 })();
 
 } finally {
@@ -8457,7 +8457,7 @@ await (async()=>{
     const data = result.data as { tables: unknown[]; blockedTables: string[] };
     __jait_capture(4, (data.tables.length));
     __jait_capture(5, (data.blockedTables));
-  
+
 })();
 
 } finally {
@@ -8534,7 +8534,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ("tables" in (result.data as object)));
-  
+
 })();
 
 } finally {
@@ -8617,7 +8617,7 @@ await (async()=>{
     __jait_capture(5, (readonly.ok));
     if (readonly.ok) return;
     __jait_capture(6, ((readonly.data as { error?: string }).error));
-  
+
 })();
 
 } finally {
@@ -8694,7 +8694,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (!result.ok) return;
     __jait_capture(4, ((result.data as { rows: { data: string }[] }).rows[0]?.data));
-  
+
 })();
 
 } finally {
@@ -8777,7 +8777,7 @@ await (async()=>{
     __jait_capture(5, (projection.ok));
     if (!projection.ok) return;
     __jait_capture(6, ((projection.data as { columns: string[] }).columns));
-  
+
 })();
 
 } finally {
@@ -8787,7 +8787,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_830_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_831_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -8857,7 +8857,7 @@ await (async()=>{
       if (result.ok) continue;
       __jait_capture(4, ((result.data as { error?: string }).error));
     }
-  
+
 })();
 
 } finally {
@@ -8867,7 +8867,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_840_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_841_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -8937,7 +8937,7 @@ await (async()=>{
       if (result.ok) continue;
       __jait_capture(4, ((result.data as { error?: string }).error));
     }
-  
+
 })();
 
 } finally {
@@ -8947,7 +8947,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_850_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_851_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9017,7 +9017,7 @@ await (async()=>{
       if (result.ok) continue;
       __jait_capture(4, (result.error));
     }
-  
+
 })();
 
 } finally {
@@ -9027,7 +9027,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_860_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_861_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9102,7 +9102,7 @@ await (async()=>{
     __jait_capture(3, (result.ok));
     if (result.ok) return;
     __jait_capture(4, (result.message));
-  
+
 })();
 
 } finally {
@@ -9112,7 +9112,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_885_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_886_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9190,7 +9190,7 @@ await (async()=>{
       if (result.ok) continue;
       __jait_capture(3, (result.message), (name));
     }
-  
+
 })();
 
 } finally {
@@ -9200,7 +9200,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_904_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_905_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9272,7 +9272,7 @@ await (async()=>{
       'SELECT "writefile" /*note*/ (\'/tmp/jait-adversarial-pwned\', \'x\') AS r', // comment between
     ];
     for (const sql of cases) refused(svc.query({ sql }), "banned_function");
-  
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9282,7 +9282,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_917_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_918_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9358,7 +9358,7 @@ await (async()=>{
     // String literal containing `writefile(` — never treated as a call.
     const literal = svc.query({ sql: "SELECT 'writefile(' || note AS tag FROM writefile_log" });
     __jait_capture(7, (literal.ok));
-  
+
 })();
 
 } finally {
@@ -9368,7 +9368,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_934_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_935_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9437,7 +9437,7 @@ await (async()=>{
     const data = result.data as { error?: string };
     __jait_capture(4, (data.error));
     __jait_capture(5, (result.message));
-  
+
 })();
 
 } finally {
@@ -9447,7 +9447,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for0": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for0": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9522,7 +9522,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9532,7 +9532,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for1": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for1": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9607,7 +9607,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9617,7 +9617,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for2": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for2": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9692,7 +9692,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9702,7 +9702,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9777,7 +9777,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9787,7 +9787,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for4": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for4": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9862,7 +9862,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9872,7 +9872,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for5": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for5": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -9947,7 +9947,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -9957,7 +9957,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for6": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for6": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -10032,7 +10032,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -10042,7 +10042,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_965_5_for7": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_966_5_for7": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -10117,7 +10117,7 @@ await (async()=>{
 
       const svc = await service();
       refused(svc.query({ sql }), "readonly_violation");
-    
+
 })();
 __jait_record({slot:3,completed:true});
 } finally {
@@ -10127,7 +10127,7 @@ __jait_record({slot:3,completed:true});
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_971_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_972_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -10210,7 +10210,7 @@ await (async()=>{
     // A quoted column of a real fixture table:
     const column = svc.query({ sql: `SELECT "content" FROM "messages" ORDER BY id LIMIT 1` });
     __jait_capture(6, (column.ok));
-  
+
 })();
 
 } finally {
@@ -10220,7 +10220,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_995_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_996_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -10290,7 +10290,7 @@ await (async()=>{
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
     __jait_capture(6, (data.rows[0]?.id));
-  
+
 })();
 
 } finally {
@@ -10300,7 +10300,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1006_3": {
+case "tailstatic_packages_gateway_src_services_session_sql_adversarial_test_ts_1007_3": {
 
 
 let sqlite: SqliteDatabase | undefined;
@@ -10369,7 +10369,7 @@ await (async()=>{
     const data = result.data as { rowCount: number; truncated: boolean };
     __jait_capture(4, (data.rowCount));
     __jait_capture(5, (data.truncated));
-  
+
 })();
 
 } finally {

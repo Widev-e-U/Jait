@@ -3,6 +3,7 @@ import { createPreviewInspectTool, createPreviewOpenTool, createPreviewRestartTo
 import type { ToolContext } from "../../../../packages/gateway/src/tools/contracts.js";
 import { buildToolSchemas, buildTieredToolSchemas } from "../../../../packages/gateway/src/tools/agent-loop.js";
 import { createToolRegistry } from "../../../../packages/gateway/src/tools/index.js";
+import { BrowserProfileRequest } from "../../../../packages/gateway/src/services/browser-profiles.js";
 import { SurfaceRegistry } from "../../../../packages/gateway/src/surfaces/registry.js";
 import { vi } from '../tailmock.ts';
 import { createRequire as __jait_createRequire } from 'node:module';
@@ -45,7 +46,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_9_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_10_3": {
 
 
 /*__jait_scope_open__*/{
@@ -77,7 +78,7 @@ await (async()=>{
     const inspected = buildTieredToolSchemas(tools, undefined, { activatedToolNames: ["browser.inspect"] });
     __jait_capture(16, (inspected.some(schema => schema.function.name === "browser_open")));
     __jait_capture(17, (inspected.some(schema => schema.function.name === "browser_inspect")));
-  
+
 })();
 
 } finally {
@@ -87,7 +88,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_36_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_37_3": {
 
 
 /*__jait_scope_open__*/{
@@ -107,10 +108,13 @@ await (async()=>{
     __jait_capture(1, ((await tools.execute("browser.open", { url: "about:blank" }, context)).ok));
     __jait_capture(2, (start.mock.calls));
     __jait_capture(3, ((await tools.execute("browser.open", { url: "https://example.com/path" }, context)).ok));
-    __jait_capture(4, (start.mock.calls));
+    __jait_capture(4, (start.mock.calls), (["browser","browser-owned",{
+      sessionId: "owned", projectRoot: "/project", userId: "owner", requireLiveView: true,
+      browserProfile: new BrowserProfileRequest("owner", "agents"),
+    }]));
     __jait_capture(5, (surface.navigate.mock.calls));
     __jait_capture(6, ((await tools.execute("browser.open", { url: "https://example.com/path" }, { ...context, sessionId: "" })).ok));
-  
+
 })();
 
 } finally {
@@ -120,7 +124,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_54_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_58_3": {
 
 
 /*__jait_scope_open__*/{
@@ -164,7 +168,7 @@ await (async()=>{
     __jait_capture(2, (sendUICommand.mock.calls));
     __jait_capture(3, (broadcast.mock.calls));
     __jait_capture(4, (set.mock.calls));
-  
+
 })();
 
 } finally {
@@ -174,7 +178,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_125_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_129_3": {
 
 
 /*__jait_scope_open__*/{
@@ -213,7 +217,7 @@ await (async()=>{
     __jait_capture(2, (sendUICommand.mock.calls));
     __jait_capture(3, (broadcast.mock.calls));
     __jait_capture(4, (set.mock.calls));
-  
+
 })();
 
 } finally {
@@ -223,7 +227,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_181_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_185_3": {
 
 
 /*__jait_scope_open__*/{
@@ -260,7 +264,7 @@ await (async()=>{
     const result = await tool.execute({ projectRoot: "/project/live" }, context);
 
     __jait_capture(0, (result.ok));
-  
+
 })();
 
 } finally {
@@ -270,7 +274,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_213_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_217_3": {
 
 
 /*__jait_scope_open__*/{
@@ -313,7 +317,7 @@ await (async()=>{
     __jait_capture(2, (sendUICommand.mock.calls));
     __jait_capture(3, (broadcast.mock.calls));
     __jait_capture(4, (set.mock.calls));
-  
+
 })();
 
 } finally {
@@ -323,7 +327,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_275_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_279_3": {
 
 
 /*__jait_scope_open__*/{
@@ -369,7 +373,7 @@ await (async()=>{
     __jait_capture(3, (syncPreviewSession.mock.calls));
     __jait_capture(4, (broadcast.mock.calls));
     __jait_capture(5, (set.mock.calls));
-  
+
 })();
 
 } finally {
@@ -379,7 +383,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_342_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_346_3": {
 
 
 /*__jait_scope_open__*/{
@@ -417,7 +421,7 @@ await (async()=>{
     __jait_capture(1, (result.message));
     __jait_capture(2, (result.message));
     __jait_capture(3, (result.data));
-  
+
 })();
 
 } finally {
@@ -427,7 +431,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_381_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_385_3": {
 
 
 /*__jait_scope_open__*/{
@@ -460,7 +464,7 @@ await (async()=>{
     __jait_capture(0, (result.ok));
     __jait_capture(1, (result.message));
     __jait_capture(2, (result.data));
-  
+
 })();
 
 } finally {
@@ -470,7 +474,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_413_3": {
+case "tailstatic_packages_gateway_src_tools_preview_tools_test_ts_417_3": {
 
 
 /*__jait_scope_open__*/{
@@ -505,7 +509,7 @@ await (async()=>{
     });
 
     __jait_capture(0, (result.ok));
-  
+
 })();
 
 } finally {

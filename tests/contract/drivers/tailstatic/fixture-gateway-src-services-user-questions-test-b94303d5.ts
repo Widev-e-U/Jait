@@ -87,7 +87,7 @@ await (async()=>{
     __jait_capture(4, (trackedService.listPending("session-1", "user-1")));
     __jait_capture(5, (resolvedStatuses));
     __jait_capture(6, (service.listPending()));
-  
+
 })();
 
 } finally {
@@ -120,17 +120,26 @@ await (async()=>{
     const [request] = service.listPending("session-1", "user-1");
 
     __jait_capture(0, (service.cancel(request!.id, "user-2")));
+    // Internal callers without a user id still resolve non-room requests.
     __jait_capture(1, (service.submit(request!.id, { answers: {} })));
     __jait_capture(2, (service.listPending("session-1", "user-1")));
+    await __jait_captureResolved(3, (resultPromise));
 
+    const second = service.ask({
+      sessionId: "session-1",
+      userId: "user-1",
+      title: "Second choice",
+      questions: [{ id: "runtime", header: "Runtime", question: "Which runtime?" }],
+    });
+    const [fresh] = service.listPending("session-1", "user-1");
     vi.advanceTimersByTime(24 * 60 * 60 * 1000);
-    __jait_capture(3, (vi.getTimerCount()));
-    __jait_capture(4, (service.listPending("session-1", "user-1")));
-    __jait_captureType(5, (request!.expiresAt));
-    __jait_capture(6, (service.cancel(request!.id, "user-1")));
-    await __jait_captureResolved(7, (resultPromise));
-    __jait_capture(8, (service.listPending("session-1", "user-1")));
-  
+    __jait_capture(4, (vi.getTimerCount()));
+    __jait_capture(5, (service.listPending("session-1", "user-1")));
+    __jait_captureType(6, (fresh!.expiresAt));
+    __jait_capture(7, (service.cancel(fresh!.id, "user-1")));
+    await __jait_captureResolved(8, (second));
+    __jait_capture(9, (service.listPending("session-1", "user-1")));
+
 })();
 
 } finally {
@@ -140,7 +149,7 @@ await __jait_hook_122();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_user_questions_test_ts_80_3": {
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_89_3": {
 
 
 const __jait_hook_122 = () => {
@@ -162,7 +171,7 @@ await (async()=>{
     __jait_capture(1, (service.submit(request!.id, { answers }, "user-1")));
     await __jait_captureResolved(2, (promise), ({ answers }));
     __jait_capture(3, (service.listPending()));
-  
+
 })();
 
 } finally {
@@ -172,7 +181,7 @@ await __jait_hook_122();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each0": {
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each0": {
 
 
 const __jait_hook_122 = () => {
@@ -205,7 +214,7 @@ await (async()=>{
     __jait_capture(8, (await service.waitForAnswer(id, "other-chat", "owner")));
     __jait_capture(9, (await service.waitForAnswer(id, "chat", "owner")), ({ status: "answered", result }));
     __jait_capture(10, (wake.mock.calls));
-  
+
 })();
 
 } finally {
@@ -216,7 +225,7 @@ await __jait_hook_122();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_user_questions_test_ts_98_3_each1": {
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_107_3_each1": {
 
 
 const __jait_hook_122 = () => {
@@ -249,7 +258,7 @@ await (async()=>{
     __jait_capture(8, (await service.waitForAnswer(id, "other-chat", "owner")));
     __jait_capture(9, (await service.waitForAnswer(id, "chat", "owner")), ({ status: "answered", result }));
     __jait_capture(10, (wake.mock.calls));
-  
+
 })();
 
 } finally {
@@ -260,7 +269,7 @@ await __jait_hook_122();
 
 break;
 }
-case "tailstatic_packages_gateway_src_services_user_questions_test_ts_121_3": {
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_130_3": {
 
 
 const __jait_hook_122 = () => {
@@ -283,7 +292,166 @@ await (async()=>{
     service.cancel(id);
     __jait_capture(0, (await attached));
     __jait_capture(1, (wake.mock.calls));
-  
+
+})();
+
+} finally {
+await __jait_hook_122();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_145_3": {
+
+
+const __jait_hook_122 = () => {
+  vi.useRealTimers();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const service = new UserQuestionService({ roomOwner: (roomId) => roomId === "room-1" ? "owner-1" : null });
+    // #271 core path: asker (member-1) != room owner (owner-1). The old
+    // fixture used asker == owner, which hid the isForbidden ordering bug.
+    const asked = service.ask({
+      sessionId: "session-1", userId: "member-1", roomId: "room-1",
+      title: "Room choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [request] = service.listPendingForRoom("room-1");
+    __jait_captureType(0, (request?.id));
+    __jait_capture(1, (request?.roomId));
+    __jait_capture(2, (request?.userId));
+    service.setRoomMessageId(request!.id, "msg-1");
+    __jait_capture(3, (service.listPendingForRoom("room-1")[0]!.roomMessageId));
+    __jait_capture(4, (service.listPendingForRoom("room-other")));
+    // The asker is request.userId but NOT the room owner: forbidden.
+    __jait_capture(5, (service.submit(request!.id, { answers: {} }, "member-1")));
+    __jait_capture(6, (service.cancel(request!.id, "member-1")));
+    __jait_capture(7, (service.submit(request!.id, { answers: {} }, "someone-else")));
+    // No user id can never be verified as the room owner.
+    __jait_capture(8, (service.submit(request!.id, { answers: {} })));
+    __jait_capture(9, (service.cancel(request!.id)));
+    // Only the room owner may answer, even though owner-1 != request.userId.
+    __jait_capture(10, (service.submit(request!.id, { answers: {} }, "owner-1")));
+    __jait_capture(11, (service.submit(request!.id, { answers: {} }, "owner-1")));
+    await __jait_captureResolved(12, (asked));
+
+    // #271 regression: a team member asks (userId = asker), the room owner
+    // answers. The room-owner rule alone decides — the generic userId check
+    // must not lock the owner out (403), and the asker must not answer.
+    const memberAsked = service.ask({
+      sessionId: "session-2", userId: "member-1", roomId: "room-1",
+      title: "Member choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [memberRequest] = service.listPendingForRoom("room-1");
+    __jait_capture(13, (memberRequest?.userId));
+    __jait_capture(14, (service.submit(memberRequest!.id, { answers: {} }, "member-1")));
+    __jait_capture(15, (service.cancel(memberRequest!.id, "member-1")));
+    __jait_capture(16, (service.submit(memberRequest!.id, { answers: {} }, "someone-else")));
+    __jait_capture(17, (service.submit(memberRequest!.id, { answers: {} }, "owner-1")));
+    await __jait_captureResolved(18, (memberAsked));
+
+})();
+
+} finally {
+await __jait_hook_122();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_190_3": {
+
+
+const __jait_hook_122 = () => {
+  vi.useRealTimers();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const service = new UserQuestionService({ roomOwner: (roomId) => roomId === "room-1" ? "owner-1" : null });
+    const asked = service.ask({
+      sessionId: "session-2", userId: "member-1", roomId: "room-1",
+      title: "Room cancel choice",
+      questions: [{ id: "choice", header: "Choice", question: "Pick one?" }],
+    });
+    const [request] = service.listPendingForRoom("room-1");
+    __jait_capture(0, (request?.userId));
+    __jait_capture(1, (service.cancel(request!.id, "member-1")));
+    __jait_capture(2, (service.cancel(request!.id, "someone-else")));
+    __jait_capture(3, (service.cancel(request!.id)));
+    __jait_capture(4, (service.listPendingForRoom("room-1")));
+    // Owner cancel must succeed (200 at the route), not 403.
+    __jait_capture(5, (service.cancel(request!.id, "owner-1")));
+    await __jait_captureResolved(6, (asked));
+    __jait_capture(7, (service.cancel(request!.id, "owner-1")));
+    __jait_capture(8, (service.submit(request!.id, { answers: {} }, "owner-1")));
+
+})();
+
+} finally {
+await __jait_hook_122();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_user_questions_test_ts_210_3": {
+
+
+const __jait_hook_122 = () => {
+  vi.useRealTimers();
+};
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const roomQuestion = { roomId: "room-1", title: "Unresolvable room choice", questions: [{ id: "choice", header: "Choice", question: "Pick one?" }] };
+
+    // (a) No roomOwner resolver configured at all.
+    const noResolver = new UserQuestionService();
+    void noResolver.ask({ sessionId: "session-3", userId: "member-1", ...roomQuestion });
+    const [noResolverRequest] = noResolver.listPendingForRoom("room-1");
+    __jait_capture(0, (noResolver.submit(noResolverRequest!.id, { answers: {} }, "member-1")));
+    __jait_capture(1, (noResolver.submit(noResolverRequest!.id, { answers: {} }, "owner-1")));
+    __jait_capture(2, (noResolver.cancel(noResolverRequest!.id, "owner-1")));
+    __jait_capture(3, (noResolver.submit(noResolverRequest!.id, { answers: {} })));
+    __jait_capture(4, (noResolver.listPendingForRoom("room-1")));
+
+    // (b) Resolver exists but cannot resolve this room (returns null).
+    const nullOwner = new UserQuestionService({ roomOwner: () => null });
+    void nullOwner.ask({ sessionId: "session-4", userId: "member-1", ...roomQuestion });
+    const [nullOwnerRequest] = nullOwner.listPendingForRoom("room-1");
+    __jait_capture(5, (nullOwner.submit(nullOwnerRequest!.id, { answers: {} }, "owner-1")));
+    __jait_capture(6, (nullOwner.cancel(nullOwnerRequest!.id, "owner-1")));
+    __jait_capture(7, (nullOwner.listPendingForRoom("room-1")));
+
+    // (c) Resolver throws: forbidden while it throws, request stays pending,
+    // and the owner can still resolve once the lookup recovers.
+    let lookupThrows = true;
+    const throwing = new UserQuestionService({
+      roomOwner: (roomId) => {
+        if (lookupThrows) throw new Error("team service unavailable");
+        return roomId === "room-1" ? "owner-1" : null;
+      },
+    });
+    const asked = throwing.ask({ sessionId: "session-5", userId: "member-1", ...roomQuestion });
+    const [throwingRequest] = throwing.listPendingForRoom("room-1");
+    __jait_capture(8, (throwing.submit(throwingRequest!.id, { answers: {} }, "owner-1")));
+    __jait_capture(9, (throwing.cancel(throwingRequest!.id, "owner-1")));
+    __jait_capture(10, (throwing.listPendingForRoom("room-1")));
+    lookupThrows = false;
+    __jait_capture(11, (throwing.submit(throwingRequest!.id, { answers: {} }, "owner-1")));
+    await __jait_captureResolved(12, (asked));
+
 })();
 
 } finally {

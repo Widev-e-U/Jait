@@ -641,6 +641,8 @@ pub(crate) fn credential_failure_message(status: u16) -> Option<&'static str> {
     }
 }
 
+pub(crate) const FREE_USAGE_LIMIT: &str = "The provider's free usage limit has been reached.";
+
 pub fn format_llm_error(status: u16, text: &str) -> String {
     if let Some(message) = credential_failure_message(status) {
         return message.into();
@@ -649,6 +651,7 @@ pub fn format_llm_error(status: u16, text: &str) -> String {
     let error = &parsed["error"];
     let message = error.as_str().or_else(|| error["message"].as_str());
     match status {
+        429 if error["type"] == "FreeUsageLimitError" => FREE_USAGE_LIMIT.into(),
         429 if error["code"] == "insufficient_quota"
             || message.is_some_and(|m| m.contains("quota")) =>
         {

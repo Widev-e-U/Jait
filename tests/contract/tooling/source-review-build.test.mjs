@@ -20,10 +20,13 @@ test('reference review build has locked dependencies and no native gateway coupl
   assert.equal(metadata.packages.length, 1);
   const pkg = metadata.packages[0];
   assert.equal(pkg.name, 'jait-source-review');
-  assert.equal(pkg.targets.length, 1);
-  assert.deepEqual(pkg.targets[0].kind, ['test']);
-  assert.equal(pkg.targets[0].name, 'source_review');
-  assert.equal(realpathSync(pkg.targets[0].src_path), realpathSync(join(root, 'tests/contract/tests/source_review.rs')));
+  assert.deepEqual(pkg.targets.map(target => target.name).sort(), ['jait_contract_cache', 'source_review']);
+  const cache = pkg.targets.find(target => target.name === 'jait_contract_cache');
+  assert.deepEqual(cache.kind, ['lib']);
+  assert.equal(realpathSync(cache.src_path), realpathSync(join(root, 'tests/contract/src/bun_cache.rs')));
+  const review = pkg.targets.find(target => target.name === 'source_review');
+  assert.deepEqual(review.kind, ['test']);
+  assert.equal(realpathSync(review.src_path), realpathSync(join(root, 'tests/contract/tests/source_review.rs')));
   assert.deepEqual(pkg.dependencies.map(item => item.name).sort(), ['anyhow', 'hex', 'reqwest', 'serde', 'serde_json', 'sha2', 'uuid']);
   assert.ok(pkg.dependencies.every(item => !item.path && item.req.startsWith('=')));
 });

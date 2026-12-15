@@ -329,6 +329,8 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
     );
     let server = tokio::spawn(async move {
         let (socket, _) = viewer.accept().await.unwrap();
+        // Tungstenite fixes the handshake callback's error type to an HTTP response.
+        #[expect(clippy::result_large_err)]
         let mut peer = accept_hdr_async(socket, |req: &Request, response: Response| {
             assert!(req.uri().path() == "/websockify");
             assert!(req.uri().query() == Some(format!("token={viewer_token}").as_str()));
@@ -777,4 +779,137 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
     );
 
     s1_handle.abort();
+}
+
+#[tokio::test]
+async fn profile_tool_requires_individual_consent_and_excludes_private_setup() {
+    let gateway = Gateway::start(&[]);
+    let base = &gateway.base;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, other) = register_two_users(&client, base).await;
+    let session: Value = client
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = session["id"].as_str().unwrap();
+    let tool = |input: Value| {
+        client
+            .post(format!("{base}/api/tools/execute"))
+            .bearer_auth(&owner)
+            .json(&json!({"tool":"browser.profiles","sessionId":id,"input":input}))
+    };
+    let list = || async {
+        tool(json!({"action":"list"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let initial = list().await;
+    assert_eq!(
+        initial["data"],
+        json!({"profiles":[],"teams":null,"agents":null,
+            "pageLinks":[{"pageId":"settings","title":"Settings","href":"/settings"}]}),
+        "{initial}"
+    );
+    for input in [
+        json!({"action":"open","id":uuid::Uuid::new_v4().to_string()}),
+        json!({"action":"list","owner":"other"}),
+        json!({"action":"create","name":""}),
+    ] {
+        let invalid = tool(input)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(invalid["ok"], false, "{invalid}");
+    }
+    client
+        .post(format!("{base}/api/consent/pending/{id}/approve-all"))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    for decision in ["reject", "approve"] {
+        let create = tool(json!({"action":"create","name":"Office"}));
+        let running =
+            tokio::spawn(
+                async move { create.send().await.unwrap().json::<Value>().await.unwrap() },
+            );
+        let request = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let pending: Value = client
+                    .get(format!("{base}/api/consent/pending"))
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(request) = pending["requests"].as_array().and_then(|r| r.first()) {
+                    break request.clone();
+                }
+                assert!(
+                    !running.is_finished(),
+                    "profile action ran without approval"
+                );
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(request["toolName"], "browser.profiles");
+        assert_eq!(request["preview"]["name"], "Office");
+        assert_ne!(request["canApproveForever"], true);
+        assert_eq!(list().await, initial);
+        let consent_id = request["id"].as_str().unwrap();
+        client
+            .post(format!("{base}/api/consent/{consent_id}/{decision}"))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let result = running.await.unwrap();
+        assert_eq!(result["ok"], decision == "approve", "{result}");
+    }
+    let saved = list().await;
+    assert_eq!(saved["data"]["profiles"][0]["name"], "Office");
+    assert!(saved["data"].get("setup").is_none());
+    for (token, expected) in [(&owner, 1), (&other, 0)] {
+        let state: Value = client
+            .get(format!("{base}/api/browser-profiles"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(state["profiles"].as_array().unwrap().len(), expected);
+    }
 }

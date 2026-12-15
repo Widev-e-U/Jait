@@ -87,7 +87,7 @@ await (async()=>{
     } finally {
       unregister();
     }
-  
+
 })();
 
 } finally {
@@ -129,7 +129,7 @@ await (async()=>{
       __jait_capture(1, (result.data));
       __jait_capture(2, (notify.mock.calls));
     } finally { unregister(); }
-  
+
 })();
 
 } finally {
@@ -175,7 +175,7 @@ await (async()=>{
     finish({ ok: true, output: "built", exitCode: 0, timedOut: false, containerName: context.sandboxContainerName! });
     await vi.advanceTimersByTimeAsync(0);
     __jait_capture(3, (notify.mock.calls));
-  
+
 })();
 
 } finally {
@@ -211,7 +211,7 @@ await (async()=>{
     const { tool, manager } = fixture({ ok: true, output: "done", exitCode: 0, timedOut: false, containerName: "one-shot" });
     await tool.execute({ command: "cat /repo/file", sandbox: true, sandboxMountMode: "read-only", isBackground: true }, { ...context, sandboxContainerName: undefined });
     __jait_capture(0, (manager.startBackgroundCommand.mock.calls));
-  
+
 })();
 
 } finally {
@@ -244,12 +244,11 @@ function fixture(completed?: { ok: boolean; output: string; exitCode: number; ti
 try {
 await (async()=>{
 
-    const { tool, manager } = fixture();
-    const abort = new AbortController(); abort.abort();
-    const result = await tool.execute({ command: "server", sandbox: true, isBackground: true }, { ...context, signal: abort.signal });
-    __jait_capture(0, (result.ok));
-    __jait_capture(1, (manager.startBackgroundCommand.mock.calls));
-  
+    const { manager } = fixture({ ok: true, output: "done", exitCode: 0, timedOut: false, containerName: "one-shot" });
+    const tool = createJaitTerminalTool({} as SurfaceRegistry, manager as unknown as SandboxManager, undefined, undefined, undefined, () => true);
+    await tool.execute({ command: "echo hi", isBackground: true }, { ...context, userId: "u1", sandboxContainerName: undefined });
+    __jait_capture(0, (manager.startBackgroundCommand.mock.calls));
+
 })();
 
 } finally {
@@ -259,7 +258,45 @@ await __jait_hook_589();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_105_3": {
+case "tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_104_3": {
+
+
+const context: ToolContext = {
+  sessionId: "sandbox-session", actionId: "action", requestedBy: "user",
+  projectRoot: "/repo", sandboxContainerName: "jait-agent-sb-test",
+};
+const __jait_hook_589 = () => { backgroundCommandMonitor.clearForTests(); vi.useRealTimers(); };
+/*__jait_scope_open__*/{
+function fixture(completed?: { ok: boolean; output: string; exitCode: number; timedOut: boolean; containerName: string }) {
+    let finish!: (value: SandboxRunResult) => void;
+    const completion = completed ? Promise.resolve(completed) : new Promise<SandboxRunResult>(resolve => { finish = resolve; });
+    const stop = vi.fn(async () => {});
+    const manager = {
+      startBackgroundCommand: vi.fn(() => ({ containerName: "jait-agent-sb-test", output: "booting", completion, stop, onOutput: vi.fn(() => () => {}) })),
+      execInContainer: vi.fn(async () => ({ ok: true, output: "done", exitCode: 0, timedOut: false, containerName: "jait-agent-sb-test" })),
+    };
+    return { tool: createJaitTerminalTool({} as SurfaceRegistry, manager as unknown as SandboxManager), manager, stop, finish };
+  }
+
+try {
+await (async()=>{
+
+    const { tool, manager } = fixture();
+    const abort = new AbortController(); abort.abort();
+    const result = await tool.execute({ command: "server", sandbox: true, isBackground: true }, { ...context, signal: abort.signal });
+    __jait_capture(0, (result.ok));
+    __jait_capture(1, (manager.startBackgroundCommand.mock.calls));
+
+})();
+
+} finally {
+await __jait_hook_589();
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_112_3": {
 
 
 const context: ToolContext = {
@@ -291,7 +328,7 @@ await (async()=>{
     __jait_capture(0, (result.ok));
     __jait_capture(1, (result.message));
     __jait_capture(2, (stop.mock.calls));
-  
+
 })();
 
 } finally {
@@ -301,7 +338,7 @@ await __jait_hook_589();
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_117_3": {
+case "tailstatic_packages_gateway_src_tools_terminal_sandbox_background_test_ts_124_3": {
 
 
 const context: ToolContext = {
@@ -339,7 +376,7 @@ await (async()=>{
       __jait_capture(1, (notify.mock.calls));
       __jait_capture(2, (backgroundCommandMonitor.activeCount));
     } finally { unregister(); }
-  
+
 })();
 
 } finally {

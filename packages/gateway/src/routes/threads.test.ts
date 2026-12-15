@@ -2132,6 +2132,48 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
+  it.each(["expired", "expired-running", "live", "unsupported", "wrong-mode"] as const)("keeps supervised self-check permissions on a %s provider session", async state => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const threadService = new ThreadService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockThreadProvider("jait");
+    providerRegistry.register(provider);
+    registerThreadRoutes(app, config, { threadService, providerRegistry });
+    const headers = await authHeader(config.jwtSecret, "user-1");
+    const thread = threadService.createSelfCheck({ userId: "user-1", title: "Check the release", providerId: "jait",
+      workingDirectory: process.cwd(), kind: "delivery" });
+    threadService.addActivity(thread.id, "message", "Ready for review", { role: "assistant", content: "Ready for review" });
+    threadService.markRunning(thread.id, "pre-restart");
+    if (state !== "expired-running") threadService.markCompleted(thread.id);
+    provider.hasSession.mockReturnValue(state === "live");
+    if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
+    if (state === "wrong-mode") {
+      const start = provider.startSession.bind(provider);
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+    }
+    try {
+      const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
+        payload: { message: "Verify the result", titleTask: "" } });
+      if (state === "expired" || state === "expired-running") {
+        expect(response.statusCode).toBe(200);
+        expect(provider.startSessionCalls).toMatchObject([{ threadId: thread.id, mode: "supervised" }]);
+        await waitFor(() => provider.sendTurn.mock.calls.length > 0);
+        expect(provider.sendTurn).toHaveBeenCalledOnce();
+        expect(provider.sendTurn.mock.calls[0]?.slice(0, 2)).toEqual(["mock-session-1", expect.stringContaining("Ready for review")]);
+      } else {
+        expect(response.statusCode).toBe(403);
+        expect(provider.sendTurn).not.toHaveBeenCalled();
+        expect(provider.startSessionCalls).toHaveLength(state === "wrong-mode" ? 1 : 0);
+      }
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("replays prior thread messages when restarting with a fresh provider session", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

@@ -147,6 +147,8 @@ pub struct LoginTerminal {
     label: String,
     input: Mutex<TerminalInput>,
     child: Mutex<Option<Child>>,
+    #[cfg(unix)]
+    reaped: tokio::sync::watch::Sender<Option<bool>>,
     screen: Mutex<Screen>,
     started_at: Mutex<Instant>,
     settled: Mutex<bool>,
@@ -249,6 +251,32 @@ impl LoginTerminal {
         self.screen.lock().unwrap().data.clear();
     }
 
+    #[cfg(unix)]
+    fn wait_after_eof(&self) -> Option<ExitStatus> {
+        // A process can close its PTY before exiting. Keep the handle accessible
+        // to close() and account removal until wait actually succeeds.
+        loop {
+            {
+                let mut slot = self.child.lock().unwrap();
+                let child = slot.as_mut()?;
+                match child.try_wait() {
+                    Ok(None) => {}
+                    Ok(Some(status)) => {
+                        slot.take();
+                        self.reaped.send_replace(Some(true));
+                        return Some(status);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        self.reaped.send_replace(Some(false));
+                        return None;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn finish(&self, status: &'static str, message: Option<String>, kill: bool) {
         {
             let mut settled = self.settled.lock().unwrap();
@@ -262,7 +290,7 @@ impl LoginTerminal {
             {
                 kill_process_group(child.id());
                 let _ = child.kill();
-                let _ = child.wait();
+                self.reaped.send_replace(Some(child.wait().is_ok()));
             }
             #[cfg(windows)]
             if child.kill().is_ok() {
@@ -356,7 +384,10 @@ fn login_command(spec: &LoginSpec) -> Command {
 }
 
 #[cfg(unix)]
-fn spawn_login(spec: &LoginSpec) -> Result<(TerminalInput, Child, File), String> {
+fn spawn_login(
+    spec: &LoginSpec,
+    account_command: Option<Command>,
+) -> Result<(TerminalInput, Child, File), String> {
     let (reader, slave) = open_pty(spec.cols, spec.rows)?;
     let writer = reader
         .try_clone()
@@ -367,7 +398,7 @@ fn spawn_login(spec: &LoginSpec) -> Result<(TerminalInput, Child, File), String>
     let stdout = slave
         .try_clone()
         .map_err(|err| format!("dup login stdout failed: {err}"))?;
-    let mut command = login_command(spec);
+    let mut command = account_command.unwrap_or_else(|| login_command(spec));
     command
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
@@ -468,10 +499,39 @@ impl LoginTerminals {
 
     /// Start a login terminal for `owner` and return its id.
     pub fn start(&self, provider_id: &str, owner: &str, spec: LoginSpec) -> Result<String, String> {
+        self.start_scoped(provider_id, owner, spec, None)
+    }
+
+    pub(super) fn start_scoped(
+        &self,
+        provider_id: &str,
+        owner: &str,
+        spec: LoginSpec,
+        account: Option<&super::account_process::AccountScope>,
+    ) -> Result<String, String> {
         if spec.command.trim().is_empty() {
             return Err("Login command is empty.".into());
         }
         self.sweep();
+        #[cfg(unix)]
+        let (command, guard) = if let Some(scope) = account {
+            let prepared = scope.prepare_auth(
+                &spec.command,
+                &spec.args,
+                &spec.env,
+                super::provider_isolation::AgentIsolationKind::Terminal,
+            )?;
+            (Some(prepared.command.into_std()), Some(prepared.guard))
+        } else {
+            (None, None)
+        };
+        #[cfg(unix)]
+        let (input, child, mut output) = spawn_login(&spec, command)?;
+        #[cfg(windows)]
+        if account.is_some() {
+            return Err("Private login terminals require an isolated account launcher".into());
+        }
+        #[cfg(windows)]
         let (input, child, mut output) = spawn_login(&spec)?;
 
         let id = format!(
@@ -486,6 +546,8 @@ impl LoginTerminals {
             label: spec.label,
             input: Mutex::new(input),
             child: Mutex::new(Some(child)),
+            #[cfg(unix)]
+            reaped: tokio::sync::watch::channel(None).0,
             screen: Mutex::new(Screen::new()),
             started_at: Mutex::new(Instant::now()),
             settled: Mutex::new(false),
@@ -495,6 +557,27 @@ impl LoginTerminals {
             .lock()
             .unwrap()
             .insert(id.clone(), Arc::clone(&terminal));
+
+        #[cfg(unix)]
+        if let Some(guard) = guard {
+            let terminal = terminal.clone();
+            let mut reaped = terminal.reaped.subscribe();
+            tokio::spawn(async move {
+                let closing = guard.closing();
+                let close = tokio::select! {
+                    _ = closing.wait_cancelled() => true,
+                    _ = reaped.wait_for(Option::is_some) => false,
+                };
+                if close {
+                    let _ = tokio::task::spawn_blocking(move || terminal.close()).await;
+                }
+                let complete = reaped
+                    .wait_for(Option::is_some)
+                    .await
+                    .is_ok_and(|value| *value == Some(true));
+                guard.finish(complete).await;
+            });
+        }
 
         // Pump pty output into the screen buffer until the login exits.
         let reader = {
@@ -514,6 +597,9 @@ impl LoginTerminals {
                             Err(_) => break,
                         }
                     }
+                    #[cfg(unix)]
+                    let exit = terminal.wait_after_eof();
+                    #[cfg(windows)]
                     let exit = terminal
                         .child
                         .lock()

@@ -232,6 +232,14 @@ describe("remote provider e2e flow", () => {
     headers = await authHeader(config.jwtSecret);
   });
 
+  it("authenticates status requests and rejects an omitted project directory", async () => {
+    const url = "/api/git/status";
+    expect((await app.inject({ method: "POST", url, payload: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url, payload: {}, headers })).statusCode).toBe(400);
+    const result = await app.inject({ method: "POST", url, headers, payload: { cwd: REMOTE_CWD } });
+    expect(result.statusCode).toBe(200);
+  });
+
   // ── Test: Remote branch creation ─────────────────────────────────
 
   it("proxies create-branch to the remote node for non-local paths", async () => {
@@ -293,6 +301,17 @@ describe("remote provider e2e flow", () => {
   });
 
   // ── Test: Remote checkout ────────────────────────────────────────
+
+  it("switches only to a validated local branch on the remote device", async () => {
+    const checkout = (branch: string) => app.inject({
+      method: "POST", url: "/api/git/checkout", headers,
+      payload: { cwd: REMOTE_CWD, branch, localBranch: true },
+    });
+    expect((await checkout("-invalid")).statusCode).toBe(400);
+    expect(mockWs.fsOpCalls.filter(call => call.op === "git")).toHaveLength(0);
+    expect((await checkout("review/one")).statusCode).toBe(200);
+    expect(mockWs.fsOpCalls.find(call => call.op === "git")?.params.args).toBe("switch --no-guess -- review/one");
+  });
 
   it("proxies checkout to the remote node for non-local paths", async () => {
     const res = await app.inject({

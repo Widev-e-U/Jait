@@ -281,3 +281,17 @@ describe("ProviderAccountService", () => {
     sqlite.close();
   });
 });
+
+it("looks up configured provider types and rejects resets for unknown accounts", async () => {
+  const { db, sqlite } = await openDatabase(":memory:");
+  try {
+    migrateDatabase(sqlite);
+    const service = new ProviderAccountService(db, new ProviderRegistry(), [
+      { id: "opencode", name: "OpenCode", description: "Test", command: process.execPath },
+    ], process.cwd());
+    service.load();
+    expect(await service.refreshTypes()).toEqual([service.getType("opencode")]);
+    expect(service.getType("unknown")).toBeNull();
+    await expect(service.consumeCodexResetCredit("missing", "owner", { idempotencyKey: "one" })).rejects.toThrow("not found");
+  } finally { sqlite.close(); }
+});

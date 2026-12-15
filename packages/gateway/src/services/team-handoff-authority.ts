@@ -57,12 +57,14 @@ export function sessionTeamHandoffAuthority(db: JaitDB, userId: string, sessionI
     .where(and(eq(teamDeliveries.sessionId, sessionId), eq(teamRooms.userId, userId),
       inArray(teamDeliveries.status, ["running", "completed", "delivered", "failed", "interrupted", "blocked", "cancelled"])))
     .orderBy(desc(teamDeliveries.id)).all();
-  const background = db.select({ id: agentThreads.id }).from(agentThreads)
+  const background = db.select({ scope: sessionState.value }).from(agentThreads)
     .innerJoin(sessionState, eq(sessionState.sessionId, agentThreads.id)).where(and(
       eq(agentThreads.id, sessionId), eq(agentThreads.userId, userId), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE),
     )).get();
+  // Older private checks stored true. Team checks also retain their original tool limits.
+  const storedTools: unknown = background?.scope && JSON.parse(background.scope);
   let authority: TeamHandoffAuthority | undefined = background
-    ? { runtimeMode: "supervised", allowedTools: null, consentSessionId: sessionId, selfCheck: true }
+    ? { runtimeMode: "supervised", allowedTools: Array.isArray(storedTools) ? storedTools : null, consentSessionId: sessionId, selfCheck: true }
     : undefined;
   for (const delivery of deliveries) {
     const scope = readTeamHandoffAuthority(delivery.data, delivery.status === "running");

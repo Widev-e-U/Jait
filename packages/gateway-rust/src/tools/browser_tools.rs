@@ -583,13 +583,29 @@ fn build_snapshot_payload(
     context: &Value,
     target: Option<Value>,
 ) -> Value {
+    snapshot_payload(
+        browser_id,
+        snapshot,
+        context,
+        target,
+        INTERACTIVE_ELEMENT_LIMIT,
+    )
+}
+
+pub(crate) fn snapshot_payload(
+    browser_id: &str,
+    snapshot: &Value,
+    context: &Value,
+    target: Option<Value>,
+    max_elements: usize,
+) -> Value {
     let secret = secret_safe(context);
     let mut payload = json!({
         "browserId": browser_id,
         "url": present(snapshot.get("url")).cloned().unwrap_or(Value::Null),
         "title": present(snapshot.get("title")).cloned().unwrap_or(Value::Null),
         "textPreview": take_chars(snapshot, "text", TEXT_PREVIEW_LIMIT),
-        "interactiveElements": array_prefix(snapshot, "interactiveElements", INTERACTIVE_ELEMENT_LIMIT),
+        "interactiveElements": array_prefix(snapshot, "interactiveElements", max_elements.min(30)),
         "activeElement": or_null(snapshot, "activeElement"),
         "dialogs": array_prefix(snapshot, "dialogs", INTERACTIVE_ELEMENT_LIMIT),
         "obstruction": or_null(snapshot, "obstruction"),

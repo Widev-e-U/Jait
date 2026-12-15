@@ -6,10 +6,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
+// These reviews exercise another runtime module as part of the same fixture.
+// Admit only the named dependencies for that subject, and hash them below.
+const reviewDependencies = new Map([
+  ['packages/gateway/src/services/user-questions.ts', ['packages/gateway/src/tools/user-question-tools.ts']],
+  ['packages/gateway/src/tools/user-question-tools.ts', ['packages/gateway/src/services/user-questions.ts']],
+  ['packages/gateway/src/services/provider-accounts.ts', [
+    'packages/gateway/src/db/index.ts', 'packages/gateway/src/providers/registry.ts',
+  ]],
+]);
 const requiredEvidence = [
   'tests/contract/source-reviews.json', 'tests/contract/vectors/sourcereview.json',
   'tests/contract/drivers/sourcereview.ts', 'tests/contract/tests/source_review.rs',
-  'tests/contract/src/internal_driver.rs', 'tests/contract/src/fixture_internal_contracts.rs',
+  'tests/contract/src/internal_driver.rs', 'tests/contract/src/bun_cache.rs', 'tests/contract/src/fixture_internal_contracts.rs',
   'tests/contract/drivers/internals.ts', 'tests/source-review/Cargo.toml', 'tests/source-review/Cargo.lock',
   'tests/contract/src/source_review_reuse.rs',
   'tests/contract/tests/tail_static.rs',
@@ -52,7 +61,8 @@ export function reviewedInventory(manifest, registry, report, read) {
         /^tests\/contract\/drivers\/tailstatic\/fixture-[a-z0-9-]+\.ts$/.test(path)
         || (path.startsWith('packages/gateway/') && /\.(test|spec)\.[cm]?[jt]sx?$/.test(path))
         || path === 'tests/contract/drivers/source-review-assessment.ts'
-      ), 'extra evidence is not a reviewed fixture, original test or assessment helper');
+        || reviewDependencies.get(source.path)?.includes(path)
+      ), 'extra evidence is not a reviewed fixture, original test, assessment helper or runtime dependency');
     }
     return source.evidence_files ?? [];
   });

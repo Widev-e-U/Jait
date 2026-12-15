@@ -53,9 +53,9 @@ import { resolveProjectRoot } from "../tools/core/get-fs.js";
 import { messageContextMetadata as messageContextMetadataTable, messages as messagesTable, sessionEvents as sessionEventsTable, subAgentHistory as subAgentHistoryTable } from "../db/schema.js";
 import { and, asc, desc, eq, gt, lt, ne, like, sql } from "drizzle-orm";
 import { uuidv7 } from "../db/uuidv7.js";
-import { serializePersistedToolCalls } from "../lib/persisted-tool-calls.js";
+import { createCheckpointSerializer, serializePersistedToolCalls } from "../lib/persisted-tool-calls.js";
 import { summarizeHistoryToolCall } from "../services/history-tool-summary.js";
-import { persistSubAgentHistories, stripSubAgentPayloads } from "../lib/sub-agent-persistence.js";
+import { persistSubAgentHistories, persistSubAgentPayloads, prepareCheckpointCalls, stripSubAgentPayloads } from "../lib/sub-agent-persistence.js";
 import { requireAuth } from "../security/http-auth.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { CHAT_NOTIFICATION_TIMEOUT_MS, generateChatNotificationDetail } from "../services/chat-notification.js";
@@ -2819,19 +2819,21 @@ function upsertAssistantCheckpoint(
   sessionId: string,
   existingId: string | undefined,
   content: string,
-  toolCalls?: string,
+  serializeCalls: ReturnType<typeof createCheckpointSerializer>,
+  rawCalls?: string,
   segments?: string,
   contextFlow?: string,
   thinking?: string,
   persona?: PersonaChatSnapshot,
 ): string {
   try {
+    const { toolCalls, payloads } = prepareCheckpointCalls(rawCalls, serializeCalls);
     if (existingId) {
       db.update(messagesTable)
         .set({
           content,
           persona: persona ? JSON.stringify(persona) : null,
-          toolCalls: serializePersistedToolCalls(stripSubAgentPayloads(toolCalls)),
+          toolCalls,
           ...(segments ? { segments } : { segments: null }),
           ...(contextFlow ? { contextFlow } : {}),
           ...(thinking ? { thinking } : {}),
@@ -2840,12 +2842,12 @@ function upsertAssistantCheckpoint(
         .run();
       // Idempotent: sub_agent_history rows are keyed by subAgentId, so re-
       // binding newly completed sub-agent payloads to the same message is safe.
-      if (toolCalls) persistSubAgentHistories(db, sessionId, existingId, toolCalls);
+      persistSubAgentPayloads(db, sessionId, existingId, payloads);
       if (contextFlow) writeMessageContextMetadata(db, existingId, contextFlow);
       return existingId;
     }
     const messageId = randomUUID();
-    persistSubAgentHistories(db, sessionId, messageId, toolCalls);
+    persistSubAgentPayloads(db, sessionId, messageId, payloads);
     db.insert(messagesTable)
       .values({
         id: messageId,
@@ -2853,7 +2855,7 @@ function upsertAssistantCheckpoint(
         role: "assistant",
         persona: persona ? JSON.stringify(persona) : null,
         content,
-        toolCalls: serializePersistedToolCalls(stripSubAgentPayloads(toolCalls)),
+        toolCalls,
         segments: segments ?? null,
         contextFlow: contextFlow ?? null,
         thinking: thinking ?? null,
@@ -3279,7 +3281,7 @@ export function registerChatRoutes(
 
   const recoverInterruptedChatTurns = executionSessions.register("chat", {
     concurrency: 2,
-    pending: () => chatTurns?.pending() ?? [],
+    pending: () => chatTurns?.pending(db, isChatTurnActive) ?? [],
     // Retry on the periodic sweep: one declined attempt (a live turn still
     // finishing, a provider registry that is not ready yet) must not strand a
     // chat until the next gateway restart.
@@ -4761,6 +4763,7 @@ export function registerChatRoutes(
     // deploy — everything streamed up to the last round boundary is already
     // durable and renders after reload instead of vanishing.
     let assistantCheckpointId: string | undefined;
+    const serializeCheckpointCalls = createCheckpointSerializer();
     /**
      * Assistant persists for the current turn route through the checkpoint
      * upsert: first call inserts the chase row, later calls (mid-turn
@@ -4779,6 +4782,7 @@ export function registerChatRoutes(
         sessionId,
         assistantCheckpointId,
         content,
+        serializeCheckpointCalls,
         toolCalls,
         segments,
         contextFlowJson,
@@ -6922,18 +6926,32 @@ export function registerChatRoutes(
     return reply.status(201).send(branch);
   });
 
-  // Which of the user's sessions are currently generating a response — used
-  // to seed the sidebar's per-session loading indicator on page load (the
-  // live "session.streaming" WS broadcast keeps it in sync after that).
   app.get("/api/chat/usage", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     if (!db) return reply.status(503).send({ error: "DATABASE_UNAVAILABLE" });
-    const { period = "month" } = request.query as { period?: string };
-    if (period !== "month" && period !== "year") return reply.status(400).send({ error: "INVALID_PERIOD" });
-    return reply.header("Cache-Control", "private, no-store").send(getChatUsageHistory(db, authUser.id, period));
+    const { period = "month", provider, model, end } = request.query as Record<string, string | undefined>;
+    if (period !== "week" && period !== "month" && period !== "quarter" && period !== "year") {
+      return reply.status(400).send({ error: "INVALID_PERIOD" });
+    }
+    if ([provider, model, end].some(value => value !== undefined && typeof value !== "string")) {
+      return reply.status(400).send({ error: "INVALID_FILTER" });
+    }
+    const now = new Date();
+    let until = now;
+    if (end !== undefined) {
+      const date = new Date(`${end}T23:59:59.999Z`);
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== end || end > now.toISOString().slice(0, 10)) {
+        return reply.status(400).send({ error: "INVALID_END_DATE" });
+      }
+      if (date < now) until = date;
+    }
+    return reply.header("Cache-Control", "private, no-store").send(getChatUsageHistory(db, authUser.id, period, until, { provider, model }));
   });
 
+  // Which of the user's sessions are currently generating a response — used
+  // to seed the sidebar's per-session loading indicator on page load (the
+  // live "session.streaming" WS broadcast keeps it in sync after that).
   app.get("/api/sessions/streaming", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;

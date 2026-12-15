@@ -61,6 +61,14 @@ describe("agent sandbox cleanup", () => {
     return { provider, manager, state };
   }
 
+  it("tolerates already closed browser profiles but reports other stop failures", async () => {
+    const run = vi.fn().mockResolvedValueOnce({ output: "No such container", exitCode: 1, timedOut: false })
+      .mockResolvedValueOnce({ output: "Unavailable", exitCode: 1, timedOut: false });
+    const manager = new SandboxManager(run);
+    await expect(manager.stopProfileBrowser("missing")).resolves.toBeUndefined();
+    await expect(manager.stopProfileBrowser("active")).rejects.toThrow("Could not close the profile browser");
+  });
+
   it("expires idle sandboxes and recreates them without losing the session", async () => {
     const { provider, manager, state } = fixture();
     await provider.reapIdleSandboxes(100, 101);

@@ -7,6 +7,9 @@ import type { AddressInfo } from "node:net";
 
 
 
+
+
+
 import type { MemoryEntry, MemoryScope, MemoryService, SaveMemoryInput } from "../../../../packages/gateway/src/memory/contracts.js";
 
 
@@ -54,7 +57,7 @@ export async function run(name: string): Promise<unknown> {
  const __jait_instance=(slot:number,actual:any,expected:any,threw?:boolean)=>{const prototypes=[];let p=actual==null?null:Object.getPrototypeOf(actual);while(p){prototypes.push(__jait_ref(p));p=Object.getPrototypeOf(p)}__jait_record({slot,prototypes,expectedPrototype:__jait_ref(expected.prototype),...(threw===undefined?{}:{threw})})};
  const __jait_instanceRejected=async(slot:number,p:Promise<unknown>,expected:any)=>{let actual:any,threw=false;try{actual=await p}catch(e){actual=e;threw=true}__jait_instance(slot,actual,expected,threw)};
  switch(name){
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_149_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_152_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -63,6 +66,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -179,7 +185,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -239,17 +245,17 @@ await (async()=>{
     __jait_capture(5, (fetchMock.mock.calls));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each0": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_267_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -258,6 +264,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -374,389 +383,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
-  globalThis.fetch = originalFetch;
-  vi.restoreAllMocks();
-  vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
-};
-/*__jait_scope_open__*/{
-/*__jait_scope_open__*/{
-const failSummary = false;
-
-try {
-await (async()=>{
-
-    const { db, sqlite } = await openDatabase(":memory:");
-    migrateDatabase(sqlite);
-    const userService = new UserService(db);
-    const sessionService = new SessionService(db);
-    const user = userService.createUser("notification-user", "password123");
-    const session = sessionService.create({ userId: user.id, name: "Notification Session" });
-    userService.updateSettings(user.id, {
-      jaitBackend: "openrouter",
-      apiKeys: { OPENROUTER_API_KEY: "openrouter-test-key" },
-    });
-    globalThis.fetch = vi.fn(async (_input, init) => {
-      const body = JSON.parse(String(init?.body));
-      if (body.stream === false) {
-        __jait_capture(0, (body.messages[1].content));
-        __jait_capture(1, (body.messages[1].content));
-        if (failSummary) throw new Error("Summary backend unavailable");
-        return Response.json({ choices: [{ message: { content: "Confirmed the connection works" } }] });
-      }
-      return createOpenAIStreamResponse();
-    }) as typeof fetch;
-    // This test is about the summarizer itself, so use the real implementation.
-    const actualNotifications =
-      await vi.importActual<typeof import("../services/chat-notification.js")>(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)));
-    vi.mocked(generateChatNotificationDetail).mockImplementation(actualNotifications.generateChatNotificationDetail);
-    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
-    const app = await createServer(testConfig, {
-      db, sqlite, userService, sessionService,
-      mobilePush: { sendChatCompleted } as unknown as MobilePushService,
-    });
-    try {
-      const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
-      const response = await app.inject({
-        method: "POST", url: "/api/chat",
-        headers: { authorization: `Bearer ${token}` },
-        payload: { content: "Check connection", sessionId: session.id, model: "gpt-4o" },
-      });
-      __jait_capture(2, (response.statusCode));
-      await vi.waitFor(() => __jait_capture(3, (sendChatCompleted.mock.calls)));
-      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "Response ready" : "Confirmed the connection works"]));
-    } finally {
-      await app.close();
-      sqlite.close();
-    }
-  
-})();
-
-} finally {
-await __jait_hook_5928();
-}
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_202_3_each1": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
-  return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
-});
-const { createServer } = await import("../../../../packages/gateway/src/server.js");
-const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
-const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
-const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
-const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
-const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
-const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
-const { MemoryEngine } = await import("../../../../packages/gateway/src/memory/service.js");
-const { SqliteMemoryBackend } = await import("../../../../packages/gateway/src/memory/sqlite-backend.js");
-const { generateChatNotificationDetail } = await import("../../../../packages/gateway/src/services/chat-notification.js");
-const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const testConfig = {
-  ...loadConfig(),
-  port: 0,
-  wsPort: 0,
-  logLevel: "silent" as const,
-  nodeEnv: "test",
-  jwtSecret: "test-jwt-secret",
-};
-const originalFetch = globalThis.fetch;
-function createOpenAIStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createControlledOpenAIStreamResponse(): {
-  response: Response;
-  releaseSecondChunk: () => void;
-} {
-  const encoder = new TextEncoder();
-  let releaseSecondChunk = () => {};
-  const secondChunkReady = new Promise<void>((resolve) => {
-    releaseSecondChunk = resolve;
-  });
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"A"},"finish_reason":null}]}\n\n'));
-      await secondChunkReady;
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"B"},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return {
-    response: new Response(stream, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-    }),
-    releaseSecondChunk,
-  };
-}
-function createToolCallStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_cancel_proof","type":"function","function":{"name":"proof_cancel","arguments":"{}"}}]},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createTextThenToolCallStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Working on it"},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_before_quota","type":"function","function":{"name":"proof_ok","arguments":"{}"}}]},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createQuotaExhaustedResponse(): Response {
-  return new Response(
-    JSON.stringify({ error: { message: "You exceeded your current quota", code: "insufficient_quota" } }),
-    { status: 429, headers: { "Content-Type": "application/json" } },
-  );
-}
-function memoryEntry(overrides: Partial<MemoryEntry> = {}): MemoryEntry {
-  return {
-    id: "mem-project-1",
-    scope: "project",
-    content: "The project prefers compact todo controls with icon-only status and priority selectors.",
-    source: { type: "test", id: "session-1", surface: "chat" },
-    createdAt: "2026-05-24T00:00:00.000Z",
-    updatedAt: "2026-05-24T00:00:00.000Z",
-    ...overrides,
-  };
-}
-function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
-  return {
-    save: async (input: SaveMemoryInput) => memoryEntry({ content: input.content, scope: input.scope, source: input.source }),
-    list: async (scope?: MemoryScope) => entries.filter((entry) => !scope || entry.scope === scope),
-    search: async (_query: string, limit = 5, scope?: MemoryScope) => entries.filter((entry) => !scope || entry.scope === scope).slice(0, limit),
-    forget: async () => false,
-    forgetExpired: async () => 0,
-    flushPreCompaction: async () => 0,
-  };
-}
-const __jait_hook_5928 = () => {
-  globalThis.fetch = originalFetch;
-  vi.restoreAllMocks();
-  vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
-};
-/*__jait_scope_open__*/{
-/*__jait_scope_open__*/{
-const failSummary = true;
-
-try {
-await (async()=>{
-
-    const { db, sqlite } = await openDatabase(":memory:");
-    migrateDatabase(sqlite);
-    const userService = new UserService(db);
-    const sessionService = new SessionService(db);
-    const user = userService.createUser("notification-user", "password123");
-    const session = sessionService.create({ userId: user.id, name: "Notification Session" });
-    userService.updateSettings(user.id, {
-      jaitBackend: "openrouter",
-      apiKeys: { OPENROUTER_API_KEY: "openrouter-test-key" },
-    });
-    globalThis.fetch = vi.fn(async (_input, init) => {
-      const body = JSON.parse(String(init?.body));
-      if (body.stream === false) {
-        __jait_capture(0, (body.messages[1].content));
-        __jait_capture(1, (body.messages[1].content));
-        if (failSummary) throw new Error("Summary backend unavailable");
-        return Response.json({ choices: [{ message: { content: "Confirmed the connection works" } }] });
-      }
-      return createOpenAIStreamResponse();
-    }) as typeof fetch;
-    // This test is about the summarizer itself, so use the real implementation.
-    const actualNotifications =
-      await vi.importActual<typeof import("../services/chat-notification.js")>(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)));
-    vi.mocked(generateChatNotificationDetail).mockImplementation(actualNotifications.generateChatNotificationDetail);
-    const sendChatCompleted = vi.fn().mockResolvedValue(undefined);
-    const app = await createServer(testConfig, {
-      db, sqlite, userService, sessionService,
-      mobilePush: { sendChatCompleted } as unknown as MobilePushService,
-    });
-    try {
-      const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
-      const response = await app.inject({
-        method: "POST", url: "/api/chat",
-        headers: { authorization: `Bearer ${token}` },
-        payload: { content: "Check connection", sessionId: session.id, model: "gpt-4o" },
-      });
-      __jait_capture(2, (response.statusCode));
-      await vi.waitFor(() => __jait_capture(3, (sendChatCompleted.mock.calls)));
-      __jait_capture(4, (sendChatCompleted.mock.calls), ([user.id,failSummary ? "Response ready" : "Confirmed the connection works"]));
-    } finally {
-      await app.close();
-      sqlite.close();
-    }
-  
-})();
-
-} finally {
-await __jait_hook_5928();
-}
-}
-}
-
-break;
-}
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_252_3": {
-await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
-  return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
-});
-const { createServer } = await import("../../../../packages/gateway/src/server.js");
-const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
-const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
-const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
-const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
-const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
-const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
-const { MemoryEngine } = await import("../../../../packages/gateway/src/memory/service.js");
-const { SqliteMemoryBackend } = await import("../../../../packages/gateway/src/memory/sqlite-backend.js");
-const { generateChatNotificationDetail } = await import("../../../../packages/gateway/src/services/chat-notification.js");
-const { ToolRegistry } = await import("../../../../packages/gateway/src/tools/registry.js");
-const testConfig = {
-  ...loadConfig(),
-  port: 0,
-  wsPort: 0,
-  logLevel: "silent" as const,
-  nodeEnv: "test",
-  jwtSecret: "test-jwt-secret",
-};
-const originalFetch = globalThis.fetch;
-function createOpenAIStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createControlledOpenAIStreamResponse(): {
-  response: Response;
-  releaseSecondChunk: () => void;
-} {
-  const encoder = new TextEncoder();
-  let releaseSecondChunk = () => {};
-  const secondChunkReady = new Promise<void>((resolve) => {
-    releaseSecondChunk = resolve;
-  });
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"A"},"finish_reason":null}]}\n\n'));
-      await secondChunkReady;
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"B"},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return {
-    response: new Response(stream, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-    }),
-    releaseSecondChunk,
-  };
-}
-function createToolCallStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_cancel_proof","type":"function","function":{"name":"proof_cancel","arguments":"{}"}}]},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createTextThenToolCallStreamResponse(): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Working on it"},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_before_quota","type":"function","function":{"name":"proof_ok","arguments":"{}"}}]},"finish_reason":null}]}\n\n'));
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'));
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream" },
-  });
-}
-function createQuotaExhaustedResponse(): Response {
-  return new Response(
-    JSON.stringify({ error: { message: "You exceeded your current quota", code: "insufficient_quota" } }),
-    { status: 429, headers: { "Content-Type": "application/json" } },
-  );
-}
-function memoryEntry(overrides: Partial<MemoryEntry> = {}): MemoryEntry {
-  return {
-    id: "mem-project-1",
-    scope: "project",
-    content: "The project prefers compact todo controls with icon-only status and priority selectors.",
-    source: { type: "test", id: "session-1", surface: "chat" },
-    createdAt: "2026-05-24T00:00:00.000Z",
-    updatedAt: "2026-05-24T00:00:00.000Z",
-    ...overrides,
-  };
-}
-function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
-  return {
-    save: async (input: SaveMemoryInput) => memoryEntry({ content: input.content, scope: input.scope, source: input.source }),
-    list: async (scope?: MemoryScope) => entries.filter((entry) => !scope || entry.scope === scope),
-    search: async (_query: string, limit = 5, scope?: MemoryScope) => entries.filter((entry) => !scope || entry.scope === scope).slice(0, limit),
-    forget: async () => false,
-    forgetExpired: async () => 0,
-    flushPreCompaction: async () => 0,
-  };
-}
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -813,17 +440,17 @@ await (async()=>{
     __jait_capture(5, (bodies[2]?.["reasoning_effort"]));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_302_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_317_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -832,6 +459,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -948,7 +578,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -1040,17 +670,17 @@ await (async()=>{
     __jait_capture(6, (Object.hasOwn(bodies[1] ?? {}, "reasoning_effort")));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_387_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_402_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -1059,6 +689,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -1175,7 +808,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -1265,17 +898,17 @@ await (async()=>{
     } finally {
       await app.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_470_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_485_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -1284,6 +917,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -1400,7 +1036,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -1444,17 +1080,17 @@ await (async()=>{
       await app.close();
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_507_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_522_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -1463,6 +1099,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -1579,7 +1218,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -1636,17 +1275,17 @@ await (async()=>{
       await app.close();
       sqlite.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_557_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_572_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -1655,6 +1294,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -1771,7 +1413,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -1902,17 +1544,17 @@ await (async()=>{
     } finally {
       await app.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_690_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_705_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -1921,6 +1563,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -2037,7 +1682,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -2134,17 +1779,17 @@ await (async()=>{
     } finally {
       await app.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_786_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_801_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -2153,6 +1798,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -2269,7 +1917,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -2408,17 +2056,17 @@ await (async()=>{
       resolveTool?.();
       await app.close();
     }
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_918_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_933_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -2427,6 +2075,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -2543,7 +2194,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -2641,17 +2292,17 @@ await (async()=>{
     __jait_capture(14, (contextFlow?.rounds[0]?.messages.at(-1)));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1017_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1032_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -2660,6 +2311,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -2776,7 +2430,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -2845,17 +2499,17 @@ await (async()=>{
     __jait_capture(10, (fetchMock.mock.calls));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1079_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1094_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -2864,6 +2518,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -2980,7 +2637,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -3067,17 +2724,17 @@ await (async()=>{
     __jait_capture(10, (fetchMock.mock.calls));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1162_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1177_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -3086,6 +2743,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -3202,7 +2862,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -3260,17 +2920,17 @@ await (async()=>{
     __jait_capture(3, (fetchMock.mock.calls));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1213_3": {
+case "tailstatic_packages_gateway_src_routes_chat_openrouter_test_ts_1228_3": {
 await vi.mock(__jait_fileURLToPath(new URL("../../../../packages/gateway/src/services/chat-notification.ts",import.meta.url)), async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/chat-notification.js")>();
   return { ...actual, generateChatNotificationDetail: vi.fn(async () => null) };
@@ -3279,6 +2939,9 @@ const { createServer } = await import("../../../../packages/gateway/src/server.j
 const { loadConfig } = await import("../../../../packages/gateway/src/config.js");
 const { openDatabase, migrateDatabase } = await import("../../../../packages/gateway/src/db/index.js");
 const { SessionService } = await import("../../../../packages/gateway/src/services/sessions.js");
+const { TeamChatService } = await import("../../../../packages/gateway/src/services/team-chat.js");
+const { ThreadService } = await import("../../../../packages/gateway/src/services/threads.js");
+const { personaAgentProfileSchema } = await import((typeof Bun!=="undefined"?Bun.resolveSync("@jait/shared", __jait_original_dir):__jait_require.resolve("@jait/shared")));
 const { SessionStateService } = await import("../../../../packages/gateway/src/services/session-state.js");
 const { UserService } = await import("../../../../packages/gateway/src/services/users.js");
 const { signAuthToken } = await import("../../../../packages/gateway/src/security/http-auth.js");
@@ -3395,7 +3058,7 @@ function createMockMemoryService(entries: MemoryEntry[]): MemoryService {
     flushPreCompaction: async () => 0,
   };
 }
-const __jait_hook_5928 = () => {
+const __jait_hook_6102 = () => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
   vi.mocked(generateChatNotificationDetail).mockImplementation(async () => null);
@@ -3441,11 +3104,11 @@ await (async()=>{
     __jait_capture(1, (response.json()));
 
     await app.close();
-  
+
 })();
 
 } finally {
-await __jait_hook_5928();
+await __jait_hook_6102();
 }
 }
 

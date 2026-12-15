@@ -45,6 +45,38 @@ fn pure(cases: Vec<Option<String>>) {
     );
 }
 #[test]
+fn checkpoint_calls_and_separate_histories_match_across_repeated_saves() {
+    use jait_gateway::services::persisted_tool_calls::serialize_persisted_tool_calls;
+
+    let first = r#"[{"tool":"read","callId":"a","output":"<large-output>"},{"data":{"subAgentId":"s","content":"one"}}]"#;
+    let edited = r#"[{"tool":"read","callId":"a","output":"<large-output>","ok":true},{"data":{"subAgentId":"s","content":"two"}}]"#;
+    let legacy = r#"{"data":{"subAgentId":"s","partialContent":"unfinished"}}"#;
+    compare(
+        vec![json!({
+            "op":"nativehistorypayload.checkpoints",
+            "steps":[null, "broken", legacy, first, first, edited, "[null]", "[]"]
+        })],
+        |call| {
+            let mut saves = Vec::new();
+            for step in call["steps"].as_array().unwrap() {
+                let expanded = step
+                    .as_str()
+                    .map(|raw| raw.replace("<large-output>", &"x".repeat(520_000)));
+                let raw = expanded.as_deref();
+                let stripped = strip_sub_agent_payloads(raw);
+                let stored =
+                    serialize_persisted_tool_calls(stripped.as_deref(), &Default::default());
+                saves.push(json!({
+                    "toolCalls": stored,
+                    "payloads": extract_sub_agent_payloads(raw)
+                }));
+            }
+            Value::Array(saves)
+        },
+    );
+}
+
+#[test]
 fn extraction_and_stubs_match_real_exports_for_shapes_and_metadata() {
     let mut cases = vec![None, Some(String::new())];
     for text in [

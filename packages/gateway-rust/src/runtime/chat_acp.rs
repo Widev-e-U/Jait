@@ -12,8 +12,8 @@ use crate::{
     providers::{
         acp_provider::{
             AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
-            AcpSteeringMode, AcpTransport, AcpTurnOptions, STRIPPED_ENV_VARS, TransportError,
-            build_child_env, find_reasoning_effort_config,
+            AcpSteeringMode, AcpTransport, AcpTurnOptions, TransportError,
+            find_reasoning_effort_config, model_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
         contracts::ProviderEvent,
@@ -25,12 +25,15 @@ use crate::{
         tool_permissions::{ConsentLevel, PolicySource},
     },
 };
+use agent_client_protocol::v1::schema as acp;
 use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 pub struct AcpModel {
+    pub(crate) account: Option<crate::providers::account_process::AccountScope>,
     pub config: AcpProviderConfig,
+    pub(crate) env: Vec<(String, String)>,
     pub cwd: PathBuf,
     pub consent: ConsentManager,
     pub session_id: String,
@@ -65,7 +68,7 @@ struct OptionRequest {
 }
 
 /// The requests for the user's model and effort, in the order Node sends them. The model uses the
-/// stable config id `model`. The effort must use the id the agent advertised, so an agent that
+/// advertised config id when present, falling back to `model`. An agent that
 /// advertises no effort option cannot honor the choice.
 fn option_requests(
     model: Option<&str>,
@@ -75,7 +78,10 @@ fn option_requests(
     let mut requests = Vec::new();
     if let Some(model) = model {
         requests.push(OptionRequest {
-            config_id: "model".into(),
+            config_id: model_config(&created["configOptions"])
+                .and_then(|option| option["id"].as_str())
+                .unwrap_or("model")
+                .into(),
             value: model.into(),
             refused: MODEL_REFUSED,
         });
@@ -275,15 +281,22 @@ impl TurnProvider for AcpModel {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
-            let inherited: BTreeMap<String, String> = std::env::vars().collect();
-            let env = build_child_env(&inherited, &[], STRIPPED_ENV_VARS);
-            let cwd = self.cwd.to_string_lossy().into_owned();
+            let cwd = if self.account.is_some() {
+                crate::providers::account_process::WORKSPACE.to_owned()
+            } else {
+                self.cwd.to_string_lossy().into_owned()
+            };
             let mcp_tool_names: Vec<_> = super::channels_mount::project_mcp_tool_definitions()
                 .map_err(failure)?
                 .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
                 .collect();
-            let (mut transport, events, _) =
-                AcpTransport::spawn(&self.config, &cwd, &env).map_err(failure)?;
+            let (mut transport, events, _) = AcpTransport::spawn_configured(
+                &self.config,
+                &cwd,
+                &self.env,
+                self.account.as_ref(),
+            )
+            .map_err(failure)?;
             transport.set_mcp_tool_name_resolver(std::sync::Arc::new(move |server, name| {
                 crate::routes::mcp_server::find_registered_mcp_tool_name(
                     &mcp_tool_names,
@@ -307,11 +320,17 @@ impl TurnProvider for AcpModel {
                     .initialize(&self.config.provider_type)
                     .await
                     .map_err(SetupFailure::Transport)?;
+                let servers = mcp_servers
+                    .into_iter()
+                    .map(serde_json::from_value)
+                    .collect::<Result<Vec<acp::McpServer>, _>>()
+                    .map_err(|_| {
+                        SetupFailure::Transport(TransportError::Io(
+                            "Invalid ACP tool server".into(),
+                        ))
+                    })?;
                 let created = transport
-                    .request(
-                        "session/new",
-                        json!({"cwd": cwd, "mcpServers": mcp_servers}),
-                    )
+                    .request_typed(acp::NewSessionRequest::new(cwd).mcp_servers(servers))
                     .await
                     .map_err(SetupFailure::Transport)?;
                 let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
@@ -319,27 +338,31 @@ impl TurnProvider for AcpModel {
                 };
                 // Set before the prompt, as Node does. An agent that refuses a choice fails the turn
                 // here, so the prompt never runs on a model or effort the user did not pick.
-                let requests = option_requests(
-                    self.model.as_deref(),
-                    self.reasoning_effort.as_deref(),
-                    &created,
-                )
-                .map_err(SetupFailure::Refused)?;
-                for request in requests {
-                    transport
-                        .request(
-                            "session/set_config_option",
-                            json!({
-                                "sessionId": acp_session,
-                                "configId": request.config_id,
-                                "value": request.value,
-                            }),
-                        )
-                        .await
-                        .map_err(|error| match error {
-                            TransportError::Rpc(_) => SetupFailure::Refused(request.refused),
-                            other => SetupFailure::Transport(other),
-                        })?;
+                // Switching models can change the effort option, its id, or
+                // whether the agent advertises an effort setting at all.
+                let mut settings = created;
+                for (model, effort) in [
+                    (self.model.as_deref(), None),
+                    (None, self.reasoning_effort.as_deref()),
+                ] {
+                    for request in
+                        option_requests(model, effort, &settings).map_err(SetupFailure::Refused)?
+                    {
+                        let result = transport
+                            .request_typed(acp::SetSessionConfigOptionRequest::new(
+                                acp_session.clone(),
+                                request.config_id,
+                                request.value.as_str(),
+                            ))
+                            .await
+                            .map_err(|error| match error {
+                                TransportError::Rpc(_) => SetupFailure::Refused(request.refused),
+                                other => SetupFailure::Transport(other),
+                            })?;
+                        if result["configOptions"].is_array() {
+                            settings = result;
+                        }
+                    }
                 }
                 Ok::<_, SetupFailure>((
                     acp_session,
@@ -578,6 +601,8 @@ mod tests {
         });
         let script = r#"IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'; IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'; IFS= read -r prompt; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; while [ ! -f "$1" ]; do sleep 0.01; done; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}'; IFS= read -r reply; sleep 5"#;
         let model = AcpModel {
+            account: None,
+            env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test".into(),
                 command: "/bin/sh".into(),
