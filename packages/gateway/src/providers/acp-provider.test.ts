@@ -1548,7 +1548,7 @@ esac
       await expect(provider.startLogin()).resolves.toMatchObject({
         ok: true, verificationUri: "https://example.com/device", userCode: "MUSE-1234",
       });
-      await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: true, logout: true });
+      await expect.poll(() => provider.getAuthStatus()).toMatchObject({ authenticated: true, logout: true });
       expect(existsSync(credentialFile)).toBe(true);
       await expect(provider.logout()).resolves.toMatchObject({ ok: true });
       await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: false, logout: false });
