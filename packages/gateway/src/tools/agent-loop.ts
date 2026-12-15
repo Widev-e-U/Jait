@@ -5,6 +5,7 @@ import { isToolDisabled, toolPolicyNames } from "./tool-names.js";
 import { applyContextCaching, compareCachePrefix, type CachePrefixSnapshot } from "../services/context-cache.js";
 import { contextBudget, contextBudgetFromJson, boundSummaryInput, captureUsageAnchor, estimateAnchoredContext, pruneToolContext, compactionPlan, shouldCommitCompaction, priceTokenUsage, type ContextBudget, type UsageAnchor, type TokenPrices } from "../services/context-budget.js";
 import { loadContextState, saveContextState, projectToolEvidence } from "./context-evidence.js";
+import type { HistoryCheckpoint } from "../services/chat-history-checkpoints.js";
 import { serializeToolResultForModel } from "./model-result.js";
 import { fetchJaitLlm } from "../services/opencode-go-fetch.js";
 import { llmRequestHeaders } from "../services/llm-headers.js";
@@ -64,6 +65,10 @@ export interface OpenAIToolCall {
 
 /** A chat message in the conversation history */
 export interface AgentMessage {
+  /** Stable row for a real user turn. Never included in provider messages. */
+  persistedUserMessageId?: string;
+  /** Number of real user turns represented by a completed-history summary. */
+  summarizedPrompts?: number;
   /** Recovery handle for model-only pruning; omitted from the wire transcript. */
   evidenceReference?: string;
   role: "user" | "assistant" | "system" | "tool";
@@ -470,6 +475,8 @@ export interface AgentLoopOptions {
   llm: LLMConfig;
   /** The conversation history (mutated in place) */
   history: AgentMessage[];
+  /** Only accepted completed-history summaries can replace a durable checkpoint. */
+  onHistoryCompacted?: (checkpoint: HistoryCheckpoint) => void;
   /** OpenAI tool schemas to send to the model */
   toolSchemas: OpenAIToolSchema[];
   /** Whether tools are available */
@@ -3201,6 +3208,7 @@ export async function pruneHistory(
   toolSchemas: unknown[],
   options?: {
     summaryGenerator?: (removedMessages: AgentMessage[]) => Promise<string>;
+    onCandidate?: (checkpoint: HistoryCheckpoint) => void;
   },
 ): Promise<boolean> {
   const usage = computeContextUsage(history, toolSchemas, contextWindow);
@@ -3208,7 +3216,6 @@ export async function pruneHistory(
   if (usage.total <= targetTokens) return false;
 
   let tokensToFree = usage.total - targetTokens;
-  let pruned = false;
 
   // Find removable range: skip system messages at the start and keep
   // the last user message + everything after it.
@@ -3237,18 +3244,21 @@ export async function pruneHistory(
   const safeEnd = Math.max(lastUserIdx, firstRemovable);
 
   // Remove messages from firstRemovable forward until we've freed enough
-  const removedIndices: number[] = [];
+  let removedCount = 0;
   const removedMessages: AgentMessage[] = [];
-  for (let i = firstRemovable; i < safeEnd && tokensToFree > 0; i++) {
+  const sourcePromptId = history[lastUserIdx]?.persistedUserMessageId;
+  for (let i = firstRemovable; i < safeEnd; i++) {
     const msg = history[i]!;
+    // SQLite coalesces tool rounds into the final assistant row. Finish the
+    // turn so hydration cannot duplicate half an exchange or drop its result.
+    if (tokensToFree <= 0 && (!options?.onCandidate || !sourcePromptId || msg.persistedUserMessageId)) break;
     const cost = estimateMessageTokens(msg);
     tokensToFree -= cost;
-    removedIndices.push(i);
+    removedCount++;
     if (!msg.transientReference) removedMessages.push(msg);
-    pruned = true;
   }
 
-  if (removedIndices.length > 0) {
+  if (removedCount > 0) {
     let summary: string | undefined;
     if (removedMessages.length > 0) {
       summary = options?.summaryGenerator
@@ -3256,11 +3266,17 @@ export async function pruneHistory(
         : buildStructuredConversationSummary(removedMessages);
     }
     // Commit only after the handoff succeeds; cancellation leaves history intact.
-    for (let i = removedIndices.length - 1; i >= 0; i--) {
-      history.splice(removedIndices[i]!, 1);
-    }
+    history.splice(firstRemovable, removedCount);
     if (summary !== undefined) {
-      history.splice(firstRemovable, 0, { role: "system", content: summary });
+      const handoff: AgentMessage = { role: "system", content: summary };
+      if (options?.onCandidate) {
+        handoff.summarizedPrompts = countHistoryPrompts(removedMessages);
+        const firstRetainedId = history[firstRemovable]?.persistedUserMessageId;
+        if (firstRetainedId && sourcePromptId) {
+          options.onCandidate({ firstRetainedId, sourcePromptId, summarizedPrompts: handoff.summarizedPrompts, summary });
+        }
+      }
+      history.splice(firstRemovable, 0, handoff);
 
       // If the only surviving user turn is a trivial continuation ("continue?"),
       // restore the last substantive user request so it survives compaction.
@@ -3268,7 +3284,12 @@ export async function pruneHistory(
     }
   }
 
-  return pruned;
+  return removedCount > 0;
+}
+
+export function countHistoryPrompts(history: AgentMessage[]): number {
+  return history.reduce((total, message) => total +
+    (message.role === "user" && !message.synthetic ? 1 : message.summarizedPrompts ?? 0), 0);
 }
 
 /**
@@ -3759,10 +3780,19 @@ export async function runAgentLoop(
           if (before >= plan.trigger) {
             const candidate = history.map(message => ({ ...message }));
             const summaryGenerator = (removed: AgentMessage[]) => { summaryAttempted = true; return generateLLMConversationSummary(removed, summaryLlm === llm ? { ...llm, contextWindow } : summaryLlm, abort.signal); };
-            await pruneHistory(candidate, plan.targetWindow, activeSchemas, { summaryGenerator });
+            let checkpoint: HistoryCheckpoint | undefined;
+            await pruneHistory(candidate, plan.targetWindow, activeSchemas, {
+              summaryGenerator,
+              onCandidate: options.onHistoryCompacted ? value => { checkpoint = value; } : undefined,
+            });
             await compactActiveTurnHistory(candidate, activeSchemas, plan.targetWindow, { summaryGenerator, keepToolRounds: Math.max(2, Math.min(8, budget.tailToolResults * 2)) });
             const after = computeContextUsage(candidate, activeSchemas, contextWindow).total;
-            if (shouldCommitCompaction(before, after, budget) || before >= contextWindow * 0.85 && after < before) { history.splice(0, history.length, ...candidate); contextChanged = true; }
+            if (shouldCommitCompaction(before, after, budget) || before >= contextWindow * 0.85 && after < before) {
+              abort.signal.throwIfAborted();
+              history.splice(0, history.length, ...candidate);
+              contextChanged = true;
+              if (checkpoint) options.onHistoryCompacted?.(checkpoint);
+            }
           }
           // A structural no-op must not arm the cooldown and block later feasible work.
           if (summaryAttempted || contextChanged) lastCompactAttempt = Date.now();

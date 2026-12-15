@@ -1980,4 +1980,38 @@ export const migrations: Migration[] = [
       )`);
     },
   },
+  {
+    id: 98, name: "chat_history_checkpoints",
+    run(db) {
+      // The summary is model context, never a message or client-editable session state.
+      // The last prompt is also a source of the summary even though it is retained.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_history_checkpoints (
+          session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          first_retained_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          source_prompt_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          summary TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_checkpoint_retained ON chat_history_checkpoints(first_retained_id);
+        CREATE INDEX IF NOT EXISTS idx_checkpoint_source ON chat_history_checkpoints(source_prompt_id);
+
+        CREATE TRIGGER IF NOT EXISTS checkpoint_delete AFTER DELETE ON messages BEGIN
+          DELETE FROM chat_history_checkpoints WHERE session_id = OLD.session_id
+            AND (OLD.created_at, OLD.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS checkpoint_insert AFTER INSERT ON messages BEGIN
+          DELETE FROM chat_history_checkpoints WHERE session_id = NEW.session_id
+            AND (NEW.created_at, NEW.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS checkpoint_update AFTER UPDATE OF content, role, tool_calls, created_at, session_id, id ON messages BEGIN
+          DELETE FROM chat_history_checkpoints
+            WHERE (session_id = OLD.session_id AND
+              (source_prompt_id = OLD.id OR (OLD.created_at, OLD.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id)))
+            OR (session_id = NEW.session_id AND
+              (NEW.created_at, NEW.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id));
+        END;
+      `);
+    },
+  },
 ];

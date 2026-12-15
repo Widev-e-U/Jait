@@ -11,7 +11,8 @@ export interface InterruptedSession {
 interface SessionRecovery<T extends InterruptedSession> {
   prepare?: () => void;
   pending: () => readonly T[];
-  recover: (session: T, exhausted: boolean) => Promise<boolean>;
+  /** A streaming request can release its startup slot once the session owns a live turn. */
+  recover: (session: T, exhausted: boolean, admitted?: () => void) => Promise<boolean>;
   maintain?: () => void;
   /** Retry this kind on the periodic sweep even without a reconcile hook, so a
    * recovery that declines once is retried instead of waiting for the next boot. */
@@ -68,7 +69,15 @@ export class ExecutionSessions {
 
   register<T extends InterruptedSession>(kind: "chat" | "thread", adapter: SessionRecovery<T>): () => Promise<number> {
     let running = false;
-    const run = async (): Promise<number> => {
+    const recover = async (session: T, admitted?: () => void): Promise<boolean> => {
+      try {
+        return await adapter.recover(session, session.attempts >= MAX_RESTART_ATTEMPTS, admitted);
+      } catch (error) {
+        this.app.log.error({ error, kind, sessionId: session.id }, "Session restart recovery failed");
+        return false;
+      }
+    };
+    const run = async (background = false): Promise<number> => {
       if (this.closed || running) return 0;
       running = true;
       try {
@@ -78,11 +87,15 @@ export class ExecutionSessions {
         await Promise.all(Array.from({ length: Math.min(adapter.concurrency, pending.length) }, async () => {
           while (!this.closed && next < pending.length) {
             const session = pending[next++]!;
-            try {
-              if (await adapter.recover(session, session.attempts >= MAX_RESTART_ATTEMPTS)) recovered++;
-            } catch (error) {
-              this.app.log.error({ error, kind, sessionId: session.id }, "Session restart recovery failed");
-            }
+            // Automatic sweeps limit concurrent admissions. A recovered chat may
+            // stream for hours, so keep observing its result without blocking the
+            // queue. Explicit callers still wait for the full recovery result.
+            const started = background
+              ? await new Promise<boolean>(resolve => {
+                  void recover(session, () => resolve(true)).then(resolve);
+                })
+              : await recover(session);
+            if (started) recovered++;
           }
         }));
         return recovered;
@@ -90,7 +103,7 @@ export class ExecutionSessions {
         running = false;
       }
     };
-    this.recovery.set(kind, { prepare: adapter.prepare, maintain: adapter.maintain, periodic: adapter.periodic, run });
+    this.recovery.set(kind, { prepare: adapter.prepare, maintain: adapter.maintain, periodic: adapter.periodic, run: () => run(true) });
     return run;
   }
 

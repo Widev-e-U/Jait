@@ -71,6 +71,32 @@ describe("multimodal context compaction", () => {
 });
 
 describe("context checkpoint handoff", () => {
+  it("ends a durable summary at a complete turn and keeps the remaining tool exchanges together", async () => {
+    const history: AgentMessage[] = [
+      { role: "system", content: "base" },
+      { role: "user", content: "x".repeat(10_000), persistedUserMessageId: "old" },
+      { role: "assistant", content: "", tool_calls: [{ id: "call", type: "function", function: { name: "test", arguments: "{}" } }] },
+      { role: "tool", content: "outcome", tool_call_id: "call" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: "recent task", persistedUserMessageId: "retained" },
+      { role: "assistant", content: "recent answer" },
+      { role: "assistant", content: "temporary memory", transientReference: true },
+      { role: "user", content: "Review this work", persistedUserMessageId: "current" },
+    ];
+    const tail = history.slice(5);
+    const onCandidate = vi.fn();
+    const summary = "[conversation-summary]\nprior work\n[/conversation-summary]";
+    await pruneHistory(history, 2_000, [], {
+      onCandidate,
+      summaryGenerator: async removed => {
+        expect(removed.map(m => m.content)).toEqual(["x".repeat(10_000), "", "outcome", "done", "Review this work"]);
+        return summary;
+      },
+    });
+    expect(onCandidate).toHaveBeenCalledWith({ firstRetainedId: "retained", sourcePromptId: "current", summarizedPrompts: 1, summary });
+    expect(history.slice(2)).toEqual(tail);
+  });
+
   it("carries prior summaries through repeated real pruning", async () => {
     const requests = model();
     const history: AgentMessage[] = [
@@ -105,10 +131,12 @@ describe("context checkpoint handoff", () => {
 
   it("does not modify history when summarization is cancelled", async () => {
     const abort = new AbortController();
-    const history: AgentMessage[] = [{ role: "system", content: "base" }, { role: "user", content: "old task" }, { role: "assistant", content: "x".repeat(18000) }, { role: "user", content: "current task" }];
+    const onCandidate = vi.fn();
+    const history: AgentMessage[] = [{ role: "system", content: "base" }, { role: "user", content: "old task" }, { role: "assistant", content: "x".repeat(18000) }, { role: "user", content: "current task", persistedUserMessageId: "current" }];
     const before = structuredClone(history);
     vi.stubGlobal("fetch", vi.fn(async () => { abort.abort(); throw new DOMException("Aborted", "AbortError"); }));
-    await expect(pruneHistory(history, 2000, [], { summaryGenerator: removed => generateLLMConversationSummary(removed, llm, abort.signal) })).rejects.toThrow();
+    await expect(pruneHistory(history, 2000, [], { onCandidate, summaryGenerator: removed => generateLLMConversationSummary(removed, llm, abort.signal) })).rejects.toThrow();
+    expect(onCandidate).not.toHaveBeenCalled();
     expect(history).toEqual(before);
   });
 });

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "source_sha256": "9079fec61ce266046f5079ae9ff8e6bd439d50e794e4328ef921d79a526ec0f5",
+  "source_sha256": "118044202bd29f1aeec2af55229d745664870bb260389bf22af8f6b0f0bbc32c",
   "repair_source_sha256": "f5f227422e0d9e23f05afcced86f15581b6fc8611b021d007540b3f0b5563ea5",
   "repairs": {
     "agent_threads": {
@@ -1971,6 +1971,17 @@
         {
           "kind": "sql",
           "sql": "CREATE TABLE consent_tool_approvals (\n        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        tool_name TEXT NOT NULL,\n        approved_at TEXT NOT NULL,\n        PRIMARY KEY (user_id, tool_name)\n      )",
+          "ignore_errors": false
+        }
+      ]
+    },
+    {
+      "id": 98,
+      "name": "chat_history_checkpoints",
+      "operations": [
+        {
+          "kind": "sql",
+          "sql": "\n        CREATE TABLE IF NOT EXISTS chat_history_checkpoints (\n          session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n          first_retained_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n          source_prompt_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,\n          summary TEXT NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS idx_checkpoint_retained ON chat_history_checkpoints(first_retained_id);\n        CREATE INDEX IF NOT EXISTS idx_checkpoint_source ON chat_history_checkpoints(source_prompt_id);\n\n        CREATE TRIGGER IF NOT EXISTS checkpoint_delete AFTER DELETE ON messages BEGIN\n          DELETE FROM chat_history_checkpoints WHERE session_id = OLD.session_id\n            AND (OLD.created_at, OLD.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);\n        END;\n        CREATE TRIGGER IF NOT EXISTS checkpoint_insert AFTER INSERT ON messages BEGIN\n          DELETE FROM chat_history_checkpoints WHERE session_id = NEW.session_id\n            AND (NEW.created_at, NEW.id) < (SELECT created_at, id FROM messages WHERE id = first_retained_id);\n        END;\n        CREATE TRIGGER IF NOT EXISTS checkpoint_update AFTER UPDATE OF content, role, tool_calls, created_at, session_id, id ON messages BEGIN\n          DELETE FROM chat_history_checkpoints\n            WHERE (session_id = OLD.session_id AND\n              (source_prompt_id = OLD.id OR (OLD.created_at, OLD.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id)))\n            OR (session_id = NEW.session_id AND\n              (NEW.created_at, NEW.id) <= (SELECT created_at, id FROM messages WHERE id = first_retained_id));\n        END;\n      ",
           "ignore_errors": false
         }
       ]
