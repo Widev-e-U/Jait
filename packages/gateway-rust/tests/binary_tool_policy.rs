@@ -666,7 +666,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
         .map(|tool| tool["name"].as_str().unwrap_or_default())
         .collect();
     names.sort_unstable();
-    // The catalogue offers exactly the tools the gateway can run, not the reference registry.
+    // The catalogue lists the tools available for discovery through this gateway.
     assert_eq!(
         names,
         [
@@ -675,11 +675,15 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             #[cfg(unix)]
             "browser.click",
             #[cfg(unix)]
+            "browser.close",
+            #[cfg(unix)]
             "browser.extract",
             #[cfg(unix)]
             "browser.handoff",
             #[cfg(unix)]
             "browser.inspect",
+            #[cfg(unix)]
+            "browser.logs",
             #[cfg(unix)]
             "browser.navigate",
             #[cfg(unix)]
@@ -691,6 +695,8 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "browser.profiles",
             #[cfg(target_os = "linux")]
             "browser.record",
+            #[cfg(unix)]
+            "browser.restart",
             #[cfg(target_os = "linux")]
             "browser.screenshot",
             #[cfg(unix)]
@@ -729,6 +735,12 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.read",
             "file.stat",
             "file.write",
+            "floorplan.query",
+            "floorplan.status",
+            "homeassistant.assist",
+            "homeassistant.call_service",
+            "homeassistant.services",
+            "homeassistant.states",
             "jait.catalog",
             "jait.link",
             "messenger.attachment",
@@ -738,6 +750,11 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.rooms",
             "messenger.search",
             "messenger.status",
+            "plan.run.attempts",
+            "plan.run.integration",
+            "plan.run.list",
+            "plan.run.status",
+            "plan.template.list",
             "skills.propose",
             "team.chat",
             #[cfg(unix)]
