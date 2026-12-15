@@ -999,7 +999,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 2316
+        "line": 2320
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -3799,6 +3799,7 @@
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
+        "packages/gateway-rust/tests/binary_tool_policy.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
@@ -3827,6 +3828,7 @@
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
+        "packages/gateway-rust/tests/binary_tool_policy.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
@@ -3954,6 +3956,7 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
+        "packages/gateway-rust/tests/binary_tool_policy.rs",
         "packages/gateway-rust/tests/binary_ws_messages.rs"
       ],
       "inProcessTests": [
@@ -9413,7 +9416,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 74
+        "line": 76
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9440,7 +9443,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 75
+        "line": 77
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9755,7 +9758,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1907
+        "line": 1911
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9900,7 +9903,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1756
+        "line": 1760
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

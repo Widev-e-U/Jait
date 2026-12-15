@@ -43,6 +43,7 @@ pub(crate) struct InteractiveTools {
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
     pub plan_inspection: super::plan_tools::PlanRunInspection,
+    pub homeassistant: Arc<super::homeassistant::HomeAssistant>,
     pub team_tools: super::team_chat_mount::TeamTools,
     pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
@@ -56,6 +57,7 @@ impl InteractiveTools {
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
             plan_inspection: Some(self.plan_inspection.clone()),
+            homeassistant: Some(self.homeassistant.clone()),
             team_tools: Some(self.team_tools.clone()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
@@ -91,13 +93,15 @@ const SCHEDULED_SESSION_NAME: &str = "Scheduled jobs";
 /// anything else fails the run. Consent, disabled tools and path confinement are unchanged.
 /// The application token stops these executions during shutdown; effect revocation keeps its
 /// separate per-effect token.
-pub fn scheduled_tool_executor(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scheduled_tool_executor(
     auth: AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     cancellation: ProcessCancellation,
     messenger: Arc<MessengerBridge>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
@@ -105,6 +109,7 @@ pub fn scheduled_tool_executor(
         let cancellation = cancellation.clone();
         let messenger = messenger.clone();
         let calendar = calendar.clone();
+        let homeassistant = homeassistant.clone();
         let chat_terminals = chat_terminals.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -220,6 +225,7 @@ pub fn scheduled_tool_executor(
                     decision_db: Some(auth.worker()),
                     messenger: Some(messenger),
                     calendar,
+                    homeassistant,
                     terminals: chat_terminals,
                     ..Default::default()
                 },
@@ -483,6 +489,7 @@ mod scheduler_owner_tests {
             root.clone(),
             ProcessCancellation::default(),
             Arc::new(MessengerBridge::default()),
+            None,
             None,
             None,
         );

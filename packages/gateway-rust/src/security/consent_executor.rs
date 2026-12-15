@@ -955,6 +955,31 @@ fn summary(name: &str, input: &Value) -> String {
         "file.write" => format!("Write to file: {}", value_or(input, "path", "(unknown)")),
         "file.patch" => format!("Patch file: {}", value_or(input, "path", "(unknown)")),
         "file.read" => format!("Read file: {}", value_or(input, "path", "(unknown)")),
+        "homeassistant.assist" => input["text"].as_str().map_or_else(
+            || "Ask Home Assistant".to_owned(),
+            |text| format!("Send “{text}” to Home Assistant"),
+        ),
+        "homeassistant.call_service" => {
+            let service = format!(
+                "{}.{}",
+                js_text(input.get("domain")),
+                js_text(input.get("service"))
+            );
+            let target = match input.get("entity_id") {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Some(Value::String(target)) => target.clone(),
+                _ => String::new(),
+            };
+            if target.is_empty() {
+                format!("Call Home Assistant {service}")
+            } else {
+                format!("Call Home Assistant {service} for {target}")
+            }
+        }
         "os.install" => format!(
             "Install package: {}",
             value_or(input, "package", "(unknown)")

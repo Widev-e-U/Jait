@@ -93,6 +93,7 @@ pub struct SettingsChatFactory {
     team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
     plan_inspection: Option<super::plan_tools::PlanRunInspection>,
+    homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -205,6 +206,7 @@ impl SettingsChatFactory {
             team_tools: None,
             browser_tools: None,
             plan_inspection: None,
+            homeassistant: None,
             loops: None,
         }
     }
@@ -278,6 +280,14 @@ impl SettingsChatFactory {
         calendar: Arc<crate::tools::calendar::CalendarTools>,
     ) -> Self {
         self.calendar = Some(calendar);
+        self
+    }
+
+    pub(crate) fn with_homeassistant(
+        mut self,
+        tools: Arc<super::homeassistant::HomeAssistant>,
+    ) -> Self {
+        self.homeassistant = Some(tools);
         self
     }
 
@@ -357,6 +367,7 @@ impl SettingsChatFactory {
                 team_tools: self.team_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 plan_inspection: self.plan_inspection.clone(),
+                homeassistant: self.homeassistant.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
                 supervised_team_handoff: false,
@@ -747,6 +758,7 @@ impl ChatFactory for SettingsChatFactory {
                     team_tools: self.team_tools.clone(),
                     browser_tools: self.browser_tools.clone(),
                     plan_inspection: self.plan_inspection.clone(),
+                    homeassistant: self.homeassistant.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,

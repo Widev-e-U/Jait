@@ -1310,6 +1310,7 @@ impl Application {
             )
             .with_secrets(secret_input.clone())
         });
+        let homeassistant = Arc::new(super::homeassistant::HomeAssistant::new(&auth).await);
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
         let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
@@ -1322,6 +1323,7 @@ impl Application {
                 scheduler_stop.clone(),
                 messenger_bridge.clone(),
                 Some(calendar_tools.clone()),
+                Some(homeassistant.clone()),
                 chat_terminals.clone(),
             ),
         );
@@ -1426,6 +1428,7 @@ impl Application {
                 .with_browser_tools(browser_tools.clone())
                 .with_plan_inspection(plan_inspection.clone())
                 .with_team_tools(team_tools.clone())
+                .with_homeassistant(homeassistant.clone())
                 .with_saved_loops(
                     repository_events.clone(),
                     {
@@ -1746,6 +1749,7 @@ impl Application {
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
             plan_inspection: plan_inspection.clone(),
+            homeassistant,
             messenger: messenger_bridge.clone(),
             calendar: calendar_tools.clone(),
             browser_tools: browser_tools.clone(),

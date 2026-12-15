@@ -470,6 +470,11 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(super::plan_tools::definitions().iter().cloned())
+    .chain(
+        crate::tools::homeassistant_tools::definitions()
+            .iter()
+            .cloned(),
+    )
     .chain(super::browser_tools::definitions())
     .chain(super::chat_attachments::definitions())
     .collect())
@@ -634,6 +639,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
+    pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub plan_inspection: Option<super::plan_tools::PlanRunInspection>,
     pub allowed_tools: Option<&'a HashSet<String>>,
@@ -1023,6 +1029,7 @@ pub(crate) fn project_tools_with_terminals(
         browser_tools,
         plan_inspection,
         team_tools,
+        homeassistant,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
@@ -1105,6 +1112,13 @@ pub(crate) fn project_tools_with_terminals(
     if calendar.is_some() {
         turn_tools.extend(
             calendar_definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
+    if homeassistant.is_some() {
+        turn_tools.extend(
+            crate::tools::homeassistant_tools::definitions()
                 .iter()
                 .map(|definition| turn_tool(definition, "")),
         );
@@ -1371,6 +1385,23 @@ pub(crate) fn project_tools_with_terminals(
                                 Ok(rendered_result(tools.execute(name,value,ctx.capabilities.execution()).await))
                             })
                         }));
+                    }
+                }
+                if let Some(homeassistant) = homeassistant {
+                    for definition in crate::tools::homeassistant_tools::definitions() {
+                        let tools = homeassistant.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let tools = tools.clone();
+                                let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let execution = ctx.capabilities.execution().clone();
+                                Box::pin(async move {
+                                    Ok(rendered_result(tools.execute(&name, &input, &execution).await))
+                                })
+                            }),
+                        );
                     }
                 }
                 if let Some(calendar) = calendar {
