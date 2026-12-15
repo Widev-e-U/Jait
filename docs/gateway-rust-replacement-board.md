@@ -696,6 +696,39 @@ composed test passed on frozen `f91b0c39` with the exact test patch
 matched all 827 recorded inputs (`01a25dca-0712-75be-8c59-d621532dfe8e`).
 [Composed plan test](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
+## Floor plan agent tools
+
+The standalone gateway mounts the Floor plan HTTP routes and their pipeline
+service. The four agent tools are still absent from the composed registry.
+`floorplan.scan` writes the scan cache and returns `projectRoot`, `status`, and
+`output`. `floorplan.build` generates the map, returns the same fields, and
+sends `floorplan.update` to the originating chat after a successful build.
+`floorplan.status` returns `projectRoot` and `status`. `floorplan.query` returns
+`projectRoot` and the bounded lookup output in its `message`.
+[TypeScript tool definitions](../packages/gateway/src/tools/floorplan-tools.ts) ·
+[Native pipeline](../packages/gateway-rust/src/services/floorplan.rs) ·
+[Native HTTP routes](../packages/gateway-rust/src/routes/floorplan.rs).
+
+The authenticated direct execution route returns the result fields at the top
+level. The registry inserts page links in `data` separately. Chat tool events
+and model history serialize `ok`, `message`, and `data`. A port needs both
+projections to reproduce the direct response without changing the model's
+context. Direct and chat fixtures should also check that the execution still
+belongs to the current project after approval.
+[Direct tool route](../packages/gateway/src/routes/terminals.ts#L516) ·
+[TypeScript registry](../packages/gateway/src/tools/registry.ts#L545) ·
+[Model result serializer](../packages/gateway/src/tools/model-result.ts#L66) ·
+[Native registry bridge](../packages/gateway-rust/src/runtime/chat_tools.rs).
+
+The query API runs a generated script from the map directory. The graph lookup
+functions already live in a gateway-owned skill asset. The agent tool needs to
+use those trusted functions with the owned project's graph as data. This keeps
+the lookup within the authorization for a read operation. Scan and build need
+the same project scope for their inputs and outputs. The governed ledger keeps
+all four tools pending until the composed paths have current evidence.
+[Query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+[Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
+
 ## Preview subscription replay
 
 The reference sends the current preview to a newly subscribed chat socket after
@@ -706,6 +739,18 @@ navigation and verifies that the owner receives the current snapshot on reconnec
 and a second user is denied.
 [Reference subscription callback](../packages/gateway/src/index.ts#L1532) ·
 [Composed preview test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
+
+### Managed preview verification on 2026-12-15
+
+The Unix listener used by the managed preview adds a 36-byte relay suffix to the
+fixture database directory. The first run used a nested disposable directory
+and exceeded the path length accepted by the listener. Both the managed live
+view and owner-scoped read tests passed with the standard disposable root on the
+same compiled tree, `490bc599fd5db57c19ad3a024c79735432896196`.
+The failed execution was `01a279e4-b740-76c7-8276-7c4cb333ed14` and the passing
+execution was `01a27a2b-12ad-7536-a9f6-bb6e2e08f3b1`.
+[Relay path construction](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·
+[Composed preview fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 
 ## Managed preview screenshots
 
