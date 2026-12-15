@@ -1418,6 +1418,9 @@ impl Application {
                     .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                     .with_model_fetchers(model_fetchers.clone())
                     .with_questions(questions.clone())
+                    .with_homeassistant(Arc::new(
+                        super::homeassistant::HomeAssistant::new(&auth).await,
+                    ))
                     .with_floorplan(Arc::new(
                         crate::tools::floorplan_tools::FloorplanTools::new(Arc::new(
                             crate::services::floorplan::FloorplanService::from_env(

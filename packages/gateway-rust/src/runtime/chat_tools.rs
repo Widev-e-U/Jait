@@ -757,6 +757,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub floorplan: Option<Arc<crate::tools::floorplan_tools::FloorplanTools>>,
+    pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub plan_db: Option<crate::db::worker::DatabaseWorker>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub email: Option<EmailToolMount>,
@@ -807,6 +808,7 @@ pub(crate) fn project_tools_with_terminals(
         notify,
         messenger,
         floorplan,
+        homeassistant,
         plan_db,
         calendar,
         email,
@@ -877,6 +879,18 @@ pub(crate) fn project_tools_with_terminals(
             "user.notify",
         ));
     }
+    let homeassistant_definitions = match &homeassistant {
+        Some(_) => crate::tools::homeassistant_tools::metadata()
+            .as_array()
+            .cloned()
+            .ok_or("Home Assistant tool definitions must be an array")?,
+        None => Vec::new(),
+    };
+    turn_tools.extend(
+        homeassistant_definitions
+            .iter()
+            .map(|definition| turn_tool(definition, "")),
+    );
     if floorplan.is_some() {
         if let Value::Array(definitions) = crate::tools::floorplan_tools::metadata() {
             turn_tools.extend(
@@ -1133,6 +1147,21 @@ pub(crate) fn project_tools_with_terminals(
                                 })
                             }),
                         );
+                    }
+                }
+                if let Some(homeassistant) = homeassistant {
+                    for definition in homeassistant_definitions {
+                        let tools = homeassistant.clone();
+                        let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                        registry.register(definition, Rc::new(move |_definition, input, ctx| {
+                            let tools = tools.clone();
+                            let name = name.clone();
+                            let input = input.value();
+                            let execution = ctx.capabilities.execution().clone();
+                            Box::pin(async move {
+                                Ok(rendered_result(tools.execute(&name, &input, &execution).await))
+                            })
+                        }));
                     }
                 }
                 if let Some(floorplan_tools) = floorplan {

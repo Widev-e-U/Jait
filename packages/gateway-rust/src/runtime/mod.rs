@@ -18,6 +18,7 @@ pub mod skills_mount;
 
 pub mod git_mount;
 pub mod git_network;
+mod homeassistant;
 pub mod team_chat_mount;
 pub mod tools_mount;
 

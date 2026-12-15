@@ -79,6 +79,7 @@ pub struct SettingsChatFactory {
     email: Option<super::chat_tools::EmailToolMount>,
     notifications: Option<super::team_chat_mount::notify::Publisher>,
     floorplan: Option<Arc<crate::tools::floorplan_tools::FloorplanTools>>,
+    homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -188,6 +189,7 @@ impl SettingsChatFactory {
             email: None,
             notifications: None,
             floorplan: None,
+            homeassistant: None,
             loops: None,
         }
     }
@@ -263,6 +265,14 @@ impl SettingsChatFactory {
         calendar: Arc<crate::tools::calendar::CalendarTools>,
     ) -> Self {
         self.calendar = Some(calendar);
+        self
+    }
+
+    pub(crate) fn with_homeassistant(
+        mut self,
+        tools: Arc<super::homeassistant::HomeAssistant>,
+    ) -> Self {
+        self.homeassistant = Some(tools);
         self
     }
 
@@ -354,6 +364,7 @@ impl SettingsChatFactory {
                 }),
                 messenger: self.messenger.clone(),
                 floorplan: self.floorplan.clone(),
+                homeassistant: self.homeassistant.clone(),
                 plan_db: Some(self.auth.worker()),
                 calendar: self.calendar.clone(),
                 email: self.email.clone(),
@@ -737,6 +748,7 @@ impl ChatFactory for SettingsChatFactory {
                     }),
                     messenger: self.messenger.clone(),
                     floorplan: self.floorplan.clone(),
+                    homeassistant: self.homeassistant.clone(),
                     plan_db: Some(self.auth.worker()),
                     calendar: self.calendar.clone(),
                     email: self.email.clone(),

@@ -490,6 +490,24 @@ entity. Configured Whisper, GPT and ElevenLabs comparisons remain open.
 [Application wiring](../packages/gateway-rust/src/runtime/application.rs) ·
 [Web client](../apps/web/src/hooks/useVoiceRecording.ts).
 
+## Home Assistant chat tools
+
+TypeScript takes an owner's saved Home Assistant settings first and can fall
+back to the gateway environment for the URL and credential. The standalone
+chat dispatcher uses the authenticated owner's saved credential. The operator's
+`HA_URL` or `HASS_URL` establishes the sole eligible private destination and
+pins its addresses at startup. Other destinations are checked as public
+addresses before the transport receives the owner's credential. This scopes
+private access to the configured endpoint and binds each credential to the
+owner who saved it.
+[TypeScript credential resolution](../packages/gateway/src/tools/homeassistant-tools.ts) ·
+[Native chat authorizer](../packages/gateway-rust/src/runtime/homeassistant.rs).
+
+The composed fixture sends a states request through the provider and consent
+flow. It checks the owner's credential at the operator-pinned URL and expects
+denial for the same private address without the operator grant.
+[Composed tool fixture](../packages/gateway-rust/tests/binary_tool_policy.rs).
+
 ## Meeting recording route inventory
 
 The API inventory now includes the 18 routes mounted by the TypeScript

@@ -2772,6 +2772,154 @@ async fn run_native_retry_failure(mode: NativeRetryFailure) {
     model.abort();
 }
 
+#[tokio::test]
+async fn native_homeassistant_states_respects_operator_scope_through_the_binary() {
+    use axum::{
+        Json, Router,
+        http::HeaderMap,
+        routing::{get, post},
+    };
+
+    let (tools, mut catalog) = tokio::sync::mpsc::unbounded_channel();
+    let (results, mut reported) = tokio::sync::mpsc::unbounded_channel();
+    let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let fixture = Router::new()
+        .route("/ha/api/states/light.example", get(move |headers: HeaderMap| {
+            let requests = requests.clone();
+            async move {
+                requests.send(headers["authorization"].clone()).unwrap();
+                Json(json!({"entity_id":"light.example", "state":"on", "attributes":{"token":"fixture-ha-user-token"}}))
+            }
+        }))
+        .route("/v1/chat/completions", post(move |Json(body): Json<Value>| {
+            let tools = tools.clone();
+            let results = results.clone();
+            async move {
+                let message = body["messages"].as_array().unwrap().last().unwrap();
+                let frame = if message["role"] == "tool" {
+                    let result: Value = serde_json::from_str(message["content"].as_str().unwrap()).unwrap();
+                    results.send(result).unwrap();
+                    json!({"choices":[{"delta":{"content":"Checked Home Assistant."},"finish_reason":"stop"}]})
+                } else {
+                    tools.send(body["tools"].clone()).unwrap();
+                    json!({"choices":[{"delta":{"tool_calls":[{
+                        "index":0,"id":"ha-states","type":"function",
+                        "function":{"name":"homeassistant_states","arguments":"{\"entity_id\":\"light.example\"}"},
+                    }]},"finish_reason":"tool_calls"}]})
+                };
+                ([("content-type", "text/event-stream")], format!("data: {frame}\n\ndata: [DONE]\n\n"))
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    let model_base = format!("{base}/v1");
+    let ha_base = format!("{base}/ha");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+
+    for configured in [false, true] {
+        let gateway = Gateway::start_with(|command, _| {
+            if configured {
+                command.env("HA_URL", &ha_base);
+                command.env("HA_TOKEN", "fixture-operator-token");
+            }
+        });
+        let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+        client.patch(format!("{}/api/auth/settings", gateway.base)).bearer_auth(&owner)
+            .json(&json!({"api_keys":{"OPENAI_BASE_URL":model_base, "OPENAI_API_KEY":"test-key", "HA_URL":ha_base, "HA_TOKEN":"fixture-ha-user-token"}}))
+            .send().await.unwrap().error_for_status().unwrap();
+        let request = client
+            .post(format!("{}/api/chat", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId":session,"content":"Read the example light"}));
+        let chat = tokio::spawn(async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+        let advertised = tokio::time::timeout(Duration::from_secs(10), catalog.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        for name in [
+            "homeassistant_assist",
+            "homeassistant_call_service",
+            "homeassistant_services",
+            "homeassistant_states",
+        ] {
+            assert!(
+                advertised
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == name)
+            );
+        }
+        let approval = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let pending: Value = client
+                    .get(format!("{}/api/consent/pending", gateway.base))
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                    assert_eq!(request["toolName"], "homeassistant.states");
+                    assert_eq!(request["sessionId"], session);
+                    return request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .expect("Home Assistant consent request");
+        assert!(
+            received.try_recv().is_err(),
+            "HA was contacted before the owner approved the call"
+        );
+        client
+            .post(format!("{}/api/consent/{approval}/approve", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let stream = chat.await.unwrap();
+        assert!(stream.contains("Checked Home Assistant."), "{stream}");
+        let result = reported.try_recv().unwrap();
+        if configured {
+            assert_eq!(received.try_recv().unwrap(), "Bearer fixture-ha-user-token");
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(result["data"]["state"], "on");
+            assert_eq!(result["data"]["attributes"]["token"], "[REDACTED]");
+        } else {
+            assert!(
+                received.try_recv().is_err(),
+                "HA was contacted without operator scope"
+            );
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(result["message"], "Home Assistant request not authorized");
+        }
+    }
+    server.abort();
+}
+
 async fn prepare_native_chat(
     client: &reqwest::Client,
     gateway: &Gateway,
