@@ -180,6 +180,45 @@ impl WsClient {
     }
 }
 
+async fn plan_tool_session(gateway: &Gateway, client: &reqwest::Client, token: &str) -> String {
+    let session: Value = client
+        .post(format!("{}/api/sessions", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    session["id"].as_str().unwrap().to_owned()
+}
+
+async fn inspect_plan_tool(
+    gateway: &Gateway,
+    client: &reqwest::Client,
+    token: &str,
+    session: &str,
+    name: &str,
+    input: Value,
+) -> Value {
+    client
+        .post(format!("{}/api/tools/execute", gateway.base))
+        .bearer_auth(token)
+        .json(&json!({"tool": name, "sessionId": session, "input": input}))
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn plan_template_catalog_requires_authentication_through_the_binary() {
     let gateway = Gateway::start();
@@ -194,6 +233,20 @@ async fn plan_template_catalog_requires_authentication_through_the_binary() {
     let expected: Value =
         serde_json::from_str(include_str!("../src/services/plan-templates.json")).unwrap();
     assert_eq!(expected["templates"].as_array().unwrap().len(), 5);
+    let session = plan_tool_session(&gateway, &client, &owner).await;
+    let tools = inspect_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.template.list",
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        tools,
+        json!({"ok": true, "message": "Plan templates", "data": expected["templates"]})
+    );
     for token in [owner, other] {
         let response = client.get(&url).bearer_auth(token).send().await.unwrap();
         assert_eq!(response.status(), 200);
@@ -670,6 +723,71 @@ async fn persisted_plan_runs_and_attempts_are_projected_for_the_owner() {
         .await
         .unwrap();
     assert_eq!(other_list, json!({"runs":[]}));
+
+    let owner_session = plan_tool_session(&gateway, &client, &owner).await;
+    let catalogue: Value = client
+        .get(format!("{}/api/tools", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for (name, input, expected) in [
+        ("plan.run.list", json!({}), &list_payload["runs"]),
+        ("plan.run.status", json!({"runId": "run"}), view),
+        (
+            "plan.run.attempts",
+            json!({"runId": "run", "taskId": "first"}),
+            &history["attempts"],
+        ),
+    ] {
+        assert!(
+            catalogue["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == name)
+        );
+        let mut result =
+            inspect_plan_tool(&gateway, &client, &owner, &owner_session, name, input).await;
+        assert_eq!(result["ok"], true, "{result}");
+        if let Some(data) = result["data"].as_object_mut() {
+            assert_eq!(
+                data.remove("pageLinks"),
+                Some(json!([{"pageId": "chat", "title": "Chat", "href": "/"}]))
+            );
+        }
+        assert_eq!(&result["data"], expected);
+    }
+    let other_session = plan_tool_session(&gateway, &client, &other).await;
+    let denied = inspect_plan_tool(
+        &gateway,
+        &client,
+        &other,
+        &other_session,
+        "plan.run.status",
+        json!({"runId": "run"}),
+    )
+    .await;
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["message"], "run not found");
+    assert!(denied["data"].get("tasks").is_none());
+    let missing_task = inspect_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &owner_session,
+        "plan.run.attempts",
+        json!({"runId": "run", "taskId": "missing"}),
+    )
+    .await;
+    assert_eq!(missing_task["ok"], false, "{missing_task}");
+    assert_eq!(missing_task["message"], "task not found");
+
     let conflict = client
         .post(format!("{run}/cancel"))
         .bearer_auth(&owner)
@@ -802,6 +920,19 @@ async fn plan_integration_reports_owned_local_review_branch_through_the_binary()
     assert_eq!(review["commitsAhead"], 1);
     assert_eq!(review["applied"], false);
     assert_eq!(review["worktrees"], 1);
+    let session = plan_tool_session(&gateway, &client, &owner).await;
+    let mut tool = inspect_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.run.integration",
+        json!({"runId": "integration-run"}),
+    )
+    .await;
+    assert_eq!(tool["ok"], true, "{tool}");
+    tool["data"].as_object_mut().unwrap().remove("pageLinks");
+    assert_eq!(tool["data"], review);
     assert_eq!(git(&["rev-parse", "HEAD"]), base);
     assert_eq!(git(&["status", "--porcelain"]), "");
     git(&["merge", "--ff-only", branch]);

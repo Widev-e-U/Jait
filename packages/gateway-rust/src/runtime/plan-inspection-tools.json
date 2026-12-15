@@ -1,0 +1,51 @@
+[
+  {
+    "name": "plan.run.integration",
+    "description": "Show a run's review branch against your repository's current branch: whether it is already applied, commits ahead, changed files and remaining worktrees.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": { "type": "object", "properties": { "runId": { "type": "string", "description": "Plan run ID" } }, "required": ["runId"] }
+  },
+  {
+    "name": "plan.template.list",
+    "description": "List the built-in plan templates (code migration, feature with tests, research report, bug fix, docs update) with their parameters. Create a draft from one with plan.create and its template field.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "plan.run.list",
+    "description": "List your plan runs with their status, and whether each is paused.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "plan.run.status",
+    "description": "Inspect a plan run: each task's state, dependencies, attempt count, worker identity, worktree, last error and verification, plus the approvals its workers are waiting on. Consent prompts for a run appear in its worker session (workerSessionId), not in the chat that started it.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": { "type": "object", "properties": { "runId": { "type": "string", "description": "Plan run ID" } }, "required": ["runId"] }
+  },
+  {
+    "name": "plan.run.attempts",
+    "description": "Show a task's attempt history: worker identity, workspace, report, gate outcomes and errors for each attempt.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": { "runId": { "type": "string", "description": "Plan run ID" }, "taskId": { "type": "string", "description": "Task ID within the run" } },
+      "required": ["runId", "taskId"]
+    }
+  }
+]

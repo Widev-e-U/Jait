@@ -45,6 +45,7 @@ pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
 pub(crate) mod plan_integration;
+pub(crate) mod plan_tools;
 #[cfg(unix)]
 pub mod preview_authority;
 #[cfg(unix)]

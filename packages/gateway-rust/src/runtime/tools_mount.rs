@@ -42,6 +42,7 @@ pub(crate) struct InteractiveTools {
     pub messenger: Arc<MessengerBridge>,
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
+    pub plan_inspection: super::plan_tools::PlanRunInspection,
     pub team_tools: super::team_chat_mount::TeamTools,
     pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
@@ -54,6 +55,7 @@ impl InteractiveTools {
             messenger: Some(self.messenger.clone()),
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
+            plan_inspection: Some(self.plan_inspection.clone()),
             team_tools: Some(self.team_tools.clone()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()

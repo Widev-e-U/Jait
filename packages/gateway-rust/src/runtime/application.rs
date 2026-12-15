@@ -1291,6 +1291,13 @@ impl Application {
         let terminals = terminals.with_control(local_terminals.clone());
         let terminal_monitor =
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
+        let plan_integration =
+            super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
+        let plan_inspection = super::plan_tools::PlanRunInspection::new(
+            auth.worker(),
+            consent.clone(),
+            plan_integration.clone(),
+        );
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
                 terminals.clone(),
@@ -1417,6 +1424,7 @@ impl Application {
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
+                .with_plan_inspection(plan_inspection.clone())
                 .with_team_tools(team_tools.clone())
                 .with_saved_loops(
                     repository_events.clone(),
@@ -1737,6 +1745,7 @@ impl Application {
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
+            plan_inspection: plan_inspection.clone(),
             messenger: messenger_bridge.clone(),
             calendar: calendar_tools.clone(),
             browser_tools: browser_tools.clone(),
@@ -1835,8 +1844,8 @@ impl Application {
                 auth: auth.clone(),
                 worker: plan_worker.clone(),
                 events: plan_run_events.clone(),
-                integration: super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir),
-                consent: Some(consent.clone()),
+                integration: plan_integration,
+                inspection: plan_inspection,
             }.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes {

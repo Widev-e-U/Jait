@@ -469,6 +469,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
+    .chain(super::plan_tools::definitions().iter().cloned())
     .chain(super::browser_tools::definitions())
     .chain(super::chat_attachments::definitions())
     .collect())
@@ -634,6 +635,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
+    pub plan_inspection: Option<super::plan_tools::PlanRunInspection>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
@@ -1019,6 +1021,7 @@ pub(crate) fn project_tools_with_terminals(
         messenger,
         calendar,
         browser_tools,
+        plan_inspection,
         team_tools,
         allowed_tools,
         consent_session_id,
@@ -1085,6 +1088,13 @@ pub(crate) fn project_tools_with_terminals(
         consent_session: consent_session_id.clone(),
         supervised: supervised_team_handoff,
     };
+    if plan_inspection.is_some() {
+        turn_tools.extend(
+            super::plan_tools::definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
     if browser_tools.is_some() {
         turn_tools.extend(
             super::browser_tools::definitions()
@@ -1337,6 +1347,18 @@ pub(crate) fn project_tools_with_terminals(
                             })
                         }),
                     );
+                }
+                if let Some(inspection) = plan_inspection {
+                    for definition in super::plan_tools::definitions() {
+                        let inspection = inspection.clone();
+                        registry.register(definition.clone(), Rc::new(move |definition, input, ctx| {
+                            let inspection = inspection.clone();
+                            let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                            let owner = ctx.capabilities.execution().user_id.clone();
+                            let input = input.value();
+                            Box::pin(async move { Ok(rendered_result(inspection.execute(&name, input, owner).await)) })
+                        }));
+                    }
                 }
                 if let Some(browser_tools) = browser_tools {
                     for definition in super::browser_tools::definitions() {

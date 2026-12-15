@@ -1,7 +1,7 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
-use crate::security::control_access::owns_workflow_consent_session;
+use crate::runtime::plan_tools::PlanRunInspection;
 use crate::services::{
     agent_control::DEFAULT_HALTED_MESSAGE,
     plan_runs::{
@@ -27,7 +27,7 @@ pub struct PlanRunRoutes {
     pub worker: Option<PlanWorker>,
     pub(crate) events: PlanRunEvents,
     pub(crate) integration: PlanIntegration,
-    pub consent: Option<crate::security::consent_manager::ConsentManager>,
+    pub(crate) inspection: PlanRunInspection,
 }
 
 impl PlanRunRoutes {
@@ -285,53 +285,12 @@ fn template_parameters(body: &Value) -> Result<Map<String, Value>, String> {
         .collect()
 }
 
-fn attach_pending_approvals(
-    db: &rusqlite::Connection,
-    owner: &str,
-    consent: Option<&crate::security::consent_manager::ConsentManager>,
-    run: &mut Value,
-) -> rusqlite::Result<()> {
-    let (Some(consent), Some(worker_session)) = (consent, run["workerSessionId"].as_str()) else {
-        return Ok(());
-    };
-    if !owns_workflow_consent_session(db, worker_session, owner)? {
-        return Ok(());
-    }
-    let approvals = consent
-        .list_pending(Some(worker_session))
-        .into_iter()
-        .map(|req| {
-            let req = req.snapshot();
-            json!({
-                "id": req.id,
-                "toolName": req.tool_name,
-                "summary": req.summary,
-                "createdAt": req.created_at,
-            })
-        })
-        .collect();
-    run["pendingApprovals"] = Value::Array(approvals);
-    Ok(())
-}
-
 async fn list(State(state): State<PlanRunRoutes>, headers: HeaderMap) -> Response {
     let user = match auth::require_user(&state.auth, &headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let consent = state.consent;
-    match state
-        .auth
-        .worker()
-        .run(move |db| {
-            let mut runs = PlanRunStore(db).list(&user.id)?;
-            for run in &mut runs {
-                attach_pending_approvals(db, &user.id, consent.as_ref(), run)?;
-            }
-            Ok(runs)
-        })
-        .await
-    {
+    match state.inspection.list(user.id).await {
         Ok(runs) => response(200, json!({"runs":runs})),
         Err(_) => internal_error(),
     }
@@ -346,19 +305,7 @@ async fn get_run(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let consent = state.consent;
-    match state
-        .auth
-        .worker()
-        .run(move |db| {
-            let mut run = PlanRunStore(db).get(&user.id, &id)?;
-            if let Some(run) = &mut run {
-                attach_pending_approvals(db, &user.id, consent.as_ref(), run)?;
-            }
-            Ok(run)
-        })
-        .await
-    {
+    match state.inspection.get(user.id, id).await {
         Ok(Some(run)) => response(200, json!({"run":run})),
         Ok(None) => response(404, json!({"error":"run not found"})),
         Err(_) => internal_error(),
@@ -374,20 +321,9 @@ async fn integration(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let run = id.clone();
-    let repository = state
-        .auth
-        .worker()
-        .run(move |db| Ok(PlanRunStore(db).integration_repository(&user.id, &run)?))
-        .await;
-    let result = match repository {
-        Ok(Some(IntegrationRepository::Local(path))) => state.integration.status(&id, &path).await,
-        Ok(Some(IntegrationRepository::Unavailable)) => Err(IntegrationError::Unavailable),
-        Ok(None) => return response(404, json!({"error":"run not found"})),
-        Err(_) => return internal_error(),
-    };
-    match result {
-        Ok(integration) => response(200, json!({"integration":integration})),
+    match state.inspection.integration(user.id, id).await {
+        Ok(Some(integration)) => response(200, json!({"integration":integration})),
+        Ok(None) => response(404, json!({"error":"run not found"})),
         Err(IntegrationError::Unavailable) => response(
             409,
             json!({"error":
@@ -581,12 +517,7 @@ async fn attempts(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    match state
-        .auth
-        .worker()
-        .run(move |db| Ok(PlanRunStore(db).attempts(&user.id, &run, &task)?))
-        .await
-    {
+    match state.inspection.attempts(user.id, run, task).await {
         Ok(AttemptHistory::Found(attempts)) => response(200, json!({"attempts":attempts})),
         Ok(AttemptHistory::RunMissing) => response(404, json!({"error":"run not found"})),
         Ok(AttemptHistory::TaskMissing) => response(404, json!({"error":"task not found"})),

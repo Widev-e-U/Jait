@@ -92,6 +92,7 @@ pub struct SettingsChatFactory {
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
+    plan_inspection: Option<super::plan_tools::PlanRunInspection>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
 
@@ -203,6 +204,7 @@ impl SettingsChatFactory {
             calendar: None,
             team_tools: None,
             browser_tools: None,
+            plan_inspection: None,
             loops: None,
         }
     }
@@ -255,6 +257,14 @@ impl SettingsChatFactory {
 
     pub(crate) fn with_team_tools(mut self, tools: super::team_chat_mount::TeamTools) -> Self {
         self.team_tools = Some(tools);
+        self
+    }
+
+    pub(crate) fn with_plan_inspection(
+        mut self,
+        inspection: super::plan_tools::PlanRunInspection,
+    ) -> Self {
+        self.plan_inspection = Some(inspection);
         self
     }
 
@@ -346,6 +356,7 @@ impl SettingsChatFactory {
                 calendar: self.calendar.clone(),
                 team_tools: self.team_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
+                plan_inspection: self.plan_inspection.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
                 supervised_team_handoff: false,
@@ -735,6 +746,7 @@ impl ChatFactory for SettingsChatFactory {
                     calendar: self.calendar.clone(),
                     team_tools: self.team_tools.clone(),
                     browser_tools: self.browser_tools.clone(),
+                    plan_inspection: self.plan_inspection.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,

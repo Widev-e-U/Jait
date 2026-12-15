@@ -999,7 +999,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 2307
+        "line": 2316
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -7843,6 +7843,7 @@
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_project_files.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
@@ -7903,6 +7904,7 @@
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_move_trust.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_project_files.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
@@ -9411,12 +9413,13 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 72
+        "line": 74
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
       ],
@@ -9437,7 +9440,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 73
+        "line": 75
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9445,6 +9448,7 @@
         "packages/gateway-rust/tests/binary_calendar_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
         "packages/gateway-rust/tests/binary_thread_turns.rs",
@@ -9751,7 +9755,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1898
+        "line": 1907
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9896,7 +9900,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1747
+        "line": 1756
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
