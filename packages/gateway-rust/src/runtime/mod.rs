@@ -29,6 +29,7 @@ pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;
 pub(crate) mod chat_attachments;
+mod chat_compaction;
 pub(crate) mod chat_completion;
 mod chat_history_import;
 #[cfg(target_os = "linux")]

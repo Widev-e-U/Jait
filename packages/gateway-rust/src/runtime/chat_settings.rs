@@ -8,6 +8,7 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
+use super::chat_compaction::INPUT_WINDOW_SHARE;
 use super::chat_turn::{
     MAX_CHECKPOINT_INTERVAL, MAX_TOOL_CALLS_PER_ROUND, TurnConfig, TurnProvider, TurnRounds,
     TurnTools,
@@ -56,7 +57,6 @@ use std::{
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
 
 const DEFAULT_TOOL_ROUND_CHECKPOINT: usize = 64;
-const INPUT_WINDOW_SHARE: f64 = 0.85;
 
 fn checkpoint_interval(setting: Option<&str>, fallback: usize) -> usize {
     setting
@@ -476,7 +476,37 @@ struct Model {
     /// The turn's system prompt, which carries the response style the user chose.
     system: String,
 }
+impl Model {
+    fn context_capacity(&self) -> (f64, f64) {
+        let observed = MODEL_CONTEXT_LIMITS.observed(
+            &self.context_identity,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        (
+            effective_context_window(self.context_window, observed.map(|entry| entry.window)),
+            observed.map_or(1.0, |entry| entry.scale),
+        )
+    }
+}
+
 impl TurnProvider for Model {
+    fn compact_history<'a>(
+        &'a self,
+        input: super::chat_turn::CompactionInput<'a>,
+        cancellation: &'a ProcessCancellation,
+    ) -> Option<BoxFuture<'a, Option<super::chat_turn::GeneratedCheckpoint>>> {
+        let (window, scale) = self.context_capacity();
+        super::chat_compaction::schedule(
+            &self.http,
+            input,
+            window,
+            scale,
+            &self.system,
+            &self.cache_budget,
+            cancellation,
+        )
+    }
+
     fn uses_saved_history_checkpoints(&self) -> bool {
         true
     }
@@ -520,13 +550,7 @@ impl TurnProvider for Model {
                 .ok_or_else(|| StreamFailure::Other("Invalid model request".into()))?;
             let current_prompt = current_prompt.min(messages.len()) + 1;
             messages.insert(0, json!({"role":"system","content":self.system}));
-            let observed = MODEL_CONTEXT_LIMITS.observed(
-                &self.context_identity,
-                chrono::Utc::now().timestamp_millis(),
-            );
-            let window =
-                effective_context_window(self.context_window, observed.map(|entry| entry.window));
-            let scale = observed.map_or(1.0, |entry| entry.scale);
+            let (window, scale) = self.context_capacity();
             let window_budget = if window > 0.0 {
                 (window * INPUT_WINDOW_SHARE).floor()
             } else {

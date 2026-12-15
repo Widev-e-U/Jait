@@ -114,6 +114,56 @@ impl OpenAiHttp {
             .await
     }
 
+    fn post_json(&self, body: &Value) -> reqwest::RequestBuilder {
+        self.headers
+            .iter()
+            .fold(
+                self.client.post(&self.endpoint),
+                |request, (name, value)| request.header(name, value),
+            )
+            .json(body)
+    }
+
+    pub(crate) async fn complete_checkpoint(
+        &self,
+        body: &Value,
+        cancellation: &ProcessCancellation,
+    ) -> Result<Value, StreamFailure> {
+        let response = async {
+            let mut response = self
+                .post_json(body)
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await
+                .map_err(|_| StreamFailure::Other("Model checkpoint request failed".into()))?;
+            if !response.status().is_success() {
+                return Err(StreamFailure::Http {
+                    status: response.status().as_u16(),
+                    message: "Model checkpoint request failed".into(),
+                });
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| StreamFailure::Other("Model checkpoint response failed".into()))?
+            {
+                if bytes.len() + chunk.len() > MAX_FRAME_BYTES {
+                    return Err(StreamFailure::Other(
+                        "Model checkpoint response exceeds size limit".into(),
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice(&bytes)
+                .map_err(|_| StreamFailure::Other("Invalid model checkpoint response".into()))
+        };
+        tokio::select! { biased;
+            _ = cancellation.wait_cancelled() => Err(StreamFailure::Cancelled),
+            result = response => result,
+        }
+    }
+
     pub(crate) async fn stream_observing_context(
         &self,
         body: Value,
@@ -124,14 +174,7 @@ impl OpenAiHttp {
         if cancel.is_cancelled() {
             return Err(StreamFailure::Cancelled);
         }
-        let request = self
-            .headers
-            .iter()
-            .fold(self.client.post(&self.endpoint), |request, (k, v)| {
-                request.header(k, v)
-            })
-            .json(&body)
-            .send();
+        let request = self.post_json(&body).send();
         let mut response = tokio::select! {
             _=cancel.wait_cancelled()=>return Err(StreamFailure::Cancelled),
             result=request=>result.map_err(|_|StreamFailure::Other("Model connection failed".into()))?,

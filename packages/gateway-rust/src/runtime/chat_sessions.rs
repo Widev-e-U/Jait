@@ -4,12 +4,14 @@ use super::{
     chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
-        NativeSteeringMessage, TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnHistory,
-        TurnOutcome, TurnPersistence, TurnProvider, TurnTools, validate_turn_history,
+        GeneratedCheckpoint, NativeSteeringMessage, TurnConfig, TurnCoordinator, TurnError,
+        TurnEvent, TurnHistory, TurnOutcome, TurnPersistence, TurnProvider, TurnTools,
+        validate_turn_history,
     },
 };
 use crate::{
-    providers::openai_stream::EventSink, security::consent_executor::ToolExecutionContext,
+    execution::process_runner::ProcessCancellation, providers::openai_stream::EventSink,
+    security::consent_executor::ToolExecutionContext,
 };
 use futures_util::future::BoxFuture;
 use std::{
@@ -44,12 +46,7 @@ pub trait SessionTurnStore: TurnPersistence + Send + Sync + 'static {
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>>;
 
     fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
-        Box::pin(async move {
-            Ok(TurnHistory {
-                messages: self.load().await?,
-                checkpoint: None,
-            })
-        })
+        Box::pin(async move { Ok(TurnHistory::new(self.load().await?)) })
     }
 }
 
@@ -227,7 +224,9 @@ impl SessionTurnManager {
                         .map(TurnEvent::to_message)
                         .chain(system_context)
                         .collect(),
+                    prompts: stored_history.prompts,
                     checkpoint: stored_history.checkpoint,
+                    summarized_imported_prompts: stored_history.summarized_imported_prompts,
                 },
                 user,
                 request.context,
@@ -399,6 +398,23 @@ impl TurnPersistence for LeasedStore {
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
         let store = self.store.clone();
         Box::pin(self.supervised(async move { store.append(event).await }))
+    }
+    fn save_history_checkpoint(
+        &self,
+        checkpoint: GeneratedCheckpoint,
+        cancellation: ProcessCancellation,
+    ) -> BoxFuture<'_, ()> {
+        let store = self.store.clone();
+        Box::pin(async move {
+            let _ = self
+                .supervised(async move {
+                    store
+                        .save_history_checkpoint(checkpoint, cancellation)
+                        .await;
+                    Ok(())
+                })
+                .await;
+        })
     }
 }
 struct SessionLease {

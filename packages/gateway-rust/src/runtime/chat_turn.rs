@@ -123,10 +123,28 @@ pub trait TurnPersistence: Send + Sync {
         self.check_capacity(0, 0, 0)
     }
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>>;
+
+    /// Checkpoints are disposable model context. Failure to cache a live
+    /// summary cannot fail a turn or permit a write to the message journal.
+    fn save_history_checkpoint(
+        &self,
+        _checkpoint: GeneratedCheckpoint,
+        _cancellation: ProcessCancellation,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 pub trait TurnProvider: Send + Sync {
     fn uses_saved_history_checkpoints(&self) -> bool {
         false
+    }
+
+    fn compact_history<'a>(
+        &'a self,
+        _input: CompactionInput<'a>,
+        _cancellation: &'a ProcessCancellation,
+    ) -> Option<BoxFuture<'a, Option<GeneratedCheckpoint>>> {
+        None
     }
 
     fn stream<'a>(
@@ -297,7 +315,44 @@ pub(crate) struct NativeSteeringMessage {
 
 pub struct TurnHistory<T> {
     pub(crate) messages: Vec<T>,
-    pub(crate) checkpoint: Option<(usize, String)>,
+    pub(crate) prompts: Vec<(usize, String)>,
+    pub(crate) checkpoint: Option<ReplayCheckpoint>,
+    pub(crate) summarized_imported_prompts: u64,
+}
+
+impl<T> TurnHistory<T> {
+    pub(crate) fn new(messages: Vec<T>) -> Self {
+        Self {
+            messages,
+            prompts: Vec::new(),
+            checkpoint: None,
+            summarized_imported_prompts: 0,
+        }
+    }
+}
+
+pub(crate) struct ReplayCheckpoint {
+    pub(crate) first_retained: usize,
+    pub(crate) summary: String,
+    pub(crate) summarized_prompts: u64,
+}
+
+pub struct CompactionInput<'a> {
+    pub(crate) messages: &'a [Value],
+    pub(crate) tools: &'a [Value],
+    pub(crate) prompts: &'a [(usize, String)],
+    pub(crate) current_prompt: usize,
+    pub(crate) summarized_prompts: u64,
+    pub(crate) model: &'a str,
+}
+
+#[derive(Clone)]
+pub struct GeneratedCheckpoint {
+    pub(crate) first_retained: usize,
+    /// A missing ID means the current durably admitted user prompt is retained.
+    pub(crate) first_retained_id: Option<String>,
+    pub(crate) summary: String,
+    pub(crate) summarized_prompts: u64,
 }
 
 /// Callers must lease the authenticated session for the full turn. Independent
@@ -317,10 +372,7 @@ impl TurnCoordinator<'_> {
         sink: EventSink,
     ) -> Result<TurnOutcome, TurnError> {
         self.run_with_skill_card(
-            TurnHistory {
-                messages: history,
-                checkpoint: None,
-            },
+            TurnHistory::new(history),
             TurnEvent::User {
                 content: user_content,
             },
@@ -348,12 +400,19 @@ impl TurnCoordinator<'_> {
         check_cancelled(&context.cancellation)?;
         let TurnHistory {
             messages: mut history,
+            mut prompts,
             checkpoint,
+            summarized_imported_prompts,
         } = history;
+        let mut summarized_prompts = summarized_imported_prompts;
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
         // Validate the full journal and remember its tool IDs before using a summary for the model.
         if self.provider.uses_saved_history_checkpoints()
-            && let Some((first_retained, summary)) = checkpoint
+            && let Some(ReplayCheckpoint {
+                first_retained,
+                summary,
+                summarized_prompts: saved_count,
+            }) = checkpoint
             && first_retained < history.len()
         {
             let mut replay = vec![TurnEvent::HistoryCheckpoint { content: summary }.to_message()];
@@ -362,10 +421,39 @@ impl TurnCoordinator<'_> {
             if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
                 replay.pop();
                 history = replay;
+                prompts.retain_mut(|(index, _)| {
+                    if *index < first_retained {
+                        return false;
+                    }
+                    *index = *index - first_retained + 1;
+                    true
+                });
+                summarized_prompts = saved_count;
             }
         }
-        let current_prompt = history.len();
+        let mut current_prompt = history.len();
+        let mut can_compact = !prompts.is_empty()
+            && matches!(
+                user,
+                TurnEvent::User { .. } | TurnEvent::UploadedUser { .. }
+            );
         self.persist(&mut history, user, deadline).await?;
+        let schemas: Vec<_> = if tools.is_empty() {
+            Vec::new()
+        } else {
+            self.config
+                .tools
+                .iter()
+                .filter(|tool| !tool.compatibility_only)
+                .map(|tool| {
+                    json!({"type": "function", "function": {
+                        "name": tool.name.replace('.', "_"),
+                        "description": tool.description,
+                        "parameters": tool_schema_depth::prune(&tool.parameters),
+                    }})
+                })
+                .collect()
+        };
         let mut unreported_input_budget = f64::INFINITY;
         let mut total_calls = 0;
         let mut steering_head = None;
@@ -418,24 +506,48 @@ impl TurnCoordinator<'_> {
                         .await?;
                 }
             }
-            let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
-            if !tools.is_empty() {
-                let schemas: Vec<_> = self
-                    .config
-                    .tools
-                    .iter()
-                    .filter(|tool| !tool.compatibility_only)
-                    .map(|tool| {
-                        json!({"type": "function", "function": {
-                            "name": tool.name.replace('.', "_"),
-                            "description": tool.description,
-                            "parameters": tool_schema_depth::prune(&tool.parameters),
-                        }})
-                    })
-                    .collect();
-                if !schemas.is_empty() {
-                    body["tools"] = Value::Array(schemas);
+            if can_compact
+                && let Some(compaction) = self.provider.compact_history(
+                    CompactionInput {
+                        messages: &history,
+                        tools: &schemas,
+                        prompts: &prompts,
+                        current_prompt,
+                        summarized_prompts,
+                        model: &self.config.model,
+                    },
+                    &context.cancellation,
+                )
+            {
+                can_compact = false;
+                bounded(
+                    self.persistence.check_authority(),
+                    &context.cancellation,
+                    deadline,
+                )
+                .await?
+                .map_err(TurnError::Persistence)?;
+                if let Some(checkpoint) =
+                    bounded(compaction, &context.cancellation, deadline).await?
+                {
+                    let mut replay = vec![json!({"role":"system", "content":checkpoint.summary})];
+                    replay.extend_from_slice(&history[checkpoint.first_retained..]);
+                    if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
+                        current_prompt = current_prompt - checkpoint.first_retained + 1;
+                        bounded(
+                            self.persistence
+                                .save_history_checkpoint(checkpoint, context.cancellation.clone()),
+                            &context.cancellation,
+                            deadline,
+                        )
+                        .await?;
+                        history = replay;
+                    }
                 }
+            }
+            let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
+            if !schemas.is_empty() {
+                body["tools"] = json!(schemas);
             }
             if serde_json::to_vec(&body)
                 .map_err(|_| TurnError::HistoryLimit)?
@@ -1584,7 +1696,12 @@ mod tests {
             .run_with_skill_card(
                 TurnHistory {
                     messages,
-                    checkpoint: Some((3, summary.into())),
+                    checkpoint: Some(ReplayCheckpoint {
+                        first_retained: 3,
+                        summary: summary.into(),
+                        summarized_prompts: 1,
+                    }),
+                    ..TurnHistory::new(Vec::new())
                 },
                 TurnEvent::User {
                     content: "Read again".into(),

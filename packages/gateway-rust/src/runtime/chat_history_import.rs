@@ -2,8 +2,10 @@
 //! exact session, owner and message triples from a stopped database can seed a
 //! model turn. A later unregistered row still fails the normal admission check.
 use super::{
-    application::ApplicationError as Error, chat_projection::has_foreign_history,
-    chat_recovery::excerpt, chat_turn::TurnEvent,
+    application::ApplicationError as Error,
+    chat_projection::has_foreign_history,
+    chat_recovery::excerpt,
+    chat_turn::{TurnEvent, TurnHistory},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -99,7 +101,13 @@ pub(super) fn run(db: &mut Connection, apply: bool) -> Result<Value, Error> {
             // Validate timestamp and bounded history decoding before registering
             // any rows. No tool or provider is invoked during this operation.
             stamp(&tx, &session, false)?;
-            read_history(&tx, &owner, &session, false, &mut Vec::new())?;
+            read_history(
+                &tx,
+                &owner,
+                &session,
+                false,
+                &mut TurnHistory::new(Vec::new()),
+            )?;
             if apply {
                 let inserted = tx.execute(
                     "INSERT INTO rust_chat_imports(session_id,owner_id,message_id)
@@ -152,6 +160,16 @@ pub(super) struct Checkpoint {
     pub(super) first: String,
     stamp: String,
     pub(super) summary: String,
+    pub(super) summarized_prompts: u64,
+}
+
+pub(super) const MAX_SUMMARIZED_PROMPTS: u64 = 9_007_199_254_740_991;
+
+pub(super) fn valid_summary(text: &str) -> bool {
+    text.starts_with("[conversation-summary]\n")
+        && text.ends_with("\n[/conversation-summary]")
+        && text.len() <= 384 * 1024
+        && text.encode_utf16().count() <= 256_000
 }
 
 pub(super) fn checkpoint(
@@ -182,6 +200,7 @@ pub(super) fn checkpoint(
                 first: r.get(0)?,
                 stamp: r.get(1)?,
                 summary: r.get(2)?,
+                summarized_prompts: 0,
             })
         })
         .optional()?
@@ -192,23 +211,20 @@ pub(super) fn checkpoint(
         let Some(count) = value["summarizedPrompts"].as_u64() else {
             return Ok(None);
         };
-        if count > 9007199254740991 {
+        if count > MAX_SUMMARIZED_PROMPTS {
             return Ok(None);
         }
+        item.summarized_prompts = count;
         item.summary = value["summary"].as_str().unwrap_or_default().into();
     }
-    Ok((item.summary.starts_with("[conversation-summary]\n")
-        && item.summary.ends_with("\n[/conversation-summary]")
-        && item.summary.encode_utf16().count() <= 256000
-        && item.summary.len() <= 384 * 1024)
-        .then_some(item))
+    Ok(valid_summary(&item.summary).then_some(item))
 }
 
 pub(super) fn load(
     db: &Connection,
     owner: &str,
     session: &str,
-    history: &mut Vec<TurnEvent>,
+    history: &mut TurnHistory<TurnEvent>,
 ) -> Result<(), Error> {
     if installed(db)?
         && db.query_row(
@@ -229,7 +245,7 @@ fn read_history(
     owner: &str,
     session: &str,
     registered: bool,
-    history: &mut Vec<TurnEvent>,
+    history: &mut TurnHistory<TurnEvent>,
 ) -> Result<(), Error> {
     let anchor = checkpoint(db, owner, session, registered)?;
     let mut sql = String::from(
@@ -269,7 +285,13 @@ fn read_history(
         let text: String = row.get(2)?;
         let content = excerpt(&text, 65536);
         truncated |= content.len() != text.len();
-        if row.get::<_, String>(1)? == "user" {
+        let user = row.get::<_, String>(1)? == "user";
+        let prompt_id = if user {
+            Some(row.get::<_, String>(0)?)
+        } else {
+            None
+        };
+        if user {
             group.push(TurnEvent::User {
                 content: content.into(),
             });
@@ -293,16 +315,22 @@ fn read_history(
             break;
         }
         remaining -= encoded;
-        groups.push(group);
+        groups.push((prompt_id, group));
     }
     if let Some(anchor) = anchor {
-        history.push(TurnEvent::HistoryCheckpoint {
+        history.summarized_imported_prompts = anchor.summarized_prompts;
+        history.messages.push(TurnEvent::HistoryCheckpoint {
             content: anchor.summary,
         });
     }
     if truncated {
-        history.push(TurnEvent::HistoryCheckpoint{content:"Earlier messages or long entries were shortened for model context. The original conversation remains in chat history.".into()});
+        history.messages.push(TurnEvent::HistoryCheckpoint{content:"Earlier messages or long entries were shortened for model context. The original conversation remains in chat history.".into()});
     }
-    history.extend(groups.into_iter().rev().flatten());
+    for (prompt_id, group) in groups.into_iter().rev() {
+        if let Some(id) = prompt_id {
+            history.prompts.push((history.messages.len(), id));
+        }
+        history.messages.extend(group);
+    }
     Ok(())
 }
