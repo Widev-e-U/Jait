@@ -107,8 +107,7 @@ fn check(raw: &Map<String, Value>) -> Result<(), String> {
                 return Err("json path must be a project-relative file".into());
             }
             if let Some(schema) = raw.get("schema") {
-                let mut nodes = 0;
-                json_schema(schema, "schema", 0, &mut nodes)?;
+                crate::services::plan_json::validate_schema(schema)?;
             }
         }
         Some("review") => review(raw)?,
@@ -190,80 +189,4 @@ fn review(raw: &Map<String, Value>) -> Result<(), String> {
         }
     }
     model_error(raw.get("model"), raw.get("backend"), true).map_or(Ok(()), Err)
-}
-
-fn json_schema(value: &Value, path: &str, depth: usize, nodes: &mut usize) -> Result<(), String> {
-    *nodes += 1;
-    if *nodes > 200 {
-        return Err("schema has more than 200 nodes".into());
-    }
-    if depth > 8 {
-        return Err("schema is nested deeper than 8 levels".into());
-    }
-    let fields = value
-        .as_object()
-        .ok_or_else(|| format!("{path} must be an object"))?;
-    for (field, entry) in fields {
-        match field.as_str() {
-            "type" => {
-                const TYPES: [&str; 7] = [
-                    "object", "array", "string", "number", "integer", "boolean", "null",
-                ];
-                if !entry.as_str().is_some_and(|entry| TYPES.contains(&entry)) {
-                    return Err(format!("{path}.type must be one of {}", TYPES.join(", ")));
-                }
-            }
-            "required" => {
-                if !entry.as_array().is_some_and(|names| {
-                    names.len() <= 100
-                        && names.iter().all(|name| {
-                            name.as_str()
-                                .is_some_and(|name| name.encode_utf16().count() <= 200)
-                        })
-                }) {
-                    return Err(format!(
-                        "{path}.required must be an array of at most 100 property names"
-                    ));
-                }
-            }
-            "properties" => {
-                let properties = entry
-                    .as_object()
-                    .ok_or_else(|| format!("{path}.properties must be an object"))?;
-                for (name, child) in properties {
-                    json_schema(
-                        child,
-                        &format!("{path}.properties.{name}"),
-                        depth + 1,
-                        nodes,
-                    )?;
-                }
-            }
-            "items" => json_schema(entry, &format!("{path}.items"), depth + 1, nodes)?,
-            "enum" => {
-                if !entry.as_array().is_some_and(|entries| {
-                    (1..=50).contains(&entries.len())
-                        && entries
-                            .iter()
-                            .all(|entry| !entry.is_array() && !entry.is_object())
-                }) {
-                    return Err(format!(
-                        "{path}.enum must list 1-50 strings, numbers, booleans or null"
-                    ));
-                }
-            }
-            "minItems" | "maxItems" | "minLength" | "maxLength" | "minimum" | "maximum" => {
-                let Some(number) = entry.as_f64() else {
-                    return Err(format!("{path}.{field} must be a number"));
-                };
-                if !matches!(field.as_str(), "minimum" | "maximum")
-                    && (number < 0.0 || number.fract() != 0.0)
-                {
-                    return Err(format!("{path}.{field} must be a non-negative integer"));
-                }
-            }
-            _ => return Err(format!("{path}.{field} is not a supported keyword")),
-        }
-    }
-    Ok(())
 }

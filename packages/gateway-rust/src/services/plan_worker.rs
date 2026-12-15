@@ -361,6 +361,15 @@ impl PlanWorker {
                     self.run_verification_artifact(attempt.clone(), artifact_path)
                         .await
                 }
+                VerificationCheck::Json { json_path, schema } => {
+                    self.run_verification_json(
+                        attempt.clone(),
+                        json_path,
+                        schema.clone(),
+                        cancelled,
+                    )
+                    .await
+                }
             }
             .unwrap_or_else(|message| ToolResult::message(false, message));
             if cancelled.is_cancelled() {
@@ -436,12 +445,7 @@ impl PlanWorker {
     ) -> Result<ToolResult, String> {
         let path = normalize_gate_path(raw_path)
             .ok_or_else(|| "gate path must be a repository-relative file".to_owned())?;
-        let root = self
-            .database
-            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?))
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "an owned gateway-local repository is required".to_owned())?;
+        let root = self.verification_root(attempt).await?;
         let missing = |_| "artifact could not be verified".to_owned();
         let root = tokio::fs::canonicalize(root).await.map_err(missing)?;
         let file = tokio::fs::canonicalize(root.join(&path))
@@ -461,6 +465,42 @@ impl PlanWorker {
             true,
             "artifact file exists in the repository",
         ))
+    }
+
+    async fn verification_root(
+        &self,
+        attempt: Arc<TextAttempt>,
+    ) -> Result<std::path::PathBuf, String> {
+        self.database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?))
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "an owned gateway-local repository is required".to_owned())
+    }
+
+    async fn run_verification_json(
+        &self,
+        attempt: Arc<TextAttempt>,
+        path: &str,
+        schema: Option<Value>,
+        cancelled: &ProcessCancellation,
+    ) -> Result<ToolResult, String> {
+        let path = normalize_gate_path(path)
+            .filter(|path| !path.contains(['*', '?']))
+            .ok_or_else(|| "gate path must be a repository-relative file".to_owned())?;
+        let root = self.verification_root(attempt).await?;
+        if cancelled.is_cancelled() {
+            return Err(WORKER_STOPPED.into());
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            super::plan_json::verify_file(&root, &path, schema.as_ref())
+        });
+        let result = tokio::select! {
+            biased;
+            () = cancelled.wait_cancelled() => return Err(WORKER_STOPPED.into()),
+            result = read => result.map_err(|_| "json gate could not be verified".to_owned())?,
+        };
+        result.map(|detail| ToolResult::message(true, detail))
     }
 
     async fn run_verification_command(

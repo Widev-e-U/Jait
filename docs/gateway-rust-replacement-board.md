@@ -659,12 +659,16 @@ separately.
 
 The native text worker retains the task's explicit Jait backend and model in
 its durable run definition. A check-only task runs its gates under the same
-attempt admission and cancellation controls. Its artifact checks use the owned
-repository, and command gates keep their separate consent step. The composed
-fixtures exercise a task model that differs from the owner's default and an
-artifact check in a gateway with no model credentials configured.
+attempt admission and cancellation controls. JSON gates validate bounded files
+against the workflow schema from the owned repository. The native gate uses
+scoped file handles on Linux and Windows, so the file must meet the existing
+regular, single-link file checks at open time. Command gates keep their separate
+consent step. The composed fixtures cover an explicit model override and
+check-only artifact and JSON gates in a gateway with no model credentials.
 [TypeScript worker selection](../packages/gateway/src/services/orchestration/in-process-agent.ts) ·
 [TypeScript check-only worker](../packages/gateway/src/services/orchestration/orchestrator.ts) ·
+[TypeScript file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts) ·
+[Rust scoped files](../packages/gateway-rust/src/security/scoped_file.rs) ·
 [Rust composed fixtures](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
 Plan apply and cleanup share the owner, local checkout, and finished-run checks

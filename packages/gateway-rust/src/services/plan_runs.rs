@@ -151,6 +151,11 @@ pub(super) enum VerificationCheck {
     Artifact {
         artifact_path: String,
     },
+    Json {
+        json_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<Value>,
+    },
 }
 
 fn required_gate() -> bool {
@@ -460,9 +465,23 @@ fn parse_nested_gate(
                     format!("gate {id:?}: artifact path must be a project-relative file")
                 })?,
         },
+        Some("json") => {
+            let json_path = check
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(normalize_gate_path)
+                .filter(|path| !path.contains(['*', '?']))
+                .ok_or_else(|| format!("gate {id:?}: json path must be a project-relative file"))?;
+            let schema = check.get("schema").cloned();
+            if let Some(schema) = &schema {
+                super::plan_json::validate_schema(schema)
+                    .map_err(|error| format!("gate {id:?}: {error}"))?;
+            }
+            VerificationCheck::Json { json_path, schema }
+        }
         _ => {
             return Err(format!(
-                "gate {id:?}: only command and artifact checks are supported"
+                "gate {id:?}: only command, artifact and json checks are supported"
             ));
         }
     };

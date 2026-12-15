@@ -2419,6 +2419,29 @@ async fn approved_check_only_plan_does_not_require_a_model_through_the_binary() 
         .build()
         .unwrap();
     let owner = gateway.register_user(&client, "owner", None).await;
+    let root = gateway.directory.join("checks");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("notes.txt"), "Fixture notes").unwrap();
+    const SCOPED_JSON: bool = cfg!(any(target_os = "linux", windows));
+    let mut verification = vec![
+        json!({"id":"notes","label":"Check notes","check":{"kind":"artifact","path":"notes.txt"}}),
+    ];
+    if SCOPED_JSON {
+        std::fs::write(root.join("meta.json"), br#"{"ready":true,"count":1}"#).unwrap();
+        verification.extend([
+            json!({"id":"json","label":"Check metadata","check":{"kind":"json","path":"meta.json",
+                "schema":{"type":"object","required":["ready"],"properties":{"ready":{"type":"boolean"},"count":{"enum":[1.0]}}}}}),
+            json!({"id":"wrong-type","label":"Reject a mismatched field","required":false,"check":{"kind":"json","path":"meta.json",
+                "schema":{"properties":{"ready":{"type":"number"}}}}}),
+        ]);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let outside = gateway.directory.join("outside.json");
+        std::fs::write(&outside, br#"{"ready":true}"#).unwrap();
+        std::os::unix::fs::symlink(outside, root.join("outside.json")).unwrap();
+        verification.push(json!({"id":"external","label":"Reject external metadata","required":false,"check":{"kind":"json","path":"outside.json"}}));
+    }
     let request = |path: String, body: Option<Value>| {
         let client = client.clone();
         let owner = owner.clone();
@@ -2442,17 +2465,21 @@ async fn approved_check_only_plan_does_not_require_a_model_through_the_binary() 
     };
     let repo = request(
         "/api/repos".into(),
-        Some(json!({"name":"Check fixture","localPath":gateway.directory})),
+        Some(json!({"name":"Check fixture","localPath":root})),
     )
     .await;
     let repo_id = repo["repo"]["id"].as_str().unwrap();
-    let plan = request(format!("/api/repos/{repo_id}/plans"), Some(json!({
-        "title":"Check artifact",
-        "tasks":[{"id":"check","title":"Check","status":"approved",
-            "worker":{"kind":"none"},"resources":{"reads":["notes.txt"]},
-            "verification":[{"id":"notes","label":"Check notes","check":{"kind":"artifact","path":"notes.txt"}}],
-        }],
-    }))).await;
+    let plan = request(
+        format!("/api/repos/{repo_id}/plans"),
+        Some(json!({
+            "title":"Check artifact",
+            "tasks":[{"id":"check","title":"Check","status":"approved",
+                "worker":{"kind":"none"},"resources":{"reads":["."]},
+                "verification":verification,
+            }],
+        })),
+    )
+    .await;
     let plan_id = plan["plan"]["id"].as_str().unwrap();
     let started = request(format!("/api/plans/{plan_id}/runs"), Some(json!({}))).await;
     assert_eq!(started["run"]["tasks"][0]["workerLabel"], "none");
@@ -2480,6 +2507,22 @@ async fn approved_check_only_plan_does_not_require_a_model_through_the_binary() 
     );
     assert_eq!(history["attempts"][0]["verification"][0]["gateId"], "notes");
     assert_eq!(history["attempts"][0]["verification"][0]["passed"], true);
+    let gates = history["attempts"][0]["verification"].as_array().unwrap();
+    if SCOPED_JSON {
+        assert_eq!(gates[1]["gateId"], "json");
+        assert_eq!(gates[1]["passed"], true);
+        assert_eq!(gates[2]["passed"], false);
+        assert_eq!(
+            gates[2]["detail"],
+            "meta.json does not satisfy the schema: $.ready should be number, found boolean"
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(gates[3]["gateId"], "external");
+        assert_eq!(gates[3]["passed"], false);
+        assert_eq!(gates[3]["detail"], "file resolves outside the repository");
+    }
 }
 
 #[tokio::test]

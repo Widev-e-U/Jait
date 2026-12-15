@@ -16,6 +16,7 @@ pub mod meeting_recordings;
 pub mod meeting_worker;
 mod plan_dag;
 pub(crate) mod plan_draft;
+mod plan_json;
 pub mod plan_runs;
 pub(crate) mod plan_templates;
 pub mod plan_worker;
