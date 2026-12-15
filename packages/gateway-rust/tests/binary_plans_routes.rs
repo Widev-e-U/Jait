@@ -2412,6 +2412,77 @@ async fn meeting_jobs_review_retry_and_resume_through_the_binary() {
 }
 
 #[tokio::test]
+async fn approved_check_only_plan_does_not_require_a_model_through_the_binary() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = gateway.register_user(&client, "owner", None).await;
+    let request = |path: String, body: Option<Value>| {
+        let client = client.clone();
+        let owner = owner.clone();
+        let url = format!("{}{path}", gateway.base);
+        async move {
+            let request = match body {
+                Some(body) => client.post(url).json(&body),
+                None => client.get(url),
+            };
+            request
+                .bearer_auth(owner)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let repo = request(
+        "/api/repos".into(),
+        Some(json!({"name":"Check fixture","localPath":gateway.directory})),
+    )
+    .await;
+    let repo_id = repo["repo"]["id"].as_str().unwrap();
+    let plan = request(format!("/api/repos/{repo_id}/plans"), Some(json!({
+        "title":"Check artifact",
+        "tasks":[{"id":"check","title":"Check","status":"approved",
+            "worker":{"kind":"none"},"resources":{"reads":["notes.txt"]},
+            "verification":[{"id":"notes","label":"Check notes","check":{"kind":"artifact","path":"notes.txt"}}],
+        }],
+    }))).await;
+    let plan_id = plan["plan"]["id"].as_str().unwrap();
+    let started = request(format!("/api/plans/{plan_id}/runs"), Some(json!({}))).await;
+    assert_eq!(started["run"]["tasks"][0]["workerLabel"], "none");
+    let run_id = started["run"]["id"].as_str().unwrap();
+    let run = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let view = request(format!("/api/plan-runs/{run_id}"), None).await;
+            if view["run"]["status"] != "running" {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the check-only task should finish without a provider");
+    assert_eq!(run["run"]["status"], "passed", "{run}");
+    let history = request(
+        format!("/api/plan-runs/{run_id}/tasks/check/attempts"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history["attempts"][0]["result"]["summary"],
+        "check-only task: no agent ran; the gates decide"
+    );
+    assert_eq!(history["attempts"][0]["verification"][0]["gateId"], "notes");
+    assert_eq!(history["attempts"][0]["verification"][0]["passed"], true);
+}
+
+#[tokio::test]
 async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use reqwest::Method as M;
@@ -2428,9 +2499,14 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
             let block_initial_crash_request = block_initial_crash_request.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer fixture-workflow-key");
-                assert_eq!(body["model"], "fixture-workflow-model");
                 assert!(body.get("tools").is_none());
                 let task: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let expected_model = if task["taskId"] == "finish" {
+                    "fixture-task-model"
+                } else {
+                    "fixture-workflow-model"
+                };
+                assert_eq!(body["model"], expected_model);
                 requests.send(task.clone()).await.unwrap();
                 if task["title"] == "Hold"
                     || (task["taskId"] == "crash"
@@ -2695,6 +2771,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(invalid["issues"][0]["code"], "invalid_verification");
     let finish = create_plan(json!({
         "id":"finish", "title":"Finish", "status":"approved", "description":"Summarize text", "resources":{},
+        "worker":{"kind":"jait","backend":"openai","model":"fixture-task-model"},
         "verification":[
             {"kind":"command", "label":"repo check", "command":verification_command},
             {"id":"optional-check", "label":"Optional check", "required":false,
@@ -2760,6 +2837,10 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(started["message"], "Plan run started");
     assert_eq!(started["data"]["maxWorkers"], 3);
     assert_eq!(started["data"]["originSessionId"], owner_session);
+    assert_eq!(
+        started["data"]["tasks"][0]["workerLabel"],
+        "jait:fixture-task-model"
+    );
     let finish_id = started["data"]["id"].as_str().unwrap();
     let finished_run = format!("/api/plan-runs/{finish_id}");
     // This arrives while the first fixture response is still pending, so cancelling

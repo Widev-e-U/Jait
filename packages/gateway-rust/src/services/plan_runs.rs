@@ -2,6 +2,7 @@
 use super::plan_dag::{topological_order, valid_task_id};
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
+    jait_models::JaitBackend,
     plans::PlanService,
     repositories::RepositoryService,
 };
@@ -161,6 +162,28 @@ fn default_gate_timeout() -> u64 {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum TextWorker {
+    Jait {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<JaitBackend>,
+    },
+    #[serde(rename = "none")]
+    CheckOnly,
+}
+
+impl Default for TextWorker {
+    fn default() -> Self {
+        Self::Jait {
+            model: None,
+            backend: None,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TextTask {
     pub id: String,
@@ -177,6 +200,8 @@ pub(super) struct TextTask {
     pub claims: TaskClaims,
     #[serde(default)]
     pub verification: Vec<VerificationGate>,
+    #[serde(default)]
+    pub worker: TextWorker,
 }
 
 fn default_task_timeout() -> u64 {
@@ -557,12 +582,24 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             "timeoutSeconds must be an integer from 1 to 86400".into(),
         ));
     };
-    if !task
-        .get("worker")
-        .is_none_or(|worker| worker["kind"] == "jait")
-    {
-        return Err(CreateRun::Unsupported);
-    }
+    let worker = match task.get("worker") {
+        None => TextWorker::default(),
+        Some(worker) if worker["kind"] == "jait" => {
+            if let Some(message) =
+                super::plan_draft::model_error(worker.get("model"), worker.get("backend"), false)
+            {
+                return Err(invalid(
+                    "invalid_worker",
+                    Some(id),
+                    format!("worker {message}"),
+                ));
+            }
+            serde_json::from_value(worker.clone())
+                .map_err(|_| invalid("invalid_worker", Some(id), "invalid Jait worker".into()))?
+        }
+        Some(worker) if worker["kind"] == "none" => TextWorker::CheckOnly,
+        Some(_) => return Err(CreateRun::Unsupported),
+    };
     let priority = match task.get("priority") {
         None => 0,
         Some(p) => match p.as_i64().filter(|p| (-10..=10).contains(p)) {
@@ -644,6 +681,25 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         }
     };
     let verification = parse_verification(task.get("verification"), id)?;
+    if matches!(worker, TextWorker::CheckOnly) {
+        if !claims.writes.is_empty() || !task.contains_key("resources") {
+            return Err(invalid("invalid_worker", Some(id), "worker none runs no agent, so it cannot declare writes; use reads for the files its gates check".into()));
+        }
+        if task.contains_key("tools") {
+            return Err(invalid(
+                "invalid_tools",
+                Some(id),
+                "tools cannot be set for a none worker".into(),
+            ));
+        }
+        if verification.is_empty() {
+            return Err(invalid(
+                "missing_verification",
+                Some(id),
+                "every task needs at least one verification gate".into(),
+            ));
+        }
+    }
     Ok((
         TextTask {
             id: id.into(),
@@ -654,6 +710,7 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             depends_on,
             claims,
             verification,
+            worker,
         },
         priority,
     ))
@@ -875,7 +932,6 @@ impl PlanRunStore<'_> {
             .iter()
             .map(|(task, priority)| {
                 let mut definition = json!(task);
-                definition["worker"] = json!({"kind":"jait"});
                 definition["priority"] = json!(priority);
                 definition
             })

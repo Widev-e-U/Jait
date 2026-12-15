@@ -312,7 +312,7 @@ impl PlanRunTools {
             }
             CreateRun::Unsupported => Err(PlanRunMutationError::new(
                 501,
-                "Native plan execution currently supports Jait workers only",
+                "Native plan execution currently supports Jait and check-only workers",
             )),
             CreateRun::Full => Err(PlanRunMutationError::new(503, "The plan run queue is full")),
         }

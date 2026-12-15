@@ -426,7 +426,11 @@ fn read_worker(
     }
 }
 
-fn model_error(model: Option<&Value>, backend: Option<&Value>, review: bool) -> Option<String> {
+pub(super) fn model_error(
+    model: Option<&Value>,
+    backend: Option<&Value>,
+    review: bool,
+) -> Option<String> {
     if model.is_none() && backend.is_none() {
         return None;
     }

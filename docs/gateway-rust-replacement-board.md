@@ -657,6 +657,16 @@ separately.
 [Native run parser](../packages/gateway-rust/src/services/plan_runs.rs) ·
 [Rust composed fixture](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
+The native text worker retains the task's explicit Jait backend and model in
+its durable run definition. A check-only task runs its gates under the same
+attempt admission and cancellation controls. Its artifact checks use the owned
+repository, and command gates keep their separate consent step. The composed
+fixtures exercise a task model that differs from the owner's default and an
+artifact check in a gateway with no model credentials configured.
+[TypeScript worker selection](../packages/gateway/src/services/orchestration/in-process-agent.ts) ·
+[TypeScript check-only worker](../packages/gateway/src/services/orchestration/orchestrator.ts) ·
+[Rust composed fixtures](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
 Plan apply and cleanup share the owner, local checkout, and finished-run checks
 across HTTP and chat tools. The web Plan panel reads the worktree paths in
 `cleanup.kept` after apply and `kept` after cleanup. Rust returns these lists and

@@ -2,7 +2,9 @@
 use super::{
     jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
     jait_models::JaitBackend,
-    plan_runs::{PlanRunStore, TextAttempt, TextOutcome, VerificationCheck, normalize_gate_path},
+    plan_runs::{
+        PlanRunStore, TextAttempt, TextOutcome, TextWorker, VerificationCheck, normalize_gate_path,
+    },
     users::UserService,
 };
 use crate::{
@@ -239,7 +241,13 @@ impl PlanWorker {
                 if !PlanRunStore(db).text_attempt_admitted(&owned)? {
                     return Ok(None);
                 }
-                Ok(Some(UserService::new(db).get_settings(&owned.owner)?))
+                let settings = match &owned.task.worker {
+                    TextWorker::Jait { .. } => {
+                        Some(UserService::new(db).get_settings(&owned.owner)?)
+                    }
+                    TextWorker::CheckOnly => None,
+                };
+                Ok(Some(settings))
             })
             .await;
         let settings = match configured {
@@ -247,11 +255,25 @@ impl PlanWorker {
             Ok(_) => return TextOutcome::Interrupted(WORKER_STOPPED),
             Err(_) => return TextOutcome::Interrupted(WORKER_FAILED),
         };
-        if settings.chat_provider != "jait"
-            || settings
-                .api_keys
-                .get("JAIT_CHAT_PROVIDER")
-                .is_some_and(|provider| provider == "acp")
+        let TextWorker::Jait { model, backend } = &attempt.task.worker else {
+            let report = json!({
+                "taskId":attempt.task.id, "attemptId":attempt.id, "status":"completed",
+                "summary":"check-only task: no agent ran; the gates decide",
+                "changedFiles":[], "artifacts":[], "followUps":[],
+            });
+            return self
+                .run_verification_gates(attempt, report, cancelled, "")
+                .await;
+        };
+        let Some(settings) = settings else {
+            return TextOutcome::Interrupted(WORKER_FAILED);
+        };
+        if model.is_none()
+            && (settings.chat_provider != "jait"
+                || settings
+                    .api_keys
+                    .get("JAIT_CHAT_PROVIDER")
+                    .is_some_and(|provider| provider == "acp"))
         {
             return TextOutcome::Interrupted(WORKER_FAILED);
         }
@@ -259,8 +281,8 @@ impl PlanWorker {
         let Ok(model) = resolve_jait_llm_config(ResolveJaitLlmOptions {
             config: &JaitLlmConfig::from_environment(),
             api_keys: &api_keys,
-            requested_model: settings.selected_model.as_deref(),
-            jait_backend: JaitBackend::parse(&settings.jait_backend),
+            requested_model: model.as_deref().or(settings.selected_model.as_deref()),
+            jait_backend: backend.or_else(|| JaitBackend::parse(&settings.jait_backend)),
             strict_model: true,
         }) else {
             return TextOutcome::Interrupted(WORKER_FAILED);
