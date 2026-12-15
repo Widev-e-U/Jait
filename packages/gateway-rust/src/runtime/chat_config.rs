@@ -1,7 +1,7 @@
 //! Explicit model-only migration activation. Tool registries/sandboxes stay separate.
 use super::{
     application::ApplicationError,
-    chat_turn::{TurnConfig, TurnProvider, TurnTools},
+    chat_turn::{TurnConfig, TurnProvider, TurnRounds, TurnTools},
 };
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -153,7 +153,7 @@ impl ChatFactory for ChatConfiguration {
                 config: TurnConfig {
                     model: self.model.clone(),
                     tools: vec![],
-                    max_rounds: 4,
+                    rounds: TurnRounds::Bounded(4),
                     max_tool_calls: 4,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 16 * 1024,

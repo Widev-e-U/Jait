@@ -2744,6 +2744,127 @@ async fn run_native_retry_failure(mode: NativeRetryFailure) {
     model.abort();
 }
 
+#[tokio::test]
+async fn native_chat_continues_across_tool_round_checkpoints() {
+    use axum::{Json, Router, response::IntoResponse, routing::post};
+
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let observed = observed.clone();
+            async move {
+                if body["stream"] != true {
+                    return Json(json!({"choices":[{"message":{"content":"Checked fixture"}}]}))
+                        .into_response();
+                }
+                let round = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|message| message["role"] == "tool")
+                    .count();
+                observed.send(body).unwrap();
+                let frame = if round < 5 {
+                    json!({"choices":[{"delta":{"tool_calls":[{
+                        "index":0,"id":format!("checkpoint-{round}"),"type":"function",
+                        "function":{"name":"file_read","arguments":"{\"path\":\"notes.txt\"}"},
+                    }]},"finish_reason":"tool_calls"}]})
+                } else {
+                    json!({"choices":[{"delta":{"content":"Review done"},"finish_reason":"stop"}]})
+                };
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let gateway = Gateway::start_with(|command, _| {
+        command.env("JAIT_MAX_ROUNDS", "3");
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    client
+        .patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{
+            "OPENAI_BASE_URL":model_base, "OPENAI_API_KEY":"test-key", "JAIT_MAX_ROUNDS":"2",
+        }}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let stream = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"clientMessageId":"review","content":"Read the notes."}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(stream.contains("Review done"), "{stream}");
+    assert!(!stream.contains(r#""hit_max_rounds":true"#), "{stream}");
+    assert!(!stream.contains("[AUTONOMOUS CHECKPOINT]"));
+
+    let requests: Vec<_> = std::iter::from_fn(|| requests.try_recv().ok()).collect();
+    assert_eq!(requests.len(), 6);
+    for (round, request) in requests.iter().enumerate() {
+        let messages = request["messages"].as_array().unwrap();
+        let checkpoints: Vec<_> = messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| {
+                message["role"] == "system"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|content| content.starts_with("[AUTONOMOUS CHECKPOINT]"))
+            })
+            .collect();
+        assert_eq!(checkpoints.len(), usize::from(round >= 2), "round {round}");
+        if let Some((index, _)) = checkpoints.first() {
+            let previous_call = 2 * (round / 2) - 1;
+            assert_eq!(
+                messages[index - 1]["tool_call_id"],
+                format!("checkpoint-{previous_call}")
+            );
+        }
+    }
+    let last = requests.last().unwrap()["messages"].as_array().unwrap();
+    assert!(
+        last.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("binary-policy-marker")
+    );
+    let history = client
+        .get(format!("{}/api/sessions/{session}/messages", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(history.contains("Review done"));
+    assert!(!history.contains("[AUTONOMOUS CHECKPOINT]"));
+    model.abort();
+}
+
 async fn prepare_native_chat(
     client: &reqwest::Client,
     gateway: &Gateway,
