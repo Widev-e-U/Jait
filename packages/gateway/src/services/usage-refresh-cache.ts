@@ -6,6 +6,10 @@ export class UsageRefreshCache<T> {
 
   constructor(private readonly now = Date.now) {}
 
+  invalidate(key: string): void {
+    this.entries.delete(key);
+  }
+
   run(key: string, load: () => Promise<T>, options: {
     force?: boolean; failed?: (value: T) => boolean; retryAt?: (value: T) => number | undefined;
   } = {}): Promise<T> {

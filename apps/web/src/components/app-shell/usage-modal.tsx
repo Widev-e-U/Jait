@@ -2,7 +2,7 @@ import { subscribeGatewayEvents } from '@/lib/gateway-events'
 /**
  * Live provider subscription usage, grouped by configured provider profile.
  */
-import type { OllamaUsageSetup } from '@jait/shared'
+import { isCodexUsageConnectionError, type OllamaUsageSetup } from '@jait/shared'
 import { OllamaUsageSetupPanel } from './ollama-usage-setup'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { CircleAlert, Loader2, RefreshCw } from 'lucide-react'
@@ -229,6 +229,8 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
   const resetCredits = describeResetCredits(profile.quotas.find((quota) => quota.resetCredits)?.resetCredits)
   const hasGroups = profile.quotas.some((quota) => Boolean(quota.groupName))
   const groupedQuotas = hasGroups ? groupQuotas(profile.quotas) : null
+  const codexUnavailable = profile.providerType === 'codex' &&
+    (isCodexUsageConnectionError(profile.error) || profile.error === 'Codex usage request timed out')
 
   return (
     <div className="space-y-4" aria-busy={refreshing || undefined}>
@@ -277,8 +279,12 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
         )}
       </div>
 
-      {profile.error && profile.quotas.length > 0 && (
-        <p role="status" className="text-sm text-destructive">Could not refresh usage: {profile.error}</p>
+      {!refreshing && profile.error && profile.quotas.length > 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {codexUnavailable
+            ? 'Couldn’t reach Codex. Showing the last reported usage.'
+            : `Refresh issue: ${profile.error}`}
+        </p>
       )}
 
       {profile.quotas.length > 0 ? (
@@ -312,7 +318,7 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
         </div>
       ) : (
         <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          {profile.error ?? (
+          {codexUnavailable ? 'Couldn’t reach Codex. Try refreshing in a moment.' : profile.error ?? (
             profile.usageSupported === false
               ? `${profile.providerLabel} does not report subscription usage to Jait, so there are no limits to show for this profile.`
               : profile.providerType === 'claude-code'
@@ -332,10 +338,6 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
       )}
       {profile.providerType === 'ollama' && !profile.error && profile.quotas.some(quota => quota.rateLimitType !== 'request_activity') && (
         <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">Connected — showing the last reported cloud usage.</p>
-      )}
-
-      {profile.error && profile.quotas.length > 0 && (
-        <p className="text-xs text-amber-600 dark:text-amber-400">Refresh issue: {profile.error}</p>
       )}
     </div>
   )

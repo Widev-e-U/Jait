@@ -123,6 +123,16 @@ describe("subscription usage summary refresh", () => {
     } finally { await app.close(); }
   });
 
+  it("does not replay a failed summary after the profile recovers", async () => {
+    const { app, request, refreshUsage } = await setup([[quota({})]]);
+    refreshUsage.mockResolvedValueOnce({ [account.id]: "Codex usage request timed out" });
+    try {
+      expect((await request("1")).json().profiles[0].error).toBeTruthy();
+      expect((await request("force", account.id)).json().profiles[0].error).toBeNull();
+      expect((await request("1")).json().profiles[0].error).toBeNull();
+    } finally { await app.close(); }
+  });
+
   it("runs a live refresh every time Refresh is pressed", async () => {
     const { app, request, refreshUsage } = await setup([[quota({})]]);
     try {

@@ -17,6 +17,7 @@ export const CHAT_HISTORY_SUMMARY_MEDIA_TYPE = "application/vnd.jait.chat-histor
 
 export type { DesktopGatewayConfig, DesktopGatewayStatus } from "./desktop-gateway.js";
 
+export { isCodexUsageConnectionError } from "./codex-usage.js";
 export type { OllamaUsageSetup } from "./ollama-usage.js";
 
 export * from "./notifications.js";
