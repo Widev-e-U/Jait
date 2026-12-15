@@ -35,6 +35,7 @@ pub struct PreviewPortRegistry(Arc<PreviewPorts>);
 
 #[derive(Default)]
 struct PreviewPorts {
+    profiles: Option<Arc<super::browser_profiles::BrowserProfileState>>,
     legacy: RwLock<HashMap<u16, HashSet<String>>>,
     #[cfg(unix)]
     managed: RwLock<HashMap<u64, (String, PreviewRfbAccess)>>,
@@ -42,6 +43,10 @@ struct PreviewPorts {
 
 pub(crate) enum LiveViewTarget {
     Loopback(u16),
+    PrivateProfile {
+        port: u16,
+        token: String,
+    },
     #[cfg(unix)]
     Managed(PreviewRfbAccess),
 }
@@ -64,6 +69,15 @@ impl Drop for ManagedLiveViewRegistration {
 }
 
 impl PreviewPortRegistry {
+    pub(crate) fn with_profiles(
+        profiles: Arc<super::browser_profiles::BrowserProfileState>,
+    ) -> Self {
+        Self(Arc::new(PreviewPorts {
+            profiles: Some(profiles),
+            ..Default::default()
+        }))
+    }
+
     pub fn register(&self, owner: &str, port: u16) {
         self.0
             .legacy
@@ -115,6 +129,16 @@ impl PreviewPortRegistry {
 
     pub(crate) fn live_target(&self, owner: &str, value: &str) -> Option<LiveViewTarget> {
         if let Some(port) = parse_port(value) {
+            // A private setup always takes precedence over stale preview grants.
+            if let Some((registered_owner, token)) = self
+                .0
+                .profiles
+                .as_ref()
+                .and_then(|p| p.viewer_credentials(port))
+            {
+                return (registered_owner == owner)
+                    .then_some(LiveViewTarget::PrivateProfile { port, token });
+            }
             return self
                 .allows(owner, port)
                 .then_some(LiveViewTarget::Loopback(port));

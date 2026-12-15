@@ -62,6 +62,7 @@ export function systemOneEnabled(apiKeys?: Record<string, string>): boolean {
 }
 
 const cache = new Map<string, { until: number; value: DecisionResponse }>();
+export const SYSTEM_ONE_COOLDOWN_MS = 15_000;
 const failures = new Map<string, number>();
 const unit = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
 
@@ -206,7 +207,7 @@ export async function evaluateDecision(
   } catch (error) {
     if (!signal?.aborted) {
       if (failures.size >= 128) failures.delete(failures.keys().next().value!);
-      failures.set(tenant, Date.now() + 15000);
+      failures.set(tenant, Date.now() + SYSTEM_ONE_COOLDOWN_MS);
     }
     if (signal?.aborted) throw new DecisionError("cancelled", "System One request cancelled.");
     if (error instanceof DecisionError) throw error;

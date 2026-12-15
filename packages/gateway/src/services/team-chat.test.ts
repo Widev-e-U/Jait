@@ -194,7 +194,9 @@ describe("persistent team coordination", () => {
     try {
       for (let i = 0; i < 4; i++) post(`Task ${i}`, `cap-${i}`, ["Developer"]);
       expect(dispatch).toHaveBeenCalledTimes(2);
-      expect(service.deliveries(owner, room.id).filter(d => d.status === "running")).toHaveLength(2);
+      const running = service.deliveries(owner, room.id).filter(d => d.status === "running");
+      expect(running).toHaveLength(2);
+      expect(service.list(owner).find(item => item.id === room.id)?.runningWorkIds?.sort()).toEqual(running.map(d => d.sessionId).sort());
       expect(service.deliveries(owner, room.id).filter(d => d.status === "queued")).toHaveLength(2);
       releases[0]!();
       await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(3));

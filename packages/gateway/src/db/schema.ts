@@ -449,6 +449,21 @@ export const messageContextMetadata = sqliteTable(
   },
 );
 
+export const chatHistoryCheckpoints = sqliteTable(
+  "chat_history_checkpoints",
+  {
+    sessionId: text("session_id").primaryKey().references(() => sessions.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    firstRetainedId: text("first_retained_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+    sourcePromptId: text("source_prompt_id").notNull().references(() => messages.id, { onDelete: "cascade" }),
+    summary: text("summary").notNull(),
+  },
+  (table) => [
+    index("idx_checkpoint_retained").on(table.firstRetainedId),
+    index("idx_checkpoint_source").on(table.sourcePromptId),
+  ],
+);
+
 // ─── Session State (per-session key-value UI/app state) ─────────────
 export const sessionState = sqliteTable(
   "session_state",

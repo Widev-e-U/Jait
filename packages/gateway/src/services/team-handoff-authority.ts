@@ -13,6 +13,11 @@ export interface TeamHandoffAuthority {
 
 export const PERSONA_SELF_CHECK_SCOPE = "thread.personaSelfCheck";
 
+// A background check has no interactive approver, even if its profile was removed.
+export function suppressAgentApprovalPrompt(hasProfile: boolean, handoff?: TeamHandoffAuthority, inherited?: TeamHandoffAuthority): boolean {
+  return hasProfile || handoff?.selfCheck === true || inherited?.selfCheck === true;
+}
+
 interface StoredTeamMessage extends TeamRoomMessage {
   handoffAuthority?: TeamHandoffAuthority;
 }

@@ -72,7 +72,51 @@ pub struct LocalPreviewDockerHost {
     pending: watch::Sender<usize>,
 }
 
+mod profiles;
+pub(crate) use profiles::DockerProfileLauncher;
+
 impl LocalPreviewDockerHost {
+    // Each caller supplies a separately authorized operation. Keep the optional
+    // private viewer credential out of argv, diagnostics and the work directory.
+    fn run_local(
+        &self,
+        args: Vec<String>,
+        timeout_ms: u64,
+        viewer_token: Option<String>,
+    ) -> BoxFuture<'static, Result<String, HostError>> {
+        let workdir = self.workdir.clone();
+        let mut argv = vec![
+            "--config".into(),
+            workdir.0.to_str().expect("validated UTF-8").into(),
+        ];
+        argv.extend(args);
+        let spec = CommandSpec {
+            program: self.executable.clone(),
+            args: argv,
+            timeout_ms: timeout_ms.min(MAX_COMMAND_MS),
+            max_buffer: MAX_BUFFER,
+        };
+        let commands = self.commands.clone();
+        Box::pin(async move {
+            let _permit = commands
+                .acquire()
+                .await
+                .expect("preview command semaphore stays open");
+            let mut command = Command::new(&spec.program);
+            command
+                .env_clear()
+                .current_dir(&workdir.0)
+                .stdin(Stdio::null());
+            if let Some(token) = viewer_token {
+                command.env("JAIT_VIEWER_TOKEN", token);
+            }
+            run_command(&spec, command)
+                .await
+                .map(|output| output.stdout)
+                .map_err(|error| HostError::Error(error.message))
+        })
+    }
+
     /// Accept only bootstrap-owned paths. Allocate a private, initially empty
     /// Docker config and working directory under the gateway-owned state path.
     pub fn new(executable: &Path, state_dir: &Path, socket: &Path) -> Result<Self, HostError> {
@@ -1677,34 +1721,7 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
                 Err(HostError::Error("Invalid preview Docker command".into()))
             });
         }
-        let workdir = self.workdir.clone();
-        let mut argv = vec![
-            "--config".into(),
-            workdir.0.to_str().expect("validated UTF-8").into(),
-        ];
-        argv.extend(args);
-        let spec = CommandSpec {
-            program: self.executable.clone(),
-            args: argv,
-            timeout_ms: timeout_ms.min(MAX_COMMAND_MS),
-            max_buffer: MAX_BUFFER,
-        };
-        let commands = self.commands.clone();
-        Box::pin(async move {
-            let _permit = commands
-                .acquire()
-                .await
-                .expect("preview command semaphore stays open");
-            let mut command = Command::new(&spec.program);
-            command
-                .env_clear()
-                .current_dir(&workdir.0)
-                .stdin(Stdio::null());
-            run_command(&spec, command)
-                .await
-                .map(|output| output.stdout)
-                .map_err(|error| HostError::Error(error.message))
-        })
+        self.run_local(args, timeout_ms, None)
     }
 
     fn supervise_preview(&self, task: BoxFuture<'static, Result<(), HostError>>) {

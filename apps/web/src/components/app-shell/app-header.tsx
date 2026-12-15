@@ -37,7 +37,6 @@ import type { ThemeMode } from '@/hooks/useAuth'
 
 interface AppHeaderProps {
   agentControl?: React.ReactNode
-  teamActivity?: React.ReactNode
   activeManagerThreads: any
   appPlatform: any
   automation: any
@@ -76,7 +75,6 @@ interface AppHeaderProps {
 export function AppHeader(props: AppHeaderProps) {
   const {
     agentControl,
-    teamActivity,
     activeManagerThreads,
     appPlatform,
     automation,
@@ -132,7 +130,7 @@ export function AppHeader(props: AppHeaderProps) {
             <header data-app-header
               className={
                 isMobile
-                  ? 'fixed mobile-header-safe-area z-40 flex items-center gap-1 px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
+                  ? 'fixed mobile-header-safe-area z-40 flex items-center justify-between px-1 h-10 rounded-2xl bg-background/70 backdrop-blur-lg shadow-lg border'
                   : `relative flex items-center gap-1 shrink-0 border-b bg-background px-2 sm:gap-2 sm:px-5 ${isDesktop ? 'h-10 !pl-[0.8rem]' : 'h-10'}`
               }
               data-tauri-drag-region={hasCustomTitleBar || undefined}
@@ -142,7 +140,7 @@ export function AppHeader(props: AppHeaderProps) {
               } as React.CSSProperties : undefined}
             >
           {/* Left: Logo + mobile mic */}
-          <div className={`flex items-center shrink-0 ${isMobile ? 'gap-0 h-10' : 'gap-1'}`} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
+          <div className={isMobile ? 'contents' : 'flex shrink-0 items-center gap-1'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
             <span className={isMobile
               ? `ml-2 h-10 w-5 shrink-0 items-center justify-center ${agentSlotReserved ? 'hidden min-[470px]:flex' : 'flex'}`
               : 'inline-flex shrink-0'}>
@@ -153,11 +151,8 @@ export function AppHeader(props: AppHeaderProps) {
             {isMobile && <MeetingRecordingControl mobile />}
           </div>
 
-          {/* Spacer — on mobile this keeps the right cluster pinned to the trailing edge. */}
-          <div className={`${isMobile ? 'flex-1' : 'hidden'} min-w-0`} />
-
           {/* Right: Context + Model + Account */}
-          <div className={`flex items-center gap-2 sm:gap-1.5 shrink-0 ${isMobile ? 'py-0.5 h-10' : ''}`} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
+          <div className={isMobile ? 'contents' : 'flex shrink-0 items-center gap-2 sm:gap-1.5'} style={isDesktop ? { WebkitAppRegion: 'no-drag' } as React.CSSProperties : undefined}>
 
             {/* Desktop status items — hidden on mobile */}
             <div className="hidden md:flex items-center gap-1 sm:gap-1.5">
@@ -189,20 +184,19 @@ export function AppHeader(props: AppHeaderProps) {
 
             </div>
 
-            {teamActivity}
             {!isMobile && agentControl}
             <UpdateButton appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} desktopUpdateLabel={desktopUpdateLabel} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} />
 
             {/* Mobile avatar + menu group */}
             {isMobile ? (
-              <div className="flex items-center gap-0 shrink-0">
-                {isAuthenticated && <NotificationBell />}
+              <div className="contents">
+                {isAuthenticated && <NotificationBell className="w-10" />}
                 {isAuthLoading ? (
                   <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" aria-label="Loading account" />
                 ) : isAuthenticated ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <button aria-label="Account menu" className="inline-flex h-10 w-8 !min-w-8 shrink-0 items-center justify-center rounded-full ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                      <button aria-label="Account menu" className="inline-flex h-10 w-12 shrink-0 items-center justify-center rounded-full ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                         <Avatar className="h-8 w-8">
                           <AvatarFallback className="text-sm font-medium leading-none tracking-normal">
                             {userInitial}
@@ -271,7 +265,7 @@ export function AppHeader(props: AppHeaderProps) {
                     Sign in
                   </Button>
                 )}
-                <Button variant="ghost" size="icon" className="h-10 w-8 !min-w-8 shrink-0 p-0" onClick={onOpenMobileNav} aria-label="Open menu">
+                <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0 p-0" onClick={onOpenMobileNav} aria-label="Open menu">
                   <Menu className="h-4 w-4" />
                 </Button>
               </div>

@@ -349,12 +349,10 @@ export function registerProviderRoutes(
     if (!authUser) return;
     reply.header("Cache-Control", "no-store");
     const { refresh: mode, profileId } = request.query as { refresh?: string; profileId?: string };
-    if (profileId !== undefined) {
-      if (typeof profileId !== "string" || !profileId) return reply.status(400).send({ error: "Invalid usage profile." });
-      const summary = await readUsageSummary(authUser.id, mode !== "0", mode === "force", profileId);
-      return summary.profiles.length ? summary : reply.status(404).send({ error: "Usage profile not found." });
+    if (profileId !== undefined && (typeof profileId !== "string" || !profileId)) {
+      return reply.status(400).send({ error: "Invalid usage profile." });
     }
-    if (mode === "0") return readUsageSummary(authUser.id, false);
+    if (mode === "0" && profileId === undefined) return readUsageSummary(authUser.id, false);
     // A changed account or connection must not reuse the previous configuration.
     // Only its digest is retained; credentials never enter a response/cache key.
     const settings = deps.userService?.getSettings(authUser.id);
@@ -364,7 +362,16 @@ export function registerProviderRoutes(
       ...["JAIT_BACKEND_INSTANCES", "OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_SESSION_COOKIE", "OPENCODE_GO_API_KEY"]
         .map(key => keys[key]),
     ])).digest("hex");
-    const refreshed = await usageRefreshCache.run(`${authUser.id}:${fingerprint}`,
+    const cacheKey = `${authUser.id}:${fingerprint}`;
+    if (profileId !== undefined) {
+      const summary = await readUsageSummary(authUser.id, mode !== "0", mode === "force", profileId);
+      if (!summary.profiles.length) return reply.status(404).send({ error: "Usage profile not found." });
+      // A newer per-profile result supersedes the aggregate's diagnostics.
+      // Individual providers still own their freshness and failure backoff.
+      if (mode !== "0") usageRefreshCache.invalidate(cacheKey);
+      return summary;
+    }
+    const refreshed = await usageRefreshCache.run(cacheKey,
       () => readUsageSummary(authUser.id, true, mode === "force"), { force: mode === "force" });
     // Always rebuild from local observations: normal chats may have supplied
     // newer quotas since the last remote refresh. Preserve refresh diagnostics.

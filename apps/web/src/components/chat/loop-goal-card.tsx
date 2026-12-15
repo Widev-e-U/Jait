@@ -259,12 +259,11 @@ export function hasGoalGutter(panelWidth: number, mobile: boolean) {
   return !mobile && getChatTranscriptColumnLeft(panelWidth, false) >= 216
 }
 
-export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, headerHeight }: {
+export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top }: {
   children: ReactNode
   mobile: boolean
   panelWidth: number
   top: number
-  headerHeight: number
 }) {
   const columnLeft = getChatTranscriptColumnLeft(panelWidth, mobile)
   const gutterWidth = columnLeft - 16
@@ -274,8 +273,8 @@ export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, heade
   return <div data-testid="chat-goal-overlay"
     className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-[var(--chat-goal-gutter-left)] justify-center' : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
-      ? { width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
-      : { marginTop: top - headerHeight, maxHeight: '40%' }}>
+      ? { containerType: 'size', width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
+      : { marginTop: top, maxHeight: '40%' }}>
     {children}
   </div>
 }

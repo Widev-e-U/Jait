@@ -135,6 +135,7 @@ function hydrateThreadRow(row: ThreadRowRecord | undefined): ThreadRow | undefin
 // ── Service ──────────────────────────────────────────────────────────
 
 export class ThreadService {
+  onSelfCheckError?: (thread: ThreadRow) => void;
   /** Shares the durable owner halt with HTTP, MCP and scheduler execution. */
   readonly agentControl: AgentControlService;
   private pendingContextFlows = new Map<string, { summary: string; payload?: unknown }>();
@@ -482,14 +483,18 @@ export class ThreadService {
       ...(blocked ? {} : { providerSessionId: null }),
       error,
     });
-    if (blocked && updated) {
+    if (!updated) return;
+    if (blocked) {
       // Retire the blocked provider session into the recovery row and queue
       // an automatic continuation with the blocker evidence; the recovery
       // sweep starts a fresh session instead of waiting for the user.
       this.queueBlockedRecovery(id);
-      return this.getById(id) ?? updated;
     }
-    return updated;
+    if (this.onSelfCheckError && this.db.select({ key: sessionState.key }).from(sessionState)
+      .where(and(eq(sessionState.sessionId, id), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE))).get()) {
+      this.onSelfCheckError(updated);
+    }
+    return blocked ? this.getById(id) ?? updated : updated;
   }
 
   markInterrupted(id: string): ThreadRow | undefined {

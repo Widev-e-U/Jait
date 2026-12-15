@@ -500,6 +500,11 @@
     right: calc(0.5rem + max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px)));
   }
 
+  /* Keep the selector icons and chevrons together in equal touch targets. */
+  .composer-mobile-selectors button:not(.sr-only) {
+    @apply h-11 min-w-11 justify-center gap-1 px-1;
+  }
+
   /* Hide scrollbar while keeping scroll functionality */
   .scrollbar-none {
     -ms-overflow-style: none;

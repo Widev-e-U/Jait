@@ -18,7 +18,7 @@ import { DeliveryIndicator } from '@/components/chat/delivery-indicator'
 import { MAX_ATTACHMENT_BYTES, type MessengerMessage, type MessengerPresence } from '@/lib/messenger/model'
 import { peekCachedBlob } from '@/lib/messenger/blob-cache'
 import { isStandaloneEmoji, isStandaloneImage } from '@/lib/messenger/standalone'
-import { EmojiPickerDialog, QUICK_REACTIONS } from './messenger-emoji-picker'
+import { EmojiPickerDialog, quickReactions } from './messenger-emoji-picker'
 import { MessengerPeerAvatar } from './messenger-peer'
 import { CenteredBadgeText } from '@/components/ui/centered-badge-text'
 import { CenteredEmoji } from './centered-emoji'
@@ -212,7 +212,8 @@ function MessengerImageOrVideo({ attachment, large, moreAttachments, onOpen }: {
 const LONG_PRESS_MS = 420
 const MESSAGE_HAPTIC_MS = 10
 
-function ReactionBar({ position, onPick, onSearch, disabled, barRef, actions }: {
+function ReactionBar({ service, position, onPick, onSearch, disabled, barRef, actions }: {
+  service: string
   position: { x: number; y: number }
   onPick: (emoji: string) => void
   onSearch: () => void
@@ -220,18 +221,25 @@ function ReactionBar({ position, onPick, onSearch, disabled, barRef, actions }: 
   barRef: React.RefObject<HTMLDivElement | null>
   actions: React.ReactNode
 }) {
+  // Touch targets widen the toolbar. Clamp against its actual size before paint.
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    if (!bar) return
+    bar.style.left = `${Math.max(4, Math.min(position.x, window.innerWidth - bar.offsetWidth - 4))}px`
+    bar.style.top = `${Math.max(4, Math.min(position.y, window.innerHeight - bar.offsetHeight - 4))}px`
+  }, [barRef, position])
   return createPortal(<div
     ref={barRef}
+    data-emoji-service={service.toLowerCase()}
     data-reaction-bar
-    style={{ left: Math.max(4, Math.min(position.x, window.innerWidth - 242)), top: Math.max(4, Math.min(position.y, window.innerHeight - 180)) }}
-    className="motion-menu-enter fixed z-50 select-none rounded-xl border bg-popover p-1 shadow-md [-webkit-touch-callout:none]"
+    className="motion-menu-enter fixed w-max z-50 select-none rounded-xl border bg-popover p-1 shadow-md [-webkit-touch-callout:none]"
   >
     <div role="toolbar" aria-label="Message reactions" className="flex items-center gap-0.5">
-    {QUICK_REACTIONS.map(emoji => <button
+    {quickReactions(service).map(emoji => <button
       key={emoji} type="button" disabled={disabled} aria-label={'React with ' + emoji}
       onClick={() => onPick(emoji)}
       className="grid h-7 w-7 place-items-center rounded-full text-base leading-none transition hover:scale-110 hover:bg-muted disabled:opacity-40"
-    >{emoji}</button>)}
+    ><span className="messenger-emoji-glyph">{emoji}</span></button>)}
     <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
     <TooltipHint content="Search emoji">
       <button
@@ -245,7 +253,8 @@ function ReactionBar({ position, onPick, onSearch, disabled, barRef, actions }: 
   </div>, document.body)
 }
 
-export function MessengerBubble({ message, roomId, disabled, variant = 'chat', groupStart = true, groupEnd = true, avatar, onReply, albumTile = false, moreAttachments = 0, onOpenAttachment, takeArrival }: {
+export function MessengerBubble({ service, message, roomId, disabled, variant = 'chat', groupStart = true, groupEnd = true, avatar, onReply, albumTile = false, moreAttachments = 0, onOpenAttachment, takeArrival }: {
+  service: string
   message: MessengerMessage
   albumTile?: boolean
   moreAttachments?: number
@@ -467,11 +476,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
         >
           {/* Centre the glyph's rendered pixels; line-box and advance-width centring is always a bit off for colour emoji. */}
           <span data-messenger-reaction-key={reaction.key} className="flex size-4 shrink-0 items-center justify-center overflow-visible">
-            <CenteredEmoji
-              emoji={reaction.key}
-              className="text-[15px]"
-              fontFamily='"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Jait Twemoji",emoji'
-            />
+            <CenteredEmoji emoji={reaction.key} className="messenger-emoji-glyph text-[15px]" />
           </span>
           {reaction.count > 1 && <CenteredBadgeText
             text={reaction.count}
@@ -481,6 +486,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
       </div>}
       {error && <p role="alert" className="col-start-1 mt-1 text-xs text-destructive">{error}</p>}
       {position && <ReactionBar
+        service={service}
         position={position} barRef={barRef} disabled={unavailable || !store.react}
         onPick={react} onSearch={() => { setPosition(null); setPickerOpen(true) }}
         actions={<>
@@ -490,7 +496,7 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
           {store.edit && message.own && !message.attachment && <button type="button" className="rounded px-3 py-1.5 text-left text-sm hover:bg-muted" onClick={() => { setPosition(null); startEditing() }}>Edit message</button>}
         </>}
       />}
-      <EmojiPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onSelect={react} />
+      <EmojiPickerDialog service={service} open={pickerOpen} onOpenChange={setPickerOpen} onSelect={react} />
       <ForwardDialog open={forwardOpen} onOpenChange={setForwardOpen} message={message} roomId={roomId} />
   </>
 
@@ -511,12 +517,12 @@ export function MessengerBubble({ message, roomId, disabled, variant = 'chat', g
       className="mb-1 block w-full min-w-0 rounded-md border-l-2 border-primary bg-background/50 px-2 py-1 text-left"
     >
       <span className="block truncate text-[11px] font-semibold leading-4 text-primary">{message.replyTo.sender}</span>
-      <span className="line-clamp-2 break-words text-xs leading-4 text-muted-foreground">{message.replyTo.body || 'Attachment'}</span>
+      <span className="messenger-emoji-text line-clamp-2 break-words text-xs leading-4 text-muted-foreground">{message.replyTo.body || 'Attachment'}</span>
     </button>}
     {editing ? <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (text.trim()) void run(async () => { await store.edit!(roomId, message.id, text); setEditing(false) }) }}>
-      <textarea autoFocus aria-label="Edit message" className="min-h-24 w-full resize-y rounded-md border bg-background p-2 text-sm" maxLength={10000} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditing(false) }} />
+      <textarea autoFocus aria-label="Edit message" className="messenger-emoji-text min-h-24 w-full resize-y rounded-md border bg-background p-2 text-sm" maxLength={10000} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditing(false) }} />
       <div className="flex gap-2"><Button size="sm" type="submit" disabled={busy || !text.trim()}>Save</Button><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button></div>
-    </form> : standaloneImage || albumTile || fileNameOnly ? null : <ConversationMessageText emojiOnly={emojiOnly} muted={message.unableToDecrypt}><MessageText Link={MessengerMessageLink}>{linkedBodyFromHtml(message.formattedBody) ?? message.linkedBody ?? message.body}</MessageText></ConversationMessageText>}
+    </form> : standaloneImage || albumTile || fileNameOnly ? null : <ConversationMessageText emojiOnly={emojiOnly} muted={message.unableToDecrypt}><span className="messenger-emoji-text"><MessageText Link={MessengerMessageLink}>{linkedBodyFromHtml(message.formattedBody) ?? message.linkedBody ?? message.body}</MessageText></span></ConversationMessageText>}
     {message.attachment && <MessengerAttachment key={message.attachment.url} attachment={message.attachment} large={standaloneImage} moreAttachments={moreAttachments} {...(onOpenAttachment ? { onOpen: onOpenAttachment } : {})} />}
   </ConversationBubble>
 }

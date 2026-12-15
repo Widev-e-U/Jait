@@ -47,7 +47,7 @@ function tone(percent: number): string {
   return percent >= 90 ? 'text-red-500' : percent >= 75 ? 'text-amber-500' : 'text-emerald-500'
 }
 
-export function ProviderUsageBadge({ provider, model }: { provider: string; model?: string | null }) {
+export function ProviderUsageBadge({ provider, model, compact = false }: { provider: string; model?: string | null; compact?: boolean }) {
   const summary = useSyncExternalStore(subscribeUsageSummary, getUsageSummary, () => null)
   useEffect(() => { if (provider) void refreshUsageSummary().catch(() => {}) }, [provider])
   const [modalOpen, setModalOpen] = useState(false)
@@ -74,7 +74,7 @@ export function ProviderUsageBadge({ provider, model }: { provider: string; mode
           type="button"
           aria-label={`Provider usage: ${daily == null ? '' : `session ${daily}%`} ${weekly == null ? '' : `weekly ${weekly}%`} ${monthly == null ? '' : `monthly ${monthly}%`}`.trim()}
           onClick={() => setModalOpen(true)}
-          className="flex w-fit shrink-0 cursor-pointer items-center gap-2 text-2xs tabular-nums text-muted-foreground hover:text-foreground"
+          className={`flex w-fit shrink-0 cursor-pointer items-center text-2xs tabular-nums text-muted-foreground hover:text-foreground ${compact ? 'min-h-10 flex-col justify-center' : 'gap-2'}`}
         >
           {daily != null && <span>D <span className={tone(daily)}>{daily}%</span></span>}
           {weekly != null && <span>W <span className={tone(weekly)}>{weekly}%</span></span>}

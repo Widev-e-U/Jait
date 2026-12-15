@@ -37,6 +37,7 @@ pub(super) enum FilesystemRead {
     Browse,
     Exists,
     GitInventory,
+    GitCommand,
 }
 
 impl FilesystemRead {
@@ -44,7 +45,7 @@ impl FilesystemRead {
         match self {
             Self::Roots => "fs.roots-response",
             Self::Browse => "fs.browse-response",
-            Self::Exists | Self::GitInventory => "fs.op-response",
+            Self::Exists | Self::GitInventory | Self::GitCommand => "fs.op-response",
         }
     }
 
@@ -54,6 +55,7 @@ impl FilesystemRead {
             Self::Browse => "Browse request timed out",
             Self::Exists => "Filesystem existence request timed out",
             Self::GitInventory => "Git inventory request timed out",
+            Self::GitCommand => "Git command request timed out",
         })
     }
 
@@ -84,6 +86,34 @@ impl FilesystemRead {
                     return Err(FilesystemRequestError::Remote(
                         "Invalid Git inventory response".into(),
                     ));
+                }
+            }
+            Self::GitCommand => {
+                let result = &payload["result"];
+                if result["exitCode"]
+                    .as_i64()
+                    .filter(|code| *code != 0)
+                    .is_some()
+                {
+                    let message = result["stderr"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|stderr| !stderr.is_empty())
+                        .unwrap_or("Unable to read repository details");
+                    return Err(FilesystemRequestError::Remote(message.to_owned()));
+                }
+                match result["stdout"].as_str() {
+                    Some(stdout) => json!(
+                        stdout
+                            .strip_suffix("\r\n")
+                            .or_else(|| stdout.strip_suffix('\n'))
+                            .unwrap_or(stdout)
+                    ),
+                    None => {
+                        return Err(FilesystemRequestError::Remote(
+                            "Invalid Git command response".into(),
+                        ));
+                    }
                 }
             }
             Self::Roots => json!(payload["roots"].as_array().cloned().unwrap_or_default()),
@@ -190,6 +220,29 @@ impl WsHub {
             json!({"op": "git-inventory", "path": path}),
         )
         .await
+    }
+
+    /// Runs one fixed git command string on a legacy device through its
+    /// `git` op. Callers must only pass constant, read-only argument strings
+    /// for a path they have already scoped to the owner's project record.
+    pub(crate) async fn request_filesystem_git_command(
+        &self,
+        user: &str,
+        node: &str,
+        cwd: &str,
+        args: &str,
+    ) -> Result<String, FilesystemRequestError> {
+        self.request_paired_filesystem_read(
+            user,
+            node,
+            FilesystemRead::GitCommand,
+            "fs.op-request",
+            json!({"op": "git", "cwd": cwd, "args": args}),
+        )
+        .await?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| FilesystemRequestError::Remote("Invalid Git command response".into()))
     }
 
     async fn request_paired_filesystem_read(

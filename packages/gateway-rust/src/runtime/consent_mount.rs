@@ -7,14 +7,14 @@ use crate::{
         auth::AuthState,
         consent::{
             ConsentAudit, ConsentBatchClaim, ConsentClaim, ConsentOriginWorkflows,
-            ConsentOwnership, ConsentRoutes,
+            ConsentOwnership, ConsentRoutes, ConsentScopedClaim, ToolApprovalOption,
         },
     },
     runtime::blocking::BlockingLane,
     security::{
         consent_manager::{ConsentManager, DecisionVia, finalize_decision_batch},
         control_access::{
-            SqliteConsentOwnership, claim_owned_consent, claim_owned_consent_batch,
+            SqliteConsentOwnership, claim_owned_consent_batch, claim_owned_consent_with_scope,
             owns_workflow_consent_session,
         },
     },
@@ -97,18 +97,18 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         eprintln!("consent audit: {event}");
         Ok(())
     });
-    let claim: ConsentClaim = {
+    let scoped_claim: ConsentScopedClaim = {
         let (worker, runtime, manager) = (auth.worker(), claim_runtime, manager.clone());
-        Arc::new(move |user, id, approve, reason| {
+        Arc::new(move |user, id, approve, reason, scope| {
             let Some(session) = manager.get_request(id).map(|r| r.snapshot().session_id) else {
                 return Ok(false);
             };
             let claim = if super::git_network::owns_consent_session(&session, user) {
                 // Per-user prompt session with no stored row to lease.
-                manager.claim_for_session(
+                manager.claim_for_session_with_scope(
                     id,
                     &session,
-                    approve,
+                    (approve, scope),
                     DecisionVia::Click,
                     reason,
                     manager.prepare_decision_time()?,
@@ -120,7 +120,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                     .block_on(async move {
                         worker
                             .run(move |db| {
-                                claim_owned_consent(
+                                claim_owned_consent_with_scope(
                                     &SqliteConsentOwnership {
                                         db,
                                         allow_workflows: true,
@@ -130,6 +130,7 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
                                     &id,
                                     approve,
                                     reason,
+                                    scope,
                                 )
                                 .map_err(Into::into)
                             })
@@ -140,6 +141,10 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             // Finalize only after the ownership lease is released.
             claim.map_or(Ok(false), |claim| claim.finalize().map(|_| true))
         })
+    };
+    let claim: ConsentClaim = {
+        let scoped = scoped_claim.clone();
+        Arc::new(move |user, id, approve, reason| scoped(user, id, approve, reason, None))
     };
     let batch_claim: ConsentBatchClaim = {
         let (worker, runtime, manager) = (auth.worker(), batch_runtime, manager.clone());
@@ -205,6 +210,20 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
             Ok(approved)
         })
     };
+    let permissions = super::chat_tools::default_project_permissions();
+    let available_tools = auth
+        .tools
+        .as_ref()
+        .map(|tools| {
+            tools
+                .iter()
+                .map(|tool| ToolApprovalOption {
+                    name: tool.name.clone(),
+                    display_name: tool.display_name.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     ConsentRoutes {
         auth: auth.clone(),
         manager,
@@ -213,10 +232,12 @@ pub fn composed_consent_routes(auth: &AuthState, manager: ConsentManager) -> Con
         origin_workflows: Some(origin_workflows),
         audit,
         claim: Some(claim),
+        scoped_claim: Some(scoped_claim),
         batch_claim: Some(batch_claim),
         lane: BlockingLane::new(NonZeroU16::new(4).unwrap()),
         active_profile_name: None,
-        permissions: Vec::new(),
+        permissions,
+        available_tools,
     }
 }
 

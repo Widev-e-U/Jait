@@ -13,8 +13,9 @@ import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
 import './messenger-emoji-picker.css'
 import { LoadingState } from '@/components/ui/loading-state'
 
-/** WhatsApp Web shows a short hover row before letting you open the full picker. */
-export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const
+export function quickReactions(service?: string) {
+  return ['👍', '❤️', '😂', '😮', '😢', service?.toLowerCase() === 'teams' ? '😡' : '🙏']
+}
 
 interface EmojiData { groups: string[]; emojis: EmojiRow[] }
 
@@ -74,7 +75,7 @@ export function EmojiPickerPanel({
       <DelegatedTooltip containerRef={panelRef} />
       {!needle && (
         <div className="flex items-center gap-1 rounded-lg border bg-muted/50 p-1">
-          {QUICK_REACTIONS.map(emoji => (
+          {quickReactions(service).map(emoji => (
             <Button
               key={emoji} type="button" variant="ghost" size="icon"
               aria-label={actionLabel + ' ' + emoji} data-tooltip={actionLabel + ' ' + emoji}
@@ -127,8 +128,9 @@ export function EmojiPickerPanel({
 }
 
 export function EmojiPickerDialog({
-  open, onOpenChange, onSelect, title = 'Pick a reaction',
+  open, onOpenChange, onSelect, service, title = 'Pick a reaction',
 }: {
+  service: string
   open: boolean
   onOpenChange: (open: boolean) => void
   onSelect: (emoji: string) => void
@@ -144,6 +146,7 @@ export function EmojiPickerDialog({
           </DialogDescription>
         </DialogHeader>
         <EmojiPickerPanel
+          service={service}
           className="min-h-0 flex-1"
           onSelect={emoji => { onSelect(emoji); onOpenChange(false) }}
         />

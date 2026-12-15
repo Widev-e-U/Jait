@@ -1597,7 +1597,7 @@ impl<'a> ChatLoopService<'a> {
             ChatLoop {
                 id: Utf16Text::from(key),
                 goal,
-                milestones: Some(criteria.clone()),
+                milestones: Some(milestones),
                 criteria,
                 completed_milestones: Some(0),
                 measurement: None,

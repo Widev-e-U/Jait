@@ -1,5 +1,6 @@
 import { executionSessionsFor, MAX_RESTART_ATTEMPTS } from "../services/execution-sessions.js";
 import { ChatSessionTurns, type DurableActiveTurn } from "../services/chat-session-turns.js";
+import { loadHistoryCheckpoint, saveHistoryCheckpoint } from "../services/chat-history-checkpoints.js";
 import { sessionTeamHandoffAuthority } from "../services/team-handoff-authority.js";
 import { grantChatAttachmentAccess } from "../security/chat-attachment-access.js";
 import { chatAttachmentPreview } from "../tools/chat-attachment-tools.js";
@@ -74,6 +75,7 @@ import {
   fromOpenAIName,
   toOpenAIName,
   projectToolHistory,
+  countHistoryPrompts,
   SteeringController,
   type AgentLoopEvent,
   type ExecutedToolCall,
@@ -114,6 +116,8 @@ function readPersonaSnapshot(json: string | null | undefined): PersonaChatSnapsh
 // ── Types ────────────────────────────────────────────────────────────
 
 interface ChatMessage {
+  persistedUserMessageId?: string;
+  summarizedPrompts?: number;
   threadBriefing?: boolean;
   persona?: PersonaChatSnapshot;
   role: "user" | "assistant" | "system" | "tool";
@@ -3246,6 +3250,7 @@ export function registerChatRoutes(
   const executionSessions = executionSessionsFor(app, config.nodeEnv !== "test");
   const chatTurns = sessionStateService ? new ChatSessionTurns(sessionStateService) : undefined;
   const recoveryToken = randomUUID();
+  const recoveryAdmissions = new Map<string, () => void>();
   // Persist a restart notice exactly once per interrupted turn. The
   // deterministic id keeps repeated recovery sweeps idempotent; a failed write
   // is logged, because an interruption nobody can see is what leaves a chat
@@ -3279,7 +3284,7 @@ export function registerChatRoutes(
     // finishing, a provider registry that is not ready yet) must not strand a
     // chat until the next gateway restart.
     periodic: true,
-    recover: async ({ id: sessionId, marker, attempts }, exhausted) => {
+    recover: async ({ id: sessionId, marker, attempts }, exhausted, admitted) => {
       if (!db || !chatTurns || !sessionStateService || !sessionService || !userService) return false;
       if (isChatTurnActive(sessionId)) {
         app.log.debug({ sessionId, turnId: marker.turnId }, "Interrupted turn is waiting for the live turn to finish");
@@ -3391,6 +3396,7 @@ export function registerChatRoutes(
         "Gateway process terminated while this chat was running. Partial progress was checkpointed. Jait is automatically continuing from the saved conversation and current workspace state.",
       );
       chatTurns.recordRecoveryAttempt(sessionId, marker, attempts + 1);
+      if (admitted) recoveryAdmissions.set(marker.turnId, admitted);
       const response = await app.inject({
         method: "POST",
         url: "/api/chat",
@@ -3409,7 +3415,7 @@ export function registerChatRoutes(
           _recoveryTurnId: marker.turnId,
           _recoveryAttempts: attempts + 1,
         },
-      });
+      }).finally(() => recoveryAdmissions.delete(marker.turnId));
       if (response.statusCode >= 400) {
         if (executionSessions.isClosed) return false;
         app.log.error(
@@ -3813,19 +3819,56 @@ export function registerChatRoutes(
 
   app.log.info(`Chat route: ${hasTools ? toolRegistry!.list().length + " tools available for agent (tiered)" : "no tools (text-only mode)"}`);
 
-  // Hydrate in-memory cache from DB if session not yet loaded
-  function hydrateSession(sessionId: string): void {
-    if (sessionHistory.has(sessionId)) return;
+  const liveCheckpoints = new WeakMap<ChatMessage[], { userId: string; persisted: boolean }>();
+
+  // Only native model turns use checkpoints. UI pagination, traces and CLI
+  // recovery continue to read the canonical transcript.
+  function hydrateSession(sessionId: string, nativeUserId?: string): void {
     if (!db) return;
+    const cached = sessionHistory.get(sessionId);
+    if (cached && !nativeUserId) return;
+    const live = cached && liveCheckpoints.get(cached);
+    if (live && live.userId === nativeUserId && !live.persisted) return;
+    let checkpoint: ReturnType<typeof loadHistoryCheckpoint>;
+    if (nativeUserId) {
+      try {
+        checkpoint = loadHistoryCheckpoint(db, sessionId, nativeUserId);
+      } catch {
+        app.log.warn("Could not read chat checkpoint, using conversation history");
+        if (live?.userId === nativeUserId) return;
+      }
+    }
+    const summary: ChatMessage | undefined = checkpoint && {
+      role: "system", content: checkpoint.summary, summarizedPrompts: checkpoint.summarizedPrompts,
+    };
+    if (cached) {
+      if (live) {
+        if (live.userId === nativeUserId && summary && cached.some(m => m.role === "system" && m.content === summary.content)) return;
+        // A shared chat changed users or a transcript edit invalidated the summary.
+        sessionHistory.delete(sessionId);
+      } else {
+        // A CLI turn or rewind may already have hydrated the full transcript.
+        if (checkpoint && summary && nativeUserId) {
+          const start = cached.findIndex(m => m.persistedUserMessageId === checkpoint.firstRetainedId);
+          if (start > 0) {
+            cached.splice(1, start - 1, summary);
+            liveCheckpoints.set(cached, { userId: nativeUserId, persisted: true });
+          }
+        }
+        return;
+      }
+    }
     const rows = db
       .select()
       .from(messagesTable)
-      .where(eq(messagesTable.sessionId, sessionId))
+      .where(and(eq(messagesTable.sessionId, sessionId), checkpoint &&
+        sql`(${messagesTable.createdAt}, ${messagesTable.id}) >= (${checkpoint.createdAt}, ${checkpoint.firstRetainedId})`))
       .orderBy(messagesTable.createdAt, messagesTable.id)
       .all();
     if (rows.length > 0) {
-      sessionHistory.set(sessionId, [
+      const history: ChatMessage[] = [
         { role: "system", content: SYSTEM_PROMPT },
+        ...(summary ? [summary] : []),
         // System-notice rows (background terminal commands) are UI-only gray
         // lines — skip them when rebuilding LLM history so the short notice is
         // not injected into the model's context.
@@ -3861,6 +3904,7 @@ export function registerChatRoutes(
           }
           return {
             role: r.role as ChatMessage["role"],
+            persistedUserMessageId: r.role === "user" ? r.id : undefined,
             content: r.content,
             threadBriefing: r.id.startsWith(THREAD_BRIEFING_MESSAGE_PREFIX),
             uiToolCalls,
@@ -3872,7 +3916,9 @@ export function registerChatRoutes(
             persona: readPersonaSnapshot(r.persona),
           };
         }),
-      ]);
+      ];
+      sessionHistory.set(sessionId, history);
+      if (checkpoint && nativeUserId) liveCheckpoints.set(history, { userId: nativeUserId, persisted: true });
     }
   }
 
@@ -4545,7 +4591,7 @@ export function registerChatRoutes(
     };
 
     // Build conversation history (hydrate from DB if needed)
-    hydrateSession(sessionId);
+    hydrateSession(sessionId, isCliProviderRequest ? undefined : authUser.id);
 
     // Resolve project root so the system prompt includes it
     const sessionRecord = sessionService?.getById(sessionId);
@@ -4668,6 +4714,7 @@ export function registerChatRoutes(
       history.push({ role: "user", content, segments: displaySegments, persona });
       persistedUserMessageId = persistMessage(sessionId, "user", content, undefined, displaySegmentsJson, undefined, undefined, persona, clientMessageId, authUser.id);
     }
+    if (persistedUserMessageId) history[history.length - 1]!.persistedUserMessageId = persistedUserMessageId;
     if (!systemNotification && getConsumedQueueIds(sessionId).size > 0) {
       // Only save the receipt once the user turn has been recorded.
       persistConsumedQueueIds(sessionId);
@@ -4862,6 +4909,9 @@ export function registerChatRoutes(
     getOrCreateAccumulator(sessionId).persona = persona;
     activePersonaOwners.set(sessionId, authUser.id);
     activeStreams.add(sessionId);
+    if (recovering && typeof body["_recoveryTurnId"] === "string") {
+      recoveryAdmissions.get(body["_recoveryTurnId"])?.();
+    }
     pendingNotificationSummaries.get(sessionId)?.abort();
     ws?.broadcastToUser(authUser.id, {
       type: "session.streaming",
@@ -6062,6 +6112,15 @@ export function registerChatRoutes(
             {
               llm: llmRuntime,
               history,
+              onHistoryCompacted: db ? checkpoint => {
+                let persisted = false;
+                try {
+                  persisted = saveHistoryCheckpoint(db, sessionId, authUser.id, checkpoint);
+                } catch {
+                  app.log.warn("Could not save chat checkpoint, keeping the live conversation");
+                }
+                liveCheckpoints.set(history, { userId: authUser.id, persisted });
+              } : undefined,
               toolSchemas,
               hasTools,
               sessionId,
@@ -6301,7 +6360,7 @@ export function registerChatRoutes(
         ? "cancelled"
         : err instanceof Error ? err.message : `Failed to reach ${providerLabel}`;
       emitToSubscribers(sessionId, wasCancelled
-        ? { type: "done" as const, session_id: sessionId, prompt_count: history.filter(m => m.role === "user" && !m.synthetic).length, remaining_prompts: null }
+        ? { type: "done" as const, session_id: sessionId, prompt_count: countHistoryPrompts(history), remaining_prompts: null }
         : { type: "error", message: errMsg });
       try {
         safeWrite(`data: ${JSON.stringify(wasCancelled ? { type: "done", session_id: sessionId } : { type: "error", message: errMsg })}\n\n`);
@@ -6457,7 +6516,7 @@ export function registerChatRoutes(
     const doneEvent = {
       type: "done" as const,
       session_id: sessionId,
-      prompt_count: history.filter(m => m.role === "user" && !m.synthetic).length,
+      prompt_count: countHistoryPrompts(history),
       remaining_prompts: null,
       last_active_at: completedSession?.lastActiveAt,
       hit_max_rounds: hitMaxRounds,
@@ -7247,7 +7306,7 @@ export function registerChatRoutes(
     if (!isStreaming) {
       // Not streaming — send done immediately
       writeSseChunk(reply,
-        `data: ${JSON.stringify({ type: "done", session_id: sessionId, prompt_count: history.filter(m => m.role === "user" && !m.synthetic).length, remaining_prompts: null })}\n\n`,
+        `data: ${JSON.stringify({ type: "done", session_id: sessionId, prompt_count: countHistoryPrompts(history), remaining_prompts: null })}\n\n`,
       );
       reply.raw.end();
       return;

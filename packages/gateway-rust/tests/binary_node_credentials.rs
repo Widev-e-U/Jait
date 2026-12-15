@@ -756,7 +756,8 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         403
     );
     assert_eq!(read_inventory(token, "C:\\different").await.status(), 403);
-    // A legacy device must never be retried with a generic shell-backed Git operation.
+    // A legacy device falls back only after the gateway-side project-record
+    // check, and only with Node's four fixed read-only command strings.
     let legacy = tokio::spawn(read_inventory(token, windows_root));
     let request = node_ws_read(&mut message).await;
     assert_eq!(request["payload"]["op"], "git-inventory");
@@ -771,11 +772,55 @@ async fn credential_issuance_and_revocation_are_owner_scoped() {
         }),
     )
     .await;
+    let legacy_outputs = [
+        "  legacy-branch abc1234 branch --list subject\n",
+        "  origin/legacy-branch def5678 branch --remotes subject\n",
+        "worktree C:\\project\0HEAD abc1234\0branch refs/heads/legacy-branch\0\0",
+        "C:\\project\n",
+    ];
+    let legacy_args = [
+        "branch --list --no-color --no-abbrev -v",
+        "branch --remotes --no-color --no-abbrev -v",
+        "worktree list --porcelain -z",
+        "rev-parse --show-toplevel",
+    ];
+    for (stdout, args) in legacy_outputs.into_iter().zip(legacy_args) {
+        let legacy_request = node_ws_read(&mut message).await;
+        assert_eq!(legacy_request["type"], "fs.op-request");
+        assert_eq!(legacy_request["payload"]["op"], "git");
+        assert_eq!(legacy_request["payload"]["cwd"], windows_root);
+        assert_eq!(legacy_request["payload"]["args"], args);
+        node_ws_send(
+            &mut message,
+            json!({
+                "type": "fs.op-response",
+                "payload": {
+                    "requestId": legacy_request["payload"]["requestId"],
+                    "result": {"exitCode": 0, "stdout": stdout, "stderr": ""},
+                },
+            }),
+        )
+        .await;
+    }
     let response = legacy.await.unwrap();
-    assert_eq!(response.status(), 502);
+    assert_eq!(response.status(), 200);
     assert_eq!(
-        response.json::<Value>().await.unwrap()["error"],
-        "This device does not support project-scoped Git inventory. Update the paired gateway."
+        response.json::<Value>().await.unwrap(),
+        json!({
+            "branches": [
+                {"name": "legacy-branch", "remote": false, "head": "abc1234"},
+                {"name": "origin/legacy-branch", "remote": true, "head": "def5678"},
+            ],
+            "worktrees": [{
+                "path": "C:\\project",
+                "head": "abc1234",
+                "branch": "legacy-branch",
+                "current": true,
+                "bare": false,
+                "locked": false,
+                "prunable": false,
+            }],
+        })
     );
 
     let pending = tokio::spawn(read_inventory(token, windows_root));

@@ -54,7 +54,7 @@ export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabl
   }
   const wakeLabelText = wakeWordEnabled ? 'Disable wake word' : 'Enable wake word'
   return (
-    <div className="shrink-0 md:hidden">
+    <div className="contents md:hidden">
       {compactWithAgents && <div className="min-[410px]:hidden">
         <DropdownMenu>
           <TooltipHint content="Voice controls">
@@ -74,15 +74,15 @@ export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabl
           </DropdownMenuContent>
         </DropdownMenu>
       </div>}
-      <div className={compactWithAgents ? 'hidden min-[410px]:flex' : 'flex'}>
+      <div className={compactWithAgents ? 'hidden min-[410px]:contents' : 'contents'}>
         <TooltipHint content={canStartVoice ? 'Start voice conversation' : 'Sign in to use voice'}>
-          <button onClick={() => startVoiceSession()} disabled={!canStartVoice} className="flex h-10 w-6 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40" aria-label="Start voice conversation">
+          <button onClick={() => startVoiceSession()} disabled={!canStartVoice} className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40" aria-label="Start voice conversation">
             <Mic className="h-4 w-4" />
           </button>
         </TooltipHint>
         {wakeWord.isSupported && <TooltipHint content={wakeWord.error ?? wakeLabel(wakeWord, wakeWordEnabled, wakeWordPreset)}><button onClick={toggleWakeWord} disabled={!canStartVoice && !wakeWordEnabled} aria-label={wakeLabelText} aria-pressed={wakeWordEnabled}
 
-          className={`flex h-10 w-6 items-center justify-center rounded-lg transition-colors ${wakeWord.error ? 'text-destructive' : wakeWordEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}>
+          className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${wakeWord.error ? 'text-destructive' : wakeWordEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}>
           <Ear className={`h-4 w-4 ${wakeWord.isListening || wakeWord.isChecking ? 'motion-safe:animate-pulse' : ''}`} />
         </button></TooltipHint>}
       </div>

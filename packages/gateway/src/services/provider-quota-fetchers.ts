@@ -1,3 +1,4 @@
+import { isCodexUsageConnectionError } from "@jait/shared";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -232,10 +233,15 @@ export function fetchCodexRateLimits(accountHome: string, options: { command?: s
     let stderr = "";
     let settled = false;
 
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const readLimits = (id: number) => {
+      child.stdin.write(`${JSON.stringify({ id, method: "account/rateLimits/read", params: {} })}\n`);
+    };
     const finish = (error?: Error, result?: CodexRateLimitsResponse) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(retryTimer);
       lines.close();
       if (!child.killed) child.kill();
       if (error) reject(error);
@@ -247,6 +253,7 @@ export function fetchCodexRateLimits(accountHome: string, options: { command?: s
     child.stderr.on("data", (chunk) => {
       if (stderr.length < 2_000) stderr += String(chunk);
     });
+    child.stdin.on("error", (error) => finish(error));
     child.on("error", (error) => finish(error));
     child.on("exit", (code) => {
       if (!settled) finish(new Error(stderr.trim() || `Codex app server exited with code ${code ?? "unknown"}`));
@@ -268,8 +275,14 @@ export function fetchCodexRateLimits(accountHome: string, options: { command?: s
           return;
         }
         child.stdin.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
-        child.stdin.write(`${JSON.stringify({ id: 2, method: "account/rateLimits/read", params: {} })}\n`);
-      } else if (message.id === 2) {
+        readLimits(2);
+      } else if (message.id === 2 || message.id === 3) {
+        // Retry only the read-only request on a transport failure. Reuse the
+        // initialized server and the original deadline, even during the delay.
+        if (message.id === 2 && !retryTimer && isCodexUsageConnectionError(message.error?.message)) {
+          retryTimer = setTimeout(() => readLimits(3), 500);
+          return;
+        }
         if (message.error) finish(new Error(message.error.message || "Codex usage request failed"));
         else if (isCodexRateLimitsResponse(message.result)) finish(undefined, normalizeCodexRateLimits(message.result));
         else finish(new Error("Codex returned an unexpected usage response"));

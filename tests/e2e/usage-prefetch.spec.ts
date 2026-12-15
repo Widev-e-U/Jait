@@ -1,6 +1,39 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
+for (const saved of [true, false]) {
+  test(`Codex connection failure with saved usage = ${saved} clears after refresh`, async ({ page }) => {
+    await page.setViewportSize({ width: saved ? 1280 : 390, height: 844 })
+    await page.route('**/api/provider-usage/summary*', route => {
+      const mode = new URL(route.request().url()).searchParams.get('refresh')
+      const recovered = mode === 'force'
+      return route.fulfill({ json: { generatedAt: new Date().toISOString(), profiles: [{
+        id: 'codex', providerType: 'codex', providerLabel: 'Codex', profileLabel: 'Personal',
+        locationLabel: 'Gateway profile', planType: 'plus',
+        error: mode === '1' ? 'failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)' : null,
+        quotas: saved || recovered ? [{
+          accountId: 'codex', providerType: 'codex', rateLimitType: 'five_hour',
+          utilization: recovered ? 0.53 : 0.42, updatedAt: new Date(Date.now() - (recovered ? 0 : 900000)).toISOString(),
+          resetsAt: new Date(Date.now() + 7200000).toISOString(), models: [], credits: null,
+        }] : [],
+      }] } })
+    })
+    await page.goto('/src/e2e-fixtures/index.html')
+    await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+    await page.getByRole('button', { name: 'Show usage' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText(saved ? /Showing the last reported usage/ : /Try refreshing in a moment/)).toBeVisible()
+    await expect(dialog).not.toContainText('wham/usage')
+    if (saved) {
+      await expect(dialog.getByText('42% used')).toBeVisible()
+      await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/codex-usage-offline.png'), animations: 'disabled' })
+    }
+    await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(dialog.getByText('53% used')).toBeVisible()
+    await expect(dialog).not.toContainText('Couldn’t reach Codex')
+  })
+}
+
 for (const width of [390, 1280]) {
   test(`prepares usage before opening and pauses while hidden at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })

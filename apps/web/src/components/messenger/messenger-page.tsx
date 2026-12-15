@@ -352,7 +352,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
               />
             : <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               {item.latestDelivery && <DeliveryIndicator state={item.latestDelivery} label={LIST_DELIVERY_LABELS[item.latestDelivery]} tooltip={false} />}
-              <span className="block min-w-0 truncate">{item.preview}</span>
+              <span data-emoji-service={item.service.toLowerCase()} className="messenger-emoji-text block min-w-0 truncate">{item.preview}</span>
             </span>}
         </span>
         {(item.unread > 0 || item.markedUnread) && <span aria-label={item.unread > 0 ? `${item.unread} unread messages` : 'Unread'} className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-center text-[10px] font-semibold leading-none text-primary-foreground">{item.unread > 99 ? '99+' : item.unread || '•'}</span>}
@@ -567,7 +567,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
             {rooms.length === 0 && <div className="space-y-2 px-1.5 py-1.5 text-xs text-muted-foreground"><p>{hiddenOpen ? 'No hidden chats.' : snapshot.rooms.length ? 'No matching conversations.' : 'Your conversations will appear here as Matrix syncs.'}</p>{!snapshot.rooms.length && <Button variant="outline" size="sm" onClick={() => setPane('options')}>Connect a bridge</Button>}</div>}
           </div>
         </MessengerConversationList>
-        <main onPointerDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} onKeyDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} className={(roomId ? 'flex ' : 'hidden md:flex ') + 'relative min-h-0 min-w-0 flex-1 flex-col'}>
+        <main data-emoji-service={room?.service.toLowerCase()} onPointerDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} onKeyDown={() => { if (roomId && room && !statusRoom && document.hasFocus()) void store.markRead(roomId).catch(() => {}) }} className={(roomId ? 'flex ' : 'hidden md:flex ') + 'relative min-h-0 min-w-0 flex-1 flex-col'}>
           {!room ? <div className="m-auto max-w-sm space-y-2 p-6 text-center text-muted-foreground"><MessageCircle className="mx-auto size-6 text-primary" /><h2 className="section-title text-foreground">Your personal inbox</h2><p className="text-sm">{roomId ? 'Waiting for this conversation to sync. Use Back to choose another.' : 'Choose a conversation to read and reply as yourself.'}</p>{roomId && <Button variant="outline" size="sm" onClick={() => selectRoom(null)}>Back to conversations</Button>}</div> : <>
             <ConversationHeader
               back={{ label: 'Back to conversations', onClick: () => selectRoom(null), className: 'md:hidden' }}
@@ -614,7 +614,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                           </div>}
                           <div className={album ? 'relative grid grid-cols-2 gap-1' : ''}>
                             {preview.map((item, offset) => <MessengerBubble
-                              key={item.id} messageId={item.id} message={item} roomId={room.id} disabled={!ready || busy}
+                              key={item.id} messageId={item.id} message={item} service={room.service} roomId={room.id} disabled={!ready || busy}
                               albumTile={album} takeArrival={takeArrival}
                               moreAttachments={offset === preview.length - 1 ? remaining : 0}
                               {...(album ? { onOpenAttachment: () => setAlbumView({ roomId: room.id, attachments: group.flatMap(media => media.attachment ? [media.attachment] : []), index: offset }) } : {})}
@@ -637,7 +637,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                         return <section key={item.id} aria-label="Thread replies" className="mt-2 space-y-2 border-t pt-2 pl-3 sm:pl-8">
                           {replies.map((reply, replyIndex) => <MessengerBubble key={reply.id} messageId={reply.id}
                             message={reply.replyTo?.id === item.id ? { ...reply, replyTo: undefined } : reply}
-                            roomId={room.id} disabled={!ready || busy} variant="channel" takeArrival={takeArrival}
+                            service={room.service} roomId={room.id} disabled={!ready || busy} variant="channel" takeArrival={takeArrival}
                             groupStart={replyPositions[replyIndex]?.start} groupEnd={replyPositions[replyIndex]?.end}
                             onReply={replyToMessage} avatar={messageAvatarProps(room, reply)} />)}
                         </section>
@@ -660,7 +660,7 @@ function MessengerPageContent({ token = null, sttProvider = 'whisper' }: { token
                   <Reply className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-primary">Replying to {replies[room.id]!.sender}</p>
-                    <p className="truncate text-xs text-muted-foreground">{replies[room.id]!.body || 'Attachment'}</p>
+                    <p className="messenger-emoji-text truncate text-xs text-muted-foreground">{replies[room.id]!.body || 'Attachment'}</p>
                   </div>
                   <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" aria-label="Cancel reply" onClick={() => setReplies(current => { const { [room.id]: _cancelled, ...rest } = current; return rest })}><X className="h-3.5 w-3.5" /></Button>
                 </div>}

@@ -276,3 +276,15 @@ describe('goal loop sidebar status', () => {
     expect(renderRow({ session: { id: 'goal', metadata: metadata('waiting') } })).toContain('Loop waiting for your answer')
   })
 })
+
+describe('recent team activity', () => {
+  it('substitutes up to three avatars and names every working member', () => {
+    const working = ['A', 'B', 'C', 'D', 'E'].map(name => ({ name, id: name, avatar: 'Nova' }))
+    const html = renderRow({ asButton: true, working })
+    expect(html).toContain('Working in this chat: A, B, C, D, E')
+    expect(html.match(/agent-creature /g)).toHaveLength(3)
+    expect(html).toContain('+2')
+    expect(html).not.toContain('<time')
+    expect(renderRow({ asButton: true, working: [] })).toContain('<time')
+  })
+})

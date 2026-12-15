@@ -108,15 +108,19 @@ function visibleIconEdges(icon: SVGSVGElement) {
   }
 }
 
-test('chat balances the visible gaps between attachment, mic and send and shows one mobile dictation stop button', async ({ page }) => {
+test('chat balances the visible composer gaps before and during dictation and shows one mobile transcription stop button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 })
   await openDictationComposer(page)
   const composer = page.getByTestId('chat-composer')
   const mic = composer.getByRole('button', { name: 'Voice input' })
   const attach = composer.getByRole('button', { name: 'Attach files' })
   const send = composer.getByRole('button', { name: 'Send message' })
+  const finish = composer.getByRole('button', { name: 'Finish dictation' })
+  const dictationSend = composer.getByRole('button', { name: 'Stop recording and send' })
+  const widths = [864, 320, 390]
+  const idleGaps = new Map<number, number>()
 
-  for (const width of [864, 320, 390]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 640 })
     const [attachmentIcon, micIcon, sendBox] = await Promise.all([
       attach.locator('svg').evaluate(visibleIconEdges),
@@ -129,6 +133,7 @@ test('chat balances the visible gaps between attachment, mic and send and shows 
     expect(micToSend).toBeGreaterThan(0)
     expect(Math.abs(attachmentToMic - micToSend)).toBeLessThanOrEqual(1)
     expect(sendBox!.x + sendBox!.width).toBeLessThan(width)
+    idleGaps.set(width, attachmentToMic)
   }
 
   const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
@@ -145,9 +150,29 @@ test('chat balances the visible gaps between attachment, mic and send and shows 
     await route.fulfill({ json: { text: 'Bitte prüf den Termin.' } })
   })
   await mic.click()
+  await expect(dictationSend).toBeEnabled()
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 640 })
+    const [finishIcon, sendBox] = await Promise.all([
+      finish.locator('svg').evaluate(visibleIconEdges),
+      dictationSend.boundingBox(),
+    ])
+    const finishToSend = sendBox!.x - finishIcon.right
+    const attachmentToMic = idleGaps.get(width)!
+    expect(
+      Math.abs(finishToSend - attachmentToMic),
+      `At ${width}px, dictation gap ${finishToSend}px should match idle gap ${attachmentToMic}px`,
+    ).toBeLessThanOrEqual(1)
+    expect(sendBox!.x + sendBox!.width).toBeLessThan(width)
+  }
+
   // Wait for the synthetic microphone to produce samples before stopping WebM.
   await page.waitForTimeout(300)
-  await composer.getByRole('button', { name: 'Stop recording and send' }).click()
+  if (shots) {
+    await page.mouse.move(0, 0)
+    await composer.screenshot({ path: resolve(shots, 'chat-mobile-composer-dictating.png') })
+  }
+  await dictationSend.click()
   try {
     const transcribing = composer.getByRole('button', { name: 'Stop transcription', exact: true })
     const spinners = composer.locator('svg[class*="animate-spin"]')
@@ -187,6 +212,10 @@ test('mobile transcription can be stopped while a reply keeps running', async ({
   })
 
   await expect(stopGenerating).toBeEnabled()
+  const attachmentIcon = await composer.getByRole('button', { name: 'Attach files' }).locator('svg').evaluate(visibleIconEdges)
+  const micIcon = await mic.locator('svg').evaluate(visibleIconEdges)
+  const stopBox = (await stopGenerating.boundingBox())!
+  expect(Math.abs((micIcon.left - attachmentIcon.right) - (stopBox.x - micIcon.right))).toBeLessThanOrEqual(1)
   await expect(spinners).toHaveCount(1)
   const shots = process.env.JAIT_DICTATION_SCREENSHOT === '1' ? resolve(__dirname, '../../.jait/shots') : undefined
   if (shots) {

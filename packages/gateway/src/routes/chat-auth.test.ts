@@ -1,7 +1,7 @@
 import { AuditWriter } from "../services/audit.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { CHAT_HISTORY_SUMMARY_MEDIA_TYPE, withJaitDestination } from "@jait/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createServer } from "../server.js";
 import { loadConfig } from "../config.js";
 import { openDatabase, migrateDatabase } from "../db/index.js";
@@ -286,6 +286,83 @@ describe("chat route auth guards", () => {
     expect(finalPage.json()).toMatchObject({ start: 8, end: 8, total: 8, messages: [] });
 
     await app.close();
+  });
+
+  it("reuses a saved summary after losing in-memory chat history and keeps the full transcript pageable", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const user = userService.createUser("long-chat-owner", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Long chat" });
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+
+    // Approximately 3.4 million estimated tokens, as in a long tool-heavy chat.
+    const count = 8_000;
+    const contentAt = (index: number) => `historical-message-${index}: ${"x".repeat(1_530)}`;
+    const insert = sqlite.prepare("INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)");
+    for (let index = 0; index < count; index++) {
+      insert.run(`history-${index}`, session.id, index % 2 ? "assistant" : "user", contentAt(index),
+        new Date(Date.UTC(2024, 0, 1, 0, 0, index)).toISOString());
+    }
+
+    const app = await createServer({
+      ...testConfig, llmProvider: "openai", openaiBaseUrl: "https://fixture.invalid/v1",
+      openaiApiKey: "fixture", openaiModel: "fixture", contextWindowOverride: 128_000,
+    }, { db, sqlite, userService, sessionService });
+    let summaries = 0;
+    const requests: string[][] = [];
+    vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (!body.messages) return Response.json({ data: [] });
+      if (!body.stream) {
+        if (body.messages[1]?.content?.includes("CONTEXT CHECKPOINT COMPACTION")) summaries++;
+        return Response.json({ choices: [{ message: { content: `Remember the fixture goal. Revision ${summaries}.` } }] });
+      }
+      requests.push(body.messages.map((message: { content: string }) => message.content));
+      const chunk = { choices: [{ delta: { content: `fixture answer ${requests.length}` }, finish_reason: "stop" }] };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    const send = async (content: string) => {
+      const response = await app.inject({
+        method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content, provider: "jait" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toContain("fixture answer");
+      expect(response.body).toContain(`"prompt_count":${count / 2 + requests.length}`);
+    };
+
+    try {
+      await send("Check the fixture goal.");
+      expect(summaries).toBe(1);
+      __chatTestUtils.sessionHistory.delete(session.id);
+      await send("Verify the recent work.");
+      expect(summaries).toBe(1);
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request.filter(text => text.includes("Remember the fixture goal."))).toHaveLength(1);
+        expect(request).not.toContain(contentAt(0));
+        expect(request).toContain(contentAt(count - 1));
+      }
+      expect(requests[1]!.slice(-3)).toEqual(["Check the fixture goal.", "fixture answer 1", "Verify the recent work."]);
+      const firstPage = await app.inject({ url: `/api/sessions/${session.id}/messages?start=0&limit=2`, headers });
+      expect(firstPage.json()).toMatchObject({
+        total: count + 4, messages: [{ content: contentAt(0) }, { content: contentAt(1) }],
+      });
+      // Editing a summarized message must also invalidate the warm cache.
+      sqlite.prepare("UPDATE messages SET content = ? WHERE id = ?").run("New goal", "history-0");
+      await send("Check the updated goal.");
+      expect(summaries).toBe(2);
+      expect(requests[2]!.join("\n")).toContain("Remember the fixture goal. Revision 2.");
+      expect(requests[2]!.join("\n")).not.toContain("Remember the fixture goal. Revision 1.");
+    } finally {
+      vi.unstubAllGlobals();
+      __chatTestUtils.sessionHistory.delete(session.id);
+      await app.close();
+    }
   });
 
   it("keeps persisted history pageable while a compacted agent turn is streaming", async () => {

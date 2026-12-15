@@ -556,6 +556,10 @@ pub struct Application {
     /// Shared Matrix messenger routes and background connection/presence/reauth services.
     messenger_bridge: Arc<crate::services::messenger_bridge::MessengerBridge>,
     messenger: Arc<crate::routes::messenger::NativeMessengerService>,
+    /// Shared per-user browser profiles state and active setup sessions.
+    browser_profiles: Arc<crate::routes::browser_profiles::BrowserProfileState>,
+    /// Periodic saved-agent self-check runner (`personaSelfCheck` parity).
+    persona_self_check: Arc<crate::services::persona_self_check::PersonaSelfCheck>,
 }
 
 struct SchedulerOwner {
@@ -1113,7 +1117,16 @@ impl Application {
         }
         // One queue backs both the chat executor and the consent routes, so an approval
         // reaches the tool call that is waiting on it.
-        let consent = crate::security::consent_manager::ConsentManager::default();
+        let consent = crate::security::consent_manager::ConsentManager::new(
+            crate::security::consent_manager::ConsentManagerOptions {
+                store: Some(Arc::new(
+                    crate::security::consent_manager::DatabaseWorkerConsentStore {
+                        worker: auth.worker(),
+                    },
+                )),
+                ..crate::security::consent_manager::ConsentManagerOptions::default()
+            },
+        );
         // Network Git prompts go through the same queue and need the owner's approval.
         let git_network = super::git_network::NetworkGuard::new(consent.clone());
         let nodes = Arc::new(crate::runtime::node_ws::ComposedNodes::new(
@@ -1516,7 +1529,6 @@ impl Application {
         let assessments =
             super::channels_mount::assessment_registry().map_err(std::io::Error::other)?;
         let preview_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
-        let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::default();
         let mut project_collection =
             crate::routes::projects::ProjectCollectionRoutes::new(auth.clone());
         project_collection.events = Some(repository_events.clone());
@@ -1631,10 +1643,35 @@ impl Application {
         );
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
-        let email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
+        let mut email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
             .await
             .map_err(std::io::Error::other)?;
+        email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
+        let profile_launcher: Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> =
+            Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher);
+        // Keep explicit command overrides paired. Private setup shares the pinned
+        // local engine, never an ambient Docker context or a project mount.
+        #[cfg(unix)]
+        let profile_launcher = match &managed_preview {
+            Some(config)
+                if !std::env::var("JAIT_BROWSER_PROFILE_SETUP_CMD")
+                    .is_ok_and(|cmd| !cmd.trim().is_empty()) =>
+            {
+                config.profile_launcher()
+            }
+            _ => profile_launcher,
+        };
+        let browser_profiles = Arc::new(crate::routes::browser_profiles::BrowserProfileState::new(
+            crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
+            profile_launcher,
+        ));
+        let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::with_profiles(
+            browser_profiles.clone(),
+        );
+        let persona_self_check = Arc::new(
+            crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker()),
+        );
         let channel_events_hub = Arc::downgrade(&ws_hub);
         let channels = super::channels_host::native_channel_host(
             &auth,
@@ -2150,8 +2187,15 @@ impl Application {
             .merge(
                 CalendarRoutes {
                     auth: auth.clone(),
-                    calendar,
+                    calendar: calendar.clone(),
                     public_base: None,
+                }
+                .router(),
+            )
+            .merge(
+                crate::routes::browser_profiles::BrowserProfileRoutes {
+                    auth: auth.clone(),
+                    state: browser_profiles.clone(),
                 }
                 .router(),
             )
@@ -2185,6 +2229,10 @@ impl Application {
             crate::routes::messenger::MessengerRoutes {
                 auth: auth.clone(),
                 service: messenger.clone(),
+                vault: Some(crate::services::user_secrets::UserSecretService::new(
+                    &secrets_key,
+                )),
+                calendar: Some(calendar),
             }
             .router(),
         );
@@ -2252,6 +2300,8 @@ impl Application {
                 provider_login_watches,
                 messenger_bridge,
                 messenger,
+                browser_profiles,
+                persona_self_check,
             }),
             Err(error) => {
                 scheduler_stop.cancel();
@@ -2573,6 +2623,21 @@ impl Application {
             })
         });
         let sandbox_maintenance_stop = sandbox_maintenance.stopped.clone();
+        // personaSelfCheck: periodic saved-agent self-check sweep (Node PersonaSelfCheck.start).
+        let self_check_runner = self.persona_self_check.clone();
+        let self_check_interval_ms = self_check_runner.interval().as_millis().max(1) as u64;
+        let mut persona_self_check_sweep =
+            PeriodicSweepOwner::start(self_check_interval_ms, move || {
+                let runner = self_check_runner.clone();
+                Box::pin(async move {
+                    runner.sweep().await;
+                })
+            });
+        let persona_self_check_stop = persona_self_check_sweep.stopped.clone();
+        let startup_self_check = self.persona_self_check.clone();
+        let startup_self_check_task = tokio::spawn(async move {
+            startup_self_check.sweep().await;
+        });
         // Startup recovery for interrupted team chat handoffs and stale sandbox state.
         let recovery_auth = self.auth.clone();
         let recovery_state_dir = self.state_dir.clone();
@@ -2662,6 +2727,8 @@ impl Application {
         };
         let shutdown_messenger = self.messenger.clone();
         let shutdown_messenger_bridge = self.messenger_bridge.clone();
+        let shutdown_browser_profiles = self.browser_profiles.clone();
+        let shutdown_persona_self_check = self.persona_self_check.clone();
         let shutdown_channels = self.channels.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
@@ -2685,6 +2752,9 @@ impl Application {
             terminal_reaper_stop.cancel();
             background_sweeps_stop.cancel();
             sandbox_maintenance_stop.cancel();
+            persona_self_check_stop.cancel();
+            shutdown_persona_self_check.close();
+            shutdown_browser_profiles.shutdown().await;
             shutdown_messenger.stop_all_reauth();
             shutdown_messenger_bridge.stop();
             let _ = messenger_conn_task.await;
@@ -2732,6 +2802,8 @@ impl Application {
         terminal_reaper.stopped.cancel();
         background_sweeps.stopped.cancel();
         sandbox_maintenance.stopped.cancel();
+        persona_self_check_sweep.stopped.cancel();
+        self.persona_self_check.close();
         if let Some(updates) = &provider_updates {
             updates.stop();
         }
@@ -2742,6 +2814,8 @@ impl Application {
         let _ = (&mut terminal_reaper.task).await;
         let _ = (&mut background_sweeps.task).await;
         let _ = (&mut sandbox_maintenance.task).await;
+        let _ = (&mut persona_self_check_sweep.task).await;
+        let _ = startup_self_check_task.await;
         let _ = startup_recovery.await;
         if let Some(loop_worker) = loop_worker {
             let _ = loop_worker.await;

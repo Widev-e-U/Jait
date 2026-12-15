@@ -524,6 +524,15 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
         if (response.statusCode >= 400) throw new Error(`Agent self-check thread returned HTTP ${response.statusCode}.`);
       },
       reportError: (agentId, error) => app.log.warn({ agentId, error }, "Agent self-check failed"),
+      reportDecision: (agentId, choice, busy) => app.log.info({ agentId, choice, busy }, "Agent self-check decision"),
+      publishFailure: (userId, { session, reply }) => {
+        if (!reply) return;
+        publishInvitedReply(session.id, reply);
+        deps.ws?.broadcastToUser(userId, {
+          type: "chat.updated", sessionId: session.id, timestamp: session.lastActiveAt,
+          payload: { session, projectId: session.projectId, transcriptUpdated: true },
+        });
+      },
     });
     app.addHook("onListen", () => {
       personaSelfCheck?.start();

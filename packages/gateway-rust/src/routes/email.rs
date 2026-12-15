@@ -27,6 +27,7 @@ use std::{
 pub struct EmailRoutes {
     pub auth: AuthState,
     pub email: Arc<EmailService>,
+    pub calendar: Option<Arc<crate::services::calendar::CalendarService>>,
     pub public_base: Option<String>,
     pub image_resolver: ImageResolver,
     pub image_transport: ImageTransport,
@@ -154,6 +155,36 @@ async fn dispatch(State(state): State<EmailRoutes>, request: Request) -> Respons
     if path == "/api/email/oauth/callback" {
         if !state.auth.origin_allowed(&headers) {
             return error(403, "ORIGIN_FORBIDDEN");
+        }
+        if let Some(token) = q("state").filter(|s| s.starts_with("teams-calendar.")) {
+            let code = if q("error").filter(|s| !s.is_empty()).is_some() {
+                None
+            } else {
+                q("code").filter(|s| !s.is_empty())
+            };
+            let ok = match state.calendar.as_ref() {
+                Some(calendar) => {
+                    calendar
+                        .complete_teams_calendar_authorization(token, code)
+                        .await
+                }
+                None => false,
+            };
+            return (
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "text/plain; charset=utf-8",
+                    ),
+                    (axum::http::header::CACHE_CONTROL, "no-store"),
+                ],
+                if ok {
+                    "Calendar connected."
+                } else {
+                    "Calendar access was not granted."
+                },
+            )
+                .into_response();
         }
         if let Some(e) = q("error").filter(|s| !s.is_empty()) {
             return callback_html(q("error_description").unwrap_or(e), false);

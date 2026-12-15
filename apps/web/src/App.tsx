@@ -20,7 +20,6 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { ChatAttachment } from '@/hooks/useChat'
 import type { QueuedMessage as QueuedChatMessage } from '@/components/chat/message-queue'
 import { AppHeader } from '@/components/app-shell/app-header'
-import { TeamActivity } from '@/components/chat/team-activity'
 import { VoiceCallPanel } from '@/components/voice/voice-header-controls'
 import { LinuxWindowControls } from '@/components/desktop/linux-window-controls'
 import { WinCaptionButtons } from '@/components/desktop/win-caption-buttons'
@@ -32,8 +31,6 @@ import { useMessengerListHidden } from '@/lib/messenger/list-visibility'
 import { UpdateButton } from '@/components/app-shell/update-button'
 import { AgentControlButton } from '@/components/app-shell/agent-control-button'
 import { useAgentControl } from '@/hooks/useAgentControl'
-import { useTeamActivity } from '@/hooks/useTeamActivity'
-import { shouldShowTeamActivityChatHeader } from '@/lib/team-activity'
 import type { ModeSidebarItem, SidebarAccount } from '@/components/app-shell/mode-sidebar'
 import { AppPageOutlet } from '@/components/app-shell/app-page-outlet'
 import { LazyContent, lazyContent } from '@/components/app-shell/lazy-content'
@@ -610,14 +607,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   } = useAuth()
   useEffect(() => { roomDrafts.current.clear() }, [token])
   useEffect(() => () => { agentChatRequest.current++ }, [token, currentView])
-  useEffect(() => {
-    if (!token || currentView !== 'chat' || showTeamChatDirectory) return
-    let active = true
-    void teamChatApi.list().then(({ rooms }) => {
-      if (active) setTeamChatDirectory({ token, rooms })
-    }).catch(() => { /* The Team Chats view surfaces load errors and can retry. */ })
-    return () => { active = false }
-  }, [token, currentView, showTeamChatDirectory])
   const managerRuntimePreferenceKey = user?.id ? `jait.manager.runtimeMode.${user.id}` : null
   useEffect(() => {
     let mode: RuntimeMode = 'supervised'
@@ -2307,8 +2296,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
   }, [activeFullStateKey, activeSessionId, token, activeProjectId, setTodoList, setChangedFiles, setMessageQueueState, isLoading, restoreChatSelection, suppressNextUiSync, applySavedProviderRuntimeMode, applySavedChatProvider, applySavedChatReasoningEffort, applySavedCliModels],)
 
-  const teamActivityEntries = useTeamActivity(currentView === 'chat' && Boolean(token), automation.threads, agentControl.members)
-
   const { sendUIState, deviceNameSetup, submitDeviceName } = useUICommands({
     screenShareDeviceId: screenShare.signalingDeviceId,
     sessionId: activeSessionId,
@@ -3359,6 +3346,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     personalSessions: searchResults.personalSessions.filter(session => !agentChatSessionIds.has(session.id)),
   }), [searchResults, agentChatSessionIds])
 
+  // Refresh delivery ownership on thread starts/stops, not on every streamed update.
+  const runningTeamThreads = useMemo(() => automation.threads
+    .filter(thread => thread.personaAgentId && thread.status === 'running')
+    .map(thread => thread.id).sort().join(','), [automation.threads])
+  useEffect(() => {
+    if (!token || currentView !== 'chat' || showTeamChatDirectory) return
+    let active = true
+    void teamChatApi.list().then(({ rooms }) => {
+      if (active) setTeamChatDirectory({ token, rooms })
+    }).catch(() => { /* The Team Chats view surfaces load errors and can retry. */ })
+    return () => { active = false }
+  }, [token, currentView, showTeamChatDirectory, runningTeamThreads])
   const recentRooms = teamChatDirectory?.token === token ? teamChatDirectory.rooms : []
   const recentEntries = useRecentChats(token, recentChatRevision, activeSessionId, projects, personalSessions, recentRooms, activeTeamRoomId)
   const recentChats = useMemo(() => {
@@ -3383,7 +3382,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         const room = entry.room
         // Same membership rule as the Agents & Team Chats list.
         const members = room.memberIds ? agentControl.members.filter(member => room.memberIds!.includes(member.id)) : teamMembers(room.rootAgentId, agentControl.members)
-        return { session: entry.session, room: { id: room.id, name: room.name, members: members.map(member => ({ id: member.id, name: member.name, avatar: member.avatar })) } }
+        const activeIds = new Set(automation.threads.filter(thread => thread.status === 'running' && room.runningWorkIds?.includes(thread.id)).map(thread => thread.personaAgentId))
+        const working = members.filter(member => activeIds.has(member.id))
+        return { session: entry.session, room: { id: room.id, name: room.name, working, members: members.map(member => ({ id: member.id, name: member.name, avatar: member.avatar })) } }
       }
       const agent = agentsBySession.get(entry.session.id)
       return { session: entry.session, agent: agent ? { ...agent, running: activityByAgent.get(agent.id)?.running ?? false } : undefined }
@@ -5764,9 +5765,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     onStopAll={() => { void agentControl.stopAll() }}
     onResume={() => { void agentControl.resume() }}
   /> : null
-  const teamActivity = teamActivityEntries.length ? (
-    <TeamActivity entries={teamActivityEntries} members={agentControl.members} />
-  ) : null
   const sidebarAccount: SidebarAccount = {
     agentControl: renderAgentControl,
     updateControl: (collapsed) => <UpdateButton desktopUpdateLabel={desktopUpdateLabel} appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
@@ -5916,7 +5914,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                 aria-label="Desktop toolbar"
                 className="flex h-[var(--desktop-header-height)] shrink-0 items-center justify-end gap-2 bg-gradient-to-b from-muted/60 to-background dark:from-black"
               >
-                {teamActivity}
                 <NotificationBell className="!size-9 last:mr-4 hover:bg-muted" />
                 {hasCustomCaption && (
                   desktopPlatform === 'win32' ? (
@@ -5934,7 +5931,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             )}
             {isMobile && <AppHeader
               agentControl={renderAgentControl(true, 'header')}
-              teamActivity={teamActivity}
               activeManagerThreads={activeManagerThreads}
               appPlatform={appPlatform}
               automation={automation}
@@ -6378,7 +6374,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       )}
                       <div className={activeTeamRoomId ? 'hidden' : 'contents'}>
                       <DeveloperChatWorkspace
-                        teamActivity={!showDesktopHeader && shouldShowTeamActivityChatHeader({ isMobile, isStandaloneApp }) ? teamActivity : null}
                         readOnly={isReadOnlyChatSession(activeSessionRecord)}
                         chatAgent={activeChatAgent}
                         agentPanelOpen={showAgentSidePanel}

@@ -172,6 +172,7 @@ export function isRetryableDispatchFailure(reason: string): boolean {
 
 export class TeamChatService {
   onDeliveryCompletion?: (completion: DeliveryCompletion) => void;
+  onSelfCheckDeliveryError?: (userId: string, delivery: TeamDelivery, reason: string) => void;
   private dispatch?: (delivery: TeamDelivery, agent: PersonaAgentProfile, prompt: string, authority?: TeamHandoffAuthority) => Promise<{ content: string; delivered?: boolean }>;
   private decisionKeys?: (userId: string) => Record<string, string> | undefined;
   setDecisionKeys(reader: NonNullable<TeamChatService["decisionKeys"]>) { this.decisionKeys = reader; }
@@ -270,7 +271,7 @@ export class TeamChatService {
     await this.directChatDispatch(userId, profile, session.id, prompt, authority);
     return { sessionId: session.id, agent: profile };
   }
-  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string): void {
+  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string, action: string): void {
     if (this.closed || this.isHalted(userId)) return;
     const session = this.openProfileChat(userId, agent.id);
     if (!session) return;
@@ -283,7 +284,12 @@ export class TeamChatService {
       kind: "assignment", recipientIds: [agent.id], handoffAuthority: authority,
       clientKey: `persona-self-check:${agent.id}:${Math.floor(Date.now() / (30 * 60_000))}`,
       ...(target ? { targetSessionId: target.id } : {}),
-      content: "You identified an actionable next step on your existing work. Review your assigned milestones and prior work. Continue only the next step you already have authority to take. If the context has changed or the same blocker still applies, stop without repeating a status update.",
+      content: [
+        action,
+        "Check progress against your assigned milestones and prior work. Take only the next step you already have authority to take.",
+        "If a required tool needs approval, stop without retrying or seeking another route.",
+        "Consider who needs a result, decision or clarification. Stop quietly if nothing is actionable. Do not repeat a question or unchanged status.",
+      ].join(" "),
     });
   }
 
@@ -384,6 +390,15 @@ export class TeamChatService {
     return room;
   }
   list(userId: string): TeamRoom[] {
+    const runningByRoom = new Map<string, string[]>();
+    const running = this.db.select({ roomId: teamDeliveries.roomId, workId: teamDeliveries.sessionId })
+      .from(teamDeliveries).innerJoin(teamRooms, eq(teamDeliveries.roomId, teamRooms.id))
+      .where(and(eq(teamRooms.userId, userId), eq(teamDeliveries.status, "running"))).all();
+    for (const { roomId, workId } of running) {
+      const ids = runningByRoom.get(roomId) ?? [];
+      ids.push(workId);
+      runningByRoom.set(roomId, ids);
+    }
     // Rooms carry no stored timestamps, so activity is derived: the latest
     // message's createdAt, falling back to the room id's creation time for
     // rooms without messages yet. Most recently used rooms list first, the
@@ -394,6 +409,7 @@ export class TeamChatService {
         .where(eq(teamMessages.roomId, room.id)).orderBy(sql`${teamMessages}.rowid desc`).limit(1).get();
       const createdAt = latest ? (JSON.parse(latest.data) as { createdAt?: unknown }).createdAt : undefined;
       return { ...room, ...(room.goal ? { goal: normalizeTeamGoal(room.goal, room.rootAgentId) } : {}),
+        runningWorkIds: runningByRoom.get(room.id),
         lastActiveAt: typeof createdAt === "string" && createdAt ? createdAt : uuidV7Time(room.id) };
     });
     return rooms.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || b.id.localeCompare(a.id));
@@ -1213,6 +1229,7 @@ export class TeamChatService {
     // also go unhandled).
     let userId = "";
     let agent: PersonaAgentProfile | undefined;
+    let selfCheck = false;
     try {
       const row = this.db.select().from(teamRooms).where(eq(teamRooms.id, delivery.roomId)).get();
       if (!row) throw new Error("Team room no longer exists.");
@@ -1229,6 +1246,7 @@ export class TeamChatService {
       }
       const source = this.db.select({ data: teamMessages.data }).from(teamMessages).where(eq(teamMessages.id, delivery.messageId)).get();
       const authority = source ? readTeamHandoffAuthority(source.data) : undefined;
+      selfCheck = authority?.selfCheck === true;
       const response = await this.dispatch!(delivery, agent, this.deliveryPrompt(userId, message), authority);
       if (this.closed || this.db.select().from(teamDeliveries).where(eq(teamDeliveries.id, delivery.id)).get()?.status !== "running") return;
       const explicit = this.historyAfter(userId, delivery.roomId, message.id).filter(item =>
@@ -1293,6 +1311,7 @@ export class TeamChatService {
       }
       const reason = error instanceof Error ? error.message : "Delivery failed.";
       this.db.update(teamDeliveries).set({ status: reason.startsWith("Execution blocked:") ? "blocked" : "failed", error: reason }).where(eq(teamDeliveries.id, delivery.id)).run();
+      if (selfCheck) this.onSelfCheckDeliveryError?.(userId, delivery, reason);
       // Provider failures cannot rely on another model turn to report a blocker.
       const alreadyBlocked = this.historyAfter(userId, delivery.roomId, delivery.messageId).some(item => item.sender.sourceSessionId === delivery.sessionId && item.kind === "blocked");
       if (agent && !alreadyBlocked) this.post(userId, delivery.roomId, {

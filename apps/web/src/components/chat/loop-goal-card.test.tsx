@@ -142,33 +142,33 @@ describe('goal placement in the desktop gutter', () => {
     renderToStaticMarkup(createElement(ChatLoopGoalPlacement, placement, createElement('div', null, 'Milestones')))
 
   it('uses the goal panel width while limiting only the milestones', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48 })
     expect(html).toContain('width:240px')
   })
 
   it('centers the whole stack vertically in the desktop gutter', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48 })
     expect(html).toContain('top:48px')
     expect(html).toContain('bottom:8px')
     expect(html).toContain('justify-center')
   })
 
   it('centers the goal panel horizontally in the space left of the transcript', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48, headerHeight: 40 })
+    const html = renderPlacement({ mobile: false, panelWidth: 2000, top: 48 })
     expect(html).toContain('--chat-goal-gutter-left:156px')
-    const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48, headerHeight: 40 })
+    const narrow = renderPlacement({ mobile: false, panelWidth: 1440, top: 48 })
     expect(narrow).toContain('width:240px')
     expect(narrow).toContain('--chat-goal-gutter-left:16px')
   })
 
   it('moves to an in-flow rail when there is too little space beside the transcript', () => {
-    const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8, headerHeight: 0 })
+    const html = renderPlacement({ mobile: false, panelWidth: 1200, top: 8 })
     expect(html).toContain('relative mx-2 mb-2 shrink-0')
     expect(html).not.toContain('bottom:')
   })
 
   it('keeps the in-flow placement on mobile', () => {
-    const html = renderPlacement({ mobile: true, panelWidth: 390, top: 56, headerHeight: 40 })
+    const html = renderPlacement({ mobile: true, panelWidth: 390, top: 56 })
     expect(html).toContain('relative mx-2 mb-2 shrink-0')
     expect(html).not.toContain('justify-center')
     expect(html).not.toContain('bottom:')

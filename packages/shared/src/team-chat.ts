@@ -68,6 +68,8 @@ export interface TeamRoom {
    * like sessions, whose `lastActiveAt` moves on every use.
    */
   lastActiveAt?: string;
+  /** Work IDs for running deliveries, derived only when listing rooms. */
+  runningWorkIds?: string[];
 }
 export interface TeamRoutingDecision {
   source: "system-one" | "fallback";

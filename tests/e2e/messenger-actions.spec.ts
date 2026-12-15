@@ -164,16 +164,19 @@ test('Reaction row opens at the pointer and on a stationary finger hold', async 
   await mount(page)
   const own = page.locator('[data-message-id="$two"]')
   const bar = page.getByRole('toolbar', { name: 'Message reactions' })
-  await own.locator('p').last().hover()
-  await expect(bar).toBeVisible()
-  await expect(page.getByLabel('Message actions')).toContainText('Forward')
-  await page.keyboard.press('Escape')
   const body = own.locator('p').last()
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await body.hover()
+    await page.waitForTimeout(650) // Past the compact layout's hover delay.
+    await expect(bar).toHaveCount(0)
+  }
   const box = (await body.boundingBox())!
   await body.click({ button: 'right', position: { x: 5, y: 5 } })
   await expect(bar).toBeVisible()
+  await expect(page.getByLabel('Message actions')).toContainText('Forward')
+  await expect(bar.getByText('🙏')).toHaveCSS('font-family', /Local WhatsApp Emoji/)
   const barBox = (await page.locator('[data-reaction-bar]').boundingBox())!
-  expect(Math.abs(barBox.x - Math.max(4, Math.min(box.x + 5, (page.viewportSize()?.width ?? 1280) - 242)))).toBeLessThan(3)
+  expect(Math.abs(barBox.x - Math.max(4, Math.min(box.x + 5, (page.viewportSize()?.width ?? 1280) - barBox.width - 4)))).toBeLessThan(3)
   expect(Math.abs(barBox.y - (box.y + 5))).toBeLessThan(3)
   await expect(bar.getByRole('button')).toHaveCount(7)
   await page.keyboard.press('Escape')

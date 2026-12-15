@@ -142,6 +142,168 @@ async fn state_trust_and_consent_routes_are_owned_through_the_binary() {
     assert_eq!(status, 200, "{count}");
     let (status, policy) = call(M::GET, "/api/consent/policy".into(), owner.clone(), None).await;
     assert_eq!(status, 200, "{policy}");
+
+    // Per-user permanent tool approvals: auth, eligibility, CRUD and cross-user isolation.
+    let approvals_path = "/api/consent/tool-approvals";
+    assert_eq!(
+        client
+            .get(url(approvals_path))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .post(url(approvals_path))
+            .json(&json!({"toolName":"file.write"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .delete(url(approvals_path))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .delete(url("/api/consent/tool-approvals/file.write"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let (status, initial) = call(M::GET, approvals_path.into(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{initial}");
+    assert_eq!(initial["approvals"], json!([]));
+    let eligible_names: Vec<&str> = initial["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    assert!(
+        eligible_names.contains(&"file.write"),
+        "expected file.write in eligible tools: {eligible_names:?}"
+    );
+    assert!(
+        eligible_names.contains(&"terminal.run"),
+        "expected terminal.run in eligible tools: {eligible_names:?}"
+    );
+    assert!(
+        !eligible_names.contains(&"file.read"),
+        "read-only tools must not appear in permanent approvals: {eligible_names:?}"
+    );
+    for ineligible in [
+        "settings.update",
+        "email_send",
+        "browser.eval",
+        "file.read",
+        "unknown.tool",
+    ] {
+        let (status, rejected) = call(
+            M::POST,
+            approvals_path.into(),
+            owner.clone(),
+            Some(json!({"toolName": ineligible})),
+        )
+        .await;
+        assert_eq!(status, 400, "{ineligible}: {rejected}");
+        assert_eq!(rejected["error"], "TOOL_APPROVAL_UNAVAILABLE");
+    }
+    let (status, missing_field) = call(
+        M::POST,
+        approvals_path.into(),
+        owner.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 400, "{missing_field}");
+    assert_eq!(missing_field["error"], "TOOL_APPROVAL_UNAVAILABLE");
+
+    let (status, added_write) = call(
+        M::POST,
+        approvals_path.into(),
+        owner.clone(),
+        Some(json!({"toolName":"file.write"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{added_write}");
+    assert_eq!(added_write["approvals"].as_array().unwrap().len(), 1);
+    assert_eq!(added_write["approvals"][0]["toolName"], "file.write");
+    assert!(
+        added_write["approvals"][0]["approvedAt"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    let (status, added_term) = call(
+        M::POST,
+        approvals_path.into(),
+        owner.clone(),
+        Some(json!({"toolName":"terminal.run"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{added_term}");
+    assert_eq!(
+        added_term["approvals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["toolName"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["file.write", "terminal.run"]
+    );
+    // Other users have an independent approval table and cannot mutate owner's approvals.
+    let (status, other_list) = call(M::GET, approvals_path.into(), other.clone(), None).await;
+    assert_eq!(status, 200, "{other_list}");
+    assert_eq!(other_list["approvals"], json!([]));
+    let (status, other_rm) = call(
+        M::DELETE,
+        "/api/consent/tool-approvals/file.write".into(),
+        other.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{other_rm}");
+    assert_eq!(other_rm["approvals"], json!([]));
+    let (status, other_clear) = call(M::DELETE, approvals_path.into(), other.clone(), None).await;
+    assert_eq!(status, 200, "{other_clear}");
+    assert_eq!(other_clear["approvals"], json!([]));
+    let (status, owner_still) = call(M::GET, approvals_path.into(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{owner_still}");
+    assert_eq!(owner_still["approvals"].as_array().unwrap().len(), 2);
+
+    // Owner can remove a single tool approval or clear all approvals.
+    let (status, after_remove) = call(
+        M::DELETE,
+        "/api/consent/tool-approvals/file.write".into(),
+        owner.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{after_remove}");
+    assert_eq!(
+        after_remove["approvals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["toolName"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["terminal.run"]
+    );
+    let (status, after_clear) = call(M::DELETE, approvals_path.into(), owner.clone(), None).await;
+    assert_eq!(status, 200, "{after_clear}");
+    assert_eq!(after_clear["approvals"], json!([]));
+
     let (status, body) = call(M::GET, "/api/consent/nope".into(), owner.clone(), None).await;
     assert_eq!(status, 404, "{body}");
     for action in ["approve", "reject"] {

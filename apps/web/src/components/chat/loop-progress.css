@@ -74,29 +74,52 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
 }
 .loop-focus[data-layout="gutter"] .loop-plan {
   grid-column: 1 / -1;
   grid-row: 1;
   grid-template-columns: 4px minmax(0, 1fr);
-  grid-template-rows: 44px auto auto;
+  grid-template-rows: 44px auto minmax(0, 1fr);
+  height: 100%;
   column-gap: .75rem;
   padding: 0 .5rem .75rem;
 }
 .loop-focus[data-layout="gutter"] .loop-flag { grid-column: 2; grid-row: 1; align-self: start; z-index: 1; }
 .loop-focus[data-layout="gutter"] .loop-heading { display: flex; align-items: center; gap: .25rem; grid-column: span 2; padding-inline-end: 3.25rem; }
-.loop-focus[data-layout="gutter"] .loop-meter { grid-column: 1; grid-row: 2 / 4; min-height: 7rem; }
-.loop-focus[data-layout="gutter"] :is(.loop-line, .loop-reading) { display: grid; align-content: start; gap: .375rem; }
-.loop-focus[data-layout="gutter"] .loop-count { display: none; }
-.loop-focus[data-layout="gutter"] .loop-line strong, .loop-focus[data-layout="gutter"] .loop-reading > :last-child {
-  white-space: normal;
+.loop-overview {
+  display: grid;
+  grid-column: 1 / -1;
   overflow-wrap: anywhere;
+  padding-bottom: .75rem;
+}
+.loop-focus[data-layout="gutter"] .loop-meter { grid-column: 1; grid-row: 3; }
+.loop-labels {
+  display: grid;
+  grid-column: 2;
+  grid-row: 3;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 2px;
+  height: 60cqh;
+  max-height: 100%;
+  min-height: 0;
+}
+.loop-labels > span {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  overflow: hidden;
+}
+.loop-labels > [aria-current] { color: hsl(var(--foreground)); font-weight: 600; font-size: .875rem; }
+.loop-labels > span > span {
+  overflow-wrap: anywhere;
+  overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
 }
-.loop-focus[data-layout="gutter"] .loop-line strong { font-size: .875rem; line-height: 1.25rem; }
 .loop-focus[data-layout="phone"] { container-type: inline-size; }
 @container (max-width: 21rem) {
   .loop-plan:has([data-measured]) .loop-next { display: none; }

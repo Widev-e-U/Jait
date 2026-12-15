@@ -280,7 +280,7 @@ async fn device_inventory(state: &GitRoutes, owner: &str, node: &str, cwd: &str)
     else {
         return error_response(503, "Remote Git execution is unavailable");
     };
-    if cwd.contains('\0') {
+    if cwd.is_empty() || cwd.contains('\0') {
         return error_response(400, "Invalid repository path");
     }
     let (owner_id, node_id, root) = (owner.to_owned(), node.to_owned(), cwd.to_owned());
@@ -307,27 +307,60 @@ async fn device_inventory(state: &GitRoutes, owner: &str, node: &str, cwd: &str)
     }
     match hub.request_filesystem_git_inventory(owner, node, cwd).await {
         Ok(inventory) => super::ok_json(inventory),
-        // Older devices only expose a shell command without device-side root checks.
+        // Legacy devices have no scoped inventory op, only a generic `git` op.
+        // The project-record check above already scoped `cwd` to the owner's
+        // project on this node, so only Node's four fixed read-only argument
+        // strings are sent — no caller-supplied text reaches the device.
         Err(FilesystemRequestError::Remote(message))
             if message == "Unsupported fs op: git-inventory" =>
         {
-            error_response(
-                502,
-                "This device does not support project-scoped Git inventory. Update the paired gateway.",
-            )
+            match legacy_device_inventory(&hub, owner, node, cwd).await {
+                Ok(inventory) => super::ok_json(inventory),
+                Err(error) => device_inventory_error(error, node),
+            }
         }
-        Err(error) => {
-            let status = match error {
-                FilesystemRequestError::Permission => 403,
-                FilesystemRequestError::Unavailable
-                | FilesystemRequestError::Disconnected
-                | FilesystemRequestError::Busy => 503,
-                FilesystemRequestError::Timeout(_) => 504,
-                FilesystemRequestError::Remote(_) => 502,
-            };
-            error_response(status, &error.message(node))
-        }
+        Err(error) => device_inventory_error(error, node),
     }
+}
+
+fn device_inventory_error(error: FilesystemRequestError, node: &str) -> Response {
+    let status = match error {
+        FilesystemRequestError::Permission => 403,
+        FilesystemRequestError::Unavailable
+        | FilesystemRequestError::Disconnected
+        | FilesystemRequestError::Busy => 503,
+        FilesystemRequestError::Timeout(_) => 504,
+        FilesystemRequestError::Remote(_) => 502,
+    };
+    error_response(status, &error.message(node))
+}
+
+async fn legacy_device_inventory(
+    hub: &crate::ws::WsHub,
+    owner: &str,
+    node: &str,
+    cwd: &str,
+) -> Result<Value, FilesystemRequestError> {
+    let local = hub
+        .request_filesystem_git_command(owner, node, cwd, "branch --list --no-color --no-abbrev -v")
+        .await?;
+    let remote = hub
+        .request_filesystem_git_command(
+            owner,
+            node,
+            cwd,
+            "branch --remotes --no-color --no-abbrev -v",
+        )
+        .await?;
+    let listing = hub
+        .request_filesystem_git_command(owner, node, cwd, "worktree list --porcelain -z")
+        .await?;
+    let root = hub
+        .request_filesystem_git_command(owner, node, cwd, "rev-parse --show-toplevel")
+        .await?;
+    Ok(super::parse_legacy_inventory(
+        &root, &local, &remote, &listing,
+    ))
 }
 
 fn request_context(

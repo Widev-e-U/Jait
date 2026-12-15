@@ -160,6 +160,46 @@ describe("gateway crash chat recovery", () => {
     }
   });
 
+  it("resumes later chats while the first two recovered turns are still running", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new RecoveryCliProvider();
+    providerRegistry.register(provider);
+    provider.sendTurn.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {});
+    const user = userService.createUser("multi-restart-owner", "password123");
+    const chats = Array.from({ length: 5 }, () => sessionService.create({ userId: user.id }));
+    for (const chat of chats) {
+      sessionState.set(chat.id, {
+        "chat.provider": "codex",
+        "chat.cliModels": { codex: "gpt-5-codex" },
+        "chat.activeTurn": {
+          turnId: `restart-${chat.id}`, startedAt: "2026-08-31T08:19:00.000Z",
+          mode: "agent", responseStyle: "normal", provider: "codex", runtimeMode: "full-access",
+        },
+      });
+    }
+    const app = await createServer({ ...testConfig, nodeEnv: "development" }, {
+      db, sqlite, userService, sessionService, sessionState, providerRegistry,
+    });
+    try {
+      await app.ready();
+      await vi.waitFor(() => {
+        expect(provider.sendTurn).toHaveBeenCalledTimes(chats.length);
+        expect(chats.filter(chat => sessionState.get(chat.id, ["chat.turnOutcome"])["chat.turnOutcome"] === "completed")).toHaveLength(3);
+      }, { timeout: 3000 });
+      expect(new Set(provider.sendTurn.mock.calls.map(([id]) => id)).size).toBe(chats.length);
+    } finally {
+      executionSessionsFor(app, false).beginShutdown();
+      for (const [id] of provider.sendTurn.mock.calls.slice(0, 2)) provider.failTurn(id);
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("recovers a chat and a thread through gateway startup", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
