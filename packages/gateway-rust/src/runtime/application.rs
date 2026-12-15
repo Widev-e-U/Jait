@@ -1321,12 +1321,23 @@ impl Application {
                 consent.clone(),
             )
         });
+        let repository_events: crate::routes::repositories::RepositoryEventSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_user(owner, kind, payload);
+                }
+            })
+        };
         let plan_tools = super::plan_tools::PlanRunTools::new(
             auth.worker(),
             consent.clone(),
             plan_integration,
             plan_worker.clone(),
             plan_run_events.clone(),
+            repository_events.clone(),
         );
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
@@ -1416,16 +1427,6 @@ impl Application {
             Some(question_observer("user-question.requested")),
             Some(question_observer("user-question.resolved")),
         );
-        let repository_events: crate::routes::repositories::RepositoryEventSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_to_user(owner, kind, payload);
-                }
-            })
-        };
         let model_fetchers = crate::providers::model_fetchers::ModelFetchers::new(
             Arc::new(
                 crate::providers::model_fetchers::SystemCatalogueHttp::with_client(

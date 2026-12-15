@@ -14,6 +14,8 @@ pub mod meeting_jobs;
 pub mod meeting_notes;
 pub mod meeting_recordings;
 pub mod meeting_worker;
+mod plan_dag;
+pub(crate) mod plan_draft;
 pub mod plan_runs;
 pub(crate) mod plan_templates;
 pub mod plan_worker;

@@ -1,5 +1,105 @@
 [
   {
+    "name": "plan.create",
+    "description": "Draft a plan of dependency-ordered tasks for one of your repositories, either from explicit tasks or from a built-in template (see plan.template.list). The plan is validated like a run (ids, dependencies, cycles, resource claims, worker, tools, at least one verification gate per task) and saved as a draft with every task proposed. It cannot approve tasks: the owner approves them in the repository's Plan view, and only then can plan.run.start run it. Defaults to the repository registered at the current project root.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Plan title, 1-200 characters. Defaults to the template's title."
+        },
+        "repoId": {
+          "type": "string",
+          "description": "Repository ID. Omit to use the repository at the current project root."
+        },
+        "template": {
+          "type": "object",
+          "description": "A built-in template from plan.template.list. Placeholders are filled from params.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Tasks in definition order. Status is not accepted; every task is saved as proposed.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Task ID of 1-64 letters, digits, periods, underscores or hyphens, beginning with a letter or digit."
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "description": "What the worker must do, up to 4000 characters."
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Task IDs that must pass first."
+              },
+              "resources": {
+                "type": "object",
+                "description": "Project-relative claims { reads?, writes?, protects?, protectTests? }. Omit to claim the entire project. An empty object declares no claims."
+              },
+              "worker": {
+                "type": "object",
+                "description": "Use { kind: \"jait\", backend?, model? }, { kind: \"acp\", providerId, model? }, { kind: \"agent\", agentId }, or { kind: \"none\" }. An ACP worker needs writes. A check-only worker uses reads."
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Workflow tools allowed for a Jait or saved-agent worker. Defaults to file tools within the task's access."
+              },
+              "maxAttempts": {
+                "type": "number",
+                "description": "1-5, default 2"
+              },
+              "timeoutSeconds": {
+                "type": "number",
+                "description": "1-86400, default 1800"
+              },
+              "priority": {
+                "type": "number",
+                "description": "-10 to 10, default 0"
+              },
+              "verification": {
+                "type": "array",
+                "description": "At least one gate { id, label, required?, check }. The check kind may be command, artifact, content, json, or review."
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "verification"
+            ]
+          }
+        }
+      },
+      "required": []
+    }
+  },
+  {
     "name": "plan.run.start",
     "description": "Start an approved plan as a dependency-ordered run. Each task runs as a real worker. Writing tasks work in isolated git worktrees, and verified changes are integrated into the run's own branch. Nothing is pushed and nothing is merged into your branch. Check progress with plan.run.status.",
     "tier": "standard",

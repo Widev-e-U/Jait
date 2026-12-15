@@ -120,7 +120,7 @@ fn fill(value: &mut Value, params: &HashMap<&str, &str>) {
     }
 }
 
-fn resource_key(input: &str) -> Option<String> {
+pub(super) fn resource_key(input: &str) -> Option<String> {
     let value = js_trim(input);
     if value.is_empty() || value.encode_utf16().count() > 240 {
         return None;
@@ -146,7 +146,7 @@ fn resource_key(input: &str) -> Option<String> {
     })
 }
 
-fn describe(input: &str) -> String {
+pub(super) fn describe(input: &str) -> String {
     let excerpt = String::from_utf16_lossy(&input.encode_utf16().take(80).collect::<Vec<_>>());
     serde_json::to_string(&excerpt).expect("serialize string")
 }

@@ -47,6 +47,7 @@ mod homeassistant;
 pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
+mod plan_draft;
 pub(crate) mod plan_integration;
 pub(crate) mod plan_tools;
 #[cfg(unix)]

@@ -5,6 +5,7 @@ use super::plan_integration::{
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     execution::process_runner::ProcessCancellation,
+    routes::repositories::RepositoryEventSink,
     security::{
         consent_executor::ToolExecutionContext, consent_manager::ConsentManager,
         control_access::owns_workflow_consent_session,
@@ -39,6 +40,7 @@ pub(crate) struct PlanRunTools {
     integration: PlanIntegration,
     worker: Option<PlanWorker>,
     events: PlanRunEvents,
+    repository_events: RepositoryEventSink,
 }
 
 const INTERNAL_ERROR: &str = "Internal Server Error";
@@ -105,6 +107,7 @@ impl PlanRunTools {
         integration: PlanIntegration,
         worker: Option<PlanWorker>,
         events: PlanRunEvents,
+        repository_events: RepositoryEventSink,
     ) -> Self {
         Self {
             db,
@@ -112,6 +115,7 @@ impl PlanRunTools {
             integration,
             worker,
             events,
+            repository_events,
         }
     }
 
@@ -413,6 +417,15 @@ impl PlanRunTools {
         input: Value,
         execution: &ToolExecutionContext,
     ) -> Value {
+        if name == "plan.create" {
+            return super::plan_draft::create(
+                &self.db,
+                self.repository_events.clone(),
+                execution,
+                input,
+            )
+            .await;
+        }
         let owner = execution.user_id.clone();
         let cancellation = execution.cancellation.clone();
         let in_result =

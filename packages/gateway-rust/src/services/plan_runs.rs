@@ -1,4 +1,5 @@
 //! Durable orchestration state and owner-scoped run history.
+use super::plan_dag::{topological_order, valid_task_id};
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
     plans::PlanService,
@@ -494,14 +495,6 @@ fn parse_command_check(
     })
 }
 
-fn valid_task_id(id: &str) -> bool {
-    id.len() <= 64
-        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-}
-
 fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
     let invalid = |code, id, message| CreateRun::Invalid(vec![issue(code, id, message)]);
     let label = format!("task #{}", index + 1);
@@ -708,64 +701,18 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
         }
     }
 
-    // At every step, take the earliest-defined task whose dependencies are satisfied.
-    let mut order = Vec::with_capacity(parsed.len());
-    let mut done = HashSet::new();
-    while let Some((task, _)) = parsed.iter().find(|(task, _)| {
-        !done.contains(&task.id) && task.depends_on.iter().all(|dep| done.contains(dep))
-    }) {
-        done.insert(&task.id);
-        order.push(task.id.clone());
-    }
-    if order.len() != parsed.len() {
-        let cycle = find_dependency_cycle(&parsed, &done);
-        return Err(CreateRun::Invalid(vec![issue(
+    let dependencies = parsed
+        .iter()
+        .map(|(task, _)| (task.id.as_str(), task.depends_on.as_slice()))
+        .collect::<Vec<_>>();
+    let order = topological_order(&dependencies).map_err(|cycle| {
+        CreateRun::Invalid(vec![issue(
             "cycle",
             cycle.first().copied(),
             format!("dependency cycle: {}", cycle.join(" -> ")),
-        )]));
-    }
+        )])
+    })?;
     Ok((order, parsed))
-}
-
-fn find_dependency_cycle<'a>(
-    tasks: &'a [(TextTask, i64)],
-    done: &HashSet<&'a String>,
-) -> Vec<&'a str> {
-    fn visit<'a>(
-        id: &'a str,
-        dependencies: &HashMap<&str, &'a [String]>,
-        visited: &mut HashSet<&'a str>,
-        stack: &mut Vec<&'a str>,
-    ) -> Option<Vec<&'a str>> {
-        if let Some(start) = stack.iter().position(|&task| task == id) {
-            let mut cycle = stack[start..].to_vec();
-            cycle.push(id);
-            return Some(cycle);
-        }
-        if !visited.insert(id) {
-            return None;
-        }
-        stack.push(id);
-        for dependency in dependencies[id] {
-            if let Some(cycle) = visit(dependency, dependencies, visited, stack) {
-                return Some(cycle);
-            }
-        }
-        stack.pop();
-        None
-    }
-
-    let dependencies = tasks
-        .iter()
-        .map(|(task, _)| (task.id.as_str(), task.depends_on.as_slice()))
-        .collect();
-    let mut visited = done.iter().map(|id| id.as_str()).collect();
-    let mut stack = Vec::new();
-    tasks
-        .iter()
-        .find_map(|(task, _)| visit(&task.id, &dependencies, &mut visited, &mut stack))
-        .unwrap_or_default()
 }
 
 fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {

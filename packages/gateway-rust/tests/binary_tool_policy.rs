@@ -748,6 +748,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.rooms",
             "messenger.search",
             "messenger.status",
+            "plan.create",
             "plan.run.apply",
             "plan.run.attempts",
             "plan.run.cancel",

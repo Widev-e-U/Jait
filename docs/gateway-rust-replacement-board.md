@@ -646,6 +646,17 @@ serially on that snapshot (`01a25a35-cc31-7d91-ab15-ac538eb59ff4`). Two cases
 timed out at account registration in the parallel run
 (`01a25a30-4724-7b1c-a033-45208e60e5f6`).
 
+Drafting a plan validates dependency order, authored resource claims, worker
+and tool choices, and verification checks. It saves the draft to an owned
+repository with every task proposed and publishes the Plan view event to that
+owner. Draft validation rejects NUL bytes in command gates, consistent with the
+native process admission check. The draft keeps the authored worker and gate
+fields for the owner to review. Executor support for those fields is tracked
+separately.
+[TypeScript draft contract](../packages/gateway/src/tools/plan-tools.test.ts) ·
+[Native run parser](../packages/gateway-rust/src/services/plan_runs.rs) ·
+[Rust composed fixture](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
 Plan apply and cleanup share the owner, local checkout, and finished-run checks
 across HTTP and chat tools. The web Plan panel reads the worktree paths in
 `cleanup.kept` after apply and `kept` after cleanup. Rust returns these lists and

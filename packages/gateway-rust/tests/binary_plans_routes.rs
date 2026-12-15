@@ -351,6 +351,148 @@ async fn plan_template_catalog_requires_authentication_through_the_binary() {
 }
 
 #[tokio::test]
+async fn draft_plan_tool_persists_proposed_tasks_and_scopes_the_repository() {
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let repo: Value = client
+        .post(format!("{}/api/repos", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"name":"Draft fixture","localPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let repo_id = repo["repo"]["id"].as_str().unwrap();
+    let session = plan_tool_session(&gateway, &client, &owner).await;
+    let other_session = plan_tool_session(&gateway, &client, &other).await;
+    let mut owner_socket = WsClient::connect(&gateway.base, &owner).await;
+    let tasks = json!([
+        {"id":"review","title":"Review", "dependsOn":["report"],
+            "resources":{"reads":["docs"]},"worker":{"kind":"none"},
+            "verification":[{"id":"report-check","label":"Check report","check":{"kind":"content","path":"docs/report.md","contains":["Ready"]}}]},
+        {"id":"report","title":"Report","resources":{"writes":["docs"],"protectTests":true},
+            "verification":[{"id":"schema","label":"Check JSON","check":{"kind":"json","path":"docs/meta.json","schema":{"type":"object","required":["ready"],"properties":{"ready":{"type":"boolean"}}}}}]},
+    ]);
+    let foreign = approve_plan_tool(
+        &gateway,
+        &client,
+        &other,
+        &other_session,
+        "plan.create",
+        json!({"repoId":repo_id,"title":"Foreign draft","tasks":tasks}),
+        None,
+    )
+    .await;
+    assert_eq!(foreign["ok"], false, "{foreign}");
+    assert_eq!(foreign["message"], "Repository not found");
+    let mut cycle = tasks.clone();
+    cycle[1]["dependsOn"] = json!(["review"]);
+    let invalid = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.create",
+        json!({"title":"Cycle","tasks":cycle}),
+        None,
+    )
+    .await;
+    assert_eq!(invalid["ok"], false, "{invalid}");
+    assert_eq!(invalid["data"]["issues"][0]["code"], "cycle");
+    let mut self_approved = tasks.clone();
+    self_approved[0]["status"] = json!("approved");
+    let invalid = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.create",
+        json!({"title":"Self-approved","tasks":self_approved}),
+        None,
+    )
+    .await;
+    assert_eq!(invalid["ok"], false, "{invalid}");
+    let url = format!("{}/api/repos/{repo_id}/plans", gateway.base);
+    let listed: Value = client
+        .get(&url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed["plans"], json!([]));
+
+    let created = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.create",
+        json!({"title":"  Author draft  ","tasks":tasks}),
+        None,
+    )
+    .await;
+    assert_eq!(created["ok"], true, "{created}");
+    assert_eq!(created["data"]["repoId"], repo_id);
+    assert_eq!(created["data"]["order"], json!(["report", "review"]));
+    assert_eq!(created["data"]["approvalRequired"], true);
+    let plan = &created["data"]["plan"];
+    assert_eq!(plan["title"], "Author draft");
+    assert_eq!(plan["status"], "draft");
+    assert_eq!(plan["tasks"][0]["id"], "review");
+    assert_eq!(plan["tasks"][0]["status"], "proposed");
+    assert_eq!(plan["tasks"][1]["status"], "proposed");
+    assert_eq!(plan["tasks"][1]["description"], "");
+    assert_eq!(plan["tasks"][1]["resources"], tasks[1]["resources"]);
+    let event = owner_socket
+        .until("plan.created", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(event["payload"]["plan"], *plan);
+
+    let template = approve_plan_tool(
+        &gateway, &client, &owner, &session, "plan.create",
+        json!({"repoId":repo_id,"template":{"id":"docs-update","params":{"codeDir":"src","doc":"docs/guide.md"}}}), None,
+    ).await;
+    assert_eq!(template["ok"], true, "{template}");
+    assert!(
+        template["data"]["plan"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["status"] == "proposed")
+    );
+    gateway.restart();
+    let listed: Value = client
+        .get(format!("{}/api/repos/{repo_id}/plans", gateway.base))
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let plans = listed["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 2);
+    assert!(plans.contains(plan));
+    assert!(plans.contains(&template["data"]["plan"]));
+}
+
+#[tokio::test]
 async fn plan_routes_through_the_binary() {
     let gateway = Gateway::start();
     let client = reqwest::Client::builder()
