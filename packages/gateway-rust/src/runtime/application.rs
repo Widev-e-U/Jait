@@ -1324,7 +1324,7 @@ impl Application {
         let plan_tools = super::plan_tools::PlanRunTools::new(
             auth.worker(),
             consent.clone(),
-            plan_integration.clone(),
+            plan_integration,
             plan_worker.clone(),
             plan_run_events.clone(),
         );
@@ -1847,8 +1847,6 @@ impl Application {
             })
             .merge(crate::routes::plan_runs::PlanRunRoutes {
                 auth: auth.clone(),
-                worker: plan_worker.clone(),
-                integration: plan_integration,
                 tools: plan_tools,
             }.router())
             .merge(meeting_routes.router())

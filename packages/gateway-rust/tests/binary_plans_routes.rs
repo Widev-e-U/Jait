@@ -951,7 +951,7 @@ async fn plan_integration_reports_owned_local_review_branch_through_the_binary()
     ).unwrap();
     db.execute(
         "INSERT INTO orchestration_runs (id, repo_id, user_id, title, status, paused, max_workers, definition, created_at, updated_at)
-         SELECT 'integration-run', 'repo', id, 'Saved run', 'passed', 0, 1, '{}', '2026-01-01', '2026-01-01' FROM users WHERE username = 'owner'",
+         SELECT 'integration-run', 'repo', id, 'Saved run', 'passed', 0, 1, '{\"order\":[],\"tasks\":[]}', '2026-01-01', '2026-01-01' FROM users WHERE username = 'owner'",
         [],
     ).unwrap();
     let endpoint = format!("{}/api/plan-runs/integration-run/integration", gateway.base);
@@ -1071,7 +1071,139 @@ async fn plan_integration_reports_owned_local_review_branch_through_the_binary()
     assert_eq!(tool["data"], review);
     assert_eq!(git(&["rev-parse", "HEAD"]), base);
     assert_eq!(git(&["status", "--porcelain"]), "");
-    git(&["merge", "--ff-only", branch]);
+    let other_session = plan_tool_session(&gateway, &client, &other).await;
+    for tool in ["plan.run.apply", "plan.run.cleanup"] {
+        let denied = approve_plan_tool(
+            &gateway,
+            &client,
+            &other,
+            &other_session,
+            tool,
+            json!({"runId": "integration-run"}),
+            None,
+        )
+        .await;
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert_eq!(denied["message"], "run not found");
+    }
+    assert_eq!(git(&["rev-parse", "HEAD"]), base);
+    assert!(worktree.is_dir());
+
+    let apply = format!("{}/api/plan-runs/integration-run/apply", gateway.base);
+    let cleanup = format!("{}/api/plan-runs/integration-run/cleanup", gateway.base);
+    git(&["merge", "--no-ff", "--no-commit", branch]);
+    let blocked = client
+        .post(&apply)
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 409);
+    let blocked: Value = blocked.json().await.unwrap();
+    assert_eq!(
+        blocked["error"],
+        "the repository checkout has a merge in progress; finish or abort it first"
+    );
+    assert_eq!(git(&["rev-parse", "MERGE_HEAD"]), head);
+    git(&["merge", "--abort"]);
+
+    let dirty = worktree.join("untracked.txt");
+    std::fs::write(&dirty, "keep this worktree").unwrap();
+    let merged_task = "jait/wf/integration-run/t-merged";
+    let unmerged_task = "jait/wf/integration-run/t-unmerged";
+    git(&["branch", merged_task, &head]);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let unmerged_commit = git(&["commit-tree", &tree, "-p", &base, "-m", "Unmerged task"]);
+    git(&["branch", unmerged_task, &unmerged_commit]);
+    let pruned = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.run.cleanup",
+        json!({"runId": "integration-run", "deleteMergedBranches": true}),
+        Some("passed"),
+    )
+    .await;
+    assert_eq!(pruned["ok"], true, "{pruned}");
+    assert_eq!(pruned["data"]["deletedBranches"], json!([merged_task]));
+    assert_eq!(pruned["data"]["kept"], json!([worktree]));
+    assert_eq!(git(&["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        git(&["rev-parse", "--verify", unmerged_task]),
+        unmerged_commit
+    );
+    assert_eq!(git(&["rev-parse", "--verify", branch]), head);
+    let merged = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.run.apply",
+        json!({"runId": "integration-run"}),
+        Some("passed"),
+    )
+    .await;
+    assert_eq!(merged["ok"], true, "{merged}");
+    let merge_commit = git(&["rev-parse", "HEAD"]);
+    assert_eq!(git(&["rev-parse", "HEAD^1"]), base);
+    assert_eq!(git(&["rev-parse", "HEAD^2"]), head);
+    let cleanup_view = json!({"removed":[],"kept":[worktree],"deletedBranches":[]});
+    assert_eq!(merged["data"]["head"], merge_commit);
+    assert_eq!(merged["data"]["targetBranch"], "main");
+    assert_eq!(merged["data"]["merged"], true);
+    assert_eq!(merged["data"]["cleanup"], cleanup_view);
+
+    let repeated: Value = client
+        .post(apply)
+        .bearer_auth(&owner)
+        .json(&json!({"cleanup": false}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        repeated["applied"],
+        json!({"runId":"integration-run","branch":branch,"targetBranch":"main","merged":false,"head":merge_commit,"cleanup":null})
+    );
+    let rejected_cleanup: Value = client
+        .post(cleanup)
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rejected_cleanup["cleanup"], cleanup_view);
+    assert_eq!(
+        std::fs::read_to_string(&dirty).unwrap(),
+        "keep this worktree"
+    );
+    std::fs::remove_file(dirty).unwrap();
+    let cleaned = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &session,
+        "plan.run.cleanup",
+        json!({"runId": "integration-run"}),
+        Some("passed"),
+    )
+    .await;
+    assert_eq!(cleaned["ok"], true, "{cleaned}");
+    assert_eq!(cleaned["data"]["removed"], json!([worktree]));
+    assert_eq!(cleaned["data"]["kept"], json!([]));
+    assert!(!worktree.exists());
+    assert_eq!(git(&["rev-parse", "--verify", branch]), head);
     let applied = view().await;
     assert_eq!(applied["applied"], true);
     assert_eq!(applied["commitsAhead"], 0);

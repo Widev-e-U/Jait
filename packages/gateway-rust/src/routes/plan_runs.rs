@@ -1,11 +1,10 @@
 //! Authenticated lifecycle and inspection routes for persisted plan runs.
 use super::auth::{self, AuthState, response};
-use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
-use crate::runtime::plan_tools::PlanRunTools;
+use crate::runtime::plan_integration::IntegrationError;
+use crate::runtime::plan_tools::{ApplyOptions, CleanupOptions, PlanRunTools};
 use crate::services::{
-    plan_runs::{AttemptHistory, InspectionDecision, IntegrationRepository, PlanRunStore},
+    plan_runs::{AttemptHistory, InspectionDecision},
     plan_templates,
-    plan_worker::PlanWorker,
 };
 use axum::{
     Json, Router,
@@ -20,8 +19,6 @@ use serde_json::{Map, Value, json};
 #[derive(Clone)]
 pub struct PlanRunRoutes {
     pub auth: AuthState,
-    pub worker: Option<PlanWorker>,
-    pub(crate) integration: PlanIntegration,
     pub(crate) tools: PlanRunTools,
 }
 
@@ -277,27 +274,10 @@ async fn integration(
         ),
         Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
         Err(IntegrationError::Git) => internal_error(),
+        Err(IntegrationError::Cancelled) => {
+            response(409, json!({"error": "Tool execution cancelled"}))
+        }
     }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ApplyBody {
-    #[serde(default)]
-    allow_partial: bool,
-    #[serde(default = "default_true")]
-    cleanup: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CleanupBody {
-    #[serde(default)]
-    delete_merged_branches: bool,
 }
 
 async fn apply(
@@ -305,80 +285,30 @@ async fn apply(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
+    let (parts, body) = request.into_parts();
+    let user = match auth::require_user(&state.auth, &parts.headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let raw = match auth::parse_body(request.into_body(), &headers).await {
-        Ok(v) => v,
-        Err(r) => return *r,
+    let raw = match auth::parse_body(body, &parts.headers).await {
+        Ok(raw) => raw,
+        Err(response) => return *response,
     };
-    let body: ApplyBody = if raw.is_null() {
-        ApplyBody {
-            allow_partial: false,
-            cleanup: true,
-        }
+    let options = if raw.is_null() {
+        ApplyOptions::default()
     } else {
         match serde_json::from_value(raw) {
-            Ok(v) => v,
+            Ok(options) => options,
             Err(_) => return response(400, json!({"error": "Invalid apply options"})),
         }
     };
-    let lookup_id = id.clone();
-    let owner = user.id.clone();
-    let run_info = state
-        .auth
-        .worker()
-        .run(move |db| Ok(PlanRunStore(db).integration_run(&owner, &lookup_id)?))
-        .await;
-    let (status, repo) = match run_info {
-        Ok(Some(row)) => row,
-        Ok(None) => return response(404, json!({"error": "run not found"})),
-        Err(_) => return internal_error(),
-    };
-    let status = status.as_str();
-    if matches!(status, "queued" | "running" | "paused" | "interrupted")
-        || state
-            .worker
-            .as_ref()
-            .is_some_and(|worker| worker.has_active_attempts(&user.id, &id))
+    match state
+        .tools
+        .apply(user.id, id, options, &Default::default())
+        .await
     {
-        return response(
-            409,
-            json!({"error": format!("run is {status}; wait for it to finish before applying")}),
-        );
-    }
-    if !matches!(status, "completed" | "passed") && !body.allow_partial {
-        return response(
-            409,
-            json!({"error": format!("run finished with status {status}; pass allowPartial to apply")}),
-        );
-    }
-    let path = match repo {
-        IntegrationRepository::Local(path) => path,
-        IntegrationRepository::Unavailable => {
-            return response(
-                409,
-                json!({"error":
-                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
-                }),
-            );
-        }
-    };
-    match state.integration.apply(&id, &path, body.cleanup).await {
-        Ok(applied) => response(200, json!({"applied": applied})),
-        Err(IntegrationError::Unavailable) => response(
-            409,
-            json!({"error":
-                "Workflow integration requires an owned gateway-local Git checkout inside the project"
-            }),
-        ),
-        Err(IntegrationError::Busy) => {
-            response(503, json!({"error": "Workflow integration is busy"}))
-        }
-        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
-        Err(IntegrationError::Git) => internal_error(),
+        Ok(applied) => response(200, json!({"applied":applied})),
+        Err(error) => response(error.status, json!({"error":error.message})),
     }
 }
 
@@ -387,76 +317,30 @@ async fn cleanup(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    let headers = request.headers().clone();
-    let user = match auth::require_user(&state.auth, &headers).await {
+    let (parts, body) = request.into_parts();
+    let user = match auth::require_user(&state.auth, &parts.headers).await {
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let raw = match auth::parse_body(request.into_body(), &headers).await {
-        Ok(v) => v,
-        Err(r) => return *r,
+    let raw = match auth::parse_body(body, &parts.headers).await {
+        Ok(raw) => raw,
+        Err(response) => return *response,
     };
-    let body: CleanupBody = if raw.is_null() {
-        CleanupBody::default()
+    let options = if raw.is_null() {
+        CleanupOptions::default()
     } else {
         match serde_json::from_value(raw) {
-            Ok(v) => v,
+            Ok(options) => options,
             Err(_) => return response(400, json!({"error": "Invalid cleanup options"})),
         }
     };
-    let lookup_id = id.clone();
-    let owner = user.id.clone();
-    let (status, repo) = match state
-        .auth
-        .worker()
-        .run(move |db| Ok(PlanRunStore(db).integration_run(&owner, &lookup_id)?))
-        .await
-    {
-        Ok(Some(row)) => row,
-        Ok(None) => return response(404, json!({"error": "run not found"})),
-        Err(_) => return internal_error(),
-    };
-    if !matches!(
-        status.as_str(),
-        "passed" | "failed" | "cancelled" | "completed"
-    ) || state
-        .worker
-        .as_ref()
-        .is_some_and(|worker| worker.has_active_attempts(&user.id, &id))
-    {
-        return response(
-            409,
-            json!({"error": format!("run is {status}; clean it up once it has finished or been cancelled")}),
-        );
-    }
-    let repo = match repo {
-        IntegrationRepository::Local(path) => path,
-        IntegrationRepository::Unavailable => {
-            return response(
-                409,
-                json!({"error":
-                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
-                }),
-            );
-        }
-    };
     match state
-        .integration
-        .cleanup(&id, &repo, body.delete_merged_branches)
+        .tools
+        .cleanup(user.id, id, options, &Default::default())
         .await
     {
-        Ok(cleanup) => response(200, json!({"cleanup": cleanup})),
-        Err(IntegrationError::Unavailable) => response(
-            409,
-            json!({"error":
-                "Workflow integration requires an owned gateway-local Git checkout inside the project"
-            }),
-        ),
-        Err(IntegrationError::Busy) => {
-            response(503, json!({"error": "Workflow integration is busy"}))
-        }
-        Err(IntegrationError::Conflict(error)) => response(409, json!({"error": error})),
-        Err(IntegrationError::Git) => internal_error(),
+        Ok(cleanup) => response(200, json!({"cleanup":cleanup})),
+        Err(error) => response(error.status, json!({"error":error.message})),
     }
 }
 

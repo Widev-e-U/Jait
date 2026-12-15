@@ -16,6 +16,39 @@
     }
   },
   {
+    "name": "plan.run.apply",
+    "description": "Merge a finished run's review branch into your repository's current branch. The checkout must have no uncommitted changes to tracked files. A conflict aborts the merge and changes nothing. Afterwards the run's clean worktrees are removed unless cleanup is false. A run that did not pass needs allowPartial.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "description": "Plan run ID" },
+        "allowPartial": { "type": "boolean", "description": "Apply a run that did not pass, with whatever its review branch holds" },
+        "cleanup": { "type": "boolean", "description": "Remove the run's clean worktrees afterwards (default true)" }
+      },
+      "required": ["runId"]
+    }
+  },
+  {
+    "name": "plan.run.cleanup",
+    "description": "Remove a finished run's worktrees that hold no uncommitted changes. Branches stay unless deleteMergedBranches is set; then only branches whose work is already merged are deleted.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "description": "Plan run ID" },
+        "deleteMergedBranches": { "type": "boolean", "description": "Also delete workflow branches whose work is merged" }
+      },
+      "required": ["runId"]
+    }
+  },
+  {
     "name": "plan.run.integration",
     "description": "Show a run's review branch against your repository's current branch: whether it is already applied, commits ahead, changed files and remaining worktrees.",
     "tier": "standard",

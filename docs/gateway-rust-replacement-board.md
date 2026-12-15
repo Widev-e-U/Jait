@@ -646,6 +646,18 @@ serially on that snapshot (`01a25a35-cc31-7d91-ab15-ac538eb59ff4`). Two cases
 timed out at account registration in the parallel run
 (`01a25a30-4724-7b1c-a033-45208e60e5f6`).
 
+Plan apply and cleanup share the owner, local checkout, and finished-run checks
+across HTTP and chat tools. The web Plan panel reads the worktree paths in
+`cleanup.kept` after apply and `kept` after cleanup. Rust returns these lists and
+the updated target commit as `head`. Cleanup confines removal to the run's
+managed worktrees and uses Git's non-forced branch deletion. Git can retain a
+branch whose configured upstream still needs its commits. The composed fixture
+covers dirty worktrees, an existing merge, a foreign owner, and deletion of a
+task branch only after the review branch contains it.
+[Plan panel caller](../apps/web/src/components/automation/PlanRunPanel.tsx) ·
+[TypeScript apply and cleanup](../packages/gateway/src/services/orchestration/workspace.ts) ·
+[Rust composed fixture](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
 The [reference verifier dispatcher](../packages/gateway/src/services/orchestration/command-verifier.ts)
 routes command, file and review checks separately. The
 [file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts)

@@ -1,5 +1,7 @@
 //! Owner-scoped plan run controls shared by the API and consent-aware tool registry.
-use super::plan_integration::{IntegrationError, IntegrationView, PlanIntegration};
+use super::plan_integration::{
+    ApplyView, CleanupView, IntegrationError, IntegrationView, PlanIntegration,
+};
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     execution::process_runner::ProcessCancellation,
@@ -18,7 +20,8 @@ use crate::{
     },
     text::js_trim,
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
 pub(crate) fn definitions() -> &'static [Value] {
@@ -40,6 +43,30 @@ pub(crate) struct PlanRunTools {
 
 const INTERNAL_ERROR: &str = "Internal Server Error";
 const INVALID_DECISIONS: &str = "Invalid inspection decisions";
+const CHECKOUT_REQUIRED: &str =
+    "Workflow integration requires an owned gateway-local Git checkout inside the project";
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ApplyOptions {
+    allow_partial: bool,
+    cleanup: bool,
+}
+
+impl Default for ApplyOptions {
+    fn default() -> Self {
+        Self {
+            allow_partial: false,
+            cleanup: true,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CleanupOptions {
+    delete_merged_branches: bool,
+}
 
 pub(crate) struct PlanRunMutationError {
     pub(crate) status: u16,
@@ -58,6 +85,16 @@ impl PlanRunMutationError {
 
     fn cancelled() -> Self {
         Self::new(409, "Tool execution cancelled")
+    }
+
+    fn integration(error: IntegrationError) -> Self {
+        match error {
+            IntegrationError::Unavailable => Self::new(409, CHECKOUT_REQUIRED),
+            IntegrationError::Busy => Self::new(503, "Workflow integration is busy"),
+            IntegrationError::Conflict(message) => Self::new(409, message),
+            IntegrationError::Cancelled => Self::cancelled(),
+            IntegrationError::Git => Self::new(500, INTERNAL_ERROR),
+        }
     }
 }
 
@@ -137,6 +174,78 @@ impl PlanRunTools {
             Some(IntegrationRepository::Unavailable) => Err(IntegrationError::Unavailable),
             None => Ok(None),
         }
+    }
+
+    async fn integration_run(
+        &self,
+        owner: String,
+        run: String,
+    ) -> Result<(String, IntegrationRepository), PlanRunMutationError> {
+        self.db
+            .run(move |db| Ok(PlanRunStore(db).integration_run(&owner, &run)?))
+            .await
+            .map_err(|_| PlanRunMutationError::new(500, INTERNAL_ERROR))?
+            .ok_or_else(|| PlanRunMutationError::new(404, "run not found"))
+    }
+
+    fn can_integrate(&self, owner: &str, run: &str, status: &str) -> bool {
+        matches!(status, "passed" | "failed" | "cancelled" | "completed")
+            && self
+                .worker
+                .as_ref()
+                .is_none_or(|worker| !worker.has_active_attempts(owner, run))
+    }
+
+    pub(crate) async fn apply(
+        &self,
+        owner: String,
+        run: String,
+        options: ApplyOptions,
+        cancellation: &ProcessCancellation,
+    ) -> Result<ApplyView, PlanRunMutationError> {
+        let (status, repository) = self.integration_run(owner.clone(), run.clone()).await?;
+        if !self.can_integrate(&owner, &run, &status) {
+            return Err(PlanRunMutationError::new(
+                409,
+                format!("run is {status}; wait for it to finish before applying"),
+            ));
+        }
+        if !matches!(status.as_str(), "completed" | "passed") && !options.allow_partial {
+            return Err(PlanRunMutationError::new(
+                409,
+                format!("run finished with status {status}; pass allowPartial to apply"),
+            ));
+        }
+        let IntegrationRepository::Local(path) = repository else {
+            return Err(PlanRunMutationError::new(409, CHECKOUT_REQUIRED));
+        };
+        self.integration
+            .apply(&run, &path, options.cleanup, cancellation)
+            .await
+            .map_err(PlanRunMutationError::integration)
+    }
+
+    pub(crate) async fn cleanup(
+        &self,
+        owner: String,
+        run: String,
+        options: CleanupOptions,
+        cancellation: &ProcessCancellation,
+    ) -> Result<CleanupView, PlanRunMutationError> {
+        let (status, repository) = self.integration_run(owner.clone(), run.clone()).await?;
+        if !self.can_integrate(&owner, &run, &status) {
+            return Err(PlanRunMutationError::new(
+                409,
+                format!("run is {status}; clean it up once it has finished or been cancelled"),
+            ));
+        }
+        let IntegrationRepository::Local(path) = repository else {
+            return Err(PlanRunMutationError::new(409, CHECKOUT_REQUIRED));
+        };
+        self.integration
+            .cleanup(&run, &path, options.delete_merged_branches, cancellation)
+            .await
+            .map_err(PlanRunMutationError::integration)
     }
 
     pub(crate) async fn start(
@@ -324,17 +433,11 @@ impl PlanRunTools {
             }
             _ => {}
         }
-        let Some(args) = input.as_object() else {
+        let Value::Object(mut args) = input else {
             return failure("Invalid plan run arguments");
         };
-        let read_id = |key| {
-            args.get(key)
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty() && id.encode_utf16().take(201).count() <= 200)
-                .map(str::to_owned)
-        };
         if name == "plan.run.start" {
-            let Some(plan) = read_id("planId") else {
+            let Some(plan) = read_tool_id(&args, "planId") else {
                 return failure("A valid planId is required");
             };
             if args
@@ -365,9 +468,29 @@ impl PlanRunTools {
                 Err(error) => failure(&error.message),
             };
         }
-        let Some(run) = read_id("runId") else {
+        let Some(run) = read_tool_id(&args, "runId") else {
             return failure("A valid runId is required");
         };
+        if name == "plan.run.apply" {
+            args.remove("runId");
+            let Ok(options) = serde_json::from_value(Value::Object(args)) else {
+                return failure("Invalid apply options");
+            };
+            return match self.apply(owner, run, options, &cancellation).await {
+                Ok(view) => in_result("Review branch applied", json!(view)),
+                Err(error) => failure(&error.message),
+            };
+        }
+        if name == "plan.run.cleanup" {
+            args.remove("runId");
+            let Ok(options) = serde_json::from_value(Value::Object(args)) else {
+                return failure("Invalid cleanup options");
+            };
+            return match self.cleanup(owner, run, options, &cancellation).await {
+                Ok(view) => in_result("Run worktrees cleaned up", json!(view)),
+                Err(error) => failure(&error.message),
+            };
+        }
         let extra = match name {
             "plan.run.attempts" => Some("taskId"),
             "plan.run.cancel" => Some("reason"),
@@ -388,7 +511,7 @@ impl PlanRunTools {
                 Err(_) => failure(INTERNAL_ERROR),
             },
             "plan.run.attempts" => {
-                let Some(task) = read_id("taskId") else {
+                let Some(task) = read_tool_id(&args, "taskId") else {
                     return failure("A valid taskId is required");
                 };
                 match self.attempts(owner, run, task).await {
@@ -403,12 +526,11 @@ impl PlanRunTools {
             "plan.run.integration" => match self.integration(owner, run).await {
                 Ok(Some(view)) => in_result("Review branch", json!(view)),
                 Ok(None) => failure("run not found"),
-                Err(IntegrationError::Unavailable) => failure(
-                    "Workflow integration requires an owned gateway-local Git checkout inside the project",
-                ),
+                Err(IntegrationError::Unavailable) => failure(CHECKOUT_REQUIRED),
                 Err(IntegrationError::Busy) => failure("Workflow integration inspection is busy"),
                 Err(IntegrationError::Conflict(message)) => failure(&message),
                 Err(IntegrationError::Git) => failure(INTERNAL_ERROR),
+                Err(IntegrationError::Cancelled) => failure("Tool execution cancelled"),
             },
             "plan.run.cancel" => {
                 let reason =
@@ -454,6 +576,13 @@ impl PlanRunTools {
             _ => failure("Unknown plan run tool"),
         }
     }
+}
+
+fn read_tool_id(args: &Map<String, Value>, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.encode_utf16().take(201).count() <= 200)
+        .map(str::to_owned)
 }
 
 fn attach_pending_approvals(
