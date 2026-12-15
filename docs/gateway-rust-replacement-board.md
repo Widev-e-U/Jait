@@ -44,6 +44,43 @@ pass frozen validation. Static API/test mappings do not satisfy these gates.
 
 ## Coverage claim gate
 
+### Live source review on `57cc0263e`
+
+The native source preflight matched 514 TypeScript paths. The governed API
+inventory matched 737 entries across HTTP, WebSocket and background services.
+The full coverage audit and replacement readiness checks remain pending.
+Preflight execution `01a279df-9ee1-7b57-9309-4f83f4b78c0a`.
+[Local verification workflow](map/release-deployment-rust.md#local-rust-verification) ·
+[Governed API inventory](../packages/gateway-rust/docs/api-inventory.md).
+
+The literal scanner picked up the saved-approval list and bulk removal routes
+and the Teams passkey route. Its Rust-only candidates for single-approval removal
+and browser profile settings correspond to a typed Fastify `delete` call and a
+multi-method `route` registration. The governed scanner maps both forms.
+[Reference approvals](../packages/gateway/src/routes/consent.ts#L67) ·
+[Reference profile routes](../packages/gateway/src/routes/browser-profiles.ts#L18) ·
+[Reference Teams route](../packages/gateway/src/routes/messenger.ts#L177) ·
+[Approval settings caller](../apps/web/src/components/settings/ToolApprovalsSettings.tsx#L21).
+
+The committed Rust browser handlers mount profile access, navigation, snapshots,
+waiting and inspection. The managed Preview fixture covers live target ownership,
+sharing, navigation and rejection of requests from other sessions. Click review,
+recording, and task and workflow execution still need standalone evidence. The
+TypeScript loop, history, click, recording and workflow suites passed 196 tests
+on this reference (`01a279de-4374-76f7-a140-2af9ab24de8b`).
+[Rust browser handlers](../packages/gateway-rust/src/runtime/browser_tools.rs) ·
+[Managed Preview fixture](../packages/gateway-rust/tests/binary_session_routes.rs) ·
+[TypeScript click tests](../packages/gateway/src/tools/browser-fast-click.test.ts) ·
+[TypeScript recording tests](../packages/gateway/src/tools/browser-record.test.ts) ·
+[TypeScript workflow tests](../packages/gateway/src/services/browser-workflows.test.ts).
+
+The TypeScript checkpoint query bounds model replay from the first retained
+message. The Rust journal counts the full session against its admission caps.
+Long chats can therefore hit the journal limit before replaying a short retained
+history. Long-chat admission and recovery across a stored checkpoint remain open.
+[Reference checkpoint replay](../packages/gateway/src/routes/chat.ts#L3837) ·
+[Rust journal bounds](../packages/gateway-rust/src/runtime/chat_store.rs).
+
 ### Integration reconciliation — 2026-12-10
 
 The shared `integration/main-20261210` source has 457 gateway source paths.
