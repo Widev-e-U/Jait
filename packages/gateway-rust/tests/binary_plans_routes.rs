@@ -228,7 +228,8 @@ async fn approve_plan_tool(
     input: Value,
     expected_status: Option<&str>,
 ) -> Value {
-    let run = input["runId"].as_str().unwrap().to_owned();
+    let run = expected_status.map(|status| (input["runId"].as_str().unwrap().to_owned(), status));
+    let plan = input["planId"].as_str().map(str::to_owned);
     let action = inspect_plan_tool(gateway, client, token, session, name, input);
     tokio::pin!(action);
     let approve = async {
@@ -257,7 +258,7 @@ async fn approve_plan_tool(
         })
         .await
         .expect("plan control must request consent");
-        if let Some(status) = expected_status {
+        if let Some((run, status)) = run {
             let view: Value = client
                 .get(format!("{}/api/plan-runs/{run}", gateway.base))
                 .bearer_auth(token)
@@ -272,6 +273,26 @@ async fn approve_plan_tool(
             assert_eq!(
                 view["run"]["status"], status,
                 "run changed before consent: {view}"
+            );
+        }
+        if let Some(plan) = plan {
+            let list: Value = client
+                .get(format!("{}/api/plan-runs", gateway.base))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert!(
+                list["runs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|run| run["planId"] != plan)
             );
         }
         client
@@ -2226,7 +2247,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     };
     let proposed =
         create_plan(json!({"id":"draft","title":"Wait","status":"proposed","resources":{}})).await;
-    let (status, refused) = call(M::POST, proposed, &owner, Some(json!({}))).await;
+    let (status, refused) = call(M::POST, proposed.clone(), &owner, Some(json!({}))).await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["issues"][0]["code"], "task_not_approved");
     let unsupported = create_plan(json!({"id":"scoped","title":"Write","status":"approved","worker":{"kind":"acp","providerId":"codex"},"resources":{"writes":["out.txt"]}})).await;
@@ -2410,9 +2431,63 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         ],
     }))
     .await;
-    let (status, run) = call(M::POST, finish.clone(), &owner, Some(json!({}))).await;
-    assert_eq!(status, 201, "{run}");
-    let finished_run = format!("/api/plan-runs/{}", run["run"]["id"].as_str().unwrap());
+    let plan_id = |path: &str| path.split('/').nth(3).unwrap().to_owned();
+    let start_input = json!({"planId":plan_id(&finish),"maxWorkers":3});
+    for (token, session, input, message) in [
+        (
+            &other,
+            &other_session,
+            start_input.clone(),
+            "plan not found",
+        ),
+        (
+            &owner,
+            &owner_session,
+            json!({"planId":plan_id(&finish),"maxWorkers":"3"}),
+            "maxWorkers must be an integer from 1 to 8",
+        ),
+    ] {
+        let denied = approve_plan_tool(
+            &gateway,
+            &client,
+            token,
+            session,
+            "plan.run.start",
+            input,
+            None,
+        )
+        .await;
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert_eq!(denied["message"], message);
+    }
+    let unapproved = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &owner_session,
+        "plan.run.start",
+        json!({"planId":plan_id(&proposed)}),
+        None,
+    )
+    .await;
+    assert_eq!(unapproved["ok"], false, "{unapproved}");
+    assert_eq!(unapproved["message"], refused["error"]);
+    let started = approve_plan_tool(
+        &gateway,
+        &client,
+        &owner,
+        &owner_session,
+        "plan.run.start",
+        start_input,
+        None,
+    )
+    .await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(started["message"], "Plan run started");
+    assert_eq!(started["data"]["maxWorkers"], 3);
+    assert_eq!(started["data"]["originSessionId"], owner_session);
+    let finish_id = started["data"]["id"].as_str().unwrap();
+    let finished_run = format!("/api/plan-runs/{finish_id}");
     // This arrives while the first fixture response is still pending, so cancelling
     // the persisted attempt also freed the actual provider slot.
     let second = tokio::time::timeout(Duration::from_secs(5), received.recv())
@@ -2420,7 +2495,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         .unwrap()
         .unwrap();
     assert_eq!(second["taskId"], "finish");
-    let workflow_session = format!("workflow:{}", run["run"]["id"].as_str().unwrap());
+    let workflow_session = format!("workflow:{finish_id}");
     let wait_for_approval = |previous: Option<String>| {
         let session = &workflow_session;
         let call = &call;
@@ -2450,6 +2525,22 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let approval_id = wait_for_approval(None)
         .await
         .expect("an approved plan must still request command consent");
+    let origin_path = format!("/api/consent/pending/{owner_session}");
+    let (status, pending) = call(M::GET, origin_path.clone(), &owner, None).await;
+    assert_eq!(status, 200, "{pending}");
+    assert!(
+        pending["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|request| {
+                request["id"] == approval_id
+                    && request["sessionId"] == workflow_session
+                    && request["originSessionId"] == owner_session
+            }),
+        "{pending}"
+    );
+    assert_eq!(call(M::GET, origin_path, &other, None).await.0, 404);
     let proof = repository_root.join("gate-proof.txt");
     assert!(!proof.exists());
     let mobile_pending = "/api/mobile/consent/pending".to_owned();

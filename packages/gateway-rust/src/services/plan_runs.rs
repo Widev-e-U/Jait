@@ -876,6 +876,7 @@ impl PlanRunStore<'_> {
         owner: &str,
         plan: &str,
         max_workers: Option<u8>,
+        origin_session: Option<&str>,
     ) -> rusqlite::Result<CreateRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let now = now();
@@ -932,8 +933,15 @@ impl PlanRunStore<'_> {
                 definition
             })
             .collect();
-        let definition =
-            json!({"order": order, "tasks": task_defs, "rustQueue": TEXT_QUEUE}).to_string();
+        let mut definition = json!({"order": order, "tasks": task_defs, "rustQueue": TEXT_QUEUE});
+        if let Some(session) = origin_session
+            && super::sessions::SessionService::new(&tx)
+                .get(session, Some(owner))?
+                .is_some()
+        {
+            definition["originSessionId"] = json!(session);
+        }
+        let definition = definition.to_string();
         tx.execute(
             "INSERT INTO orchestration_runs (id, plan_id, user_id, repo_id, title, status, max_workers, definition, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?8)",

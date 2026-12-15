@@ -753,6 +753,7 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "plan.run.integration",
             "plan.run.list",
             "plan.run.resume",
+            "plan.run.start",
             "plan.run.status",
             "plan.template.list",
             "skills.propose",

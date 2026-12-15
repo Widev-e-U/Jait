@@ -1394,11 +1394,9 @@ pub(crate) fn project_tools_with_terminals(
                         registry.register(definition.clone(), Rc::new(move |definition, input, ctx| {
                             let plan_tools = plan_tools.clone();
                             let name = definition["name"].as_str().unwrap_or_default().to_owned();
-                            let execution = ctx.capabilities.execution();
-                            let owner = execution.user_id.clone();
-                            let cancellation = execution.cancellation.clone();
+                            let execution = ctx.capabilities.execution().clone();
                             let input = input.value();
-                            Box::pin(async move { Ok(rendered_result(plan_tools.execute(&name, input, owner, cancellation).await)) })
+                            Box::pin(async move { Ok(rendered_result(plan_tools.execute(&name, input, &execution).await)) })
                         }));
                     }
                 }

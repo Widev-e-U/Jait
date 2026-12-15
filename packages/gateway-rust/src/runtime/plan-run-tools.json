@@ -1,5 +1,21 @@
 [
   {
+    "name": "plan.run.start",
+    "description": "Start an approved plan as a dependency-ordered run. Each task runs as a real worker. Writing tasks work in isolated git worktrees, and verified changes are integrated into the run's own branch. Nothing is pushed and nothing is merged into your branch. Check progress with plan.run.status.",
+    "tier": "standard",
+    "category": "agent",
+    "source": "builtin",
+    "page": "chat",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "description": "ID of an approved plan" },
+        "maxWorkers": { "type": "number", "description": "Parallel workers, 1-8 (default 2)" }
+      },
+      "required": ["planId"]
+    }
+  },
+  {
     "name": "plan.run.integration",
     "description": "Show a run's review branch against your repository's current branch: whether it is already applied, commits ahead, changed files and remaining worktrees.",
     "tier": "standard",

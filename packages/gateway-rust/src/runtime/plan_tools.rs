@@ -3,12 +3,15 @@ use super::plan_integration::{IntegrationError, IntegrationView, PlanIntegration
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     execution::process_runner::ProcessCancellation,
-    security::{consent_manager::ConsentManager, control_access::owns_workflow_consent_session},
+    security::{
+        consent_executor::ToolExecutionContext, consent_manager::ConsentManager,
+        control_access::owns_workflow_consent_session,
+    },
     services::{
         agent_control::DEFAULT_HALTED_MESSAGE,
         plan_runs::{
-            AttemptHistory, CancelRun, InspectionDecision, IntegrationRepository, PlanRunStore,
-            ResumeRun,
+            AttemptHistory, CancelRun, CreateRun, InspectionDecision, IntegrationRepository,
+            PlanRunStore, ResumeRun,
         },
         plan_templates::CATALOG_JSON,
         plan_worker::{PlanRunEvents, PlanWorker},
@@ -41,6 +44,7 @@ const INVALID_DECISIONS: &str = "Invalid inspection decisions";
 pub(crate) struct PlanRunMutationError {
     pub(crate) status: u16,
     pub(crate) message: String,
+    pub(crate) issues: Option<Vec<Value>>,
 }
 
 impl PlanRunMutationError {
@@ -48,6 +52,7 @@ impl PlanRunMutationError {
         Self {
             status,
             message: message.into(),
+            issues: None,
         }
     }
 
@@ -131,6 +136,72 @@ impl PlanRunTools {
             }
             Some(IntegrationRepository::Unavailable) => Err(IntegrationError::Unavailable),
             None => Ok(None),
+        }
+    }
+
+    pub(crate) async fn start(
+        &self,
+        owner: String,
+        plan: String,
+        max_workers: Option<u8>,
+        origin_session: Option<String>,
+        cancellation: ProcessCancellation,
+    ) -> Result<Value, PlanRunMutationError> {
+        let worker = self
+            .worker
+            .clone()
+            .ok_or_else(|| PlanRunMutationError::new(501, "Native plan workers are unavailable"))?;
+        let events = self.events.clone();
+        let result = self
+            .db
+            .run(move |db| {
+                if cancellation.is_cancelled() {
+                    return Ok(Err(PlanRunMutationError::cancelled()));
+                }
+                if !worker.accepting() {
+                    return Ok(Err(PlanRunMutationError::new(
+                        409,
+                        "orchestration is shutting down",
+                    )));
+                }
+                let result = PlanRunStore(db).create_text_run(
+                    &owner,
+                    &plan,
+                    max_workers,
+                    origin_session.as_deref(),
+                )?;
+                // Publish and wake on the committing job even if the caller disconnects.
+                if let CreateRun::Created(run) = &result {
+                    if let Some(run_id) = run["id"].as_str() {
+                        events(&owner, run_id, Some(&plan));
+                    }
+                    worker.wake();
+                }
+                Ok(Ok(result))
+            })
+            .await
+            .map_err(|_| PlanRunMutationError::new(500, INTERNAL_ERROR))??;
+        match result {
+            CreateRun::Created(run) => Ok(run),
+            CreateRun::Missing => Err(PlanRunMutationError::new(404, "plan not found")),
+            CreateRun::Halted => Err(PlanRunMutationError::new(409, DEFAULT_HALTED_MESSAGE)),
+            CreateRun::Invalid(issues) => {
+                let message = issues
+                    .iter()
+                    .filter_map(|issue| issue["message"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                Err(PlanRunMutationError {
+                    status: 400,
+                    message,
+                    issues: Some(issues),
+                })
+            }
+            CreateRun::Unsupported => Err(PlanRunMutationError::new(
+                501,
+                "Native plan execution currently supports Jait workers only",
+            )),
+            CreateRun::Full => Err(PlanRunMutationError::new(503, "The plan run queue is full")),
         }
     }
 
@@ -231,9 +302,10 @@ impl PlanRunTools {
         &self,
         name: &str,
         input: Value,
-        owner: String,
-        cancellation: ProcessCancellation,
+        execution: &ToolExecutionContext,
     ) -> Value {
+        let owner = execution.user_id.clone();
+        let cancellation = execution.cancellation.clone();
         let in_result =
             |message, data: Value| json!({"ok": true, "message": message, "data": data});
         let failure = |message: &str| json!({"ok": false, "message": message});
@@ -261,6 +333,38 @@ impl PlanRunTools {
                 .filter(|id| !id.is_empty() && id.encode_utf16().take(201).count() <= 200)
                 .map(str::to_owned)
         };
+        if name == "plan.run.start" {
+            let Some(plan) = read_id("planId") else {
+                return failure("A valid planId is required");
+            };
+            if args
+                .keys()
+                .any(|key| !matches!(key.as_str(), "planId" | "maxWorkers"))
+            {
+                return failure("Invalid plan run arguments");
+            }
+            let max_workers = match args.get("maxWorkers") {
+                None => 2,
+                Some(raw) => {
+                    let Some(number) = raw
+                        .as_f64()
+                        .filter(|n| n.fract() == 0.0 && (1.0..=8.0).contains(n))
+                    else {
+                        return failure("maxWorkers must be an integer from 1 to 8");
+                    };
+                    number as u8
+                }
+            };
+            let session = js_trim(&execution.session_id);
+            let origin = (!session.is_empty()).then(|| session.to_owned());
+            return match self
+                .start(owner, plan, Some(max_workers), origin, cancellation)
+                .await
+            {
+                Ok(run) => in_result("Plan run started", run),
+                Err(error) => failure(&error.message),
+            };
+        }
         let Some(run) = read_id("runId") else {
             return failure("A valid runId is required");
         };

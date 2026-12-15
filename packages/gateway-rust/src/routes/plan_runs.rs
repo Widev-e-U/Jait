@@ -3,12 +3,9 @@ use super::auth::{self, AuthState, response};
 use crate::runtime::plan_integration::{IntegrationError, PlanIntegration};
 use crate::runtime::plan_tools::PlanRunTools;
 use crate::services::{
-    agent_control::DEFAULT_HALTED_MESSAGE,
-    plan_runs::{
-        AttemptHistory, CreateRun, InspectionDecision, IntegrationRepository, PlanRunStore,
-    },
+    plan_runs::{AttemptHistory, InspectionDecision, IntegrationRepository, PlanRunStore},
     plan_templates,
-    plan_worker::{PlanRunEvents, PlanWorker},
+    plan_worker::PlanWorker,
 };
 use axum::{
     Json, Router,
@@ -24,7 +21,6 @@ use serde_json::{Map, Value, json};
 pub struct PlanRunRoutes {
     pub auth: AuthState,
     pub worker: Option<PlanWorker>,
-    pub(crate) events: PlanRunEvents,
     pub(crate) integration: PlanIntegration,
     pub(crate) tools: PlanRunTools,
 }
@@ -105,45 +101,16 @@ async fn create(
         Ok(workers) => workers,
         Err(message) => return validation_error(message),
     };
-    let Some(worker) = state.worker else {
-        return response(501, json!({"error":"Native plan workers are unavailable"}));
-    };
-    let result = state
-        .auth
-        .with_database(move |db| {
-            if !worker.accepting() {
-                return Ok(None);
-            }
-            let result = PlanRunStore(db).create_text_run(&user.id, &id, max_workers)?;
-            // Notify on the committing job even if the client disconnected.
-            if let CreateRun::Created(run) = &result {
-                if let Some(run_id) = run["id"].as_str() {
-                    (state.events)(&user.id, run_id, Some(&id));
-                }
-                worker.wake();
-            }
-            Ok(Some(result))
-        })
-        .await;
-    match result {
-        Ok(Some(CreateRun::Created(run))) => response(201, json!({"run":run})),
-        Ok(Some(CreateRun::Missing)) => response(404, json!({"error":"plan not found"})),
-        Ok(Some(CreateRun::Halted)) => response(409, json!({"error":DEFAULT_HALTED_MESSAGE})),
-        Ok(Some(CreateRun::Invalid(issues))) => {
-            let message = issues
-                .iter()
-                .filter_map(|issue| issue["message"].as_str())
-                .collect::<Vec<_>>()
-                .join("; ");
-            response(400, json!({"error":message,"issues":issues}))
-        }
-        Ok(Some(CreateRun::Unsupported)) => response(
-            501,
-            json!({"error":"Native plan execution currently supports Jait workers only"}),
-        ),
-        Ok(Some(CreateRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
-        Ok(None) => response(409, json!({"error":"orchestration is shutting down"})),
-        Err(_) => internal_error(),
+    match state
+        .tools
+        .start(user.id, id, max_workers, None, Default::default())
+        .await
+    {
+        Ok(run) => response(201, json!({"run":run})),
+        Err(error) => match error.issues {
+            Some(issues) => response(error.status, json!({"error":error.message,"issues":issues})),
+            None => response(error.status, json!({"error":error.message})),
+        },
     }
 }
 

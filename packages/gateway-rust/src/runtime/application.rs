@@ -1848,7 +1848,6 @@ impl Application {
             .merge(crate::routes::plan_runs::PlanRunRoutes {
                 auth: auth.clone(),
                 worker: plan_worker.clone(),
-                events: plan_run_events.clone(),
                 integration: plan_integration,
                 tools: plan_tools,
             }.router())
