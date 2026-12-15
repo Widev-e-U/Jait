@@ -55,6 +55,13 @@ pub enum StreamFailure {
         classification: ProviderRetryClassification,
     },
     RetryableStream(ProviderRetryClassification),
+    RequestTooLarge,
+    ContextRejected {
+        status: u16,
+        message: String,
+        input_budget: f64,
+        reported_window: bool,
+    },
     Cancelled,
     Other(String),
     /// The provider refused a session setting the user chose. The text is fixed and written for the

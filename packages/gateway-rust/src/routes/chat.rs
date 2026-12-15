@@ -3758,6 +3758,9 @@ fn public_error(error: &SessionTurnError) -> &'static str {
             "Chat turn reached its execution limit"
         }
         SessionTurnError::Turn(TurnError::HistoryLimit) => "Chat history limit reached",
+        SessionTurnError::Turn(TurnError::ProviderContextLimit) => {
+            crate::tools::request_context::CONTEXT_ADMISSION_ERROR
+        }
         SessionTurnError::Turn(TurnError::SettingRejected(message)) => message,
         // Provider details can contain credentials. Expose only a fixed message
         // for the same non-retryable limit from ACP and compatible HTTP APIs.

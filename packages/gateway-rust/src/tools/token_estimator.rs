@@ -29,10 +29,17 @@ pub fn estimate_message_tokens(message: &Value) -> usize {
         _ => 0,
     };
     let mut tokens = 4 + content_tokens;
-    for key in ["name", "tool_call_id", "thinking"] {
+    for key in ["name", "tool_call_id"] {
         if let Some(s) = message[key].as_str() {
             tokens += estimate_tokens(s);
         }
+    }
+    // Native replay has already serialized the internal `thinking` field.
+    if let Some(thinking) = message["thinking"]
+        .as_str()
+        .or_else(|| message["reasoning_content"].as_str())
+    {
+        tokens += estimate_tokens(thinking);
     }
     if let Some(calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
         tokens += estimate_json_tokens(calls);

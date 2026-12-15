@@ -590,12 +590,18 @@ pub fn failure_message(failure: &StreamFailure) -> String {
     match failure {
         StreamFailure::Cancelled => "Model request was cancelled.".to_string(),
         StreamFailure::Http { status, message }
+        | StreamFailure::ContextRejected {
+            status, message, ..
+        }
         | StreamFailure::RetryableHttp {
             status, message, ..
         } => {
             format!("Request failed ({status}): {message}")
         }
         StreamFailure::RetryableStream(classification) => classification.detail.clone(),
+        StreamFailure::RequestTooLarge => {
+            crate::tools::request_context::CONTEXT_ADMISSION_ERROR.into()
+        }
         StreamFailure::Other(message) => message.clone(),
         StreamFailure::SettingRejected(message) => (*message).to_string(),
     }

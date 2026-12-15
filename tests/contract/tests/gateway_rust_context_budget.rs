@@ -40,6 +40,21 @@ fn native(c: &Value) -> Value {
             );
             json!({"projected":projected,"page":page,"restored":restored,"denied":denied})
         }
+        "contextbudget.fitRequest" => {
+            let mut messages = c["messages"].as_array().unwrap().clone();
+            let mut schemas = c["schemas"].as_array().unwrap().clone();
+            let current_prompt = messages
+                .iter()
+                .rposition(|message| message["role"] == "user" && message["synthetic"] != true)
+                .unwrap_or_default();
+            let fits = jait_gateway::tools::request_context::fit_request_context(
+                &mut messages,
+                &mut schemas,
+                current_prompt,
+                c["limit"].as_f64().unwrap(),
+            );
+            json!({"messages":messages,"schemas":schemas,"fits":fits})
+        }
         "contextbudget.defaults" => b,
         "contextbudget.config" => p::context_budget_from_json(c["text"].as_str()),
         "contextbudget.summary" => json!(p::bound_summary_input(
@@ -603,4 +618,60 @@ fn model_context_limits_match_typescript_routes_reports_defensive_scope_and_expi
         output[0]["rejections"][1],
         json!({"window":4000,"input":3500})
     );
+}
+
+#[test]
+fn request_admission_matches_reference_under_pressure() {
+    let tool_pair = |id: &str, name: &str, result: String, reference: Option<&str>| {
+        let request = json!({"role":"assistant","content":"", "tool_calls":[{
+            "id":id,"type":"function","function":{"name":name,"arguments":"{}"}
+        }]});
+        let mut reply = json!({"role":"tool","tool_call_id":id,"content":result});
+        if let Some(reference) = reference {
+            reply["evidenceReference"] = json!(reference);
+        }
+        [request, reply]
+    };
+    let mut messages = vec![
+        json!({"role":"system","content":"Agent instructions"}),
+        json!({"role":"system","content":format!("[conversation-summary]\n{}\n[/conversation-summary]", "earlier task decisions ".repeat(90))}),
+        json!({"role":"user","content":"Older user prompt. ".repeat(180)}),
+    ];
+    messages.extend(tool_pair(
+        "old",
+        "file_read",
+        "previous output ".repeat(145),
+        None,
+    ));
+    messages.extend([
+        json!({"role":"user","synthetic":true,"content":"Restore this continuing user task."}),
+        json!({"role":"user","content":"Current user prompt to keep in full."}),
+    ]);
+    messages.extend(tool_pair(
+        "active",
+        "file_read",
+        "earlier output ".repeat(170),
+        None,
+    ));
+    messages.extend(tool_pair(
+        "latest",
+        "terminal_inspect",
+        "🦀 final output ".repeat(208),
+        Some("fixture-evidence"),
+    ));
+    let schemas: Vec<_> = ["context_read", "file_read", "other_one", "other_two", "terminal_inspect", "tools_search"]
+        .into_iter().map(|name| json!({"type":"function","function":{
+            "name":name,"description":"Details about the example tool. ".repeat(14), "parameters":{"type":"object"}
+        }})).collect();
+    let budgets = [
+        6_000, 3_900, 2_500, 2_000, 1_300, 950, 690, 480, 300, 160, 40,
+    ];
+    let cases = budgets.into_iter().map(|limit| {
+        json!({"op":"contextbudget.fitRequest","messages":messages,"schemas":schemas,"limit":limit})
+    }).collect();
+    let results = compare(cases);
+    assert_eq!(results[0]["messages"], json!(messages));
+    assert_eq!(results[0]["schemas"], json!(schemas));
+    assert_eq!(results[0]["fits"], true);
+    assert_eq!(results.last().unwrap()["fits"], false);
 }

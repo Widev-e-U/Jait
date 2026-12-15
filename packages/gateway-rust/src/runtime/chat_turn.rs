@@ -135,6 +135,19 @@ pub trait TurnProvider: Send + Sync {
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>>;
+
+    /// Native model routes can project each request to their context window.
+    /// CLI and paired providers own their context and receive the usual body.
+    fn stream_for_turn<'a>(
+        &'a self,
+        body: Value,
+        _current_prompt: usize,
+        _input_budget: f64,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream(body, cancellation, sink)
+    }
 }
 impl TurnProvider for OpenAiHttp {
     fn uses_saved_history_checkpoints(&self) -> bool {
@@ -265,6 +278,7 @@ pub enum TurnError {
         message: String,
     },
     ProviderStreamRetryExhausted,
+    ProviderContextLimit,
     /// The provider refused a setting the user chose. The text is fixed and safe to show.
     SettingRejected(&'static str),
     Persistence(String),
@@ -350,7 +364,9 @@ impl TurnCoordinator<'_> {
                 history = replay;
             }
         }
+        let current_prompt = history.len();
         self.persist(&mut history, user, deadline).await?;
+        let mut unreported_input_budget = f64::INFINITY;
         let mut total_calls = 0;
         let mut steering_head = None;
         let mut committed_content_length = 0;
@@ -449,6 +465,8 @@ impl TurnCoordinator<'_> {
                 }
             }
             let mut attempt = 0;
+            let mut context_attempt = 0;
+            let mut input_budget = unreported_input_budget;
             let (result, partial) = loop {
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) =
@@ -461,12 +479,40 @@ impl TurnCoordinator<'_> {
                 .await?
                 .map_err(TurnError::Persistence)?;
                 let result = bounded(
-                    self.provider
-                        .stream(body.clone(), &context.cancellation, round_sink),
+                    self.provider.stream_for_turn(
+                        body.clone(),
+                        current_prompt,
+                        input_budget,
+                        &context.cancellation,
+                        round_sink,
+                    ),
                     &context.cancellation,
                     deadline,
                 )
                 .await;
+                if let Ok(Err(StreamFailure::ContextRejected {
+                    input_budget: smaller,
+                    reported_window,
+                    ..
+                })) = &result
+                    && context_attempt < 3
+                {
+                    // A rejected HTTP request emitted no model deltas and consumed
+                    // no tool round. The next attempt rechecks session authority.
+                    input_budget = input_budget.min(*smaller);
+                    if !reported_window {
+                        unreported_input_budget = input_budget;
+                    }
+                    context_attempt += 1;
+                    if context_attempt == 1 {
+                        let notice = json!({
+                            "type":"steering", "sessionId":context.session_id, "hidden":true,
+                            "message":"The model rejected the context size. Retrying with a smaller request…"
+                        });
+                        emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
+                    }
+                    continue;
+                }
                 let classification = match &result {
                     Ok(Err(StreamFailure::RetryableHttp { classification, .. })) => classification,
                     Ok(Err(StreamFailure::RetryableStream(classification))) => {
@@ -530,9 +576,12 @@ impl TurnCoordinator<'_> {
                     return Err(match failed {
                         Err(error) => error,
                         Ok(Err(StreamFailure::Cancelled)) => TurnError::Cancelled,
-                        Ok(Err(StreamFailure::Http { status, message })) => {
-                            TurnError::ProviderHttp { status, message }
-                        }
+                        Ok(Err(
+                            StreamFailure::Http { status, message }
+                            | StreamFailure::ContextRejected {
+                                status, message, ..
+                            },
+                        )) => TurnError::ProviderHttp { status, message },
                         Ok(Err(StreamFailure::RetryableHttp {
                             status, message, ..
                         })) => TurnError::Provider(format!(
@@ -541,6 +590,7 @@ impl TurnCoordinator<'_> {
                         Ok(Err(StreamFailure::RetryableStream(_))) => {
                             TurnError::ProviderStreamRetryExhausted
                         }
+                        Ok(Err(StreamFailure::RequestTooLarge)) => TurnError::ProviderContextLimit,
                         Ok(Err(StreamFailure::Other(message))) => TurnError::Provider(message),
                         Ok(Err(StreamFailure::SettingRejected(message))) => {
                             TurnError::SettingRejected(message)

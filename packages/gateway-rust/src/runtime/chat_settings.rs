@@ -40,6 +40,8 @@ use crate::{
     tools::{
         chat_modes::{ask_mode_tools, get_system_prompt_for_mode},
         loop_tools::{self, LoopContext, MonitoredLoopTools},
+        request_context::fit_request_context,
+        token_estimator::compute_context_usage,
         tool_names::is_tool_disabled,
     },
 };
@@ -54,6 +56,7 @@ use std::{
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
 
 const DEFAULT_TOOL_ROUND_CHECKPOINT: usize = 64;
+const INPUT_WINDOW_SHARE: f64 = 0.85;
 
 fn checkpoint_interval(setting: Option<&str>, fallback: usize) -> usize {
     setting
@@ -483,16 +486,64 @@ impl TurnProvider for Model {
 
     fn stream<'a>(
         &'a self,
+        body: Value,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        let current_prompt = body["messages"]
+            .as_array()
+            .and_then(|messages| {
+                messages
+                    .iter()
+                    .rposition(|message| message["role"] == "user")
+            })
+            .unwrap_or_default();
+        self.stream_for_turn(body, current_prompt, f64::INFINITY, cancellation, sink)
+    }
+
+    fn stream_for_turn<'a>(
+        &'a self,
         mut body: Value,
+        current_prompt: usize,
+        input_budget: f64,
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
-            let messages = body
+            let object = body
+                .as_object_mut()
+                .ok_or_else(|| StreamFailure::Other("Invalid model request".into()))?;
+            let mut tools = match object.remove("tools") {
+                Some(Value::Array(tools)) => tools,
+                _ => Vec::new(),
+            };
+            let messages = object
                 .get_mut("messages")
                 .and_then(Value::as_array_mut)
                 .ok_or_else(|| StreamFailure::Other("Invalid model request".into()))?;
+            let current_prompt = current_prompt.min(messages.len()) + 1;
             messages.insert(0, json!({"role":"system","content":self.system}));
+            let observed = MODEL_CONTEXT_LIMITS.observed(
+                &self.context_identity,
+                chrono::Utc::now().timestamp_millis(),
+            );
+            let window =
+                effective_context_window(self.context_window, observed.map(|entry| entry.window));
+            let scale = observed.map_or(1.0, |entry| entry.scale);
+            let window_budget = if window > 0.0 {
+                (window * INPUT_WINDOW_SHARE).floor()
+            } else {
+                f64::INFINITY
+            };
+            let token_limit = input_budget.min(window_budget) / scale;
+            if !fit_request_context(messages, &mut tools, current_prompt, token_limit) {
+                return Err(StreamFailure::RequestTooLarge);
+            }
+            let mut usage = compute_context_usage(messages, &tools, window);
+            let estimated = usage["total"].as_u64().unwrap_or_default();
+            if !tools.is_empty() {
+                object.insert("tools".into(), Value::Array(tools));
+            }
             // Sent only when the user chose a level, as the Node gateway does.
             if let Some(effort) = &self.reasoning_effort {
                 body["reasoning_effort"] = json!(effort);
@@ -502,42 +553,56 @@ impl TurnProvider for Model {
                 &self.cache_route,
                 &self.cache_budget,
             );
-            let observed = MODEL_CONTEXT_LIMITS.observed(
-                &self.context_identity,
-                chrono::Utc::now().timestamp_millis(),
-            );
-            let limit =
-                effective_context_window(self.context_window, observed.map(|entry| entry.window));
-            let history = body["messages"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let tools = body["tools"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let mut usage =
-                crate::tools::token_estimator::compute_context_usage(history, tools, limit);
-            let estimated = usage["total"].as_u64();
-            if limit > 0.0 {
+            if window > 0.0 {
                 usage["type"] = json!("context_usage");
                 sink(usage).await.map_err(StreamFailure::Other)?;
             }
-            self.http
+            let mut rejected = None;
+            let result = self
+                .http
                 .stream_observing_context(body, cancellation, sink, |rejection| {
-                    if let Some(window) = rejection.window
-                        && !cancellation.is_cancelled()
-                    {
+                    rejected = Some(rejection);
+                })
+                .await;
+            match (result, rejected) {
+                (
+                    Err(
+                        StreamFailure::Http { status, message }
+                        | StreamFailure::RetryableHttp {
+                            status, message, ..
+                        },
+                    ),
+                    Some(rejection),
+                ) if !cancellation.is_cancelled() => {
+                    let now = chrono::Utc::now().timestamp_millis();
+                    if let Some(reported) = rejection.window {
                         MODEL_CONTEXT_LIMITS.remember(
                             &self.context_identity,
-                            chrono::Utc::now().timestamp_millis(),
-                            window,
+                            now,
+                            reported,
                             rejection.input,
-                            estimated,
+                            Some(estimated),
                         );
                     }
-                })
-                .await
+                    let observed = MODEL_CONTEXT_LIMITS.observed(&self.context_identity, now);
+                    let retry_estimate =
+                        estimated as f64 * observed.map_or(1.0, |entry| entry.scale);
+                    let tighter = rejection.window.map_or(retry_estimate * 0.8, |reported| {
+                        reported as f64 * INPUT_WINDOW_SHARE
+                    });
+                    let budget = tighter
+                        .min(input_budget * 0.8)
+                        .min(retry_estimate * 0.9)
+                        .floor();
+                    Err(StreamFailure::ContextRejected {
+                        status,
+                        message,
+                        input_budget: budget,
+                        reported_window: rejection.window.is_some(),
+                    })
+                }
+                (result, _) => result,
+            }
         })
     }
 }

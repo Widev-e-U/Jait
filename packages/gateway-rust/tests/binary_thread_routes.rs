@@ -1836,26 +1836,43 @@ async fn team_chat_tool_requires_consent_and_records_only_private_authority() {
     assert_eq!(stored["handoffAuthority"]["runtimeMode"], "supervised");
 }
 
-async fn recorded_model() -> (
+async fn recorded_model(
+    reject: impl Fn(&Value) -> Option<&'static str> + Send + Sync + 'static,
+) -> (
     String,
     tokio::sync::mpsc::UnboundedReceiver<Value>,
     tokio::task::JoinHandle<()>,
 ) {
+    use axum::http::StatusCode;
+
     let (captured, requests) = tokio::sync::mpsc::unbounded_channel();
-    let endpoint = axum::Router::new().route("/v1/chat/completions",axum::routing::post(move |axum::Json(body):axum::Json<Value>| {
-        let captured=captured.clone();
-        async move {
-            // A completed chat also requests a non-streaming phone summary.
-            // Answer it independently so a duplicate chat turn still fails the test.
-            if body["stream"]==false && body["messages"][0]["content"].as_str().is_some_and(|s|s.starts_with("You write a one-line phone notification")) {
-                assert!(body.get("tools").is_none());
-                return ([("content-type","application/json")],json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]}).to_string());
+    let reject = std::sync::Arc::new(reject);
+    let endpoint = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let captured = captured.clone();
+            let reject = reject.clone();
+            async move {
+                // A completed chat also requests a non-streaming phone summary.
+                // Answer it independently so a duplicate chat turn still fails the test.
+                if body["stream"] == false
+                    && body["messages"][0]["content"].as_str().is_some_and(|s| s.starts_with("You write a one-line phone notification"))
+                {
+                    assert!(body.get("tools").is_none());
+                    let reply = json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]});
+                    return (StatusCode::OK, [("content-type", "application/json")], reply.to_string());
+                }
+                let error = reject(&body);
+                let _ = captured.send(body);
+                if let Some(message) = error {
+                    let reply = json!({"error":{"message":message}});
+                    return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], reply.to_string());
+                }
+                let delta = json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
+                (StatusCode::OK, [("content-type", "text/event-stream")], format!("data: {delta}\n\ndata: [DONE]\n\n"))
             }
-            let _=captured.send(body);
-            let delta=json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
-            ([("content-type","text/event-stream")],format!("data: {delta}\n\ndata: [DONE]\n\n"))
-        }
-    }));
+        }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let model = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
@@ -1866,7 +1883,7 @@ async fn recorded_model() -> (
 async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat() {
     let summary =
         "[conversation-summary]\nPreserved setup from the earlier turn.\n[/conversation-summary]";
-    let (base, mut requests, model) = recorded_model().await;
+    let (base, mut requests, model) = recorded_model(|_| None).await;
     let mut gateway = Gateway::start();
     let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
     let id = session["id"].as_str().unwrap();
@@ -1980,7 +1997,7 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
 
 #[tokio::test]
 async fn native_chat_replays_its_saved_checkpoint_after_restart() {
-    let (base, mut requests, model) = recorded_model().await;
+    let (base, mut requests, model) = recorded_model(|_| None).await;
     let mut gateway = Gateway::start();
     let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
     let id = session["id"].as_str().unwrap();
@@ -2062,6 +2079,86 @@ async fn native_chat_replays_its_saved_checkpoint_after_restart() {
         .await
         .unwrap();
     assert!(transcript.contains("Summarized request"));
+    model.abort();
+}
+
+#[tokio::test]
+async fn native_chat_reduces_rejected_model_context_without_changing_history() {
+    const EARLIER: &str = "An earlier turn that must remain visible. ";
+    const CURRENT: &str = "Keep the latest request in full.";
+    fn includes_earlier(body: &Value) -> bool {
+        body["messages"].as_array().unwrap().iter().any(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(EARLIER))
+        })
+    }
+    let (model_base, mut requests, model) = recorded_model(|body| {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        (last["content"] == CURRENT && includes_earlier(body))
+            .then_some("maximum context length is 4096")
+    })
+    .await;
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings", gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":model_base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let send = async |content: &str| {
+        client
+            .post(format!("{}/api/chat", gateway.base))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId":id,"content":content}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    let initial = format!("{EARLIER}{}", "previous output ".repeat(1_500));
+    let response = send(&initial).await;
+    assert!(response.contains("Direct answer"), "{response}");
+    assert!(includes_earlier(&requests.try_recv().unwrap()));
+
+    let response = send(CURRENT).await;
+    assert!(
+        response.contains("Retrying with a smaller request"),
+        "{response}"
+    );
+    assert!(response.contains("Direct answer"), "{response}");
+    assert!(includes_earlier(&requests.try_recv().unwrap()));
+    let retry = requests.try_recv().unwrap();
+    assert!(!includes_earlier(&retry));
+    let admitted = retry["messages"].as_array().unwrap();
+    assert_eq!(admitted.first().unwrap()["role"], "system");
+    assert_eq!(admitted.last().unwrap()["content"], CURRENT);
+    assert!(requests.try_recv().is_err());
+
+    // The reported limit also applies to the next turn. Refuse an overlong
+    // current prompt locally, instead of hiding it or sending another request.
+    let response = send(&"overlong current prompt ".repeat(850)).await;
+    assert!(
+        response.contains("The request exceeds this model's available context"),
+        "{response}"
+    );
+    assert!(requests.try_recv().is_err());
+    let transcript = client
+        .get(format!("{}/api/sessions/{id}/messages", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(transcript.contains(&initial));
+    assert!(transcript.contains(CURRENT));
     model.abort();
 }
 
@@ -2282,7 +2379,7 @@ async fn mcp_uses_interactive_services_and_rechecks_personal_chat_location() {
 async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_session() {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
-    let (base, mut requests, model) = recorded_model().await;
+    let (base, mut requests, model) = recorded_model(|_| None).await;
     let gateway = Gateway::start();
     let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
     let id = session["id"].as_str().unwrap();
@@ -2458,7 +2555,7 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
 
 #[tokio::test]
 async fn team_chat_solo_relay_uses_private_profile_session_and_only_permitted_tools() {
-    let (base, mut requests, model) = recorded_model().await;
+    let (base, mut requests, model) = recorded_model(|_| None).await;
     let gateway = Gateway::start();
     let (client, token, session) = team_tools_fixture(&gateway, json!(["file.read"])).await;
     let url = |path: &str| format!("{}/api/{path}", gateway.base);

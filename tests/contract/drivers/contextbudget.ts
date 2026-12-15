@@ -39,6 +39,10 @@ export async function dispatch(call: any): Promise<any> {
         return { keys, observed, rejections: call.errors.map(({ status, body }: any) => limits.contextRejection(status, body) ?? null) };
       } finally { Date.now = original; }
     }
+    case 'contextbudget.fitRequest': {
+      const { fitRequestContext } = await import('../../../packages/gateway/src/tools/request-context.ts');
+      return fitRequestContext(call.messages, call.schemas, call.limit, (_messages, _schemas, tokens) => tokens);
+    }
     case 'contextbudget.defaults': return budget;
     case 'contextbudget.config': return policy.contextBudgetFromJson(call.text);
     case 'contextbudget.summary': return policy.boundSummaryInput(call.text, call.window);
