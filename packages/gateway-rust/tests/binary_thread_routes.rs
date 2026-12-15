@@ -2333,7 +2333,18 @@ async fn agent_outgoing_approval_tracks_the_stored_agent_and_never_batches() {
         assert_eq!(prompt["individualApproval"], true, "{prompt}");
         assert_eq!(prompt["risk"], "high");
         assert_eq!(prompt["preview"]["command"], command);
-        assert_ne!(prompt["canApproveForever"], true);
+        assert_eq!(prompt["canApproveForever"], true);
+        let batch: Value = post(&format!("consent/pending/{session}/approve-all"), json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(batch["approvedCount"], 0, "{batch}");
+        assert_eq!(batch["requestIds"], json!([]));
         post(
             &format!("consent/{}/reject", prompt["id"].as_str().unwrap()),
             json!({}),

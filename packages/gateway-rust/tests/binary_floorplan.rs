@@ -728,6 +728,10 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
     .await;
     assert_eq!(
         denied,
-        json!({"ok":false,"message":"Project root outside authorized scope"})
+        json!({
+            "ok": false,
+            "message": "Project root outside authorized scope",
+            "data": { "pageLinks": [{ "pageId": "chat", "title": "Chat", "href": "/" }] },
+        })
     );
 }

@@ -933,6 +933,24 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
                 )
             }),
     );
+    let profile =
+        crate::security::tool_profiles::get_profile("coding").expect("reviewed coding profile");
+    permissions.extend(
+        [
+            "plan.run.list",
+            "plan.run.status",
+            "plan.run.attempts",
+            "plan.run.integration",
+            "plan.template.list",
+        ]
+        .into_iter()
+        .map(|name| {
+            profile
+                .get(name)
+                .expect("reviewed plan read permission")
+                .snapshot()
+        }),
+    );
     permissions.extend(calendar_definitions().iter().filter_map(|definition| {
         let name = definition["name"].as_str()?;
         Some(permission(

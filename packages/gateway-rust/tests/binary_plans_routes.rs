@@ -2575,7 +2575,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         (
             &owner,
             &owner_session,
-            json!({"planId":plan_id(&finish),"maxWorkers":"3"}),
+            json!({"planId":plan_id(&finish),"maxWorkers":9}),
             "maxWorkers must be an integer from 1 to 8",
         ),
     ] {
