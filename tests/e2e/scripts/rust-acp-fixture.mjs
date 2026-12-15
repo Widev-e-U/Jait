@@ -41,7 +41,7 @@ async function scopedTerminal() {
 async function terminalDecision(cancel) {
   const rpc = await scopedTerminal()
   if (rpc) {
-    const command = cancel ? 'echo started > started.txt && sleep 4 && echo leaked > leaked.txt' : 'echo approved > approved.txt'
+    const command = cancel ? 'echo started > started.txt && sleep 4 && echo leaked > leaked.txt' : 'echo approved > approved.txt && cat approved.txt'
     const call = args => rpc('tools/call', { name: 'terminal_run', arguments: args })
     if (!(await call({ command, terminalId: 'other' })).isError) return 'unsafe target'
     const pending = call({ command })

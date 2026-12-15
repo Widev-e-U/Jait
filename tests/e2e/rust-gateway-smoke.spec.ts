@@ -29,6 +29,26 @@ async function dismissFirstProjectSetup(page: Page) {
   await page.getByRole('button', { name: 'Skip for now', exact: true }).click({ timeout: 3000 }).catch(() => {})
 }
 
+// The Docker fixture simulates Chromium's wire replies. Also exercise the exact
+// isolated-world function the Rust binary embeds against a real Chromium DOM.
+test('Rust preview inspection distinguishes hidden and visible targets without reading input values', async ({ page }) => {
+  const source = await readFile(resolve(__dirname, '../../packages/gateway-rust/src/runtime/preview_inspect.js'), 'utf8')
+  await page.setContent('<button id="ready" hidden>Save</button><input type="password" value="private-fixture-value">')
+  await page.addScriptTag({ content: source })
+  const inspect = (selector: string, url = page.url()) => page.evaluate(({ url, selector }) => {
+    const inspectPreview = (window as unknown as {
+      inspectPreview: (url: string, selector: string) => { target: { found: boolean, visible?: boolean } } | null
+    }).inspectPreview
+    return inspectPreview(url, selector)
+  }, { url, selector })
+  expect(await inspect('#ready', 'https://other.invalid/')).toBeNull()
+  expect((await inspect('#absent'))?.target.found).toBe(false)
+  expect((await inspect('#ready'))?.target).toMatchObject({ found: true, visible: false })
+  await page.locator('#ready').evaluate(element => element.removeAttribute('hidden'))
+  expect((await inspect('#ready'))?.target).toMatchObject({ found: true, visible: true })
+  expect(JSON.stringify(await inspect('input'))).not.toContain('private-fixture-value')
+})
+
 test('Rust gateway browser smoke: login, projects, chat, threads, settings, terminal, files', async ({ page, request }) => {
   test.setTimeout(180_000)
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -393,7 +413,16 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
   expect(session.ok()).toBeTruthy()
   const { id } = await session.json()
   const events: string[] = []
-  const terminals: { terminalId: string, execution: { command: string, executionId: string, completedAt: unknown } | null }[] = []
+  const terminals: {
+    terminalId: string
+    execution: {
+      command: string
+      executionId: string
+      completedAt: string | null
+      outputOffset: number
+      outputEndOffset: number | null
+    } | null
+  }[] = []
   let pending: string | undefined
   let authenticated = false
   let text = ''
@@ -431,7 +460,7 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
     terminals.length = 0
     const approve = action !== 'reject'
     const cancel = action === 'cancel'
-    const command = cancel ? 'echo started > started.txt && sleep 4 && echo leaked > leaked.txt' : 'echo approved > approved.txt'
+    const command = cancel ? 'echo started > started.txt && sleep 4 && echo leaked > leaked.txt' : 'echo approved > approved.txt && cat approved.txt'
     const marker = resolve(root, cancel ? 'started.txt' : 'approved.txt')
     await page.locator('[role="textbox"][contenteditable="true"]').fill(`Request fixture terminal${cancel ? ' end early' : ''}`)
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -473,6 +502,32 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
     else {
       expect(release.execution?.executionId).toBe(claim.execution?.executionId)
       expect(release.execution?.completedAt).toBeTruthy()
+      // A completion frame carries output cursors. Verify a fresh subscriber
+      // can recover the actual result without counting the echoed command.
+      const outputOffset = claim.execution!.outputOffset
+      const outputEndOffset = release.execution!.outputEndOffset
+      expect(release.execution!.outputOffset).toBe(outputOffset)
+      expect(outputEndOffset).toBeGreaterThan(outputOffset)
+      const replay = await new Promise<{ data: string, outputOffset: number }>((done, reject) => {
+        const socket = new WebSocket(API_URL.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(token))
+        const timer = setTimeout(() => { socket.close(); reject(new Error('Terminal replay timed out')) }, 10_000)
+        socket.addEventListener('close', () => {
+          clearTimeout(timer)
+          reject(new Error('Terminal replay socket closed before output'))
+        })
+        socket.addEventListener('message', event => {
+          const { type, payload } = JSON.parse(String(event.data))
+          if (type === 'session.created' && payload?.authenticated) {
+            socket.send(JSON.stringify({ type: 'terminal.subscribe', terminalId: claim.terminalId, outputOffset, outputEndOffset }))
+          }
+          if (payload?.type === 'terminal.output' && payload.replay && payload.terminalId === claim.terminalId) {
+            done(payload)
+            socket.close()
+          }
+        })
+      })
+      expect(replay.outputOffset).toBe(outputEndOffset)
+      expect(replay.data.split(/\r?\n/)).toContain('approved')
     }
     expect((await readFile(marker, 'utf8')).trim()).toBe(cancel ? 'started' : 'approved')
   }

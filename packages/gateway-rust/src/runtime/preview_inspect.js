@@ -82,7 +82,7 @@ function inspectPreview(expectedUrl, requestedSelector) {
   const intercepted = hit && hit !== element && !element.contains(hit) ? hit : null;
   const dialog = element.closest(dialogQuery);
   return { page, target: {
-    ...describe(element), found: true,
+    ...describe(element), found: true, visible: visible(element),
     offscreen: rect.bottom < 0 || rect.right < 0 || rect.top > innerHeight || rect.left > innerWidth,
     obscured: Boolean(intercepted),
     obstructionReason: intercepted ? 'Another element is receiving pointer hits at the target center point.' : undefined,
