@@ -10,6 +10,7 @@
 
 use std::{
     collections::HashMap,
+    io::BufReader,
     path::{Component, Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -141,10 +142,32 @@ impl FloorplanService {
 
     pub async fn status(&self, project_root: &Path) -> Value {
         let paths = self.paths(project_root);
-        let scan = read_json(&paths.scan_file).await;
-        let architecture = read_json(&paths.architecture_file).await;
-        let graph = read_json(&paths.graph_file).await;
-        let index = stat_or_null(&paths.index_file).await;
+        let artifacts = paths.clone();
+        let (scan, architecture, graph, index) = tokio::task::spawn_blocking(move || {
+            let root = ScopedFileRoot::open(&artifacts.root).ok()?;
+            let open = |path: &Path| {
+                root.open_regular(path.strip_prefix(&artifacts.root).ok()?)
+                    .ok()
+            };
+            let read =
+                |path: &Path| serde_json::from_reader::<_, Value>(BufReader::new(open(path)?)).ok();
+            let index = open(&artifacts.index_file)
+                .and_then(|file| file.metadata().ok())
+                .map(|metadata| FileStat {
+                    size: metadata.len(),
+                    modified: metadata.modified().unwrap_or(UNIX_EPOCH),
+                });
+            Some((
+                read(&artifacts.scan_file),
+                read(&artifacts.architecture_file),
+                read(&artifacts.graph_file),
+                index,
+            ))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
 
         let len_at = |value: &Option<Value>, key: &str| -> u64 {
             value
@@ -879,11 +902,6 @@ async fn stat_or_null(path: &Path) -> Option<FileStat> {
         size: meta.len(),
         modified: meta.modified().unwrap_or(UNIX_EPOCH),
     })
-}
-
-async fn read_json(path: &Path) -> Option<Value> {
-    let text = tokio::fs::read_to_string(path).await.ok()?;
-    serde_json::from_str(&text).ok()
 }
 
 fn read_json_sync(path: &Path) -> Option<Value> {

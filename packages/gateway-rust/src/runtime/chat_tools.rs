@@ -471,7 +471,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(super::plan_tools::definitions().iter().cloned())
-    .chain(std::iter::once(super::floorplan_query::definition()))
+    .chain(super::floorplan_tools::definitions())
     .chain(
         crate::tools::homeassistant_tools::definitions()
             .iter()
@@ -1100,7 +1100,11 @@ pub(crate) fn project_tools_with_terminals(
         supervised: supervised_team_handoff,
     };
     if floorplan.is_some() {
-        turn_tools.push(turn_tool(&super::floorplan_query::definition(), ""));
+        turn_tools.extend(
+            super::floorplan_tools::definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
     }
     if plan_inspection.is_some() {
         turn_tools.extend(
@@ -1371,14 +1375,18 @@ pub(crate) fn project_tools_with_terminals(
                     );
                 }
                 if let Some(floorplan) = floorplan {
-                    registry.register(super::floorplan_query::definition(), Rc::new(move |_, input, ctx| {
+                    for definition in super::floorplan_tools::definitions() {
                         let floorplan = floorplan.clone();
-                        let input = input.value();
-                        Box::pin(async move {
-                            let result = super::floorplan_query::execute(&floorplan, &input, ctx.capabilities.execution()).await;
-                            Ok(rendered_result(result))
-                        })
-                    }));
+                        registry.register(definition, Rc::new(move |definition, input, ctx| {
+                            let floorplan = floorplan.clone();
+                            let name = definition["name"].as_str().unwrap_or_default();
+                            let input = input.value();
+                            Box::pin(async move {
+                                let result = super::floorplan_tools::execute(&floorplan, name, &input, ctx.capabilities.execution()).await;
+                                Ok(rendered_result(result))
+                            })
+                        }));
+                    }
                 }
                 if let Some(inspection) = plan_inspection {
                     for definition in super::plan_tools::definitions() {

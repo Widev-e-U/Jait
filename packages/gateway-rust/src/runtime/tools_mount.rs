@@ -464,13 +464,19 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
     let dry_run = options.dry_run;
     match executor.execute(&tool, &input, &context, options).await {
         Ok(result) => {
-            let include_root = result.ok && !dry_run && tool == super::floorplan_query::NAME;
+            use super::floorplan_tools::{QUERY, STATUS, project_root_text};
+
+            let include_root = result.ok && !dry_run && matches!(tool.as_str(), QUERY | STATUS);
             let mut response = serde_json::to_value(result).unwrap_or(Value::Null);
             if include_root {
-                response["projectRoot"] = json!(super::floorplan_query::project_root_text(
-                    &input,
-                    &context.project_root
-                ));
+                response["projectRoot"] = json!(project_root_text(&input, &context.project_root));
+                if tool == STATUS
+                    && let Some(status) = response
+                        .as_object_mut()
+                        .and_then(|object| object.remove("data"))
+                {
+                    response["status"] = status;
+                }
             }
             auth::response(200, response)
         }
