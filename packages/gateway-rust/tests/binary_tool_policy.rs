@@ -1,4 +1,5 @@
 //! Live user tool settings must apply to direct execution through the production binary.
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -3228,4 +3229,334 @@ async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -
         }
     }
     panic!("Owner stream closed without a snapshot");
+}
+
+// Completed chats also use the fixture provider to write a notification. Keep those
+// completions out of the conversation request channels used by the assertions.
+fn chat_notification_response(body: &Value) -> Option<axum::response::Response> {
+    use jait_gateway::services::chat_notification::CHAT_NOTIFICATION_DETAIL_PROMPT;
+
+    (body["messages"][0]["content"] == CHAT_NOTIFICATION_DETAIL_PROMPT).then(|| {
+        axum::Json(json!({"choices":[{"message":{"content":"Checked the fixture"}}]}))
+            .into_response()
+    })
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_preview_lifecycle_and_sharing_run_through_the_binary() {
+    use axum::{Json, Router, routing::post};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        MaybeTlsStream, WebSocketStream,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+    async fn preview_frame(socket: &mut Socket, kind: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while let Some(frame) = socket.next().await {
+                if let Message::Text(frame) = frame.unwrap() {
+                    let frame: Value = serde_json::from_str(&frame).unwrap();
+                    if frame["type"] == kind
+                        && (kind != "ui.state-sync"
+                            || frame["payload"]["key"] == "dev-preview.panel")
+                    {
+                        return frame;
+                    }
+                }
+            }
+            panic!("socket closed before {kind}");
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing {kind}"))
+    }
+
+    let (schedule, calls) = tokio::sync::mpsc::unbounded_channel::<(String, String, Value)>();
+    let calls = std::sync::Arc::new(tokio::sync::Mutex::new(calls));
+    let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let calls = calls.clone();
+            let requests = requests.clone();
+            async move {
+                if let Some(response) = chat_notification_response(&body) {
+                    return response;
+                }
+                let followup = body["messages"].as_array().unwrap().last().unwrap()["role"] == "tool";
+                requests.send(body).unwrap();
+                let frame = if followup {
+                    json!({"choices":[{"delta":{"content":"Checked preview."},"finish_reason":"stop"}]})
+                } else {
+                    let (call_id, name, args) = calls.lock().await.recv().await.unwrap();
+                    json!({"choices":[{"delta":{"tool_calls":[{
+                        "index":0,"id":call_id,"type":"function",
+                        "function":{"name":name,"arguments":args.to_string()},
+                    }]},"finish_reason":"tool_calls"}]})
+                };
+                ([("content-type", "text/event-stream")], format!("data: {frame}\n\ndata: [DONE]\n\n")).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start_with(|command, _| {
+        command.env("PATH", std::env::var_os("PATH").unwrap());
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(35))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let (owner, initial_session) = prepare_native_chat(&client, &gateway, &model_base).await;
+    let mut run = async |session: &str, name: &str, input: Value| {
+        let call_id = format!("preview-{}", uuid::Uuid::new_v4());
+        schedule
+            .send((call_id.clone(), name.replace('.', "_"), input))
+            .unwrap();
+        let request = client
+            .post(url("/api/chat"))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId":session,"content":format!("Call {name}")}));
+        let chat = tokio::spawn(async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+        let request = tokio::time::timeout(Duration::from_secs(10), received.recv())
+            .await
+            .unwrap()
+            .expect("initial provider request");
+        let tools = request["tools"].as_array().unwrap();
+        for name in ["browser_close", "browser_restart", "browser_logs"] {
+            assert!(
+                tools.iter().any(|tool| tool["function"]["name"] == name),
+                "provider did not receive {name}"
+            );
+        }
+        assert!(tools.iter().all(|tool| {
+            let name = tool["function"]["name"].as_str().unwrap();
+            !name.starts_with("preview_") && name != "browser_status"
+        }));
+        let (stream, approvals) =
+            await_preview_approval(&client, &gateway.base, &owner, session, name, chat).await;
+        let followup = received.try_recv().unwrap_or_else(|_| {
+            panic!("{name} did not return a tool result to the provider: {stream}")
+        });
+        let tool = followup["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(tool["role"], "tool");
+        assert_eq!(tool["tool_call_id"], call_id);
+        let result: Value = serde_json::from_str(tool["content"].as_str().unwrap()).unwrap();
+        assert!(stream.contains("Checked preview."), "{stream}");
+        (result, approvals)
+    };
+
+    async fn await_preview_approval<T>(
+        client: &reqwest::Client,
+        base: &str,
+        owner: &str,
+        session: &str,
+        name: &str,
+        mut response: tokio::task::JoinHandle<T>,
+    ) -> (T, Vec<Value>) {
+        tokio::time::timeout(Duration::from_secs(25), async {
+            let mut approvals = Vec::new();
+            loop {
+                tokio::select! {
+                    result = &mut response => break (result.unwrap(), approvals),
+                    () = tokio::time::sleep(Duration::from_millis(40)) => {
+                        let pending: Value = client.get(format!("{base}/api/consent/pending"))
+                            .bearer_auth(owner).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+                        for request in pending["requests"].as_array().unwrap() {
+                            let launch = name == "preview.open" && request["toolName"] == "preview.start";
+                            assert!(request["toolName"] == name || launch, "unexpected approval: {request}");
+                            assert_eq!(request["sessionId"], session);
+                            let id = request["id"].as_str().unwrap();
+                            client.post(format!("{base}/api/consent/{id}/approve"))
+                                .bearer_auth(owner).json(&json!({})).send().await.unwrap().error_for_status().unwrap();
+                            approvals.push(request.clone());
+                        }
+                    }
+                }
+            }
+        }).await.unwrap_or_else(|_| panic!("waiting for {name} to finish"))
+    }
+
+    let (status, approvals) = run(&initial_session, "preview.status", json!({})).await;
+    assert!(!approvals.is_empty(), "preview tool must ask the owner");
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["data"]["active"], false, "{status}");
+
+    let direct = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(&owner)
+        .json(&json!({"tool":"browser.status","sessionId":initial_session,"input":{}}));
+    let direct = tokio::spawn(async move {
+        direct
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    });
+    let (direct, approvals) = await_preview_approval(
+        &client,
+        &gateway.base,
+        &owner,
+        &initial_session,
+        "browser.status",
+        direct,
+    )
+    .await;
+    assert!(
+        !approvals.is_empty(),
+        "the direct Preview call must ask the owner"
+    );
+    assert_eq!(direct["ok"], true, "{direct}");
+    assert_eq!(direct["data"]["active"], false, "{direct}");
+    let denied = client
+        .post(url("/api/tools/execute"))
+        .bearer_auth(&owner)
+        .json(&json!({"tool":"browser.status","sessionId":"missing-session","input":{}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
+
+    let project: Value = client
+        .post(url("/api/projects"))
+        .bearer_auth(&owner)
+        .json(&json!({"title":"Preview fixture", "nodeId":"gateway", "rootPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&owner)
+        .json(&json!({"projectId":project["id"], "projectPath":gateway.directory}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session = session["id"].as_str().unwrap();
+    std::fs::write(gateway.directory.join("server.mjs"), r#"import http from "node:http";
+import { existsSync } from "node:fs";
+// Release the listening socket if the test gateway is killed before preview.stop.
+setInterval(() => {
+  if (!existsSync(new URL(import.meta.url))) process.exit(0);
+}, 500).unref();
+http.createServer((_, res) => res.end("Preview fixture")).listen(Number(process.env.PORT), "127.0.0.1");
+"#).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let target = format!("http://127.0.0.1:{port}/fixture");
+    let connect = || async {
+        let mut request = url("/ws")
+            .replacen("http://", "ws://", 1)
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {owner}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        socket
+            .send(Message::Text(
+                json!({"type":"subscribe", "sessionId":session})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        socket
+    };
+    let mut socket = connect().await;
+    preview_frame(&mut socket, "ui.full-state").await;
+    let (started, approvals) = run(
+        session,
+        "preview.open",
+        json!({"target":target, "port":port, "command":"node server.mjs"}),
+    )
+    .await;
+    assert!(
+        approvals.iter().any(|request| {
+            request["toolName"] == "preview.start"
+                && request["preview"]["command"] == "node server.mjs"
+                && request["preview"]["destination"] == target
+        }),
+        "launch requires approval for the command and destination"
+    );
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(started["data"]["sharedWithAgent"], false);
+    let command = preview_frame(&mut socket, "ui.command").await;
+    assert_eq!(command["sessionId"], session);
+    assert_eq!(command["payload"]["command"], "dev-preview.open");
+    assert_eq!(command["payload"]["data"]["target"], target);
+    let opened = preview_frame(&mut socket, "ui.state-sync").await;
+    assert_eq!(opened["payload"]["value"]["displayState"], "connected");
+    let mut reconnected = connect().await;
+    let snapshot = preview_frame(&mut reconnected, "ui.full-state").await;
+    assert_eq!(
+        snapshot["payload"]["dev-preview.panel"],
+        opened["payload"]["value"]
+    );
+
+    let (private, _) = run(session, "preview.inspect", json!({"screenshot": true})).await;
+    assert_eq!(private["ok"], false, "{private}");
+    assert!(
+        private["message"]
+            .as_str()
+            .unwrap()
+            .contains("browser controls")
+    );
+    let shared: Value = client
+        .post(url("/api/preview/share"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session, "sharedWithAgent":true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shared["session"]["sharedWithAgent"], true);
+    let (inspected, _) = run(session, "preview.inspect", json!({})).await;
+    assert_eq!(inspected["ok"], true, "{inspected}");
+    assert!(inspected["data"]["screenshot"].is_null());
+
+    let (logs, _) = run(session, "browser.logs", json!({"stream":"stderr"})).await;
+    assert_eq!(logs["ok"], true, "{logs}");
+    let (stopped, _) = run(session, "browser.close", json!({})).await;
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    let command = preview_frame(&mut socket, "ui.command").await;
+    assert_eq!(command["payload"]["command"], "dev-preview.open");
+    assert!(command["payload"]["data"]["target"].is_null());
+    let closed = preview_frame(&mut socket, "ui.state-sync").await;
+    assert_eq!(closed["payload"]["value"]["displayState"], "hidden");
+    model.abort();
 }

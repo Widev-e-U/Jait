@@ -176,6 +176,7 @@ impl ChatFactory for SmokeFactory {
                     tools: vec![TurnTool {
                         name: "file.write".into(),
                         description: "Write the approved disposable hello.txt file".into(),
+                        compatibility_only: false,
                         parameters: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}),
                     }],
                     rounds: TurnRounds::Bounded(4),

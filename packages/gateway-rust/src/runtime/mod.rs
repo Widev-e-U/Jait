@@ -51,6 +51,8 @@ pub(crate) mod plan_tools;
 #[cfg(unix)]
 pub mod preview_authority;
 #[cfg(unix)]
+mod preview_chat;
+#[cfg(unix)]
 pub mod preview_docker;
 #[cfg(unix)]
 pub mod preview_managed;

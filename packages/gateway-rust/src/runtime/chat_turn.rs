@@ -172,6 +172,8 @@ pub struct TurnTool {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// Existing clients can invoke the alias, while model discovery uses the public name.
+    pub compatibility_only: bool,
 }
 pub(super) const MAX_CHECKPOINT_INTERVAL: usize = 200;
 pub(super) const MAX_TOOL_CALLS_PER_ROUND: usize = 128;
@@ -373,6 +375,7 @@ impl TurnCoordinator<'_> {
                     .config
                     .tools
                     .iter()
+                    .filter(|tool| !tool.compatibility_only)
                     .map(|tool| {
                         json!({"type": "function", "function": {
                             "name": tool.name.replace('.', "_"),
@@ -381,7 +384,9 @@ impl TurnCoordinator<'_> {
                         }})
                     })
                     .collect();
-                body["tools"] = Value::Array(schemas);
+                if !schemas.is_empty() {
+                    body["tools"] = Value::Array(schemas);
+                }
             }
             if serde_json::to_vec(&body)
                 .map_err(|_| TurnError::HistoryLimit)?
@@ -1058,6 +1063,7 @@ mod tests {
             tools: vec![TurnTool {
                 name: "file.read".into(),
                 description: "Read authorized file".into(),
+                compatibility_only: false,
                 parameters: json!({"type":"object"}),
             }],
             rounds: TurnRounds::Bounded(4),
@@ -1459,6 +1465,7 @@ mod tests {
         settings.tools.push(TurnTool {
             name: "file_read".into(),
             description: "collision".into(),
+            compatibility_only: false,
             parameters: json!({}),
         });
         assert_eq!(

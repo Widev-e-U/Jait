@@ -394,6 +394,7 @@ pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
             .unwrap_or_default()
             .into(),
         parameters: definition["parameters"].clone(),
+        compatibility_only: false,
     }
 }
 
@@ -476,7 +477,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
             .iter()
             .cloned(),
     )
-    .chain(super::browser_tools::definitions())
+    .chain(super::browser_tools::public_definitions())
     .chain(super::chat_attachments::definitions())
     .collect())
 }
@@ -1108,12 +1109,13 @@ pub(crate) fn project_tools_with_terminals(
                 .map(|definition| turn_tool(definition, "")),
         );
     }
-    if browser_tools.is_some() {
-        turn_tools.extend(
-            super::browser_tools::definitions()
-                .iter()
-                .map(|def| turn_tool(def, "")),
-        );
+    if let Some(tools) = &browser_tools {
+        turn_tools.extend(tools.registered_definitions().into_iter().map(
+            |(definition, compatibility_only)| TurnTool {
+                compatibility_only,
+                ..turn_tool(&definition, "")
+            },
+        ));
     }
     if calendar.is_some() {
         turn_tools.extend(
@@ -1391,16 +1393,21 @@ pub(crate) fn project_tools_with_terminals(
                     }
                 }
                 if let Some(browser_tools) = browser_tools {
-                    for definition in super::browser_tools::definitions() {
-                        let tools=browser_tools.clone();
-                        registry.register(definition, Rc::new(move |definition,input,ctx| {
-                            let tools=tools.clone();
-                            let name=definition["name"].as_str().unwrap_or_default();
-                            let value=input.value();
+                    for (definition, compatibility_only) in browser_tools.registered_definitions() {
+                        let tools = browser_tools.clone();
+                        let execute: ExecutePort<RegistryAuthority> = Rc::new(move |definition, input, ctx| {
+                            let tools = tools.clone();
+                            let name = definition["name"].as_str().unwrap_or_default();
+                            let value = input.value();
                             Box::pin(async move {
-                                Ok(rendered_result(tools.execute(name,value,ctx.capabilities.execution()).await))
+                                Ok(rendered_result(tools.execute(name, value, ctx.capabilities.execution()).await))
                             })
-                        }));
+                        });
+                        if compatibility_only {
+                            registry.register_compatibility(definition, execute);
+                        } else {
+                            registry.register(definition, execute);
+                        }
                     }
                 }
                 if let Some(homeassistant) = homeassistant {

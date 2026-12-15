@@ -2072,7 +2072,14 @@ impl Application {
                 managed_preview,
             );
         #[cfg(unix)]
-        browser_tools.attach(&preview_runtime, questions.clone());
+        {
+            browser_tools.attach(&preview_runtime, questions.clone());
+            browser_tools.attach_preview_tools(super::preview_chat::new(
+                preview_routes.clone(),
+                auth.clone(),
+                Arc::downgrade(&ws_hub),
+            ));
+        }
         #[cfg(not(unix))]
         let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
             auth.clone(),

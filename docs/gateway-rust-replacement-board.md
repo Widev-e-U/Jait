@@ -746,13 +746,27 @@ its adjacent graph. A differential run matched overview, find, show, path and
 unknown-item output (`01a27a5c-648e-755a-a999-9d2c173c6a88`). Rust exposes
 `floorplan.query` through the interactive tool dispatcher. An explicit
 `projectRoot` must resolve to the chat's authorized local root. The direct
-response includes `projectRoot`; model results carry the query output in their
+response includes `projectRoot`. Model results carry the query output in their
 message. The binary fixture checks the returned graph and denial of a root
 outside the chat's scope. Scan, build and status still need the same scoping
 review before mounting. All four tools remain pending in the governed ledger.
 [Reference query service](../packages/gateway/src/services/floorplan.ts#L358) ·
 [Native map service](../packages/gateway-rust/src/services/floorplan.rs) ·
 [Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
+
+## Preview tools
+
+The TypeScript registry exposes `browser.close`, `browser.restart`, and
+`browser.logs` for discovery. The older `preview.*` calls are compatibility
+entries. Rust mounts these names on the owner-checked Preview service. Starting
+or restarting a project command passes through the launch authority for the
+selected root, command, and loopback target. Browser data requires a continuous
+sharing grant. The tool updates the owner's session panel state for reconnect.
+The standalone fixture covers lookup, launch approval, panel replay, sharing,
+logs, and close.
+[TypeScript registry](../packages/gateway/src/tools/index.ts#L736) ·
+[Preview tool adapter](../packages/gateway-rust/src/runtime/preview_chat.rs) ·
+[Standalone fixture](../packages/gateway-rust/tests/binary_tool_policy.rs).
 
 ## Preview subscription replay
 

@@ -52,9 +52,11 @@ pub(crate) struct BrowserTools {
     recordings: recording::Recordings,
     #[cfg(unix)]
     runtime: Arc<OnceLock<Weak<super::preview_mount::PreviewRuntime>>>,
+    #[cfg(unix)]
+    preview: Arc<OnceLock<super::preview_chat::ChatPreviewTools>>,
 }
 
-pub(crate) fn definitions() -> Vec<Value> {
+fn definitions() -> Vec<Value> {
     let profiles = crate::routes::browser_profiles::tool_definition();
     #[cfg(not(unix))]
     return vec![profiles];
@@ -174,6 +176,19 @@ fn field_identity(raw: &str) -> Option<Value> {
         .then_some(guard)
 }
 
+pub(crate) fn public_definitions() -> Vec<Value> {
+    let definitions = definitions();
+    #[cfg(unix)]
+    let definitions = definitions
+        .into_iter()
+        .chain(
+            super::preview_chat::definitions()
+                .filter_map(|(definition, compatibility)| (!compatibility).then_some(definition)),
+        )
+        .collect();
+    definitions
+}
+
 impl BrowserTools {
     pub fn new(profiles: BrowserProfiles, db: crate::db::worker::DatabaseWorker) -> Self {
         #[cfg(not(unix))]
@@ -188,6 +203,8 @@ impl BrowserTools {
             recordings: Default::default(),
             #[cfg(unix)]
             runtime: Default::default(),
+            #[cfg(unix)]
+            preview: Default::default(),
         }
     }
 
@@ -208,6 +225,28 @@ impl BrowserTools {
         self.runtime
             .set(Arc::downgrade(runtime))
             .expect("preview runtime is attached once");
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn attach_preview_tools(&self, tools: super::preview_chat::ChatPreviewTools) {
+        assert!(
+            self.preview.set(tools).is_ok(),
+            "preview tools are attached once"
+        );
+    }
+
+    pub(crate) fn registered_definitions(&self) -> Vec<(Value, bool)> {
+        let definitions = definitions()
+            .into_iter()
+            .map(|definition| (definition, false));
+        #[cfg(unix)]
+        let definitions = definitions.chain(
+            self.preview
+                .get()
+                .into_iter()
+                .flat_map(|_| super::preview_chat::definitions()),
+        );
+        definitions.collect()
     }
 
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolExecutionContext) -> Value {
@@ -258,6 +297,13 @@ impl BrowserTools {
             })
             .await
             .unwrap_or_else(|_| json!({"ok":false,"message":"Browser profiles unavailable"}));
+        }
+        #[cfg(unix)]
+        if let Some(operation) = super::preview_chat::operation(name) {
+            let Some(tools) = self.preview.get() else {
+                return json!({"ok":false,"message":"Preview service is not available"});
+            };
+            return super::preview_chat::execute(tools, operation, &input, ctx).await;
         }
         #[cfg(unix)]
         if let Some(runtime) = self.runtime.get().and_then(Weak::upgrade) {
