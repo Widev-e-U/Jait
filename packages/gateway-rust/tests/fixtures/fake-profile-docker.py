@@ -49,6 +49,7 @@ elif verb == "create":
     assert all(token not in arg for arg in args)
     assert "--remote-debugging" not in args[-1] and "--token-plugin TokenFile" in args[-1]
     assert "-localhost" in args[-1] and "--user-data-dir=/profile" in args[-1]
+    assert "RestoreOnStartupURLs" in args[-1] and "chrome://extensions/" in args[-1]
     (root / "lease").write_text(json.dumps({
         "name": "/" + name, "id": identity, "running": False, "ports": None,
         "attempt": "foreign" if mode == "collision" else attempt,

@@ -6,6 +6,10 @@ case "$JAIT_BROWSER_MODE" in
   store) url=https://chromewebstore.google.com/category/extensions ;;
   *) exit 1 ;;
 esac
+# Chromium can ignore chrome:// URLs passed on its command line. Keep the
+# startup page in the disposable container, outside the user's profile.
+mkdir -p /etc/chromium/policies/managed
+printf '{"RestoreOnStartup":4,"RestoreOnStartupURLs":["%s"]}\n' "$url" > /etc/chromium/policies/managed/jait-private.json
 umask 077
 printf '%s: 127.0.0.1:5900\n' "$JAIT_VIEWER_TOKEN" > /run/jait-viewer
 unset JAIT_VIEWER_TOKEN
@@ -22,7 +26,7 @@ openbox &
 # The stable container name is the cross-process lock on this volume.
 rm -f /profile/SingletonLock /profile/SingletonCookie /profile/SingletonSocket
 chromium --no-sandbox --user-data-dir=/profile --no-first-run --no-default-browser-check \
-  --disable-background-mode --disable-session-crashed-bubble --start-maximized --window-size=1280,$height "$url" &
+  --disable-background-mode --disable-session-crashed-bubble --start-maximized --window-size=1280,$height &
 browser=$!
 trap 'kill -TERM "$browser" 2>/dev/null || true; wait "$browser" || true; exit 0' TERM INT
 x11vnc -display :99 -clip "1280x720+0+$tab_height" -nopw -localhost -xkb -forever -shared -noxdamage -rfbport 5900 &
