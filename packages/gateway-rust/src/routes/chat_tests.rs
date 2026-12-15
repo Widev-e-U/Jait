@@ -128,7 +128,7 @@ impl ChatFactory for TestFactory {
                 config: TurnConfig {
                     model: "configured-model".into(),
                     tools: vec![],
-                    max_rounds: 3,
+                    rounds: crate::runtime::chat_turn::TurnRounds::Bounded(3),
                     max_tool_calls: 3,
                     max_history_bytes: 128 * 1024,
                     max_tool_result_bytes: 4096,

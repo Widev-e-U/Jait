@@ -76,7 +76,9 @@ mod orchestration_tests {
     async fn provider_shutdown_waits_for_detached_storage() {
         use crate::providers::openai_stream::{ParsedStream, StreamFailure};
         use crate::runtime::chat_sessions::TurnStoreKey;
-        use crate::runtime::chat_turn::{TurnEvent, TurnPersistence, TurnProvider, TurnTools};
+        use crate::runtime::chat_turn::{
+            TurnEvent, TurnPersistence, TurnProvider, TurnRounds, TurnTools,
+        };
         use crate::security::consent_executor::{ExecutionOrigin, RuntimeMode, ToolResult};
         use std::sync::atomic::AtomicBool;
 
@@ -187,7 +189,7 @@ mod orchestration_tests {
                         config: TurnConfig {
                             model: "m".into(),
                             tools: vec![],
-                            max_rounds: 2,
+                            rounds: TurnRounds::Bounded(2),
                             max_tool_calls: 2,
                             max_history_bytes: 16384,
                             max_tool_result_bytes: 1024,

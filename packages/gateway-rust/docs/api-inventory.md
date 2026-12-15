@@ -6,19 +6,19 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
 
 ```json
 {
-  "httpTotal": 537,
-  "native-tested": 537,
+  "httpTotal": 538,
+  "native-tested": 538,
   "nativeRouteReferencePct": 100,
-  "nativeTested": 737,
-  "nativeTestedDenominator": 737,
+  "nativeTested": 738,
+  "nativeTestedDenominator": 738,
   "nativeTestedPct": 100,
   "wsTotal": 161,
   "wsUpgrades": 6,
   "wsInbound": 48,
   "wsOutboundCandidates": 107,
   "wsWithoutDirectionalRustReference": 0,
-  "clientPathCandidates": 286,
-  "clientOnlyRoutes": 4,
+  "clientPathCandidates": 287,
+  "clientOnlyRoutes": 5,
   "rustOnlyRoutes": 28,
   "clientRequestCalls": 451,
   "clientNonLiteralRequestCalls": 120,
@@ -26,7 +26,7 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "backgroundServices": 39,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
-    "native-tested": 537,
+    "native-tested": 538,
     "native-untested": 0,
     "missing": 0
   },
@@ -580,6 +580,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PUT | `/api/persona-agents/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary`, `tests/binary_misc_routes.rs::persona_agent_chat_through_the_binary`, `tests/binary_boot_services.rs::persona_profile_validates_and_cleans_up_reporting_lines_through_the_binary`, `tests/binary_node_credentials.rs::authenticated_node_hello_bootstraps_a_revocable_credential` | routes/threads.ts |
 | PUT | `/api/repos/:id/strategy` | native-tested | native-tested | `tests/binary_repos.rs::repository_crud_and_strategy_are_owned_through_the_binary` | routes/repositories.ts |
 | PUT | `/api/sessions/:sessionId/loop/checks` | native-tested | native-tested | `tests/binary_session_routes.rs::session_loop_checks_plan_and_retry_tool_work_through_the_binary` | routes/chat.ts |
+| POST | `/api/agents/{}/github-app/installation-url` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` |  |
 | POST | `/api/chat/cancel` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` |  |
 | POST | `/api/jait-todos/{}/start` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
 | POST | `/api/jait-todos/{}/work` | native-tested | native-tested | `tests/binary_repo_proposals_routes.rs::repository_todos_and_proposal_aliases_are_owner_scoped` |  |
@@ -676,6 +677,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/agent-control/halt` — POST /api/agent-control/halt — apps/web/src/lib/agent-control-api.ts
 - `/api/agent-control/resume` — POST /api/agent-control/resume — apps/web/src/lib/agent-control-api.ts
 - `/api/agents/{}/github-app` — DELETE /api/agents/:agentId/github-app, GET /api/agents/:agentId/github-app — apps/web/src/lib/agents-api.ts
+- `/api/agents/{}/github-app/installation-url` — client-only row (see HTTP table) — apps/web/src/lib/agents-api.ts
 - `/api/auth/{}` — GET /api/auth/account-methods, GET /api/auth/me, GET /api/auth/methods, GET /api/auth/settings, PATCH /api/auth/settings, POST /api/auth/invitations, POST /api/auth/login, POST /api/auth/logout, POST /api/auth/refresh, POST /api/auth/register — apps/web/src/lib/sign-in-methods.ts
 - `/api/auth/invitations` — POST /api/auth/invitations — apps/web/src/components/settings/AccountInvitations.tsx
 - `/api/auth/login` — POST /api/auth/login — apps/web/src/hooks/useAuth.ts
@@ -1002,7 +1004,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/lib/agents-api.ts|AgentsApi.readProviderLoginTerminal` (1) — loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; a ?cursor= query is appended here
 - `apps/web/src/lib/agents-api.ts|AgentsApi.saveAgentGithubAppManual` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /manual
 - `apps/web/src/lib/agents-api.ts|AgentsApi.saveGithubIntake` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /intake
-- `apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /installation-url
+- `apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation` (1) — githubAppPath builds the agent GitHub App URL; the browser selects installation-url when the gateway advertises stateful installation
 - `apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppSetup` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /setup
 - `apps/web/src/lib/agents-api.ts|AgentsApi.testAgentGithubApp` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /test
 - `apps/web/src/lib/agents-api.ts|AgentsApi.verifyAgentGithubApp` (1) — githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /verify

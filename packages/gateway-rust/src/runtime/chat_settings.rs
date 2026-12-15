@@ -8,7 +8,10 @@
 //!
 //! A request may name a model, an effort or a registered provider. Each choice is checked against
 //! this owner's configuration, and a choice that cannot be honored is refused, never replaced.
-use super::chat_turn::{TurnConfig, TurnProvider, TurnTools};
+use super::chat_turn::{
+    MAX_CHECKPOINT_INTERVAL, MAX_TOOL_CALLS_PER_ROUND, TurnConfig, TurnProvider, TurnRounds,
+    TurnTools,
+};
 use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
@@ -50,6 +53,17 @@ use std::{
 
 const PROMPT: &str = "You are Jait, a coding and security workbench assistant. Be concise, distinguish observations from assumptions, and never claim tools ran without evidence.";
 
+const DEFAULT_TOOL_ROUND_CHECKPOINT: usize = 64;
+
+fn checkpoint_interval(setting: Option<&str>, fallback: usize) -> usize {
+    setting
+        .and_then(crate::app_config::parse_js_int)
+        .filter(|rounds| *rounds > 0)
+        .map_or(fallback, |rounds| {
+            rounds.min(MAX_CHECKPOINT_INTERVAL as i64) as usize
+        })
+}
+
 /// The system prompt for a turn: the base prompt, then the response style the user chose.
 fn system_prompt(response_style: Option<&str>, question_branch: bool) -> String {
     let prompt = if question_branch {
@@ -64,6 +78,7 @@ fn system_prompt(response_style: Option<&str>, question_branch: bool) -> String 
 }
 
 pub struct SettingsChatFactory {
+    default_checkpoint_interval: usize,
     auth: AuthState,
     consent: ConsentManager,
     project_root: std::path::PathBuf,
@@ -171,6 +186,10 @@ impl SettingsChatFactory {
     /// `consent` is the queue the consent routes serve, so approvals reach waiting tool calls.
     pub fn new(auth: AuthState, consent: ConsentManager, project_root: std::path::PathBuf) -> Self {
         Self {
+            default_checkpoint_interval: checkpoint_interval(
+                std::env::var("JAIT_MAX_ROUNDS").ok().as_deref(),
+                DEFAULT_TOOL_ROUND_CHECKPOINT,
+            ),
             auth,
             consent,
             project_root,
@@ -358,7 +377,7 @@ impl SettingsChatFactory {
             config: TurnConfig {
                 model: "acp-agent".into(),
                 tools: Vec::new(),
-                max_rounds: 1,
+                rounds: TurnRounds::Bounded(1),
                 max_tool_calls: 1,
                 max_history_bytes: 1024 * 1024,
                 max_tool_result_bytes: 16 * 1024,
@@ -503,6 +522,10 @@ impl ChatFactory for SettingsChatFactory {
                 .map_err(|e| e.to_string())?;
             let disabled_tools: HashSet<String> = settings.disabled_tools.into_iter().collect();
             let api_keys: HashMap<String, String> = settings.api_keys.into_iter().collect();
+            let checkpoint_every = checkpoint_interval(
+                api_keys.get("JAIT_MAX_ROUNDS").map(String::as_str),
+                self.default_checkpoint_interval,
+            );
             let metadata: Value = session
                 .metadata
                 .as_deref()
@@ -762,8 +785,8 @@ impl ChatFactory for SettingsChatFactory {
                 config: TurnConfig {
                     model: resolved.openai_model.clone(),
                     tools,
-                    max_rounds: 4,
-                    max_tool_calls: 4,
+                    rounds: TurnRounds::Continuous { checkpoint_every },
+                    max_tool_calls: MAX_TOOL_CALLS_PER_ROUND,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 16 * 1024,
                     timeout: Duration::from_secs(180),

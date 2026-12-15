@@ -173,11 +173,26 @@ pub struct TurnTool {
     pub description: String,
     pub parameters: Value,
 }
+pub(super) const MAX_CHECKPOINT_INTERVAL: usize = 200;
+pub(super) const MAX_TOOL_CALLS_PER_ROUND: usize = 128;
+
+const AUTONOMOUS_CHECKPOINT: &str = "[AUTONOMOUS CHECKPOINT] Reassess the original request and the work completed so far. \
+Do not repeat completed investigation or identical tool calls. Continue with the smallest \
+remaining actions, verify the outcome, and give the user a final answer as soon as the task \
+ is complete. If external input is genuinely required, explain that blocker normally.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRounds {
+    Bounded(usize),
+    Continuous { checkpoint_every: usize },
+}
+
 #[derive(Clone, Debug)]
 pub struct TurnConfig {
     pub model: String,
     pub tools: Vec<TurnTool>,
-    pub max_rounds: usize,
+    pub rounds: TurnRounds,
+    /// Total for a bounded turn, or the maximum batch size for a continuous turn.
     pub max_tool_calls: usize,
     pub max_history_bytes: usize,
     pub max_tool_result_bytes: usize,
@@ -188,9 +203,15 @@ impl TurnConfig {
         self.tools().map(|_| ())
     }
     fn tools(&self) -> Result<HashMap<String, &TurnTool>, TurnError> {
+        let valid_rounds = match self.rounds {
+            TurnRounds::Bounded(rounds) => (1..=64).contains(&rounds),
+            TurnRounds::Continuous { checkpoint_every } => {
+                (1..=MAX_CHECKPOINT_INTERVAL).contains(&checkpoint_every)
+            }
+        };
         if self.model.trim().is_empty()
-            || !(1..=64).contains(&self.max_rounds)
-            || !(1..=128).contains(&self.max_tool_calls)
+            || !valid_rounds
+            || !(1..=MAX_TOOL_CALLS_PER_ROUND).contains(&self.max_tool_calls)
             || !(1024..=8 * 1024 * 1024).contains(&self.max_history_bytes)
             || !(256..=1024 * 1024).contains(&self.max_tool_result_bytes)
             || self.timeout.is_zero()
@@ -300,12 +321,26 @@ impl TurnCoordinator<'_> {
         let mut committed_content_length = 0;
         let mut committed_thinking_length = 0;
         let mut committed_segments = 0;
-        for round in 1..=self.config.max_rounds {
+        let mut round = 0;
+        loop {
+            round += 1;
             check_cancelled(&context.cancellation)?;
+            let final_round = self.config.rounds == TurnRounds::Bounded(round);
+            if let TurnRounds::Continuous { checkpoint_every } = self.config.rounds
+                && round > 1
+                && (round - 1).is_multiple_of(checkpoint_every)
+            {
+                // Only TurnEvents are persisted. This system message guides the
+                // model during this turn and never appears in the transcript.
+                history.retain(|message| {
+                    message["role"] != "system" || message["content"] != AUTONOMOUS_CHECKPOINT
+                });
+                history.push(json!({"role":"system", "content":AUTONOMOUS_CHECKPOINT}));
+            }
             if let Some(input) = &mut steering {
                 let mut batch = Vec::new();
                 batch.extend(steering_head.take());
-                if round == self.config.max_rounds {
+                if final_round {
                     // Reserve the final request for guidance already admitted. Later sends
                     // receive a conflict and can use the ordinary chat queue.
                     input.close();
@@ -504,7 +539,7 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
-                if let Some(input) = steering.as_mut().filter(|_| round < self.config.max_rounds) {
+                if let Some(input) = steering.as_mut().filter(|_| !final_round) {
                     if !input.is_empty() {
                         continue;
                     }
@@ -552,9 +587,11 @@ impl TurnCoordinator<'_> {
                     (call, tool, input, steps)
                 })
                 .collect::<Vec<_>>();
-            if calls.iter().map(|(_, _, _, steps)| steps).sum::<usize>()
-                > self.config.max_tool_calls - total_calls
-            {
+            let call_budget = match self.config.rounds {
+                TurnRounds::Bounded(_) => self.config.max_tool_calls - total_calls,
+                TurnRounds::Continuous { .. } => self.config.max_tool_calls,
+            };
+            if calls.iter().map(|(_, _, _, steps)| steps).sum::<usize>() > call_budget {
                 return Err(TurnError::ToolCallLimit);
             }
             let assistant = TurnEvent::Assistant {
@@ -718,8 +755,10 @@ impl TurnCoordinator<'_> {
             if let Some(error) = stop {
                 return Err(error);
             }
+            if final_round {
+                return Err(TurnError::RoundLimit);
+            }
         }
-        Err(TurnError::RoundLimit)
     }
     async fn persist(
         &self,
@@ -1021,7 +1060,7 @@ mod tests {
                 description: "Read authorized file".into(),
                 parameters: json!({"type":"object"}),
             }],
-            max_rounds: 4,
+            rounds: TurnRounds::Bounded(4),
             max_tool_calls: 8,
             max_history_bytes: 16 * 1024,
             max_tool_result_bytes: 256,
@@ -1277,7 +1316,7 @@ mod tests {
         let tools = Tools::new(ToolResult::message(true, "x".repeat(1024)));
         let store = Store::default();
         let mut settings = config();
-        settings.max_rounds = 1;
+        settings.rounds = TurnRounds::Bounded(1);
         let coordinator = TurnCoordinator {
             config: settings,
             provider: &provider,

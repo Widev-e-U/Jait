@@ -44,6 +44,43 @@ pass frozen validation. Static API/test mappings do not satisfy these gates.
 
 ## Coverage claim gate
 
+### Live source review on `57cc0263e`
+
+The native source preflight matched 514 TypeScript paths. The governed API
+inventory matched 737 entries across HTTP, WebSocket and background services.
+The full coverage audit and replacement readiness checks remain pending.
+Preflight execution `01a279df-9ee1-7b57-9309-4f83f4b78c0a`.
+[Local verification workflow](map/release-deployment-rust.md#local-rust-verification) ·
+[Governed API inventory](../packages/gateway-rust/docs/api-inventory.md).
+
+The literal scanner picked up the saved-approval list and bulk removal routes
+and the Teams passkey route. Its Rust-only candidates for single-approval removal
+and browser profile settings correspond to a typed Fastify `delete` call and a
+multi-method `route` registration. The governed scanner maps both forms.
+[Reference approvals](../packages/gateway/src/routes/consent.ts#L67) ·
+[Reference profile routes](../packages/gateway/src/routes/browser-profiles.ts#L18) ·
+[Reference Teams route](../packages/gateway/src/routes/messenger.ts#L177) ·
+[Approval settings caller](../apps/web/src/components/settings/ToolApprovalsSettings.tsx#L21).
+
+The committed Rust browser handlers mount profile access, navigation, snapshots,
+waiting and inspection. The managed Preview fixture covers live target ownership,
+sharing, navigation and rejection of requests from other sessions. Click review,
+recording, and task and workflow execution still need standalone evidence. The
+TypeScript loop, history, click, recording and workflow suites passed 196 tests
+on this reference (`01a279de-4374-76f7-a140-2af9ab24de8b`).
+[Rust browser handlers](../packages/gateway-rust/src/runtime/browser_tools.rs) ·
+[Managed Preview fixture](../packages/gateway-rust/tests/binary_session_routes.rs) ·
+[TypeScript click tests](../packages/gateway/src/tools/browser-fast-click.test.ts) ·
+[TypeScript recording tests](../packages/gateway/src/tools/browser-record.test.ts) ·
+[TypeScript workflow tests](../packages/gateway/src/services/browser-workflows.test.ts).
+
+The TypeScript checkpoint query bounds model replay from the first retained
+message. The Rust journal counts the full session against its admission caps.
+Long chats can therefore hit the journal limit before replaying a short retained
+history. Long-chat admission and recovery across a stored checkpoint remain open.
+[Reference checkpoint replay](../packages/gateway/src/routes/chat.ts#L3837) ·
+[Rust journal bounds](../packages/gateway-rust/src/runtime/chat_store.rs).
+
 ### Integration reconciliation — 2026-12-10
 
 The shared `integration/main-20261210` source has 457 gateway source paths.
@@ -678,6 +715,39 @@ composed test passed on frozen `f91b0c39` with the exact test patch
 matched all 827 recorded inputs (`01a25dca-0712-75be-8c59-d621532dfe8e`).
 [Composed plan test](../packages/gateway-rust/tests/binary_plans_routes.rs).
 
+## Floor plan agent tools
+
+The standalone gateway mounts the Floor plan HTTP routes and their pipeline
+service. The four agent tools are still absent from the composed registry.
+`floorplan.scan` writes the scan cache and returns `projectRoot`, `status`, and
+`output`. `floorplan.build` generates the map, returns the same fields, and
+sends `floorplan.update` to the originating chat after a successful build.
+`floorplan.status` returns `projectRoot` and `status`. `floorplan.query` returns
+`projectRoot` and the bounded lookup output in its `message`.
+[TypeScript tool definitions](../packages/gateway/src/tools/floorplan-tools.ts) ·
+[Native pipeline](../packages/gateway-rust/src/services/floorplan.rs) ·
+[Native HTTP routes](../packages/gateway-rust/src/routes/floorplan.rs).
+
+The authenticated direct execution route returns the result fields at the top
+level. The registry inserts page links in `data` separately. Chat tool events
+and model history serialize `ok`, `message`, and `data`. A port needs both
+projections to reproduce the direct response without changing the model's
+context. Direct and chat fixtures should also check that the execution still
+belongs to the current project after approval.
+[Direct tool route](../packages/gateway/src/routes/terminals.ts#L516) ·
+[TypeScript registry](../packages/gateway/src/tools/registry.ts#L545) ·
+[Model result serializer](../packages/gateway/src/tools/model-result.ts#L66) ·
+[Native registry bridge](../packages/gateway-rust/src/runtime/chat_tools.rs).
+
+The query API runs a generated script from the map directory. The graph lookup
+functions already live in a gateway-owned skill asset. The agent tool needs to
+use those trusted functions with the owned project's graph as data. This keeps
+the lookup within the authorization for a read operation. Scan and build need
+the same project scope for their inputs and outputs. The governed ledger keeps
+all four tools pending until the composed paths have current evidence.
+[Query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+[Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
+
 ## Preview subscription replay
 
 The reference sends the current preview to a newly subscribed chat socket after
@@ -688,6 +758,18 @@ navigation and verifies that the owner receives the current snapshot on reconnec
 and a second user is denied.
 [Reference subscription callback](../packages/gateway/src/index.ts#L1532) ·
 [Composed preview test](../packages/gateway-rust/tests/binary_coverage_100_batch3.rs).
+
+### Managed preview verification on 2026-12-15
+
+The Unix listener used by the managed preview adds a 36-byte relay suffix to the
+fixture database directory. The first run used a nested disposable directory
+and exceeded the path length accepted by the listener. Both the managed live
+view and owner-scoped read tests passed with the standard disposable root on the
+same compiled tree, `490bc599fd5db57c19ad3a024c79735432896196`.
+The failed execution was `01a279e4-b740-76c7-8276-7c4cb333ed14` and the passing
+execution was `01a27a2b-12ad-7536-a9f6-bb6e2e08f3b1`.
+[Relay path construction](../packages/gateway-rust/src/runtime/preview_origin_relay.rs) ·
+[Composed preview fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 
 ## Managed preview screenshots
 
@@ -2050,9 +2132,9 @@ replacement behavior. The governed inventory still needs to record the rows.
 
 ### Client routes without a matching TypeScript registration
 
-The four client-only rows in the mounted API inventory have composed Rust test
-mappings. They remain visible as client contracts without a same-path TypeScript
-registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
+The five client-only rows in the mounted API inventory have composed Rust test
+mappings. The browser, CLI and settings clients use these paths in addition to
+the registered TypeScript API. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
 
 | Client path | Reference disposition |
 | --- | --- |
@@ -2060,6 +2142,23 @@ registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/
 | `POST /api/jait-todos/:id/work` | The Todo UI enables work actions when the repository list response advertises `workActionsAvailable`. TypeScript returns `todos` alone. Retain the Rust work action under the advertised capability. [Todo client](../apps/web/src/components/todo/TodoPage.tsx#L981) · [TypeScript list](../packages/gateway/src/routes/repo-proposals.ts#L157) · [Rust list](../packages/gateway-rust/src/routes/repo_proposals.rs#L217). |
 | `POST /api/jait-todos/:id/start` | The same capability controls the start action. The client sends the current revision, and the composed Rust fixture covers the work and start routes together. [Start client](../apps/web/src/lib/agents-api.ts#L1108) · [Rust fixture](../packages/gateway-rust/tests/binary_repo_proposals_routes.rs). |
 | `GET /api/projects/:id/skill-proposals` | Skill Settings calls project proposal routes directly. The mounted TypeScript inventory has no project proposal route. Retain the Rust owner-scoped client contract and its separate composed evidence. [Web consumer](../apps/web/src/components/settings/SkillProposalReview.tsx#L71) · [Rust fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs). |
+| `POST /api/agents/:agentId/github-app/installation-url` | The GitHub connection UI uses the gateway's installation URL when it advertises `x-jait-github-installation-flow: stateful`. The TypeScript route list exposes the direct installation attachment and lets the client use the GitHub app's installation page. The Rust fixture calls the advertised endpoint after registering the app. [Connection UI](../apps/web/src/components/manager/agent-github-connection.tsx#L186) · [Client request](../apps/web/src/lib/agents-api.ts#L619) · [TypeScript registration](../packages/gateway/src/routes/agent-github-apps.ts#L163) · [Rust fixture](../packages/gateway-rust/tests/binary_agent_github_apps.rs#L296). |
+
+### Additional Rust route candidates
+
+The inventory lists literal Rust router registrations separately from supported
+HTTP method and path pairs. Review the additional candidates by the behavior
+that reaches the client. [Raw candidates](../packages/gateway-rust/docs/api-inventory.json).
+
+| Candidates | Source disposition |
+| --- | --- |
+| `ALL /api/project`, `ALL /api/project/{}`, `ALL /api/projects`, `ALL /api/projects/{}` | Axum mounts one dispatcher per path shape. The inventory includes the specific methods and paths from their dispatch branches. [Current project](../packages/gateway-rust/src/routes/project.rs#L293) · [Projects collection](../packages/gateway-rust/src/routes/projects.rs#L510). |
+| `ALL /api/sessions/{}/state`, `ALL /api/sessions/{}/{}` | The router serves state through its GET and PATCH arms. Its alternate state mount and session wildcard return the session route's 404 response. [Session router](../packages/gateway-rust/src/routes/sessions.rs#L130). |
+| `ALL /api/live-view/{}/websockify`, `ALL /preview/{}/live/{}/websockify`, `ALL /preview/{}/devtools/{}/socket` | Upgrade handlers behind the browser view or DevTools grant. Their mounted contracts appear in the WebSocket inventory. [Rust upgrades](../packages/gateway-rust/src/runtime/ws_transport.rs#L190) · [TypeScript live view](../packages/gateway/src/server.ts#L1183). |
+| `GET` and `DELETE /api/plugins/scan` | Rust retains the normal plugin lookup and deletion behavior for a plugin ID of `scan`. TypeScript only reserves the literal path for POST. [Rust dispatch](../packages/gateway-rust/src/routes/plugins.rs#L52) · [TypeScript plugin routes](../packages/gateway/src/routes/plugins.ts#L32). |
+| `GET` and `POST` of `/api/consent/pending/approve`, `/api/consent/pending/approve-all`, and `/api/consent/pending/reject` | Explicit Axum registrations preserve dispatch for the `pending` ID and action because a static path takes precedence. The same handlers serve the existing authenticated parameterized routes. [Consent router](../packages/gateway-rust/src/routes/consent.rs#L240). |
+| `GET` and `PUT /api/architecture` | The source file implements a draft architecture router. The composed application has no mount for it and the TypeScript route inventory has no architecture endpoint. [Draft router](../packages/gateway-rust/src/routes/architecture.rs#L17) · [Application router](../packages/gateway-rust/src/runtime/application.rs). |
+| `GET /stall`, `POST /chat/completions`, `POST /v1/chat/completions`, `PUT /_matrix/client/v3/rooms/{}/send/m.reaction/{}` | Local test fixtures simulate a slow request, model completions, and a delayed Matrix acknowledgement. Matrix reaction sending is an outbound client operation. [Slow request fixture](../packages/gateway-rust/src/runtime/server.rs#L365) · [Provider fixtures](../packages/gateway-rust/src/routes/git_execution.rs#L2806), [chat fixture](../packages/gateway-rust/src/runtime/chat_application_tests.rs#L145) · [Matrix fixture](../packages/gateway-rust/src/routes/messenger/reactions.rs#L297). |
 
 ### Pre-stream history validation
 

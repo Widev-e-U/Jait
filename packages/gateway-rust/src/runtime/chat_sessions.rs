@@ -482,7 +482,7 @@ mod tests {
             config: TurnConfig {
                 model: "model".into(),
                 tools: vec![],
-                max_rounds: 2,
+                rounds: crate::runtime::chat_turn::TurnRounds::Bounded(2),
                 max_tool_calls: 2,
                 max_history_bytes: 16 * 1024,
                 max_tool_result_bytes: 1024,
