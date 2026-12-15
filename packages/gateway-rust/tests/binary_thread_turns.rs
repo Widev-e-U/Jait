@@ -3660,7 +3660,6 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
                 "browser_navigate",
                 "browser_snapshot",
                 "browser_wait",
-                "browser_inspect",
             ],
         ]
         .concat();

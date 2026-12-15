@@ -681,8 +681,6 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             #[cfg(unix)]
             "browser.handoff",
             #[cfg(unix)]
-            "browser.inspect",
-            #[cfg(unix)]
             "browser.logs",
             #[cfg(unix)]
             "browser.navigate",
@@ -3354,7 +3352,12 @@ async fn native_preview_lifecycle_and_sharing_run_through_the_binary() {
             .unwrap()
             .expect("initial provider request");
         let tools = request["tools"].as_array().unwrap();
-        for name in ["browser_close", "browser_restart", "browser_logs"] {
+        for name in [
+            "browser_open",
+            "browser_close",
+            "browser_restart",
+            "browser_logs",
+        ] {
             assert!(
                 tools.iter().any(|tool| tool["function"]["name"] == name),
                 "provider did not receive {name}"
@@ -3362,7 +3365,7 @@ async fn native_preview_lifecycle_and_sharing_run_through_the_binary() {
         }
         assert!(tools.iter().all(|tool| {
             let name = tool["function"]["name"].as_str().unwrap();
-            !name.starts_with("preview_") && name != "browser_status"
+            !name.starts_with("preview_") && !matches!(name, "browser_status" | "browser_inspect")
         }));
         let (stream, approvals) =
             await_preview_approval(&client, &gateway.base, &owner, session, name, chat).await;

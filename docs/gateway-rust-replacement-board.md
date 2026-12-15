@@ -760,8 +760,10 @@ tools remain pending in the governed ledger.
 
 The TypeScript registry exposes `browser.close`, `browser.restart`, and
 `browser.logs` for discovery. The older `preview.*` calls are compatibility
-entries. Rust mounts these names on the owner-checked Preview service. Starting
-or restarting a project command passes through the launch authority for the
+entries. Rust mounts these names on the owner-checked Preview service. The
+`browser.inspect` compatibility call uses the same handler and navigation
+permission checks as `browser.open`. Starting or restarting a project command
+passes through the launch authority for the
 selected root, command, and loopback target. Browser data requires a continuous
 sharing grant. The tool updates the owner's session panel state for reconnect.
 The standalone fixture covers lookup, launch approval, panel replay, sharing,

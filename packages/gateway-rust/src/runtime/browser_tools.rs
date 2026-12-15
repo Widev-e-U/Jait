@@ -56,6 +56,14 @@ pub(crate) struct BrowserTools {
     preview: Arc<OnceLock<super::preview_chat::ChatPreviewTools>>,
 }
 
+#[cfg(unix)]
+fn open_definition(name: &str) -> Value {
+    json!({"name":name,"category":"browser","tier":"standard","source":"builtin",
+        "description":"Inspect this chat's shared preview. Pass a URL to navigate within the approved local origin before inspecting it.",
+        "parameters":{"type":"object","additionalProperties":false,"properties":{
+            "browserId":{"type":"string"},"url":{"type":"string","maxLength":4096},"selector":{"type":"string","maxLength":4096}}}})
+}
+
 fn definitions() -> Vec<Value> {
     let profiles = crate::routes::browser_profiles::tool_definition();
     #[cfg(not(unix))]
@@ -82,10 +90,7 @@ fn definitions() -> Vec<Value> {
             "parameters":{"type":"object","additionalProperties":false,"properties":{
                 "browserId":{"type":"string"},"selector":{"type":"string","maxLength":4096},
                 "target":{"type":"string","maxLength":500},"expected":{"type":"string","maxLength":8192}}}}),
-            json!({"name":"browser.open","category":"browser","tier":"standard","source":"builtin",
-            "description":"Inspect this chat's shared preview. Pass a URL to navigate within the approved local origin before inspecting it.",
-            "parameters":{"type":"object","additionalProperties":false,"properties":{
-                "browserId":{"type":"string"},"url":{"type":"string","maxLength":4096},"selector":{"type":"string","maxLength":4096}}}}),
+            open_definition("browser.open"),
             json!({"name":"browser.navigate","category":"browser","tier":"standard","source":"builtin",
             "description":"Navigate the shared preview within its approved local origin and read the resulting page.",
             "parameters":{"type":"object","additionalProperties":false,"required":["url"],"properties":{"browserId":{"type":"string"},"url":{"type":"string","maxLength":4096}}}}),
@@ -112,9 +117,6 @@ fn definitions() -> Vec<Value> {
                 "browserId":{"type":"string"},"selector":{"type":"string","maxLength":4096},
                 "timeoutMs":{"type":"integer","minimum":1,"maximum":60000,"default":10000},
                 "durationMs":{"type":"integer","minimum":1,"maximum":5000}}}}),
-            json!({"name":"browser.inspect","category":"browser","tier":"standard","source":"builtin",
-            "description":"Inspect the shared preview and optionally diagnose a selector.",
-            "parameters":{"type":"object","additionalProperties":false,"properties":{"browserId":{"type":"string"},"selector":{"type":"string"}}}}),
         ];
         definitions.extend(super::browser_workflows::definitions());
         #[cfg(target_os = "linux")]
@@ -240,16 +242,23 @@ impl BrowserTools {
             .into_iter()
             .map(|definition| (definition, false));
         #[cfg(unix)]
-        let definitions = definitions.chain(
-            self.preview
-                .get()
-                .into_iter()
-                .flat_map(|_| super::preview_chat::definitions()),
-        );
+        let definitions = definitions
+            .chain(std::iter::once((open_definition("browser.inspect"), true)))
+            .chain(
+                self.preview
+                    .get()
+                    .into_iter()
+                    .flat_map(|_| super::preview_chat::definitions()),
+            );
         definitions.collect()
     }
 
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolExecutionContext) -> Value {
+        let name = if name == "browser.inspect" {
+            "browser.open"
+        } else {
+            name
+        };
         let cancelled = || json!({"ok":false,"message":"Cancelled"});
         if ctx.cancellation.is_cancelled() {
             return cancelled();
@@ -323,9 +332,7 @@ impl BrowserTools {
                 ("browser.check", _) => false,
                 (_, "browserId") => value.is_string(),
                 ("browser.network", _) => !value.is_null(),
-                ("browser.inspect" | "browser.open", "selector") => {
-                    value.as_str().is_some_and(|s| s.len() <= 4096)
-                }
+                ("browser.open", "selector") => value.as_str().is_some_and(|s| s.len() <= 4096),
                 ("browser.screenshot", "path") => value.as_str().is_some_and(|s| {
                     s.len() <= 4096
                         && (s.trim().is_empty() || s.trim().to_ascii_lowercase().ends_with(".png"))
@@ -413,7 +420,6 @@ impl BrowserTools {
                 "browser.check" if input["selector"].is_string() => {
                     ("Browser check", PageAction::Read)
                 }
-                "browser.inspect" => ("Browser inspection captured", PageAction::Read),
                 "browser.wait" => {
                     let action = match (input["durationMs"].as_u64(), input["selector"].as_str()) {
                         (Some(ms), None) => PageAction::Delay(ms),
