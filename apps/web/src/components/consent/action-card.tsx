@@ -335,6 +335,23 @@ function PreviewBlock({ preview, toolName }: { preview: Record<string, unknown>;
 
 // ── ActionCard ───────────────────────────────────────────────────────
 
+export function ForeverApproval({ request, busy, saving, onClick }: {
+  request: ConsentRequestInfo
+  busy: boolean
+  saving?: boolean
+  onClick: () => void
+}) {
+  if (!request.canApproveForever) return null
+  return (
+    <TooltipHint content={foreverApprovalHelp(request)}>
+      <button type="button" disabled={busy} onClick={onClick}
+        className="mr-auto min-h-10 cursor-pointer whitespace-nowrap text-xs text-muted-foreground underline-offset-4 hover:underline focus-visible:underline disabled:opacity-50">
+        {saving ? 'Saving…' : 'Approve forever'}
+      </button>
+    </TooltipHint>
+  )
+}
+
 export interface ActionCardProps {
   request: ConsentRequestInfo
   onApprove: (requestId: string, scope?: 'once' | 'forever') => Promise<boolean>
@@ -353,14 +370,6 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
     setFailed(!ok)
     setDeciding(false)
   }
-  const foreverButton = request.canApproveForever && (
-    <TooltipHint content={foreverApprovalHelp(request)}>
-      <button type="button" onClick={() => void handleDecision('approve-forever')} disabled={deciding}
-        className="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">
-        Approve forever
-      </button>
-    </TooltipHint>
-  )
   const error = failed && <p role="alert" className="text-xs text-destructive">Couldn’t save your decision. Try again.</p>
 
   if (compact) {
@@ -379,6 +388,7 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
           <RiskBadge risk={request.risk} />
           <ConsentLevelBadge level={request.policy.consentLevel} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+            <ForeverApproval request={request} busy={deciding} onClick={() => void handleDecision('approve-forever')} />
             <button
               onClick={() => void handleDecision('reject')}
               disabled={deciding}
@@ -395,7 +405,6 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
               <ShieldCheck className="h-3.5 w-3.5" />
               Approve once
             </button>
-            {foreverButton}
           </div>
         </div>
         {error}
@@ -428,6 +437,7 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
       {/* Actions */}
       <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 border-t bg-muted/20">
         {error}
+        <ForeverApproval request={request} busy={deciding} onClick={() => void handleDecision('approve-forever')} />
         <button
           onClick={() => void handleDecision('reject')}
           disabled={deciding}
@@ -444,7 +454,6 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
           <ShieldCheck className="h-3.5 w-3.5" />
           Approve once
         </button>
-        {foreverButton}
       </div>
     </div>
   )

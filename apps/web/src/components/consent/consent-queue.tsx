@@ -1,4 +1,4 @@
-import { ActionCard, foreverApprovalHelp, useConsentQueue, type ConsentChoice, type ConsentRequestInfo } from './action-card'
+import { ActionCard, ForeverApproval, useConsentQueue, type ConsentChoice, type ConsentRequestInfo } from './action-card'
 import { ShieldAlert, ChevronRight, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -157,6 +157,8 @@ function ConsentQueueContent({ thread, className = '', compact = false, sessionI
             )}
           </div>
           <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center justify-end gap-1.5">
+            <ForeverApproval request={first} busy={busy} saving={decision === 'approve-forever'}
+              onClick={() => handleDecision('approve-forever')} />
             {allowBulk && (
               <TooltipHint content="Approve pending requests and switch this chat to Full access">
                 <button
@@ -170,22 +172,16 @@ function ConsentQueueContent({ thread, className = '', compact = false, sessionI
                 </button>
               </TooltipHint>
             )}
-            <button type="button" disabled={busy} onClick={() => handleDecision('reject')}
-              className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
-              {decision === 'reject' ? 'Rejecting…' : 'Reject'}
-            </button>
-            <button type="button" disabled={busy} onClick={() => handleDecision('approve')}
-              className={`${actionClass} bg-green-700 text-white hover:bg-green-800 dark:bg-green-600 dark:hover:bg-green-500`}>
-              {decision === 'approve' ? 'Approving…' : 'Approve once'}
-            </button>
-            {first.canApproveForever && (
-              <TooltipHint content={foreverApprovalHelp(first)}>
-                <button type="button" disabled={busy} onClick={() => handleDecision('approve-forever')}
-                  className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
-                  {decision === 'approve-forever' ? 'Saving…' : 'Approve forever'}
-                </button>
-              </TooltipHint>
-            )}
+            <div className="flex items-center gap-1.5">
+              <button type="button" disabled={busy} onClick={() => handleDecision('reject')}
+                className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
+                {decision === 'reject' ? 'Rejecting…' : 'Reject'}
+              </button>
+              <button type="button" disabled={busy} onClick={() => handleDecision('approve')}
+                className={`${actionClass} bg-green-700 text-white hover:bg-green-800 dark:bg-green-600 dark:hover:bg-green-500`}>
+                {decision === 'approve' ? 'Approving…' : 'Approve once'}
+              </button>
+            </div>
           </div>
         </div>
         {first.individualApproval && first.canApproveForever && (
