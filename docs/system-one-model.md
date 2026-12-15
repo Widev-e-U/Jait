@@ -28,6 +28,14 @@ Automatic ranking considers at most 48 candidates, starting with local lexical m
 
 This is a ranking/decision integration, not a prompt rewriting or text generation service. Memory scope, user instructions, permission checks, and execution authority stay with Jait. External coding agents use the prompt guidance and MCP discovery; Jait does not alter their internal provider loops.
 
+## Saved-agent self-checks (TypeScript gateway)
+
+At startup and every 30 minutes, each unpaused agent reviews its active work, recent progress, assigned milestones, and direct requests. The review can recommend continuing, changing approach, asking for clarification, checking for a user update, or waiting. For a failed run, the review includes the last progress note alongside the error so the agent can check for existing results before repeating work. A live run or pending recovery prevents duplicate work. A historical blocked delivery with a finished thread and no pending retry does not prevent a new assignment.
+
+Background reviews allow 60 seconds per agent and reserve the last 20 seconds for the agent’s assigned model. System One requests default to 20 seconds. `SYSTEM_ONE_TIMEOUT_MS` overrides that default up to the remaining System One budget. After a timeout, connection failure or shared cooldown, the scheduler waits 15 seconds and retries once if at least 1.5 seconds (or the configured shorter timeout) will remain. The retry uses only the remaining System One budget, about 5 seconds after a default timeout.
+
+If System One is disabled, fails, or returns an invalid choice, the review uses the agent’s assigned provider and model. The scheduler refreshes the assignment and settings before retrying or switching providers. A successful fallback produces no failure notice. Stopping checks cancels the wait and prevents further attempts.
+
 ## Browser clicks (TypeScript gateway)
 
 `browser.click` accepts either the existing `selector` or a `target` describing one control, such as `Open Settings`. Target mode requires a configured System One endpoint and the complete visible control label in the description. It checks up to 31 matching visible controls, rejects ambiguity, and asks the model to confirm the remaining match or abstain. Invalid or uncertain decisions, a changed page or target, and ambiguous selectors stop the click. It scans the main document; controls in frames or shadow roots may need the existing browser inspection and selector tools. Use page inspection and an explicit selector when the label is unknown or cannot be resolved. The model does not generate selectors, grant permission, or verify that a larger browser task succeeded.

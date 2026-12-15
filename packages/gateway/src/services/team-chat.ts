@@ -271,7 +271,7 @@ export class TeamChatService {
     await this.directChatDispatch(userId, profile, session.id, prompt, authority);
     return { sessionId: session.id, agent: profile };
   }
-  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string): void {
+  queueSelfCheckWork(userId: string, agent: PersonaAgentProfile, roomId: string, action: string): void {
     if (this.closed || this.isHalted(userId)) return;
     const session = this.openProfileChat(userId, agent.id);
     if (!session) return;
@@ -284,7 +284,12 @@ export class TeamChatService {
       kind: "assignment", recipientIds: [agent.id], handoffAuthority: authority,
       clientKey: `persona-self-check:${agent.id}:${Math.floor(Date.now() / (30 * 60_000))}`,
       ...(target ? { targetSessionId: target.id } : {}),
-      content: "You identified an actionable next step on your existing work. Review your assigned milestones and prior work. Continue only the next step you already have authority to take. If a required tool needs approval, stop without retrying or seeking another route. If the context has changed or the same blocker still applies, stop without repeating a status update.",
+      content: [
+        action,
+        "Check progress against your assigned milestones and prior work. Take only the next step you already have authority to take.",
+        "If a required tool needs approval, stop without retrying or seeking another route.",
+        "Consider who needs a result, decision or clarification. Stop quietly if nothing is actionable. Do not repeat a question or unchanged status.",
+      ].join(" "),
     });
   }
 
