@@ -11,9 +11,9 @@
   ],
   "summary": {
     "test_files": 483,
-    "test_declarations": 4199,
-    "runtime_source_files": 514,
-    "source_files_without_direct_test_import": 152,
+    "test_declarations": 4208,
+    "runtime_source_files": 515,
+    "source_files_without_direct_test_import": 153,
     "rust_verified_declarations": 1110,
     "retained_test_files": 2,
     "retained_test_declarations": 2
@@ -9337,7 +9337,7 @@
     },
     {
       "path": "packages/gateway/src/providers/acp-provider.test.ts",
-      "fingerprint": "9f024cdecff6c3cf",
+      "fingerprint": "fefe391394ea00f9",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/providers/acp-provider.ts",
@@ -15037,7 +15037,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat-crash-recovery.test.ts",
-      "fingerprint": "ba4c85300d292afa",
+      "fingerprint": "5290110c191a35d3",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -15053,11 +15053,25 @@
         "packages/gateway/src/services/threads.ts",
         "packages/gateway/src/services/users.ts"
       ],
-      "declaration_count": 9,
+      "declaration_count": 10,
       "cases": [
         {
           "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:101:3",
           "line": 101,
+          "column": 3,
+          "name": "rejects sends during shutdown before acknowledging a stream and accepts a retry after restart",
+          "suite": [
+            "gateway crash chat recovery"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:139:3",
+          "line": 139,
           "column": 3,
           "name": "runs startup recovery after shutdown cancellation (explicit stop: %s)",
           "suite": [
@@ -15070,8 +15084,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:174:3",
-          "line": 174,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:212:3",
+          "line": 212,
           "column": 3,
           "name": "resumes later chats while the first two recovered turns are still running",
           "suite": [
@@ -15084,8 +15098,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:214:3",
-          "line": 214,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:252:3",
+          "line": 252,
           "column": 3,
           "name": "recovers a chat and a thread through gateway startup",
           "suite": [
@@ -15098,8 +15112,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:272:3",
-          "line": 272,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:310:3",
+          "line": 310,
           "column": 3,
           "name": "points recovered CLI sessions at the gateway's configured MCP port",
           "suite": [
@@ -15112,8 +15126,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:332:3",
-          "line": 332,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:370:3",
+          "line": 370,
           "column": 3,
           "name": "stops and asks instead of choosing a provider when none was recorded",
           "suite": [
@@ -15126,8 +15140,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:411:3",
-          "line": 411,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:449:3",
+          "line": 449,
           "column": 3,
           "name": "continues a durably marked turn with the saved correction and tool outcomes",
           "suite": [
@@ -15140,8 +15154,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:537:3",
-          "line": 537,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:575:3",
+          "line": 575,
           "column": 3,
           "name": "counts consecutive failures separately from a recovered chat that made sustained progress",
           "suite": [
@@ -15154,8 +15168,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:587:3",
-          "line": 587,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:625:3",
+          "line": 625,
           "column": 3,
           "name": "stops an automatic crash loop after three failed recoveries",
           "suite": [
@@ -15168,8 +15182,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:633:3",
-          "line": 633,
+          "id": "packages/gateway/src/routes/chat-crash-recovery.test.ts:671:3",
+          "line": 671,
           "column": 3,
           "name": "explains an interruption instead of clearing it silently when the chat is no longer active",
           "suite": [
@@ -17689,7 +17703,7 @@
     },
     {
       "path": "packages/gateway/src/routes/consent-notification.test.ts",
-      "fingerprint": "dcc1027a6b07f32b",
+      "fingerprint": "0732912622e8d1e3",
       "lane": "security-execution",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -17702,11 +17716,25 @@
         "packages/gateway/src/services/audit.ts",
         "packages/gateway/src/services/sessions.ts"
       ],
-      "declaration_count": 4,
+      "declaration_count": 5,
       "cases": [
         {
           "id": "packages/gateway/src/routes/consent-notification.test.ts:50:3",
           "line": 50,
+          "column": 3,
+          "name": "excludes individual decisions from both bulk approval endpoints",
+          "suite": [
+            "notification bulk consent"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/consent-notification.test.ts:64:3",
+          "line": 64,
           "column": 3,
           "name": "offers three consent notification actions",
           "suite": [
@@ -17719,8 +17747,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/consent-notification.test.ts:55:3",
-          "line": 55,
+          "id": "packages/gateway/src/routes/consent-notification.test.ts:69:3",
+          "line": 69,
           "column": 3,
           "name": "approves only the originating chat's pending requests, audits each, and retains future prompts",
           "suite": [
@@ -17733,8 +17761,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/consent-notification.test.ts:76:3",
-          "line": 76,
+          "id": "packages/gateway/src/routes/consent-notification.test.ts:90:3",
+          "line": 90,
           "column": 3,
           "name": "rejects unauthenticated, foreign and unknown request actions without mutating consent",
           "suite": [
@@ -17747,8 +17775,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/consent-notification.test.ts:89:3",
-          "line": 89,
+          "id": "packages/gateway/src/routes/consent-notification.test.ts:103:3",
+          "line": 103,
           "column": 3,
           "name": "switches the session to Full access before resolving pending approvals when requested",
           "suite": [
@@ -17764,7 +17792,7 @@
     },
     {
       "path": "packages/gateway/src/routes/consent-tool-approvals.test.ts",
-      "fingerprint": "202fe5901876e70f",
+      "fingerprint": "32c455e7169662a9",
       "lane": "security-execution",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -17781,7 +17809,7 @@
         "packages/gateway/src/tools/contracts.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 4,
+      "declaration_count": 5,
       "cases": [
         {
           "id": "packages/gateway/src/routes/consent-tool-approvals.test.ts:82:3",
@@ -17828,6 +17856,20 @@
         {
           "id": "packages/gateway/src/routes/consent-tool-approvals.test.ts:146:3",
           "line": 146,
+          "column": 3,
+          "name": "saves only the reviewed outgoing call and supports revocation",
+          "suite": [
+            "saved tool approvals"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "http-or-websocket-contract"
+        },
+        {
+          "id": "packages/gateway/src/routes/consent-tool-approvals.test.ts:174:3",
+          "line": 174,
           "column": 3,
           "name": "requires a fresh decision for an elevated command even when ordinary commands are saved",
           "suite": [
@@ -18402,7 +18444,7 @@
     },
     {
       "path": "packages/gateway/src/routes/mcp-server.test.ts",
-      "fingerprint": "c14b2c7a8c930b9a",
+      "fingerprint": "f173dc5a65fb78bf",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -18806,8 +18848,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/mcp-server.test.ts:1492:3",
-          "line": 1492,
+          "id": "packages/gateway/src/routes/mcp-server.test.ts:1491:3",
+          "line": 1491,
           "column": 3,
           "name": "persists and broadcasts todo_list updates for MCP todo calls",
           "suite": [
@@ -18820,8 +18862,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/mcp-server.test.ts:1581:3",
-          "line": 1581,
+          "id": "packages/gateway/src/routes/mcp-server.test.ts:1580:3",
+          "line": 1580,
           "column": 3,
           "name": "prefers live session runtimeMode over stale MCP URL query params mid-turn",
           "suite": [
@@ -23593,7 +23635,7 @@
     },
     {
       "path": "packages/gateway/src/routes/threads.test.ts",
-      "fingerprint": "e8fb0387e9be9480",
+      "fingerprint": "9eb92e92d9d9f490",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -24019,8 +24061,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:969:3",
-          "line": 969,
+          "id": "packages/gateway/src/routes/threads.test.ts:970:3",
+          "line": 970,
           "column": 3,
           "name": "preserves chat and team references in persisted start and follow-up messages",
           "suite": [
@@ -24033,8 +24075,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1014:3",
-          "line": 1014,
+          "id": "packages/gateway/src/routes/threads.test.ts:1015:3",
+          "line": 1015,
           "column": 3,
           "name": "creates a literal jait thread when jait is selected",
           "suite": [
@@ -24047,8 +24089,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/threads.test.ts:1053:3",
-          "line": 1053,
+          "id": "packages/gateway/src/routes/threads.test.ts:1054:3",
+          "line": 1054,
           "column": 3,
           "name": "creates threads from the selected chat provider, model, and runtime mode by default",
           "suite": [
@@ -24330,7 +24372,7 @@
           "id": "packages/gateway/src/routes/threads.test.ts:2135:3",
           "line": 2135,
           "column": 3,
-          "name": "keeps supervised self-check permissions on a %s provider session",
+          "name": "keeps full-access self-check permissions on a %s provider session",
           "suite": [
             "thread routes"
           ],
@@ -26362,7 +26404,7 @@
     },
     {
       "path": "packages/gateway/src/security/consent-executor.test.ts",
-      "fingerprint": "0d896ce7c40e8d7a",
+      "fingerprint": "20f5065e60266a9f",
       "lane": "security-execution",
       "direct_source_imports": [
         "packages/gateway/src/security/consent-executor.ts",
@@ -26373,7 +26415,7 @@
         "packages/gateway/src/tools/contracts.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 14,
+      "declaration_count": 18,
       "cases": [
         {
           "id": "packages/gateway/src/security/consent-executor.test.ts:91:3",
@@ -26435,6 +26477,20 @@
           "id": "packages/gateway/src/security/consent-executor.test.ts:185:3",
           "line": 185,
           "column": 3,
+          "name": "requires fresh delegation approval even with thread.control session approval",
+          "suite": [
+            "supervised direct-agent team messages"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/security/consent-executor.test.ts:197:3",
+          "line": 197,
+          "column": 3,
           "name": "asks for approval of the exact message and waits before dispatching it",
           "suite": [
             "supervised direct-agent team messages"
@@ -26446,8 +26502,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:204:3",
-          "line": 204,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:216:3",
+          "line": 216,
           "column": 3,
           "name": "keeps rejected messages, autonomous calls and room creation from dispatching",
           "suite": [
@@ -26460,8 +26516,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:226:3",
-          "line": 226,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:238:3",
+          "line": 238,
           "column": 3,
           "name": "blocks destructive git working-tree commands for %s",
           "suite": [
@@ -26474,8 +26530,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:258:3",
-          "line": 258,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:270:3",
+          "line": 270,
           "column": 3,
           "name": "auto-executes without prompting for approval when runtimeMode is full-access",
           "suite": [
@@ -26488,8 +26544,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:288:3",
-          "line": 288,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:300:3",
+          "line": 300,
           "column": 3,
           "name": "auto-executes irreversible commands in full-access mode without prompting",
           "suite": [
@@ -26502,8 +26558,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:324:3",
-          "line": 324,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:336:3",
+          "line": 336,
           "column": 3,
           "name": "routes actual execution through the delegate instead of the tool registry",
           "suite": [
@@ -26516,8 +26572,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:362:3",
-          "line": 362,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:374:3",
+          "line": 374,
           "column": 3,
           "name": "falls back to the tool registry when no delegate is configured",
           "suite": [
@@ -26530,8 +26586,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:391:3",
-          "line": 391,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:403:3",
+          "line": 403,
           "column": 3,
           "name": "keeps %s pending outside full access until the operator approves that action",
           "suite": [
@@ -26544,8 +26600,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:416:3",
-          "line": 416,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:428:3",
+          "line": 428,
           "column": 3,
           "name": "runs %s in full access without an approval prompt",
           "suite": [
@@ -26558,13 +26614,55 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/security/consent-executor.test.ts:440:1",
-          "line": 440,
+          "id": "packages/gateway/src/security/consent-executor.test.ts:452:1",
+          "line": 452,
           "column": 1,
           "name": "rejects cancelled actions and mail without an explicit recipient before approval",
           "suite": [],
           "declaration": "it",
           "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/security/consent-executor.test.ts:462:3",
+          "line": 462,
+          "column": 3,
+          "name": "requires individual approval for %s even with agent and session shortcuts",
+          "suite": [
+            "agent outgoing actions"
+          ],
+          "declaration": "it.each([\n    [\"web\", { method: \"POST\", url: \"https://example.test/submit\" }],\n    [\"web.fetch\", { method: \"delete\" }],\n    [\"messenger.send\", { roomId: \"room\", text: \"Hi\" }],\n    [\"channel.send\", { channelId: \"telegram\", conversationId: \"chat\", text: \"Hi\" }],\n    [\"jait.terminal\", { command: \"git push origin main\" }],\n    [\"execute\", { command: \"curl -X POST https://example.test\" }],\n    [\"browser.eval\", { expression: \"submit()\" }],\n  ] as const)",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/security/consent-executor.test.ts:484:3",
+          "line": 484,
+          "column": 3,
+          "name": "sends only the approved message and asks again for the next one",
+          "suite": [
+            "agent outgoing actions"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/security/consent-executor.test.ts:501:3",
+          "line": 501,
+          "column": 3,
+          "name": "lets agents use %s without prompting",
+          "suite": [
+            "agent outgoing actions"
+          ],
+          "declaration": "it.each([[\"web.fetch\", { method: \"GET\" }], [\"web\", { query: \"docs\" }], [\"team.chat\", { action: \"send\" }],\n    [\"email_read\", {}], [\"jait.terminal\", { command: \"git status\" }]] as const)",
+          "parameterized": true,
           "status": "pending",
           "rust_cases": [],
           "boundary": "public-behavior-or-isolated-protocol-fixture"
@@ -41934,7 +42032,7 @@
     },
     {
       "path": "packages/gateway/src/services/persona-self-check.test.ts",
-      "fingerprint": "14751e4b7ef98518",
+      "fingerprint": "ec625ede27d873e3",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -42111,7 +42209,7 @@
           "id": "packages/gateway/src/services/persona-self-check.test.ts:251:3",
           "line": 251,
           "column": 3,
-          "name": "uses the assigned provider model without System One and opens a supervised, deduplicated update thread",
+          "name": "uses the assigned provider model without System One and opens a full-access, deduplicated update thread",
           "suite": [
             "saved-agent self-checks"
           ],
@@ -42251,7 +42349,7 @@
           "id": "packages/gateway/src/services/persona-self-check.test.ts:448:3",
           "line": 448,
           "column": 3,
-          "name": "keeps a private clarification in the agent's supervised thread, including with a long history",
+          "name": "keeps a private clarification in the agent's full-access thread, including with a long history",
           "suite": [
             "saved-agent self-checks"
           ],
@@ -48263,7 +48361,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-chat.test.ts",
-      "fingerprint": "c2aed7b227c06897",
+      "fingerprint": "639040bdfd634cb4",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -48984,7 +49082,7 @@
           "id": "packages/gateway/src/services/team-chat.test.ts:905:3",
           "line": 905,
           "column": 3,
-          "name": "caps new handoffs and refuses to steer a full-access target from a supervised source",
+          "name": "requires chat approval before delegation and retains the tool scope",
           "suite": [
             "persistent team coordination"
           ],
@@ -49354,14 +49452,14 @@
     },
     {
       "path": "packages/gateway/src/services/thread-defaults.test.ts",
-      "fingerprint": "d3af51e6f4d8f1c2",
+      "fingerprint": "d4b56ac83b79d8d2",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/services/session-state.ts",
         "packages/gateway/src/services/thread-defaults.ts",
         "packages/gateway/src/services/users.ts"
       ],
-      "declaration_count": 20,
+      "declaration_count": 21,
       "cases": [
         {
           "id": "packages/gateway/src/services/thread-defaults.test.ts:45:3",
@@ -49369,7 +49467,7 @@
           "column": 3,
           "name": "returns empty defaults when given no context at all",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49383,7 +49481,7 @@
           "column": 3,
           "name": "never falls back to the account's default provider",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49397,7 +49495,7 @@
           "column": 3,
           "name": "never falls back to the account's default provider when there is no session",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49411,7 +49509,7 @@
           "column": 3,
           "name": "returns the provider the user recorded on this chat",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49425,7 +49523,7 @@
           "column": 3,
           "name": "trims the recorded provider and treats whitespace as unselected",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49439,7 +49537,7 @@
           "column": 3,
           "name": "does not consult session state when sessionState service is missing",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49451,9 +49549,9 @@
           "id": "packages/gateway/src/services/thread-defaults.test.ts:110:3",
           "line": 110,
           "column": 3,
-          "name": "resolves runtimeMode when set to a supported value",
+          "name": "omits chat access from thread defaults",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49462,12 +49560,26 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:126:3",
-          "line": 126,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:117:3",
+          "line": 117,
+          "column": 3,
+          "name": "resolves runtimeMode when set to a supported value",
+          "suite": [
+            "resolveChatSelection"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:133:3",
+          "line": 133,
           "column": 3,
           "name": "ignores unrecognized runtimeMode values",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49476,12 +49588,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:138:3",
-          "line": 138,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:145:3",
+          "line": 145,
           "column": 3,
           "name": "picks the model remembered for this chat's own provider",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49490,12 +49602,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:158:3",
-          "line": 158,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:165:3",
+          "line": 165,
           "column": 3,
           "name": "reports no model when the chat only remembers one for a different provider",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49504,12 +49616,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:178:3",
-          "line": 178,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:185:3",
+          "line": 185,
           "column": 3,
           "name": "returns no model when the matching cliModels entry is empty or the wrong type",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49518,12 +49630,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:200:3",
-          "line": 200,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:207:3",
+          "line": 207,
           "column": 3,
           "name": "does not return a model when no provider is resolved",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49532,12 +49644,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:214:3",
-          "line": 214,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:221:3",
+          "line": 221,
           "column": 3,
           "name": "trims sessionId before reading state",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49546,12 +49658,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:233:3",
-          "line": 233,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:240:3",
+          "line": 240,
           "column": 3,
           "name": "inherits the chat's reasoning effort so a spawned thread runs at the same level",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49560,12 +49672,12 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:246:3",
-          "line": 246,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:253:3",
+          "line": 253,
           "column": 3,
           "name": "drops a malformed reasoning effort instead of passing it to the CLI",
           "suite": [
-            "resolveThreadSelectionDefaults"
+            "resolveChatSelection"
           ],
           "declaration": "it",
           "parameterized": false,
@@ -49574,24 +49686,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:263:3",
-          "line": 263,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:270:3",
+          "line": 270,
           "column": 3,
           "name": "keeps absent fields absent so a plain follow-up keeps the stored selection",
-          "suite": [
-            "parseSessionTurnSelection / sessionTurnSelectionDiffers"
-          ],
-          "declaration": "it",
-          "parameterized": false,
-          "status": "pending",
-          "rust_cases": [],
-          "boundary": "public-behavior-or-isolated-protocol-fixture"
-        },
-        {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:269:3",
-          "line": 269,
-          "column": 3,
-          "name": "treats an explicit null model/effort as that provider's default, which differs from a stored pin",
           "suite": [
             "parseSessionTurnSelection / sessionTurnSelectionDiffers"
           ],
@@ -49605,7 +49703,7 @@
           "id": "packages/gateway/src/services/thread-defaults.test.ts:276:3",
           "line": 276,
           "column": 3,
-          "name": "detects provider, model, effort and runtime changes, and drops malformed values",
+          "name": "treats an explicit null model/effort as that provider's default, which differs from a stored pin",
           "suite": [
             "parseSessionTurnSelection / sessionTurnSelectionDiffers"
           ],
@@ -49616,8 +49714,22 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:287:3",
-          "line": 287,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:283:3",
+          "line": 283,
+          "column": 3,
+          "name": "detects provider, model and effort changes, and drops malformed values",
+          "suite": [
+            "parseSessionTurnSelection / sessionTurnSelectionDiffers"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:294:3",
+          "line": 294,
           "column": 3,
           "name": "accepts provider-defined values, not just the OpenAI set",
           "suite": [
@@ -49630,8 +49742,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/thread-defaults.test.ts:294:3",
-          "line": 294,
+          "id": "packages/gateway/src/services/thread-defaults.test.ts:301:3",
+          "line": 301,
           "column": 3,
           "name": "rejects anything that isn't a plain option token",
           "suite": [
@@ -50120,17 +50232,31 @@
     },
     {
       "path": "packages/gateway/src/services/threads.test.ts",
-      "fingerprint": "dbe314a113b91819",
+      "fingerprint": "f3f355b7e78ee193",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
         "packages/gateway/src/services/threads.ts"
       ],
-      "declaration_count": 9,
+      "declaration_count": 10,
       "cases": [
         {
-          "id": "packages/gateway/src/services/threads.test.ts:28:3",
-          "line": 28,
+          "id": "packages/gateway/src/services/threads.test.ts:24:3",
+          "line": 24,
+          "column": 3,
+          "name": "normalizes legacy thread records and ignores supervised updates",
+          "suite": [
+            "ThreadService activity persistence"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/threads.test.ts:34:3",
+          "line": 34,
           "column": 3,
           "name": "defers context only for opted-in readers and scopes details to the owning thread",
           "suite": [
@@ -50143,8 +50269,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:42:3",
-          "line": 42,
+          "id": "packages/gateway/src/services/threads.test.ts:48:3",
+          "line": 48,
           "column": 3,
           "name": "pages same-timestamp transcript activities in order and keeps full tool details available",
           "suite": [
@@ -50157,8 +50283,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:79:3",
-          "line": 79,
+          "id": "packages/gateway/src/services/threads.test.ts:85:3",
+          "line": 85,
           "column": 3,
           "name": "bounds transcript pages by bytes when large inline activities cannot be summarized",
           "suite": [
@@ -50171,8 +50297,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:93:3",
-          "line": 93,
+          "id": "packages/gateway/src/services/threads.test.ts:99:3",
+          "line": 99,
           "column": 3,
           "name": "preserves blocked work and queues automatic continuation",
           "suite": [
@@ -50185,8 +50311,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:108:3",
-          "line": 108,
+          "id": "packages/gateway/src/services/threads.test.ts:114:3",
+          "line": 114,
           "column": 3,
           "name": "preserves blocked-recovery attempts across re-blocks and resets on completion",
           "suite": [
@@ -50199,8 +50325,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:119:3",
-          "line": 119,
+          "id": "packages/gateway/src/services/threads.test.ts:125:3",
+          "line": 125,
           "column": 3,
           "name": "bounds persisted summaries and payloads",
           "suite": [
@@ -50213,8 +50339,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:136:3",
-          "line": 136,
+          "id": "packages/gateway/src/services/threads.test.ts:142:3",
+          "line": 142,
           "column": 3,
           "name": "broadcasts reconstructible deltas without persisting them",
           "suite": [
@@ -50227,8 +50353,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:157:3",
-          "line": 157,
+          "id": "packages/gateway/src/services/threads.test.ts:163:3",
+          "line": 163,
           "column": 3,
           "name": "persists only the latest context-flow snapshot when a turn completes",
           "suite": [
@@ -50241,8 +50367,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/threads.test.ts:194:3",
-          "line": 194,
+          "id": "packages/gateway/src/services/threads.test.ts:200:3",
+          "line": 200,
           "column": 3,
           "name": "persists final provider results within the payload ceiling",
           "suite": [
@@ -71427,7 +71553,7 @@
     },
     {
       "path": "packages/gateway/src/tools/thread-tools.test.ts",
-      "fingerprint": "2e35839410a4ccad",
+      "fingerprint": "770dc7067b30aa1a",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -74264,7 +74390,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/tools.test.ts",
-      "fingerprint": "e8fe2d75ee54ca4d",
+      "fingerprint": "ebacaec9f83e4582",
       "lane": "native-integrations",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -74378,8 +74504,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:306:3",
-          "line": 306,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:310:3",
+          "line": 310,
           "column": 3,
           "name": "registers a background task and returns an ack immediately (non-blocking)",
           "suite": [
@@ -74392,8 +74518,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:360:3",
-          "line": 360,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:364:3",
+          "line": 364,
           "column": 3,
           "name": "eventually calls onBackgroundTaskComplete with status completed + the mock answer, and cleans up the temp thread",
           "suite": [
@@ -74406,8 +74532,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:420:3",
-          "line": 420,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:424:3",
+          "line": 424,
           "column": 3,
           "name": "background:false (omitted) still returns the answer synchronously (existing sync path unbroken)",
           "suite": [
@@ -74420,8 +74546,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:463:3",
-          "line": 463,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:467:3",
+          "line": 467,
           "column": 3,
           "name": "cancel_background_task on a still-running task: returns confirmation, status becomes cancelled, onBackgroundTaskComplete NOT called",
           "suite": [
@@ -74434,8 +74560,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:517:3",
-          "line": 517,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:521:3",
+          "line": 521,
           "column": 3,
           "name": "with 0 tasks returns the no-tasks message",
           "suite": [
@@ -74448,8 +74574,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:527:3",
-          "line": 527,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:531:3",
+          "line": 531,
           "column": 3,
           "name": "with 1 registered task mentions the task title and id",
           "suite": [
@@ -74462,8 +74588,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:547:3",
-          "line": 547,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:551:3",
+          "line": 551,
           "column": 3,
           "name": "without a manager returns the not-available message",
           "suite": [
@@ -74476,8 +74602,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:558:3",
-          "line": 558,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:562:3",
+          "line": 562,
           "column": 3,
           "name": "unknown id returns the not-found message",
           "suite": [
@@ -74490,8 +74616,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:568:3",
-          "line": 568,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:572:3",
+          "line": 572,
           "column": 3,
           "name": "known running task returns confirmation and the task status becomes cancelled",
           "suite": [
@@ -74504,8 +74630,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/tools.test.ts:591:3",
-          "line": 591,
+          "id": "packages/gateway/src/voice-assistant/tools.test.ts:595:3",
+          "line": 595,
           "column": 3,
           "name": "a non-running task returns the not-running message",
           "suite": [
@@ -77024,7 +77150,7 @@
     },
     {
       "path": "packages/gateway/src/db/schema.ts",
-      "fingerprint": "43a5de95d7d8a776",
+      "fingerprint": "1ce05f8a1b4de342",
       "lane": "storage-scheduler",
       "direct_test_references": [
         "packages/gateway/src/db/onboarding.test.ts",
@@ -77270,7 +77396,7 @@
     },
     {
       "path": "packages/gateway/src/index.ts",
-      "fingerprint": "a20999c24b198602",
+      "fingerprint": "17f25611d11a232f",
       "lane": "http-tools-config",
       "direct_test_references": [],
       "status": "pending",
@@ -79144,7 +79270,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.ts",
-      "fingerprint": "dc8687c66e5b19b1",
+      "fingerprint": "15ad9683d6f95da5",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-runtime.test.ts",
@@ -79429,7 +79555,7 @@
     },
     {
       "path": "packages/gateway/src/routes/consent.ts",
-      "fingerprint": "26c8f98a48fe4483",
+      "fingerprint": "76dae0f18590b3c3",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/routes/consent-notification.test.ts",
@@ -79660,7 +79786,7 @@
     },
     {
       "path": "packages/gateway/src/routes/mcp-server.ts",
-      "fingerprint": "7f1cac632843b6db",
+      "fingerprint": "87bef96b6697ede2",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat.external-providers.test.ts",
@@ -79809,7 +79935,7 @@
     },
     {
       "path": "packages/gateway/src/routes/projects.ts",
-      "fingerprint": "739a4682a40758ec",
+      "fingerprint": "7ead77cad74d1710",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/projects.test.ts"
@@ -79985,7 +80111,7 @@
     },
     {
       "path": "packages/gateway/src/routes/sessions.ts",
-      "fingerprint": "e938b8bb9c39e961",
+      "fingerprint": "1f9e6fdddd8d68af",
       "lane": "providers-streams-coordination",
       "direct_test_references": [],
       "status": "pending",
@@ -80063,7 +80189,7 @@
     },
     {
       "path": "packages/gateway/src/routes/team-chat.ts",
-      "fingerprint": "2c109423f8c0ca8b",
+      "fingerprint": "e58ebae7d1047f03",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/team-chat-snapshot.test.ts"
@@ -80086,7 +80212,7 @@
     },
     {
       "path": "packages/gateway/src/routes/threads.ts",
-      "fingerprint": "4fd87d8fa29a3fde",
+      "fingerprint": "e1011baa88e4f900",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/native-thread-continuation.test.ts",
@@ -80271,6 +80397,15 @@
       "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
+      "path": "packages/gateway/src/security/agent-outgoing.ts",
+      "fingerprint": "4c52fe8536e03c64",
+      "lane": "security-execution",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
       "path": "packages/gateway/src/security/agent-sandbox-owner.ts",
       "fingerprint": "cf88cb491b63da2a",
       "lane": "security-execution",
@@ -80429,7 +80564,7 @@
     },
     {
       "path": "packages/gateway/src/security/consent-executor.ts",
-      "fingerprint": "753d4876c75a5f29",
+      "fingerprint": "60895f10f1f8e00d",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/routes/consent-tool-approvals.test.ts",
@@ -80453,7 +80588,7 @@
     },
     {
       "path": "packages/gateway/src/security/consent-manager.ts",
-      "fingerprint": "712603f59bc18044",
+      "fingerprint": "94e4193fc0b1e7d6",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/channels/manager.test.ts",
@@ -80926,7 +81061,7 @@
     },
     {
       "path": "packages/gateway/src/server.ts",
-      "fingerprint": "ad9b9d25d6977bf0",
+      "fingerprint": "8013557000fe911a",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/parallel-sessions.test.ts",
@@ -81179,7 +81314,7 @@
     },
     {
       "path": "packages/gateway/src/services/background-command-continuation.ts",
-      "fingerprint": "bf4afe061c68327e",
+      "fingerprint": "017fe049d570d92a",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/background-command-continuation.test.ts"
@@ -83779,7 +83914,7 @@
     },
     {
       "path": "packages/gateway/src/services/sessions.ts",
-      "fingerprint": "e7444b9478edd6a3",
+      "fingerprint": "5598fcf4ec1643db",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/db/background-watcher-migration.test.ts",
@@ -83933,7 +84068,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-chat.ts",
-      "fingerprint": "b9201432d1912948",
+      "fingerprint": "0f12f855380e7e1c",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-openrouter.test.ts",
@@ -83953,7 +84088,7 @@
     },
     {
       "path": "packages/gateway/src/services/team-handoff-authority.ts",
-      "fingerprint": "f28e66e8276b4ab8",
+      "fingerprint": "93a36e87907a0b53",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/security/consent-executor.test.ts"
@@ -83964,7 +84099,7 @@
     },
     {
       "path": "packages/gateway/src/services/thread-defaults.ts",
-      "fingerprint": "ccbb211bfdc7c06a",
+      "fingerprint": "3f844b09ac4d6248",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/services/thread-defaults.test.ts"
@@ -84070,7 +84205,7 @@
     },
     {
       "path": "packages/gateway/src/services/threads.ts",
-      "fingerprint": "aff581eafd6fd0dd",
+      "fingerprint": "09391573b1a5a440",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/pr-state.test.ts",
@@ -84927,7 +85062,7 @@
     },
     {
       "path": "packages/gateway/src/tools/browser-tools.ts",
-      "fingerprint": "890d0cad580aa4f1",
+      "fingerprint": "eab90d5b50fcdba5",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/sprint13.test.ts",
@@ -85011,7 +85146,7 @@
     },
     {
       "path": "packages/gateway/src/tools/chat-control-tool.ts",
-      "fingerprint": "78bb780aafa0b75d",
+      "fingerprint": "34e3203d296890f5",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/chat-control-tool.test.ts"
@@ -85257,7 +85392,7 @@
     },
     {
       "path": "packages/gateway/src/tools/contracts.ts",
-      "fingerprint": "6769dcfc10d1c63f",
+      "fingerprint": "9d198c88d8e82c0c",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/providers/jait-provider.test.ts",
@@ -86013,7 +86148,7 @@
     },
     {
       "path": "packages/gateway/src/tools/persona-agent-tools.ts",
-      "fingerprint": "65ef4b06087a1070",
+      "fingerprint": "d3d3efa0e45131fc",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/persona-agent-tools.test.ts"
@@ -86058,7 +86193,7 @@
     },
     {
       "path": "packages/gateway/src/tools/project-chat-tool.ts",
-      "fingerprint": "27e2b341d9fd09e0",
+      "fingerprint": "b43e35389f40bfbc",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/project-chat-tool.test.ts"
@@ -86087,7 +86222,7 @@
     },
     {
       "path": "packages/gateway/src/tools/project-message-tool.ts",
-      "fingerprint": "313afe6fee051905",
+      "fingerprint": "f3c6ca6fe3c696ae",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/project-message-tool.test.ts"
@@ -87326,7 +87461,7 @@
     },
     {
       "path": "packages/gateway/src/tools/team-chat-tools.ts",
-      "fingerprint": "525ae20c3ed019c0",
+      "fingerprint": "05a78d5584dfc9b3",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/mcp-server.test.ts",
@@ -87368,7 +87503,7 @@
     },
     {
       "path": "packages/gateway/src/tools/thread-tools.ts",
-      "fingerprint": "45f601611a3cc932",
+      "fingerprint": "44fb6d25259bbf3e",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-control.test.ts",
@@ -87535,7 +87670,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/service.ts",
-      "fingerprint": "eb8636b76f293356",
+      "fingerprint": "18ed46d7eed3f900",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/voice-assistant/handoff.test.ts",
@@ -87559,7 +87694,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/tools.ts",
-      "fingerprint": "8eac702ea80355a7",
+      "fingerprint": "dda01f11adb290f6",
       "lane": "native-integrations",
       "direct_test_references": [
         "packages/gateway/src/voice-assistant/background.test.ts",
