@@ -32,37 +32,22 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
-struct ToolsState {
-    auth: AuthState,
-    consent: ConsentManager,
-    project_root: PathBuf,
-    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
-    messenger: Arc<MessengerBridge>,
-    mail_and_calendar: chat_tools::MailAndCalendarTools,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+pub(super) struct ToolsState {
+    pub(super) auth: AuthState,
+    pub(super) consent: ConsentManager,
+    pub(super) project_root: PathBuf,
+    pub(super) ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+    pub(super) messenger: Arc<MessengerBridge>,
+    pub(super) mail_and_calendar: chat_tools::MailAndCalendarTools,
+    pub(super) chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    pub(super) homeassistant: Arc<super::homeassistant::HomeAssistant>,
 }
 
-pub(crate) fn tools_routes(
-    auth: &AuthState,
-    consent: ConsentManager,
-    project_root: PathBuf,
-    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
-    messenger: Arc<MessengerBridge>,
-    mail_and_calendar: chat_tools::MailAndCalendarTools,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
-) -> Router {
+pub(super) fn tools_routes(state: ToolsState) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
         .route("/api/tools/execute", post(execute_tool))
-        .with_state(ToolsState {
-            auth: auth.clone(),
-            consent,
-            project_root,
-            ws_hub,
-            messenger,
-            mail_and_calendar,
-            chat_terminals,
-        })
+        .with_state(state)
 }
 
 /// Name of the per-user session scheduled runs use, so their consent prompts are owner-scoped.
@@ -687,6 +672,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             messenger: Some(state.messenger.clone()),
             calendar: Some(state.mail_and_calendar.calendar.clone()),
             email: Some(email),
+            homeassistant: Some(state.homeassistant.clone()),
             allowed_tools: allowed_tools.as_ref(),
             terminals: state.chat_terminals.clone(),
             ..Default::default()

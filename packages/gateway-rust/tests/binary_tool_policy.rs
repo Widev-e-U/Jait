@@ -2864,42 +2864,47 @@ async fn native_homeassistant_states_respects_operator_scope_through_the_binary(
                     .any(|tool| tool["function"]["name"] == name)
             );
         }
-        let approval = tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                let pending: Value = client
-                    .get(format!("{}/api/consent/pending", gateway.base))
-                    .bearer_auth(&owner)
-                    .send()
-                    .await
-                    .unwrap()
-                    .error_for_status()
-                    .unwrap()
-                    .json()
-                    .await
-                    .unwrap();
-                if let Some(request) = pending["requests"].as_array().unwrap().first() {
-                    assert_eq!(request["toolName"], "homeassistant.states");
-                    assert_eq!(request["sessionId"], session);
-                    return request["id"].as_str().unwrap().to_owned();
+        let approve = async |received_requests: &mut tokio::sync::mpsc::UnboundedReceiver<
+            reqwest::header::HeaderValue,
+        >| {
+            let approval = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let pending: Value = client
+                        .get(format!("{}/api/consent/pending", gateway.base))
+                        .bearer_auth(&owner)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                        assert_eq!(request["toolName"], "homeassistant.states");
+                        assert_eq!(request["sessionId"], session);
+                        return request["id"].as_str().unwrap().to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(40)).await;
-            }
-        })
-        .await
-        .expect("Home Assistant consent request");
-        assert!(
-            received.try_recv().is_err(),
-            "HA was contacted before the owner approved the call"
-        );
-        client
-            .post(format!("{}/api/consent/{approval}/approve", gateway.base))
-            .bearer_auth(&owner)
-            .json(&json!({}))
-            .send()
+            })
             .await
-            .unwrap()
-            .error_for_status()
-            .unwrap();
+            .expect("Home Assistant consent request");
+            assert!(
+                received_requests.try_recv().is_err(),
+                "HA was contacted before the owner approved the call"
+            );
+            client
+                .post(format!("{}/api/consent/{approval}/approve", gateway.base))
+                .bearer_auth(&owner)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+        };
+        approve(&mut received).await;
         let stream = chat.await.unwrap();
         assert!(stream.contains("Checked Home Assistant."), "{stream}");
         let result = reported.try_recv().unwrap();
@@ -2915,6 +2920,54 @@ async fn native_homeassistant_states_respects_operator_scope_through_the_binary(
             );
             assert_eq!(result["ok"], false, "{result}");
             assert_eq!(result["message"], "Home Assistant request not authorized");
+        }
+
+        let discovered: Value = client
+            .get(format!("{}/api/tools", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            discovered["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "homeassistant.states")
+        );
+        let direct_request = client
+            .post(format!("{}/api/tools/execute", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"tool":"homeassistant.states","sessionId":session,
+                "input":{"entity_id":"light.example"}}));
+        let direct = tokio::spawn(async move {
+            direct_request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        });
+        approve(&mut received).await;
+        let direct = direct.await.unwrap();
+        assert_eq!(direct["ok"], result["ok"], "{direct}");
+        if configured {
+            assert_eq!(received.try_recv().unwrap(), "Bearer fixture-ha-user-token");
+            assert_eq!(direct["data"], result["data"], "{direct}");
+        } else {
+            assert!(
+                received.try_recv().is_err(),
+                "HA was contacted without operator scope"
+            );
+            assert_eq!(direct["message"], result["message"], "{direct}");
         }
     }
     server.abort();

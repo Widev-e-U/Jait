@@ -592,6 +592,13 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(email_definitions().iter().cloned())
+    .chain(
+        crate::tools::homeassistant_tools::metadata()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .cloned(),
+    )
     .collect())
 }
 

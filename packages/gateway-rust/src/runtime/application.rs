@@ -1402,6 +1402,7 @@ impl Application {
         let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
             .ok()
             .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
+        let homeassistant = Arc::new(super::homeassistant::HomeAssistant::new(&auth).await);
         let chat_events = super::chat_events::EventBus::new();
         let mut persona_factory = None;
         let factory = match (factory, settings_chat) {
@@ -1418,9 +1419,7 @@ impl Application {
                     .with_registered_acp(provider_registry.clone(), acp_definitions.clone())
                     .with_model_fetchers(model_fetchers.clone())
                     .with_questions(questions.clone())
-                    .with_homeassistant(Arc::new(
-                        super::homeassistant::HomeAssistant::new(&auth).await,
-                    ))
+                    .with_homeassistant(homeassistant.clone())
                     .with_floorplan(Arc::new(
                         crate::tools::floorplan_tools::FloorplanTools::new(Arc::new(
                             crate::services::floorplan::FloorplanService::from_env(
@@ -1743,15 +1742,16 @@ impl Application {
             .merge(auth.clone().router())
             .merge(sessions.router_with_chat_trajectory(chat.clone()))
             .merge(terminals.router())
-            .merge(super::tools_mount::tools_routes(
-                &auth,
-                consent.clone(),
-                config.project_root.clone(),
-                ws_hub.clone(),
-                messenger_bridge.clone(),
-                mail_and_calendar.clone(),
-                chat_terminals.clone(),
-            ))
+            .merge(super::tools_mount::tools_routes(super::tools_mount::ToolsState {
+                auth: auth.clone(),
+                consent: consent.clone(),
+                project_root: config.project_root.clone(),
+                ws_hub: ws_hub.clone(),
+                messenger: messenger_bridge.clone(),
+                mail_and_calendar: mail_and_calendar.clone(),
+                chat_terminals: chat_terminals.clone(),
+                homeassistant,
+            }))
             .merge(projects.router())
             .merge(project_collection.router())
             .merge(crate::routes::node_credentials::NodeCredentialRoutes { auth: auth.clone(), hub: ws_hub.clone() }.router())
