@@ -52,6 +52,7 @@ export function DeveloperComposerControlRow({
   onStartNewChatInWindow,
   onSelectRepo,
 }: DeveloperComposerControlRowProps) {
+  const actionClass = `shrink-0 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground ${compact ? 'h-10 min-w-10' : 'h-7'}`
   const threadToolbarRepoPicker = sendTarget === 'thread' ? (
     <ManagerRepoPicker
       repositories={repositories}
@@ -67,14 +68,14 @@ export function DeveloperComposerControlRow({
 
   return (
     <>
-      <ChatComposerSurface className="px-3 sm:px-4">
-      <div className={`${compact ? 'overflow-hidden px-0.5' : 'overflow-x-auto px-1'}`}>
-        <div className={`${compact ? 'flex w-full min-w-0 items-center justify-between gap-2' : 'grid min-w-max grid-cols-[1fr_auto_1fr] gap-3 whitespace-nowrap'} items-center`}>
-          <div className={`${compact ? 'flex min-w-0 items-center gap-1 overflow-hidden' : 'flex min-w-0 flex-1 items-center gap-2'}`}>
+      <ChatComposerSurface className={compact ? 'px-2' : 'px-3 sm:px-4'}>
+      <div className={`${compact ? 'overflow-x-auto scrollbar-none' : 'overflow-x-auto px-1'}`}>
+        <div className={`${compact ? 'flex w-full min-w-0 items-center justify-between gap-1' : 'grid min-w-max grid-cols-[1fr_auto_1fr] gap-3 whitespace-nowrap'} items-center`}>
+          <div className={`${compact ? 'flex items-center empty:hidden' + (sendTarget === 'thread' ? ' min-w-0' : '') : 'flex min-w-0 flex-1 items-center gap-2'}`}>
             {sendTarget === 'thread' ? (
               threadToolbarRepoPicker
             ) : (
-              <ProviderUsageBadge provider={provider} model={model} />
+              <ProviderUsageBadge provider={provider} model={model} compact={compact} />
             )}
           </div>
           {!compact && (
@@ -97,7 +98,7 @@ export function DeveloperComposerControlRow({
                   aria-pressed={showDebugPanel}
                   disabled={!activeSessionId}
                   onClick={onToggleDebug}
-                  className="h-7 shrink-0 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className={actionClass}
                 >
                   <Bug className="h-3.5 w-3.5" />
                   {!compact && 'Trajectory'}
@@ -111,10 +112,10 @@ export function DeveloperComposerControlRow({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-7 shrink-0 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                    className={actionClass}
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5" />
-                    New chat
+                    <span className={compact ? 'max-[359px]:sr-only' : undefined}>New chat</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">

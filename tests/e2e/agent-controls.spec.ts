@@ -149,6 +149,7 @@ for (const width of [1280, 390, 320]) {
       expect(control!.x).toBeGreaterThanOrEqual(header!.x)
       expect(control!.x + control!.width).toBeLessThanOrEqual(header!.x + header!.width)
     }
+    const readyBox = await stop.boundingBox()
     await stop.click()
     await page.getByRole('menuitem', { name: 'Stop all agents', exact: true }).click()
     await expect(stop).toHaveAttribute('aria-busy', 'true')
@@ -160,8 +161,10 @@ for (const width of [1280, 390, 320]) {
     releaseStop!()
     const resume = stop
     await expect(resume).toHaveAttribute('data-agent-control', 'halted')
-    await expect(body).toHaveCSS('animation-name', 'none')
-    await expect(eyes).toHaveCSS('animation-name', 'none')
+    // The faces keep their decorative motion and their place in the toolbar.
+    await expect(body).toHaveCSS('animation-name', 'agent-work')
+    await expect(eyes).toHaveCSS('animation-name', 'agent-blink')
+    if (width < 768) expect(await resume.boundingBox()).toEqual(readyBox)
     await expect(page.getByText('Autonomous work is halted.', { exact: true })).toHaveCount(0)
     await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/', `agent-control-halted-${width}.png`) })
     await resume.click()
@@ -232,15 +235,15 @@ test.describe('mobile header spacing', () => {
       expect(accountBox.height).toBe(40)
       expect(menuBox.height).toBe(40)
       const updateBox = (await header.getByRole('button', { name: /^Update to/ }).boundingBox())!
-      const avatar = (await account.locator(':scope > span').boundingBox())!
-      const menuIcon = (await menu.locator('svg').boundingBox())!
       const notification = (await header.getByRole('button', { name: 'Notifications', exact: true }).boundingBox())!
-      expect(notification.x - updateBox.x - updateBox.width).toBe(8)
-      expect(avatar.x).toBeCloseTo(notification.x + notification.width, 0)
-      expect(menuIcon.x - avatar.x - avatar.width).toBeCloseTo(8, 0)
       const agentFaces = (await header.locator('[data-agent-control] > span').first().boundingBox())!
       const agentBox = (await header.locator('[data-agent-control]').boundingBox())!
-      expect(agentBox.x).toBeGreaterThanOrEqual(voiceBox.x + voiceBox.width)
+      const controls = [voiceBox, agentBox, updateBox, notification, accountBox, menuBox]
+      if (!compactVoice) controls.unshift((await header.getByRole('button', { name: 'Start voice conversation' }).boundingBox())!)
+      const gaps = controls.slice(1).map((box, i) => box.x - controls[i].x - controls[i].width)
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
+      expect(controls[0].x).toBeCloseTo(width - menuBox.x - menuBox.width, 0)
       expect(agentFaces.x).toBeGreaterThanOrEqual(agentBox.x)
       expect(agentFaces.x + agentFaces.width).toBeLessThanOrEqual(agentBox.x + agentBox.width)
       expect(updateBox.x).toBeGreaterThanOrEqual(agentBox.x + agentBox.width)

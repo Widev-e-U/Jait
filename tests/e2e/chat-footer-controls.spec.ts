@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 test('panel footer shows account usage and the composer offers an independent desktop reasoning select', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 844 })
@@ -55,10 +55,9 @@ test('panel footer shows account usage and the composer offers an independent de
 })
 
 
-test('mobile reasoning selector renders its selected value once', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+async function mockMobileProvider(page: Page) {
   await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
-    providers: [{ id: 'codex-1', providerType: 'codex', name: 'Codex Personal', available: true, modes: ['full-access'], nodeId: 'gateway' }], remoteProviders: [],
+    providers: [{ id: 'codex-1', providerType: 'codex', name: 'Codex Personal', available: true, modes: ['full-access', 'supervised'], nodeId: 'gateway' }], remoteProviders: [],
   } }))
   await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models: [
     { id: 'first', name: 'First model', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'ultra' }] },
@@ -66,6 +65,11 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
   await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'footer-fixture-token' } }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
   await page.route('**/api/settings', route => route.fulfill({ json: {} }))
+}
+
+test('mobile reasoning selector renders its selected value once', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockMobileProvider(page)
   await page.goto('/src/e2e-fixtures/index.html')
   await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
 
@@ -76,6 +80,49 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
   await effort.click()
   await page.getByRole('option', { name: 'Ultra' }).click()
   await expect(effort).toHaveText('Ultra')
+})
+
+test.describe('mobile chat spacing', () => {
+  test.use({ hasTouch: true })
+
+  test('keeps all dropdowns visible and spaces each row evenly', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockMobileProvider(page)
+    await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
+      profiles: [{ id: 'codex-1', quotas: [{ rateLimitType: 'seven_day', utilization: 0.01 }] }],
+    } }))
+    await page.goto('/src/e2e-fixtures/index.html?mobile')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+    const composer = page.getByTestId('chat-composer')
+    const selectors = composer.locator('button:has(svg.lucide-chevron-down)')
+    await expect(selectors).toHaveCount(4)
+    await expect(page.getByRole('button', { name: /Provider usage/ })).toBeVisible()
+    for (const width of [320, 360, 384, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 })
+      const boxes = await selectors.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()))
+      const gaps = boxes.slice(1).map((box, i) => box.left - boxes[i].right)
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
+      const attach = (await composer.getByRole('button', { name: 'Attach files' }).boundingBox())!
+      if (width >= 360) {
+        expect(boxes[3].right).toBeLessThanOrEqual(attach.x)
+        expect(boxes[3].top).toBeCloseTo(attach.y, 0)
+      } else {
+        expect(boxes[3].bottom).toBeLessThanOrEqual(attach.y)
+      }
+      const footer = page.locator('footer')
+      const items = await footer.locator('button:not([role=tab]), [role=tablist]').evaluateAll(
+        elements => elements.map(element => element.getBoundingClientRect()),
+      )
+      expect(items).toHaveLength(4)
+      const footerGaps = items.slice(1).map((box, i) => box.left - items[i].right)
+      expect(Math.min(...footerGaps)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...footerGaps) - Math.min(...footerGaps)).toBeLessThanOrEqual(1)
+      for (const row of [composer.locator('.overflow-x-auto'), footer.locator('.overflow-x-auto')]) {
+        expect(await row.evaluate(el => el.scrollWidth - el.clientWidth), `overflow at ${width}px`).toBe(0)
+      }
+    }
+  })
 })
 
 test('provider controls slide after closing the picker', async ({ page }) => {

@@ -2772,14 +2772,16 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const sendButtonClass = cn('shrink-0', compactLayout ? 'h-9 w-9 rounded-full' : 'rounded-lg')
 
   const sending = isLoading && sendTarget !== 'thread'
-  const hasAttachmentMicAndSend = Boolean(dictateButton) && !sending && !footerTrailingContent
   const stopGenerating = sending ? onStop : undefined
   const stopTranscription = voiceTranscribing ? onVoiceCancel : undefined
   const stopAction = stopTranscription ?? stopGenerating
   const stopLabel = stopTranscription ? 'Stop transcription' : 'Stop generating'
   const showVoiceSend = Boolean(onVoiceSend && voiceRecording && (canSendDictation || !stopGenerating))
+  const alignDictationMicAndSend = !compactLayout && Boolean(onVoiceStop) && showVoiceSend && !stopAction && !footerTrailingContent
   const showStreamingSend = sending && !voiceTranscribing && !submitEmpty && hasStreamingSendAction
     && !submitLoading && !composerDisabled && readingAttachments === 0
+  const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
+  const compactToolbar = isMobile && compactFooterControls && hasFooterLeftContent
   const stopButton = stopAction ? (
     <TooltipHint side="bottom" content={stopLabel}>
       <Button
@@ -2848,7 +2850,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showComposerMic = compactLayout && Boolean(onVoiceInput) && !voiceRecording && !voiceTranscribing && !isLoading
   const showComposerSend = !(showComposerMic && submitEmpty)
 
-  const composerTrailingControls = (
+  const controlsBeforeSend = (
     <>
       {voiceRecording && onVoiceStop && (
         <div className="flex min-w-0 items-center gap-2">
@@ -2862,7 +2864,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
               onClick={onVoiceStop}
               aria-label="Finish dictation"
             >
-              <MicOff aria-hidden="true" />
+              {/* The slash reaches 3 units farther right than Mic in the 24-unit viewBox. */}
+              <MicOff className={alignDictationMicAndSend ? '-translate-x-[12.5%]' : undefined} aria-hidden="true" />
             </Button>
           </TooltipHint>
         </div>
@@ -2874,7 +2877,6 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       {!stopTranscription && (showVoiceSend || showStreamingSend) && stopButton}
       {compactLayout && attachButton}
       {showComposerMic && dictateButton}
-      {showComposerSend && sendRegion}
     </>
   )
 
@@ -3022,7 +3024,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             'flex shrink-0 items-center justify-end gap-0.5 pb-0.5',
             voiceRecording ? 'max-w-[70%]' : 'max-w-[60%]',
           )}>
-            {composerTrailingControls}
+            {controlsBeforeSend}
+            {showComposerSend && sendRegion}
           </div>
         )}
       </div>
@@ -3153,13 +3156,18 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       </Popover>
 
       {!compactLayout && (
-        <div className="flex min-w-0 items-center gap-2 px-3 pb-2.5 pt-0.5 sm:items-start">
+        <div className={cn(
+          'flex min-w-0 items-center pb-2.5 pt-0.5',
+          compactToolbar ? 'flex-wrap px-2' : 'gap-2 px-3 sm:items-start',
+        )}>
           {hasFooterLeftContent && (
-            <div className="min-w-0 flex-1">
+            <div className={compactToolbar ? 'w-max min-w-0 max-w-full grow' : 'min-w-0 flex-1'}>
               {hasFooterControls && (
                 <div className="min-w-0">
                   <div className="-mx-1 -my-1 min-w-0 overflow-x-auto px-1 py-1 scrollbar-none">
-                    <div className="flex min-w-max items-center gap-1 pr-1">
+                    <div className={compactToolbar
+                      ? 'composer-mobile-selectors flex min-w-max items-center justify-around'
+                      : 'flex min-w-max items-center gap-1 pr-1'}>
                       {footerLeadingContent}
                       {showResponseStyleSelector && (
                         <StyleSelector
@@ -3173,7 +3181,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                         <ChatNodeSelector nodeId={effectiveNodeId} onChange={personalChat ? personalNode.selectNode : onDraftChatNodeChange!} disabled={selectorsDisabled || isLoading || providerLoading} compact={compactFooterControls} error={personalChat ? personalNode.error : null} onRetry={personalNode.retry} />
                       )}
                       {(showProviderModelSelector || showProviderRuntimeSelector || showModeSelector) && (
-                        <div ref={providerControlsRef} className="flex items-center gap-1">
+                        <div ref={providerControlsRef} className={compactToolbar ? 'contents' : 'flex items-center gap-1'}>
                           {showProviderModelSelector && (
                             <ProviderModelSelector
                               provider={provider!}
@@ -3227,16 +3235,17 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             </div>
           )}
           <div className={cn(
-            'flex shrink-0 items-center',
+            'flex min-w-0 items-center',
             // Measure from the ghost icons to the filled send button, whose edge extends past its icon.
-            hasAttachmentMicAndSend ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
-            hasFooterLeftContent ? 'pl-1' : 'ml-auto',
+            alignMicAndSend || alignDictationMicAndSend ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
-            <div className={cn('flex items-center', !hasAttachmentMicAndSend && 'gap-1.5')}>
+            <div className={cn('flex min-w-0 items-center', !alignMicAndSend && 'gap-1.5')}>
               {attachButton}
               {dictateButton}
+              {controlsBeforeSend}
             </div>
-            {composerTrailingControls}
+            {sendRegion}
           </div>
         </div>
       )}

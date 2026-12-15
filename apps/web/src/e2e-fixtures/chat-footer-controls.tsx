@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { DeveloperComposerControlRow } from '@/components/app-shell/developer-composer-control-row'
 import { PromptInput } from '@/components/chat/prompt-input'
 import { ProviderUsageBadge } from '@/components/chat/provider-usage-badge'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -10,16 +11,27 @@ import '@/index.css'
 
 setAuthToken('footer-fixture-token')
 
+const mobile = new URLSearchParams(location.search).has('mobile')
+const noop = () => {}
+
 function Harness() {
   const [value, setValue] = useState('')
   const [provider, setProvider] = useState('codex-1')
   const [model, setModel] = useState<string | null>('first')
   const [effort, setEffort] = useState<SessionReasoningEffort | null>(null)
-  return <TooltipProvider><div data-testid="panel" style={{ width: 900 }}>
+  return <TooltipProvider><div data-testid="panel" style={{ width: mobile ? '100%' : 900 }} className={mobile ? 'p-2' : undefined}>
     <div data-testid="composer"><PromptInput value={value} onChange={setValue} onSubmit={() => {}} placeholder="Message Jait"
+      responseStyle={mobile ? 'normal' : undefined} onResponseStyleChange={noop}
+      providerRuntimeMode={mobile ? 'full-access' : undefined} onProviderRuntimeModeChange={noop}
+      onVoiceInput={mobile ? noop : undefined} isLoading={mobile} onStop={noop}
       provider={provider} onProviderChange={setProvider} cliModel={model} onCliModelChange={setModel}
       reasoningEffort={effort} onReasoningEffortChange={setEffort} allowPersonalChatNode={false} /></div>
-    <div data-testid="panel-footer"><ProviderUsageBadge provider="codex-1" model={model} /></div>
+    {mobile ? (
+      <DeveloperComposerControlRow compact activeSessionId="fixture" provider={provider} model={model}
+        sendTarget="agent" onSendTargetChange={noop} disableSendTargetSelector={false} onToggleDebug={noop}
+        remainingPrompts={null} repositories={[]} selectedThreadRepo={null} threadRepoPickerDisabled={false}
+        onAddRepository={noop} onStartNewChat={noop} onSelectRepo={noop} />
+    ) : <div data-testid="panel-footer"><ProviderUsageBadge provider="codex-1" model={model} /></div>}
   </div></TooltipProvider>
 }
 const mount = document.createElement('div')
