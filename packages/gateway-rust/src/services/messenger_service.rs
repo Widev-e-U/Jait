@@ -37,7 +37,7 @@ use crate::tools::core_jait::JaitPort;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use url::Url;
@@ -480,6 +480,44 @@ pub struct MessageReaction {
     pub senders: Vec<String>,
 }
 
+/// Index active annotations once per room. Matrix may deliver multiple events
+/// from the same sender for a key. Preserve the order of first appearance.
+#[derive(Default)]
+pub(crate) struct ReactionIndex<'a> {
+    messages: HashMap<&'a str, Vec<MessageReaction>>,
+    positions: HashMap<(&'a str, &'a str), usize>,
+    seen: HashSet<(&'a str, &'a str, &'a str)>,
+}
+
+impl<'a> ReactionIndex<'a> {
+    pub(crate) fn add(&mut self, message: &'a str, key: &'a str, sender: &'a str, own: bool) {
+        if sender.is_empty() || !self.seen.insert((message, key, sender)) {
+            return;
+        }
+        let groups = self.messages.entry(message).or_default();
+        let index = *self.positions.entry((message, key)).or_insert_with(|| {
+            groups.push(MessageReaction {
+                key: key.to_owned(),
+                count: 0,
+                own: false,
+                senders: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        let group = &mut groups[index];
+        group.senders.push(sender.to_owned());
+        group.count = group.senders.len();
+        group.own |= own;
+    }
+
+    pub(crate) fn get(&self, message: &str) -> &[MessageReaction] {
+        self.messages
+            .get(message)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadBy {
@@ -658,8 +696,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
         .collect();
 
     let mut edits: BTreeMap<&str, &Event> = BTreeMap::new();
-    type ReactionGroup = (String, Vec<(String, Vec<String>)>);
-    let mut reactions: Vec<ReactionGroup> = Vec::new();
+    let mut reactions = ReactionIndex::default();
     for event in &active {
         let relation = event.relates_to();
         let rel_type = event.relation_type();
@@ -695,23 +732,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                 event.sender.as_deref(),
             )
         {
-            let keys = match reactions.iter_mut().find(|(id, _)| id == target) {
-                Some((_, keys)) => keys,
-                None => {
-                    reactions.push((target.to_string(), Vec::new()));
-                    &mut reactions.last_mut().expect("just pushed").1
-                }
-            };
-            let users = match keys.iter_mut().find(|(k, _)| k == key) {
-                Some((_, users)) => users,
-                None => {
-                    keys.push((key.to_string(), Vec::new()));
-                    &mut keys.last_mut().expect("just pushed").1
-                }
-            };
-            if !users.iter().any(|user| user == sender) {
-                users.push(sender.to_string());
-            }
+            reactions.add(target, key, sender, Some(sender) == session_user);
         }
     }
 
@@ -927,21 +948,7 @@ pub fn derive_messages(room: Option<&Room>, session_user: Option<&str>) -> Vec<M
                     })
                     .collect(),
             };
-            let own_reaction_key = session_user.unwrap_or("");
-            let event_reactions = reactions
-                .iter()
-                .find(|(id, _)| id == &event_id)
-                .map(|(_, keys)| {
-                    keys.iter()
-                        .map(|(key, users)| MessageReaction {
-                            key: key.clone(),
-                            count: users.len(),
-                            own: users.iter().any(|user| user == own_reaction_key),
-                            senders: users.clone(),
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+            let event_reactions = reactions.get(&event_id).to_vec();
             let attachment = match attachment_url {
                 Some(url) if url.starts_with("mxc://") => {
                     let size = number_at(content, &["info", "size"]).filter(|size| *size >= 0.0);

@@ -226,6 +226,9 @@ async fn assert_notification_jpeg(
 
 #[tokio::test]
 async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary() {
+    let reactions = Arc::new(AtomicUsize::new(0));
+    let reaction_calls = reactions.clone();
+    let redaction_calls = reactions.clone();
     let attachment_uploads = Arc::new(AtomicUsize::new(0));
     let upload_fixture = attachment_uploads.clone();
     let upload_before_send = attachment_uploads.clone();
@@ -985,6 +988,43 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
                         2 => axum::http::StatusCode::FORBIDDEN.into_response(),
                         _ => panic!("unexpected attachment upload"),
                     }
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/send/m.reaction/{txn}",
+            put(move |AxumPath((room, txn)): AxumPath<(String, String)>, headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let calls = reaction_calls.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(room, "!room1:local");
+                    assert!(!txn.is_empty());
+                    let relation = &body["m.relates_to"];
+                    assert_eq!(relation["rel_type"], "m.annotation");
+                    assert!(relation["event_id"].as_str().unwrap().starts_with("$sent-"));
+                    match calls.fetch_add(1, Ordering::SeqCst) {
+                        0 => {
+                            assert_eq!(relation["key"], "👍");
+                            axum::Json(json!({"event_id":"$reaction1"})).into_response()
+                        }
+                        2 => axum::http::StatusCode::FORBIDDEN.into_response(),
+                        3 => axum::Json(json!({"event_id":"invalid"})).into_response(),
+                        _ => panic!("unexpected reaction send"),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/_matrix/client/v3/rooms/{room}/redact/{id}/{txn}",
+            put(move |AxumPath((room,id,txn)): AxumPath<(String, String, String)>, headers: axum::http::HeaderMap| {
+                let calls = redaction_calls.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer syt_mock_matrix_token");
+                    assert_eq!(room, "!room1:local");
+                    assert_eq!(id, "$reaction1");
+                    assert!(!txn.is_empty());
+                    assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 1);
+                    axum::Json(json!({"event_id":"$removed"}))
                 }
             }),
         )
@@ -2132,25 +2172,96 @@ async fn messenger_http_sync_presence_media_keys_and_commands_through_the_binary
     assert_eq!(results[0]["message"]["edited"], true);
     assert_eq!(results[0]["message"]["own"], true);
 
-    let react_cmd: Value = client
-        .post(format!("{}/api/messenger/command", gateway.base))
-        .bearer_auth(&owner)
-        .json(&json!({
-            "action": "react",
-            "roomId": "!room1:local",
-            "eventId": sent_event_id,
-            "key": "👍"
-        }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(react_cmd["ok"], true);
-    assert_messenger_event(&mut owner_socket, event).await;
+    let react =
+        json!({"action":"react", "roomId":"!room1:local", "eventId":sent_event_id, "key":"👍"});
+    let reaction_snapshot = async || {
+        let snapshot: Value = client
+            .get(&selected_room_url)
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let messages = snapshot["snapshot"]["messages"].as_array().unwrap();
+        assert!(!messages.iter().any(|message| message["id"] == "$reaction1"));
+        messages.iter().find(|m| m["id"] == sent_event_id).unwrap()["reactions"].clone()
+    };
+    for (caller, args) in [
+        (&other, react.clone()),
+        (
+            &owner,
+            json!({"action":"react","roomId":"!room1:local","eventId":"$missing","key":"👍"}),
+        ),
+        (
+            &owner,
+            json!({"action":"react","roomId":"!room1:local","eventId":"$own-edit","key":"👍"}),
+        ),
+        (
+            &owner,
+            json!({"action":"react","roomId":"!encrypted:local","eventId":"$search-encrypted","key":"👍"}),
+        ),
+    ] {
+        let denied = client
+            .post(&command_url)
+            .bearer_auth(caller)
+            .json(&args)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 400);
+    }
+    assert_eq!(reactions.load(Ordering::SeqCst), 0);
+    for (expected, projected) in [
+        (
+            json!({"ok":true,"eventId":"$reaction1"}),
+            json!([{"key":"👍","count":1,"own":true,"senders":["@alice:local"]}]),
+        ),
+        (json!({"ok":true}), json!([])),
+    ] {
+        let result: Value = client
+            .post(&command_url)
+            .bearer_auth(&owner)
+            .json(&react)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result, expected);
+        assert_messenger_event(&mut owner_socket, event).await;
+        assert_eq!(reaction_snapshot().await, projected);
+        let hits: Value = client
+            .get(format!("{messenger_url}/search?query=corrected"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(hits["results"][0]["message"]["reactions"], projected);
+    }
+    for _ in 0..2 {
+        let rejected = client
+            .post(&command_url)
+            .bearer_auth(&owner)
+            .json(&react)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), 400);
+        assert_eq!(reaction_snapshot().await, json!([]));
+    }
+    assert_eq!(reactions.load(Ordering::SeqCst), 4);
 
     let earlier = json!({"action": "earlier", "roomId": "!room1:local"});
     let foreign_earlier = client

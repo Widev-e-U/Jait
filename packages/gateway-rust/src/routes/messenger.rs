@@ -3,6 +3,7 @@
 mod assistant;
 mod attachment;
 mod collage;
+mod reactions;
 mod room_state;
 mod teams_invites;
 mod typing;
@@ -38,7 +39,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     io::Cursor,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -86,8 +87,8 @@ struct LoadedEvent {
     hidden_relation: bool,
     #[serde(default)]
     edited: bool,
-    #[serde(default)]
-    reactions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reaction: Option<ruma::events::reaction::ReactionEventContent>,
     #[serde(default)]
     avatar_mxc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,7 +143,7 @@ impl LoadedEvent {
         edited: bool,
         user_id: &str,
         room: &LoadedRoom,
-        reply_targets: &ReplyTargets<'_>,
+        relations: &reactions::MessageRelations<'_>,
     ) -> ProjectedMessage {
         let encrypted = self.event_type.as_deref() == Some("m.room.encrypted");
         let mut message = json!({
@@ -156,9 +157,7 @@ impl LoadedEvent {
             "pending": false,
             "failed": false,
             "edited": edited,
-            "reactions": self.reactions.iter().collect::<BTreeSet<_>>().into_iter().map(|key| json!({
-                "key": key, "count": 1, "own": true, "senders": [user_id],
-            })).collect::<Vec<_>>(),
+            "reactions": relations.reactions.get(&self.id),
             "readBy": [],
         });
         if !self.sender.is_empty() {
@@ -174,7 +173,7 @@ impl LoadedEvent {
             message["threadRootId"] = json!(thread_root_id);
         }
         let reply_to = self.reply_target.as_deref().and_then(|target| {
-            let (original, content) = reply_targets.get(target)?;
+            let (original, content) = relations.replies.get(target)?;
             Some(ReplyPreview {
                 id: target.to_owned(),
                 sender: original.sender_name(room),
@@ -563,7 +562,7 @@ fn messenger_snapshot(
             let (service, network) = room.artwork.bridge_labels();
             let bridged = !service.0.iter().copied().eq("Matrix".encode_utf16());
             let mut latest = None;
-            let reply_targets = is_selected.then(|| room.reply_targets());
+            let reply_targets = is_selected.then(|| room.message_relations(&session.user_id));
             for (event, content, edited) in room
                 .messages()
                 .filter(|(event, _, _)| event.is_timeline_message())
@@ -2363,7 +2362,11 @@ fn parse_timeline_events<'a>(
                     .is_some_and(|relation| !relation.is_empty()),
             hidden_relation: matrix_relation_hidden(relation),
             edited: false,
-            reactions: Vec::new(),
+            reaction: (ev["type"] == "m.reaction" && relation["rel_type"] == "m.annotation")
+                .then(|| {
+                    ruma::events::reaction::ReactionEventContent::deserialize(&ev["content"]).ok()
+                })
+                .flatten(),
             avatar_mxc,
             notification_image,
             attachment: message_attachment(ev),
@@ -2456,6 +2459,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                     continue;
                 }
                 if let Some(current) = cur.events.iter_mut().find(|e| e.id == ev.id) {
+                    if current.reaction.is_none() && ev.reaction.is_some() {
+                        current.reaction = ev.reaction;
+                        changed = true;
+                    }
                     if current.notification_image != ev.notification_image {
                         current.notification_image = ev.notification_image;
                         changed = true;
@@ -3533,7 +3540,7 @@ async fn search_messages(
                 .map(|(room, event, content, edited)| {
                     let reply_targets = room_replies
                         .entry(room.id.as_str())
-                        .or_insert_with(|| room.reply_targets());
+                        .or_insert_with(|| room.message_relations(&session.user_id));
                     MessageSearchHit {
                         room_id: room.id.clone(),
                         room_name: room.artwork.room_name(
@@ -4313,7 +4320,7 @@ async fn run_command(
                             encrypted_relation: false,
                             hidden_relation: replaces.is_some(),
                             edited: false,
-                            reactions: Vec::new(),
+                            reaction: None,
                             avatar_mxc: room.avatar_mxc.clone(),
                             notification_image: None,
                             attachment: None,
@@ -4325,57 +4332,28 @@ async fn run_command(
             no_store_json(200, json!({ "ok": true, "eventId": event_id }))
         }
         "react" => {
-            let Some(room_id) = obj
-                .get("roomId")
-                .and_then(Value::as_str)
-                .filter(|s| is_valid_room_id(s))
-            else {
+            let Ok(command) = route_validation::validate_command(&body) else {
                 return no_store_json(400, json!({"error": "Invalid Messenger action."}));
             };
-            let Some(event_id) = obj
-                .get("eventId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty() && s.len() <= 512)
-            else {
+            let (Some(room), Some(target), Some(key)) = (
+                command["roomId"].as_str(),
+                command["eventId"].as_str(),
+                command["key"].as_str(),
+            ) else {
                 return no_store_json(400, json!({"error": "Invalid Messenger action."}));
             };
-            let Some(key) = obj
-                .get("key")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 64)
-            else {
-                return no_store_json(400, json!({"error": "Invalid Messenger action."}));
-            };
-            let mut guard = state
+            match state
                 .service
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let Some(session) = guard.get_mut(&user.id) else {
-                return no_store_json(
-                    400,
-                    json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-                );
-            };
-            if let Some(ev) = session
-                .rooms
-                .iter_mut()
-                .find(|r| r.id == room_id)
-                .and_then(|r| {
-                    r.events
-                        .iter_mut()
-                        .find(|e| e.id == event_id && e.replaces.is_none())
-                })
+                .toggle_reaction(&user.id, room, target, key)
+                .await
             {
-                ev.reactions.push(key.to_owned());
-                state.service.session_updated(session);
-                return no_store_json(200, json!({ "ok": true }));
+                Ok(Some(id)) => no_store_json(200, json!({"ok":true, "eventId":id})),
+                Ok(None) => no_store_json(200, json!({"ok":true})),
+                Err(()) => no_store_json(
+                    400,
+                    json!({"error":"Matrix request failed. Check the connection and conversation before retrying."}),
+                ),
             }
-            no_store_json(
-                400,
-                json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
-            )
         }
         "open" => {
             let Some(target_user) = obj

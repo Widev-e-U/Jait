@@ -260,7 +260,7 @@ fn assistant_messages(session: &PersistedSession, command: &Value, limit: usize)
         .map(|(room, event, content, edited)| {
             let targets = replies
                 .entry(room.id.as_str())
-                .or_insert_with(|| room.reply_targets());
+                .or_insert_with(|| room.message_relations(&session.user_id));
             let mut projected =
                 event.project_message(content, edited, &session.user_id, room, targets);
             projected.message["roomId"] = json!(room.id);
