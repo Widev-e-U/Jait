@@ -75,11 +75,16 @@ on this reference (`01a279de-4374-76f7-a140-2af9ab24de8b`).
 [TypeScript workflow tests](../packages/gateway/src/services/browser-workflows.test.ts).
 
 The TypeScript checkpoint query bounds model replay from the first retained
-message. The Rust journal counts the full session against its admission caps.
-Long chats can therefore hit the journal limit before replaying a short retained
-history. Long-chat admission and recovery across a stored checkpoint remain open.
+message. Rust loads owner-scoped checkpoints from imported Node history. It
+also recognizes a checkpoint anchored to a native user message for gateway-owned
+model calls. The turn validates the full replay history and reserves earlier
+tool IDs before reducing the provider request. External provider sessions use
+their recovery history. Native admission and UI projection still count the full
+journal against their storage limits. Generating new summaries and continuing
+past those limits remain open.
 [Reference checkpoint replay](../packages/gateway/src/routes/chat.ts#L3837) ·
-[Rust journal bounds](../packages/gateway-rust/src/runtime/chat_store.rs).
+[Rust journal bounds and replay](../packages/gateway-rust/src/runtime/chat_store.rs) ·
+[Rust model history validation](../packages/gateway-rust/src/runtime/chat_turn.rs).
 
 ### Integration reconciliation — 2026-12-10
 

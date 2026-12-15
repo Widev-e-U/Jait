@@ -39,6 +39,14 @@ fn prefix(session: &str) -> String {
     format!("rust-chat:{session}:")
 }
 
+pub(super) fn projected_user_log(session: &str, message: &str) -> Option<i64> {
+    let log = message
+        .strip_prefix(&prefix(session))?
+        .strip_suffix(":user")?;
+    let id = log.parse::<i64>().ok()?;
+    (id > 0 && id.to_string() == log).then_some(id)
+}
+
 pub(crate) const CLIENT_IDS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_client_ids (client_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, log_id INTEGER NOT NULL)";
 /// The display segments a user turn was sent with, keyed by the turn's user log entry. They are the
 /// user message's `segments`, which the Node gateway stores the same way.

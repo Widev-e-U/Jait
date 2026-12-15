@@ -2,8 +2,10 @@
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
 use super::chat_events::{EventBus, client_stream_frame};
-use super::chat_projection::{has_briefings, has_fork_messages, require_native_history};
-use super::chat_turn::{TurnEvent, TurnPersistence};
+use super::chat_projection::{
+    has_briefings, has_fork_messages, projected_user_log, require_native_history,
+};
+use super::chat_turn::{TurnEvent, TurnHistory, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
 use crate::routes::{
@@ -374,6 +376,15 @@ impl SqliteTurnStore {
 
     /// Returns all candidate turn events or fails: never silently drops old tool context.
     pub async fn load(&self) -> Result<Vec<TurnEvent>, String> {
+        self.load_history(false)
+            .await
+            .map(|history| history.messages)
+    }
+
+    pub(super) async fn load_history(
+        &self,
+        read_checkpoint: bool,
+    ) -> Result<TurnHistory<TurnEvent>, String> {
         let owner = self.owner.clone();
         let session = self.session.clone();
         self.with_database(move |db| {
@@ -385,6 +396,14 @@ impl SqliteTurnStore {
             if count > MAX_HISTORY_EVENTS || bytes > MAX_HISTORY_BYTES {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
+            let mut checkpoint_anchor = if read_checkpoint {
+                super::chat_history_import::checkpoint(&tx, &owner, &session, false)?.and_then(|checkpoint| {
+                    projected_user_log(&session, &checkpoint.first).map(|log| (log, checkpoint.summary))
+                })
+            } else {
+                None
+            };
+            let mut checkpoint = None;
             let mut events = Vec::with_capacity(count);
             super::chat_history_import::load(&tx, &owner, &session, &mut events)?;
             if has_fork {
@@ -458,6 +477,11 @@ impl SqliteTurnStore {
                             let (_,event)=briefings.pop_front().expect("front checked");
                             events.push(event);
                         }
+                        if matches!(event, TurnEvent::User { .. })
+                            && checkpoint_anchor.as_ref().is_some_and(|(anchor, _)| *anchor == log)
+                        {
+                            checkpoint = checkpoint_anchor.take().map(|(_, summary)| (events.len(), summary));
+                        }
                         has_request = true;
                     }
                     if !matches!(event, TurnEvent::SyntheticUser { .. }) {
@@ -468,7 +492,7 @@ impl SqliteTurnStore {
                 events.extend(briefings.into_iter().map(|(_,event)|event));
             }
             tx.commit()?;
-            Ok(events)
+            Ok(TurnHistory { messages: events, checkpoint })
         }).await.map_err(|_| "Turn history could not be loaded".into())
     }
 

@@ -1979,6 +1979,93 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
 }
 
 #[tokio::test]
+async fn native_chat_replays_its_saved_checkpoint_after_restart() {
+    let (base, mut requests, model) = recorded_model().await;
+    let mut gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings",gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let send = async |gateway_base: &str, content: &str| {
+        let response = client
+            .post(format!("{gateway_base}/api/chat"))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId":id,"content":content}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(response.contains("Direct answer"), "{response}");
+    };
+    for input in ["Summarized request", "Keep this turn"] {
+        send(&gateway.base, input).await;
+        let request = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            request["messages"].as_array().unwrap().last().unwrap()["content"],
+            input
+        );
+    }
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let summary = "[conversation-summary]\nPreserved context from the first request.\n[/conversation-summary]";
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(db.execute(
+            "INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+             SELECT s.id,s.user_id,m.id,m.id,?2 FROM sessions s JOIN messages m ON m.session_id=s.id
+             WHERE s.id=?1 AND m.role='user' AND m.content='Keep this turn'",
+            rusqlite::params![id, json!({"summary": summary, "summarizedPrompts": 1}).to_string()],
+        ).unwrap(), 1);
+    }
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+    send(&gateway.base, "Continue after a restart").await;
+    let request = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let messages = request["messages"].as_array().unwrap();
+    for (role, content) in [
+        ("system", summary),
+        ("user", "Keep this turn"),
+        ("user", "Continue after a restart"),
+    ] {
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["role"] == role && message["content"] == content),
+            "missing {content}"
+        );
+    }
+    assert!(
+        messages
+            .iter()
+            .all(|message| message["content"] != "Summarized request")
+    );
+    let transcript = client
+        .get(format!("{}/api/sessions/{id}/messages", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(transcript.contains("Summarized request"));
+    model.abort();
+}
+
+#[tokio::test]
 async fn agent_outgoing_approval_tracks_the_stored_agent_and_never_batches() {
     let gateway = Gateway::start();
     let (client, token, _) = team_tools_fixture(&gateway, json!([])).await;

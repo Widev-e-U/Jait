@@ -120,6 +120,10 @@ impl OllamaHttp {
     }
 }
 impl TurnProvider for OllamaHttp {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        true
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,

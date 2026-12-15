@@ -477,6 +477,10 @@ struct Model {
     system: String,
 }
 impl TurnProvider for Model {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        true
+    }
+
     fn stream<'a>(
         &'a self,
         mut body: Value,

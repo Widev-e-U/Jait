@@ -125,6 +125,10 @@ pub trait TurnPersistence: Send + Sync {
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>>;
 }
 pub trait TurnProvider: Send + Sync {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        false
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,
@@ -133,6 +137,10 @@ pub trait TurnProvider: Send + Sync {
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>>;
 }
 impl TurnProvider for OpenAiHttp {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        true
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,
@@ -273,6 +281,11 @@ pub(crate) struct NativeSteeringMessage {
     pub receipt: Value,
 }
 
+pub struct TurnHistory<T> {
+    pub(crate) messages: Vec<T>,
+    pub(crate) checkpoint: Option<(usize, String)>,
+}
+
 /// Callers must lease the authenticated session for the full turn. Independent
 /// coordinators must never concurrently append/execute against the same session.
 pub struct TurnCoordinator<'a> {
@@ -290,7 +303,10 @@ impl TurnCoordinator<'_> {
         sink: EventSink,
     ) -> Result<TurnOutcome, TurnError> {
         self.run_with_skill_card(
-            history,
+            TurnHistory {
+                messages: history,
+                checkpoint: None,
+            },
             TurnEvent::User {
                 content: user_content,
             },
@@ -306,7 +322,7 @@ impl TurnCoordinator<'_> {
     /// model sees the notification while the chat only shows the notice line.
     pub(crate) async fn run_with_skill_card(
         &self,
-        mut history: Vec<Value>,
+        history: TurnHistory<Value>,
         user: TurnEvent,
         context: &ToolExecutionContext,
         sink: EventSink,
@@ -316,7 +332,24 @@ impl TurnCoordinator<'_> {
         let tools = self.config.tools()?;
         let deadline = Instant::now() + self.config.timeout;
         check_cancelled(&context.cancellation)?;
+        let TurnHistory {
+            messages: mut history,
+            checkpoint,
+        } = history;
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
+        // Validate the full journal and remember its tool IDs before using a summary for the model.
+        if self.provider.uses_saved_history_checkpoints()
+            && let Some((first_retained, summary)) = checkpoint
+            && first_retained < history.len()
+        {
+            let mut replay = vec![TurnEvent::HistoryCheckpoint { content: summary }.to_message()];
+            replay.extend_from_slice(&history[first_retained..]);
+            replay.push(user.to_message());
+            if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
+                replay.pop();
+                history = replay;
+            }
+        }
         self.persist(&mut history, user, deadline).await?;
         let mut total_calls = 0;
         let mut steering_head = None;
@@ -1004,6 +1037,10 @@ mod tests {
         }
     }
     impl TurnProvider for Provider {
+        fn uses_saved_history_checkpoints(&self) -> bool {
+            true
+        }
+
         fn stream<'a>(
             &'a self,
             body: Value,
@@ -1459,6 +1496,68 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn saved_summary_keeps_older_tool_ids_reserved() {
+        let provider = Provider::new(vec![reply(vec![call("old", "file_read", "{}")])]);
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let store = Store::default();
+        let summary = "[conversation-summary]\nPreserved task context.\n[/conversation-summary]";
+        let messages = vec![
+            TurnEvent::User {
+                content: "Earlier question".into(),
+            }
+            .to_message(),
+            TurnEvent::Assistant {
+                content: String::new(),
+                thinking: String::new(),
+                tool_calls: vec![call("old", "file_read", "{}")],
+            }
+            .to_message(),
+            TurnEvent::Tool {
+                tool_call_id: "old".into(),
+                name: "file.read".into(),
+                result: ToolResult::message(true, "Earlier answer"),
+            }
+            .to_message(),
+            TurnEvent::User {
+                content: "Keep this question".into(),
+            }
+            .to_message(),
+        ];
+        let coordinator = TurnCoordinator {
+            config: config(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        };
+        let result = coordinator
+            .run_with_skill_card(
+                TurnHistory {
+                    messages,
+                    checkpoint: Some((3, summary.into())),
+                },
+                TurnEvent::User {
+                    content: "Read again".into(),
+                },
+                &context(),
+                sink(),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(result.unwrap_err(), TurnError::InvalidToolCalls);
+        assert!(tools.calls.lock().unwrap().is_empty());
+        let request = &provider.requests.lock().unwrap()[0];
+        assert_eq!(
+            request["messages"],
+            json!([
+                {"role":"system", "content":summary},
+                {"role":"user", "content":"Keep this question"},
+                {"role":"user", "content":"Read again"},
+            ])
+        );
+    }
+
     #[test]
     fn ambiguous_tool_mapping_is_rejected() {
         let mut settings = config();

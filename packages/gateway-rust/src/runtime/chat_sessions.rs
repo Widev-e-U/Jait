@@ -4,8 +4,8 @@ use super::{
     chat_events::SkillCard,
     chat_store::SqliteTurnStore,
     chat_turn::{
-        NativeSteeringMessage, TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnOutcome,
-        TurnPersistence, TurnProvider, TurnTools, validate_turn_history,
+        NativeSteeringMessage, TurnConfig, TurnCoordinator, TurnError, TurnEvent, TurnHistory,
+        TurnOutcome, TurnPersistence, TurnProvider, TurnTools, validate_turn_history,
     },
 };
 use crate::{
@@ -42,6 +42,15 @@ pub trait SessionTurnStore: TurnPersistence + Send + Sync + 'static {
     fn admission_key(&self) -> TurnStoreKey;
     fn owned_handle(&self) -> Arc<dyn SessionTurnStore>;
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>>;
+
+    fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
+        Box::pin(async move {
+            Ok(TurnHistory {
+                messages: self.load().await?,
+                checkpoint: None,
+            })
+        })
+    }
 }
 
 impl SessionTurnStore for SqliteTurnStore {
@@ -56,6 +65,10 @@ impl SessionTurnStore for SqliteTurnStore {
     }
     fn load(&self) -> BoxFuture<'_, Result<Vec<TurnEvent>, String>> {
         Box::pin(SqliteTurnStore::load(self))
+    }
+
+    fn load_for_turn(&self) -> BoxFuture<'_, Result<TurnHistory<TurnEvent>, String>> {
+        Box::pin(self.load_history(true))
     }
 }
 
@@ -135,17 +148,21 @@ impl SessionTurnManager {
             failed: Arc::new(AtomicBool::new(false)),
         };
         let deadline = Instant::now() + config.timeout;
-        let events = tokio::select! { biased;
+        let stored_history = tokio::select! { biased;
             _ = context.cancellation.wait_cancelled() => return Err(SessionTurnError::Turn(TurnError::Cancelled)),
             _ = tokio::time::sleep_until(deadline) => return Err(SessionTurnError::Turn(TurnError::TimedOut)),
-            events = store.load() => events.map_err(SessionTurnError::Storage)?,
+            history = store.load() => history.map_err(SessionTurnError::Storage)?,
         };
-        let history: Vec<_> = events.iter().map(TurnEvent::to_message).collect();
+        let history: Vec<_> = stored_history
+            .messages
+            .iter()
+            .map(TurnEvent::to_message)
+            .collect();
         validate_turn_history(&history, config.max_history_bytes)
             .map_err(SessionTurnError::Turn)?;
         Ok(PreparedSessionTurn {
             store,
-            events,
+            stored_history,
             deadline,
             system_context: None,
             upload_event: None,
@@ -168,7 +185,7 @@ impl SessionTurnManager {
     ) -> Result<TurnOutcome, SessionTurnError> {
         let PreparedSessionTurn {
             store,
-            events,
+            stored_history,
             deadline,
             system_context,
             upload_event,
@@ -203,11 +220,15 @@ impl SessionTurnManager {
                 persistence: &store,
             }
             .run_with_skill_card(
-                events
-                    .iter()
-                    .map(TurnEvent::to_message)
-                    .chain(system_context)
-                    .collect(),
+                TurnHistory {
+                    messages: stored_history
+                        .messages
+                        .iter()
+                        .map(TurnEvent::to_message)
+                        .chain(system_context)
+                        .collect(),
+                    checkpoint: stored_history.checkpoint,
+                },
                 user,
                 request.context,
                 request.sink,
@@ -254,7 +275,7 @@ impl SessionTurnManager {
 }
 pub(crate) struct PreparedSessionTurn {
     store: LeasedStore,
-    events: Vec<TurnEvent>,
+    stored_history: TurnHistory<TurnEvent>,
     deadline: Instant,
     system_context: Option<(serde_json::Value, SkillCard)>,
     pub(crate) upload_event: Option<TurnEvent>,
@@ -291,7 +312,8 @@ impl PreparedSessionTurn {
         max_history_bytes: usize,
     ) -> Result<(), TurnError> {
         let mut history: Vec<_> = self
-            .events
+            .stored_history
+            .messages
             .iter()
             .map(TurnEvent::to_message)
             .chain(
@@ -350,9 +372,10 @@ impl LeasedStore {
         .await
         .map_err(|_| "Turn storage task failed".to_string())?
     }
-    async fn load(&self) -> Result<Vec<TurnEvent>, String> {
+    async fn load(&self) -> Result<TurnHistory<TurnEvent>, String> {
         let store = self.store.clone();
-        self.supervised(async move { store.load().await }).await
+        self.supervised(async move { store.load_for_turn().await })
+            .await
     }
 }
 impl TurnPersistence for LeasedStore {

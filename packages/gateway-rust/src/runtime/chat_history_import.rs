@@ -148,13 +148,13 @@ fn stamp(db: &Connection, session: &str, registered: bool) -> Result<Option<i64>
         .transpose()
 }
 
-struct Checkpoint {
-    first: String,
+pub(super) struct Checkpoint {
+    pub(super) first: String,
     stamp: String,
-    summary: String,
+    pub(super) summary: String,
 }
 
-fn checkpoint(
+pub(super) fn checkpoint(
     db: &Connection,
     owner: &str,
     session: &str,
