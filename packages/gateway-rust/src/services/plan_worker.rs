@@ -83,6 +83,14 @@ impl PlanWorker {
         self.cancel_active(|active| active.owner == owner && active.run == run);
     }
 
+    pub(crate) fn has_active_attempts(&self, owner: &str, run: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .any(|attempt| attempt.owner == owner && attempt.run == run)
+    }
+
     /// Aborts the owner's active attempts and returns whether any were stopped.
     pub fn cancel_owner(&self, owner: &str) -> bool {
         self.cancel_active(|active| active.owner == owner)

@@ -983,6 +983,48 @@ async fn plan_integration_reports_owned_local_review_branch_through_the_binary()
         .join("worktrees/workflows/integration-run/integration");
     std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
     git(&["worktree", "add", worktree.to_str().unwrap(), branch]);
+    for status in ["running", "interrupted"] {
+        db.execute(
+            "UPDATE orchestration_runs SET status=?1 WHERE id='integration-run'",
+            [status],
+        )
+        .unwrap();
+        for (operation, flags, expected) in [
+            (
+                "apply",
+                json!({"allowPartial":true}),
+                format!("run is {status}; wait for it to finish before applying"),
+            ),
+            (
+                "cleanup",
+                json!({"deleteMergedBranches":true}),
+                format!("run is {status}; clean it up once it has finished or been cancelled"),
+            ),
+        ] {
+            let response = client
+                .post(format!(
+                    "{}/api/plan-runs/integration-run/{operation}",
+                    gateway.base
+                ))
+                .bearer_auth(&owner)
+                .json(&flags)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 409);
+            assert_eq!(
+                response.json::<Value>().await.unwrap(),
+                json!({"error":expected})
+            );
+            assert!(worktree.is_dir());
+            assert_eq!(git(&["rev-parse", "HEAD"]), base);
+        }
+    }
+    db.execute(
+        "UPDATE orchestration_runs SET status='passed' WHERE id='integration-run'",
+        [],
+    )
+    .unwrap();
     let review = view().await;
     let files = review["changedFiles"].as_array().unwrap();
     assert_eq!(files.len(), 200);

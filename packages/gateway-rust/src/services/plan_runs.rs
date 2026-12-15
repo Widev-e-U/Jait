@@ -1468,15 +1468,25 @@ impl PlanRunStore<'_> {
         owner: &str,
         run: &str,
     ) -> rusqlite::Result<Option<IntegrationRepository>> {
-        let repo = self
+        Ok(self.integration_run(owner, run)?.map(|(_, repo)| repo))
+    }
+
+    pub(crate) fn integration_run(
+        &self,
+        owner: &str,
+        run: &str,
+    ) -> rusqlite::Result<Option<(String, IntegrationRepository)>> {
+        let row = self
             .0
             .query_row(
-                "SELECT repo_id FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
+                "SELECT status, repo_id FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
                 params![owner, run],
-                |row| row.get::<_, Option<String>>(0),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
             )
             .optional()?;
-        let Some(repo) = repo else { return Ok(None) };
+        let Some((status, repo)) = row else {
+            return Ok(None);
+        };
         let path = match repo {
             Some(id) => RepositoryService::new(self.0)
                 .get(&id)?
@@ -1484,9 +1494,12 @@ impl PlanRunStore<'_> {
                 .map(|repo| std::path::PathBuf::from(repo.local_path)),
             None => None,
         };
-        Ok(Some(path.map_or(
-            IntegrationRepository::Unavailable,
-            IntegrationRepository::Local,
+        Ok(Some((
+            status,
+            path.map_or(
+                IntegrationRepository::Unavailable,
+                IntegrationRepository::Local,
+            ),
         )))
     }
 

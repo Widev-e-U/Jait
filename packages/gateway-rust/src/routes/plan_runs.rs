@@ -363,25 +363,20 @@ async fn apply(
     let run_info = state
         .auth
         .worker()
-        .run(move |db| {
-            let status: Option<String> = db
-                .query_row(
-                    "SELECT status FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
-                    rusqlite::params![&owner, &lookup_id],
-                    |row| row.get(0),
-                )
-                .ok();
-            let repo = PlanRunStore(db).integration_repository(&owner, &lookup_id)?;
-            Ok((status, repo))
-        })
+        .run(move |db| Ok(PlanRunStore(db).integration_run(&owner, &lookup_id)?))
         .await;
     let (status, repo) = match run_info {
-        Ok((Some(status), Some(repo))) => (status, repo),
-        Ok(_) => return response(404, json!({"error": "run not found"})),
+        Ok(Some(row)) => row,
+        Ok(None) => return response(404, json!({"error": "run not found"})),
         Err(_) => return internal_error(),
     };
     let status = status.as_str();
-    if matches!(status, "queued" | "running" | "paused") {
+    if matches!(status, "queued" | "running" | "paused" | "interrupted")
+        || state
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.has_active_attempts(&user.id, &id))
+    {
         return response(
             409,
             json!({"error": format!("run is {status}; wait for it to finish before applying")}),
@@ -444,14 +439,32 @@ async fn cleanup(
     };
     let lookup_id = id.clone();
     let owner = user.id.clone();
-    let repo = match state
+    let (status, repo) = match state
         .auth
         .worker()
-        .run(move |db| Ok(PlanRunStore(db).integration_repository(&owner, &lookup_id)?))
+        .run(move |db| Ok(PlanRunStore(db).integration_run(&owner, &lookup_id)?))
         .await
     {
-        Ok(Some(IntegrationRepository::Local(path))) => path,
-        Ok(Some(IntegrationRepository::Unavailable)) => {
+        Ok(Some(row)) => row,
+        Ok(None) => return response(404, json!({"error": "run not found"})),
+        Err(_) => return internal_error(),
+    };
+    if !matches!(
+        status.as_str(),
+        "passed" | "failed" | "cancelled" | "completed"
+    ) || state
+        .worker
+        .as_ref()
+        .is_some_and(|worker| worker.has_active_attempts(&user.id, &id))
+    {
+        return response(
+            409,
+            json!({"error": format!("run is {status}; clean it up once it has finished or been cancelled")}),
+        );
+    }
+    let repo = match repo {
+        IntegrationRepository::Local(path) => path,
+        IntegrationRepository::Unavailable => {
             return response(
                 409,
                 json!({"error":
@@ -459,8 +472,6 @@ async fn cleanup(
                 }),
             );
         }
-        Ok(None) => return response(404, json!({"error": "run not found"})),
-        Err(_) => return internal_error(),
     };
     match state
         .integration
