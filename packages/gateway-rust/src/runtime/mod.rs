@@ -41,6 +41,7 @@ pub mod chat_terminal;
 pub mod chat_tools;
 pub mod consent_mount;
 pub mod consent_ws;
+mod floorplan_query;
 mod homeassistant;
 pub mod maintenance_mount;
 pub mod mobile_mount;

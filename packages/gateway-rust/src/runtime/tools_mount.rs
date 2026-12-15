@@ -43,6 +43,7 @@ pub(crate) struct InteractiveTools {
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
     pub plan_inspection: super::plan_tools::PlanRunInspection,
+    pub floorplan: Arc<crate::services::floorplan::FloorplanService>,
     pub homeassistant: Arc<super::homeassistant::HomeAssistant>,
     pub team_tools: super::team_chat_mount::TeamTools,
     pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
@@ -57,6 +58,7 @@ impl InteractiveTools {
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
             plan_inspection: Some(self.plan_inspection.clone()),
+            floorplan: Some(self.floorplan.clone()),
             homeassistant: Some(self.homeassistant.clone()),
             team_tools: Some(self.team_tools.clone()),
             terminals: self.chat_terminals.clone(),
@@ -459,8 +461,19 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         .filter(|value| !value.is_null())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let dry_run = options.dry_run;
     match executor.execute(&tool, &input, &context, options).await {
-        Ok(result) => auth::response(200, serde_json::to_value(result).unwrap_or(Value::Null)),
+        Ok(result) => {
+            let include_root = result.ok && !dry_run && tool == super::floorplan_query::NAME;
+            let mut response = serde_json::to_value(result).unwrap_or(Value::Null);
+            if include_root {
+                response["projectRoot"] = json!(super::floorplan_query::project_root_text(
+                    &input,
+                    &context.project_root
+                ));
+            }
+            auth::response(200, response)
+        }
         Err(_) => auth::internal_error(),
     }
 }

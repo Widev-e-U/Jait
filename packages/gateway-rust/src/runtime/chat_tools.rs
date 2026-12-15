@@ -470,6 +470,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(super::plan_tools::definitions().iter().cloned())
+    .chain(std::iter::once(super::floorplan_query::definition()))
     .chain(
         crate::tools::homeassistant_tools::definitions()
             .iter()
@@ -642,6 +643,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub plan_inspection: Option<super::plan_tools::PlanRunInspection>,
+    pub floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
@@ -1028,6 +1030,7 @@ pub(crate) fn project_tools_with_terminals(
         calendar,
         browser_tools,
         plan_inspection,
+        floorplan,
         team_tools,
         homeassistant,
         allowed_tools,
@@ -1095,6 +1098,9 @@ pub(crate) fn project_tools_with_terminals(
         consent_session: consent_session_id.clone(),
         supervised: supervised_team_handoff,
     };
+    if floorplan.is_some() {
+        turn_tools.push(turn_tool(&super::floorplan_query::definition(), ""));
+    }
     if plan_inspection.is_some() {
         turn_tools.extend(
             super::plan_tools::definitions()
@@ -1361,6 +1367,16 @@ pub(crate) fn project_tools_with_terminals(
                             })
                         }),
                     );
+                }
+                if let Some(floorplan) = floorplan {
+                    registry.register(super::floorplan_query::definition(), Rc::new(move |_, input, ctx| {
+                        let floorplan = floorplan.clone();
+                        let input = input.value();
+                        Box::pin(async move {
+                            let result = super::floorplan_query::execute(&floorplan, &input, ctx.capabilities.execution()).await;
+                            Ok(rendered_result(result))
+                        })
+                    }));
                 }
                 if let Some(inspection) = plan_inspection {
                     for definition in super::plan_tools::definitions() {

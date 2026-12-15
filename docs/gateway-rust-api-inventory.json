@@ -999,7 +999,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 2320
+        "line": 2319
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -1021,6 +1021,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
         "packages/gateway-rust/tests/binary_ws_remote_ops.rs"
@@ -2118,6 +2119,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -2144,6 +2146,7 @@
         "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_chat_session_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_project_membership.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -2216,6 +2219,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_code_graph.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_network_security_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -3727,6 +3731,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_agent_github_apps.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_github_app_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
@@ -3795,6 +3800,7 @@
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -3824,6 +3830,7 @@
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_jobs_routes.rs",
         "packages/gateway-rust/tests/binary_mobile_routes.rs",
         "packages/gateway-rust/tests/binary_session_routes.rs",
@@ -4538,6 +4545,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
       "inProcessTests": [],
@@ -4561,6 +4569,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
       "inProcessTests": [],
@@ -4584,6 +4593,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
       "inProcessTests": [],
@@ -5473,6 +5483,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -5549,6 +5560,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -5570,6 +5582,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -5592,6 +5605,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plugins_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
@@ -6681,6 +6695,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -6705,6 +6720,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -6792,6 +6808,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -6898,6 +6915,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_providers_routes.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -7100,6 +7118,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -7124,6 +7143,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -7172,6 +7192,7 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
@@ -7206,6 +7227,7 @@
         "packages/gateway-rust/tests/binary_coverage_100_batch1.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
         "packages/gateway-rust/tests/binary_coverage_90.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_git_routes.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
@@ -7519,6 +7541,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_secrets_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -7546,6 +7569,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_secrets_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -8720,6 +8744,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_skills_discovery.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
@@ -8747,6 +8772,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -8770,6 +8796,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -8796,6 +8823,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -8823,6 +8851,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_terminal.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -8853,6 +8882,7 @@
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch2.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_terminal.rs",
         "packages/gateway-rust/tests/binary_terminals_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
@@ -9016,6 +9046,7 @@
         "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
@@ -9049,6 +9080,7 @@
         "packages/gateway-rust/tests/binary_boot_services.rs",
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch1b.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_misc_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_reminders.rs",
@@ -9416,12 +9448,13 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 76
+        "line": 78
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs",
         "packages/gateway-rust/tests/binary_tool_policy.rs"
@@ -9443,7 +9476,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "line": 77
+        "line": 79
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9521,6 +9554,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_channels_routes.rs",
+        "packages/gateway-rust/tests/binary_floorplan.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs",
         "packages/gateway-rust/tests/binary_thread_routes.rs"
       ],
@@ -9758,7 +9792,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1911
+        "line": 1910
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9903,7 +9937,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1760
+        "line": 1765
       },
       "rustDispatchCandidate": null,
       "binaryTests": [

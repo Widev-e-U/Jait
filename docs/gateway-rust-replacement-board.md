@@ -743,9 +743,13 @@ The TypeScript query service launches the generated command in the map directory
 The Rust map lookup uses the bundled query code with `graph.json` opened through
 a file handle scoped to the selected root. The generated viewer command reads
 its adjacent graph. A differential run matched overview, find, show, path and
-unknown-item output (`01a27a5c-648e-755a-a999-9d2c173c6a88`). The Rust fixture
-and the agent tool mount are pending. Scan and build also need scoped inputs
-and outputs. All four agent tools remain pending in the governed ledger.
+unknown-item output (`01a27a5c-648e-755a-a999-9d2c173c6a88`). Rust exposes
+`floorplan.query` through the interactive tool dispatcher. An explicit
+`projectRoot` must resolve to the chat's authorized local root. The direct
+response includes `projectRoot`; model results carry the query output in their
+message. The binary fixture checks the returned graph and denial of a root
+outside the chat's scope. Scan, build and status still need the same scoping
+review before mounting. All four tools remain pending in the governed ledger.
 [Reference query service](../packages/gateway/src/services/floorplan.ts#L358) ·
 [Native map service](../packages/gateway-rust/src/services/floorplan.rs) ·
 [Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).

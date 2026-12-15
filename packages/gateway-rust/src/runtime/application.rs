@@ -1293,6 +1293,9 @@ impl Application {
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
         let plan_integration =
             super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
+        let floorplan = Arc::new(crate::services::floorplan::FloorplanService::from_env(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateway/skills/floorplan"),
+        ));
         let plan_inspection = super::plan_tools::PlanRunInspection::new(
             auth.worker(),
             consent.clone(),
@@ -1427,6 +1430,7 @@ impl Application {
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
                 .with_plan_inspection(plan_inspection.clone())
+                .with_floorplan(floorplan.clone())
                 .with_team_tools(team_tools.clone())
                 .with_homeassistant(homeassistant.clone())
                 .with_saved_loops(
@@ -1749,6 +1753,7 @@ impl Application {
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
             plan_inspection: plan_inspection.clone(),
+            floorplan: floorplan.clone(),
             homeassistant,
             messenger: messenger_bridge.clone(),
             calendar: calendar_tools.clone(),
@@ -1821,13 +1826,7 @@ impl Application {
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
             .merge(
-                FloorplanRoutes::new(
-                    auth.clone(),
-                    Arc::new(crate::services::floorplan::FloorplanService::from_env(
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("../gateway/skills/floorplan"),
-                    )),
-                )
+                FloorplanRoutes::new(auth.clone(), floorplan)
                 .with_ws_hub(ws_hub.clone())
                 .router(),
             )

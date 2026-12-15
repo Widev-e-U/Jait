@@ -93,6 +93,7 @@ pub struct SettingsChatFactory {
     team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
     plan_inspection: Option<super::plan_tools::PlanRunInspection>,
+    floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
     homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
@@ -206,6 +207,7 @@ impl SettingsChatFactory {
             team_tools: None,
             browser_tools: None,
             plan_inspection: None,
+            floorplan: None,
             homeassistant: None,
             loops: None,
         }
@@ -259,6 +261,14 @@ impl SettingsChatFactory {
 
     pub(crate) fn with_team_tools(mut self, tools: super::team_chat_mount::TeamTools) -> Self {
         self.team_tools = Some(tools);
+        self
+    }
+
+    pub(crate) fn with_floorplan(
+        mut self,
+        floorplan: Arc<crate::services::floorplan::FloorplanService>,
+    ) -> Self {
+        self.floorplan = Some(floorplan);
         self
     }
 
@@ -367,6 +377,7 @@ impl SettingsChatFactory {
                 team_tools: self.team_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 plan_inspection: self.plan_inspection.clone(),
+                floorplan: self.floorplan.clone(),
                 homeassistant: self.homeassistant.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
@@ -758,6 +769,7 @@ impl ChatFactory for SettingsChatFactory {
                     team_tools: self.team_tools.clone(),
                     browser_tools: self.browser_tools.clone(),
                     plan_inspection: self.plan_inspection.clone(),
+                    floorplan: self.floorplan.clone(),
                     homeassistant: self.homeassistant.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
