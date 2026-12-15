@@ -16,6 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::security::scoped_file::ScopedFileRoot;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,6 +32,11 @@ pub const FLOORPLAN_DIR: &str = "floorplan";
 const DATA_START: &str = "<script>window.FLOORPLAN = ";
 const EXPORT_PARTS: [&str; 4] = ["flows", "notes", "recent", "health"];
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+const QUERY_SOURCE: &str = concat!(
+    include_str!("../../../gateway/skills/floorplan/assets/graph-query.js"),
+    "\n",
+    include_str!("../../../gateway/skills/floorplan/assets/query-cli.mjs"),
+);
 const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -286,14 +292,24 @@ impl FloorplanService {
         cwd: &Path,
         timeout: Duration,
     ) -> FloorplanScriptRun {
-        let started = std::time::Instant::now();
-        let spawned = Command::new(&self.node_bin)
+        let mut command = Command::new(&self.node_bin);
+        command
             .arg(script)
             .args(args)
             .current_dir(cwd)
+            .stdin(Stdio::null());
+        self.run_node_command(command, timeout).await
+    }
+
+    async fn run_node_command(
+        &self,
+        mut command: Command,
+        timeout: Duration,
+    ) -> FloorplanScriptRun {
+        let started = std::time::Instant::now();
+        let spawned = command
             .env("FORCE_COLOR", "0")
             .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -387,20 +403,31 @@ impl FloorplanService {
         )
     }
 
-    /// Ask the built map a structured question ("overview", "find", "show",
-    /// "path"). `build.mjs` writes `query.mjs` into the map folder; it reads
-    /// `graph.json` directly, so this needs no model.
+    /// Use the bundled query command with a graph opened beneath the selected project.
     pub async fn query(&self, project_root: &Path, command: &str, args: &[String]) -> String {
-        let paths = self.paths(project_root);
-        let script = paths.map_dir.join("query.mjs");
-        if stat_or_null(&script).await.is_none() {
+        let root = resolve_project_root(project_root);
+        let opened = tokio::task::spawn_blocking(move || {
+            ScopedFileRoot::open(&root)?.open_regular(&Path::new(FLOORPLAN_DIR).join("graph.json"))
+        })
+        .await;
+        let Ok(Ok(graph)) = opened else {
             return String::new();
-        }
-        let mut argv = vec![command.to_string()];
-        argv.extend(args.iter().cloned());
-        self.run_node(&script, &argv, &paths.map_dir, QUERY_TIMEOUT)
-            .await
-            .output
+        };
+        let mut process = Command::new(&self.node_bin);
+        process
+            .args([
+                "--input-type=module",
+                "--eval",
+                QUERY_SOURCE,
+                "--",
+                "-",
+                command,
+            ])
+            .args(args)
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .stdin(Stdio::from(graph));
+        self.run_node_command(process, QUERY_TIMEOUT).await.output
     }
 
     /// Restore the architecture file a plan replaced, if the skill kept one.
@@ -931,6 +958,36 @@ mod tests {
         assert!(encoded.contains("\\u003c"));
         assert!(encoded.contains("\\u2028"));
         assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), value);
+    }
+
+    #[tokio::test]
+    async fn lookup_reads_the_owned_graph_with_the_bundled_command() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/floorplan-query-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        let paths = service().paths(&project);
+        std::fs::create_dir_all(&paths.map_dir).unwrap();
+        let service = service().with_node_bin("node");
+        assert_eq!(service.query(&paths.root, "overview", &[]).await, "");
+        let graph = json!({
+            "project": {"name": "Fixture map"},
+            "nodes": [{"id": "gateway", "label": "Gateway", "kind": "subsystem"}],
+            "files": [],
+            "links": []
+        });
+        std::fs::write(&paths.graph_file, graph.to_string()).unwrap();
+        std::fs::write(
+            paths.map_dir.join("query.mjs"),
+            "// A generated viewer asset.\n",
+        )
+        .unwrap();
+        let output = service.query(&paths.root, "overview", &[]).await;
+        std::fs::remove_dir_all(&paths.root).unwrap();
+        let view: Value =
+            serde_json::from_str(&output).unwrap_or_else(|_| panic!("Invalid overview: {output}"));
+        assert_eq!(view["project"], "Fixture map");
+        assert_eq!(view["systems"][0]["id"], "n:gateway");
+        assert_eq!(view["counts"], json!({"files": 0, "endpoints": 0}));
     }
 
     #[tokio::test]

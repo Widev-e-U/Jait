@@ -739,13 +739,15 @@ belongs to the current project after approval.
 [Model result serializer](../packages/gateway/src/tools/model-result.ts#L66) ·
 [Native registry bridge](../packages/gateway-rust/src/runtime/chat_tools.rs).
 
-The query API runs a generated script from the map directory. The graph lookup
-functions already live in a gateway-owned skill asset. The agent tool needs to
-use those trusted functions with the owned project's graph as data. This keeps
-the lookup within the authorization for a read operation. Scan and build need
-the same project scope for their inputs and outputs. The governed ledger keeps
-all four tools pending until the composed paths have current evidence.
-[Query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+The TypeScript query service launches the generated command in the map directory.
+The Rust map lookup uses the bundled query code with `graph.json` opened through
+a file handle scoped to the selected root. The generated viewer command reads
+its adjacent graph. A differential run matched overview, find, show, path and
+unknown-item output (`01a27a5c-648e-755a-a999-9d2c173c6a88`). The Rust fixture
+and the agent tool mount are pending. Scan and build also need scoped inputs
+and outputs. All four agent tools remain pending in the governed ledger.
+[Reference query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+[Native map service](../packages/gateway-rust/src/services/floorplan.rs) ·
 [Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
 
 ## Preview subscription replay
