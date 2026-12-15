@@ -50,6 +50,11 @@ test('inventory does not turn path references into tested parity claims', () => 
   }
   assert.ok(inventory.clientCandidates.find((candidate) => candidate.path === '/api/providers')?.serverPathReference, 'a query-suffixed client call maps to its route');
   assert.ok(inventory.clientCandidates.every((candidate) => !('status' in candidate)));
+  const installation = inventory.http.find(({ path }) => path === '/api/agents/{}/github-app/installation-url');
+  assert.equal(installation?.method, 'POST');
+  assert.equal(installation?.clientOnly, true);
+  assert.deepEqual(installation.clientFiles, ['apps/web/src/lib/agents-api.ts']);
+  assert.ok(installation.binaryTests.some(({ name }) => name === 'agent_github_app_routes_and_intake_work_through_the_binary'));
 });
 
 test('every HTTP inventory entry has native binary test evidence', () => {

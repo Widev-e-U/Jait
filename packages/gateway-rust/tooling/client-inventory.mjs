@@ -118,6 +118,9 @@ export function reviewClientRequests(sites, table = CLIENT_REQUEST_SITES) {
     const entry = reviewed.get(key);
     if (!entry) throw new Error(`unreviewed non-literal request path in ${key} (${count} call(s))`);
     if (entry.count !== count) throw new Error(`client request site ${key}: reviewed ${entry.count}, found ${count}`);
+    if (entry.expression && !sites.some((site) => site.key === key && site.expression === entry.expression)) {
+      throw new Error(`client request site ${key}: the reviewed endpoint expression changed`);
+    }
   }
   for (const entry of table) {
     if (!counts.has(entry.key)) throw new Error(`client request site ${entry.key} is reviewed but absent`);
@@ -169,7 +172,13 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.readProviderLoginTerminal", count: 1, reason: "loginTerminalUrl builds ${API_URL}/api/providers/{id}/auth/login/terminal/{terminalId} in this file; a ?cursor= query is appended here" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.saveAgentGithubAppManual", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /manual" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.saveGithubIntake", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /intake" },
-  { key: "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /installation-url" },
+  {
+    key: "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation",
+    count: 1,
+    expression: "this.githubAppPath(agentId, '/installation-url')",
+    endpoint: "/api/agents/{}/github-app/installation-url",
+    reason: "githubAppPath builds the agent GitHub App URL; the browser selects installation-url when the gateway advertises stateful installation",
+  },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppSetup", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /setup" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.testAgentGithubApp", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /test" },
   { key: "apps/web/src/lib/agents-api.ts|AgentsApi.verifyAgentGithubApp", count: 1, reason: "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /verify" },

@@ -2069,9 +2069,9 @@ replacement behavior. The governed inventory still needs to record the rows.
 
 ### Client routes without a matching TypeScript registration
 
-The four client-only rows in the mounted API inventory have composed Rust test
-mappings. They remain visible as client contracts without a same-path TypeScript
-registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
+The five client-only rows in the mounted API inventory have composed Rust test
+mappings. The browser, CLI and settings clients use these paths in addition to
+the registered TypeScript API. [Generated inventory](../packages/gateway-rust/docs/api-inventory.md).
 
 | Client path | Reference disposition |
 | --- | --- |
@@ -2079,6 +2079,23 @@ registration on `b2c394ad`. [Generated inventory](../packages/gateway-rust/docs/
 | `POST /api/jait-todos/:id/work` | The Todo UI enables work actions when the repository list response advertises `workActionsAvailable`. TypeScript returns `todos` alone. Retain the Rust work action under the advertised capability. [Todo client](../apps/web/src/components/todo/TodoPage.tsx#L981) · [TypeScript list](../packages/gateway/src/routes/repo-proposals.ts#L157) · [Rust list](../packages/gateway-rust/src/routes/repo_proposals.rs#L217). |
 | `POST /api/jait-todos/:id/start` | The same capability controls the start action. The client sends the current revision, and the composed Rust fixture covers the work and start routes together. [Start client](../apps/web/src/lib/agents-api.ts#L1108) · [Rust fixture](../packages/gateway-rust/tests/binary_repo_proposals_routes.rs). |
 | `GET /api/projects/:id/skill-proposals` | Skill Settings calls project proposal routes directly. The mounted TypeScript inventory has no project proposal route. Retain the Rust owner-scoped client contract and its separate composed evidence. [Web consumer](../apps/web/src/components/settings/SkillProposalReview.tsx#L71) · [Rust fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs). |
+| `POST /api/agents/:agentId/github-app/installation-url` | The GitHub connection UI uses the gateway's installation URL when it advertises `x-jait-github-installation-flow: stateful`. The TypeScript route list exposes the direct installation attachment and lets the client use the GitHub app's installation page. The Rust fixture calls the advertised endpoint after registering the app. [Connection UI](../apps/web/src/components/manager/agent-github-connection.tsx#L186) · [Client request](../apps/web/src/lib/agents-api.ts#L619) · [TypeScript registration](../packages/gateway/src/routes/agent-github-apps.ts#L163) · [Rust fixture](../packages/gateway-rust/tests/binary_agent_github_apps.rs#L296). |
+
+### Additional Rust route candidates
+
+The inventory lists literal Rust router registrations separately from supported
+HTTP method and path pairs. Review the additional candidates by the behavior
+that reaches the client. [Raw candidates](../packages/gateway-rust/docs/api-inventory.json).
+
+| Candidates | Source disposition |
+| --- | --- |
+| `ALL /api/project`, `ALL /api/project/{}`, `ALL /api/projects`, `ALL /api/projects/{}` | Axum mounts one dispatcher per path shape. The inventory includes the specific methods and paths from their dispatch branches. [Current project](../packages/gateway-rust/src/routes/project.rs#L293) · [Projects collection](../packages/gateway-rust/src/routes/projects.rs#L510). |
+| `ALL /api/sessions/{}/state`, `ALL /api/sessions/{}/{}` | The router serves state through its GET and PATCH arms. Its alternate state mount and session wildcard return the session route's 404 response. [Session router](../packages/gateway-rust/src/routes/sessions.rs#L130). |
+| `ALL /api/live-view/{}/websockify`, `ALL /preview/{}/live/{}/websockify`, `ALL /preview/{}/devtools/{}/socket` | Upgrade handlers behind the browser view or DevTools grant. Their mounted contracts appear in the WebSocket inventory. [Rust upgrades](../packages/gateway-rust/src/runtime/ws_transport.rs#L190) · [TypeScript live view](../packages/gateway/src/server.ts#L1183). |
+| `GET` and `DELETE /api/plugins/scan` | Rust retains the normal plugin lookup and deletion behavior for a plugin ID of `scan`. TypeScript only reserves the literal path for POST. [Rust dispatch](../packages/gateway-rust/src/routes/plugins.rs#L52) · [TypeScript plugin routes](../packages/gateway/src/routes/plugins.ts#L32). |
+| `GET` and `POST` of `/api/consent/pending/approve`, `/api/consent/pending/approve-all`, and `/api/consent/pending/reject` | Explicit Axum registrations preserve dispatch for the `pending` ID and action because a static path takes precedence. The same handlers serve the existing authenticated parameterized routes. [Consent router](../packages/gateway-rust/src/routes/consent.rs#L240). |
+| `GET` and `PUT /api/architecture` | The source file implements a draft architecture router. The composed application has no mount for it and the TypeScript route inventory has no architecture endpoint. [Draft router](../packages/gateway-rust/src/routes/architecture.rs#L17) · [Application router](../packages/gateway-rust/src/runtime/application.rs). |
+| `GET /stall`, `POST /chat/completions`, `POST /v1/chat/completions`, `PUT /_matrix/client/v3/rooms/{}/send/m.reaction/{}` | Local test fixtures simulate a slow request, model completions, and a delayed Matrix acknowledgement. Matrix reaction sending is an outbound client operation. [Slow request fixture](../packages/gateway-rust/src/runtime/server.rs#L365) · [Provider fixtures](../packages/gateway-rust/src/routes/git_execution.rs#L2806), [chat fixture](../packages/gateway-rust/src/runtime/chat_application_tests.rs#L145) · [Matrix fixture](../packages/gateway-rust/src/routes/messenger/reactions.rs#L297). |
 
 ### Pre-stream history validation
 

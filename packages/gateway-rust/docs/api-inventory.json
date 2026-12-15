@@ -1,26 +1,26 @@
 {
   "summary": {
-    "httpTotal": 537,
-    "native-tested": 537,
+    "httpTotal": 538,
+    "native-tested": 538,
     "nativeRouteReferencePct": 100,
-    "nativeTested": 737,
-    "nativeTestedDenominator": 737,
+    "nativeTested": 738,
+    "nativeTestedDenominator": 738,
     "nativeTestedPct": 100,
     "wsTotal": 161,
     "wsUpgrades": 6,
     "wsInbound": 48,
     "wsOutboundCandidates": 107,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 292,
-    "clientOnlyRoutes": 4,
-    "rustOnlyRoutes": 27,
+    "clientPathCandidates": 293,
+    "clientOnlyRoutes": 5,
+    "rustOnlyRoutes": 28,
     "clientRequestCalls": 462,
     "clientNonLiteralRequestCalls": 119,
     "clientReviewedRequestSites": 88,
     "backgroundServices": 39,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
-      "native-tested": 537,
+      "native-tested": 538,
       "native-untested": 0,
       "missing": 0
     },
@@ -9419,6 +9419,25 @@
     },
     {
       "method": "POST",
+      "path": "/api/agents/{}/github-app/installation-url",
+      "clientOnly": true,
+      "nodeFiles": [],
+      "clientFiles": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "status": "native-tested",
+      "testPathReference": true,
+      "rustFile": "routes/agent_github_apps.rs",
+      "binaryTests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ],
+      "rustStatus": "native-tested"
+    },
+    {
+      "method": "POST",
       "path": "/api/chat/cancel",
       "clientOnly": true,
       "nodeFiles": [],
@@ -12774,6 +12793,14 @@
       ]
     },
     {
+      "path": "/api/agents/{}/github-app/installation-url",
+      "files": [
+        "apps/web/src/lib/agents-api.ts"
+      ],
+      "serverPathReference": false,
+      "serverRoutes": []
+    },
+    {
       "path": "/api/auth/{}",
       "files": [
         "apps/web/src/lib/sign-in-methods.ts"
@@ -16082,7 +16109,9 @@
     {
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppInstallation",
       "count": 1,
-      "reason": "githubAppPath builds ${API_URL}/api/agents/{id}/github-app in this file, plus /installation-url"
+      "expression": "this.githubAppPath(agentId, '/installation-url')",
+      "endpoint": "/api/agents/{}/github-app/installation-url",
+      "reason": "githubAppPath builds the agent GitHub App URL; the browser selects installation-url when the gateway advertises stateful installation"
     },
     {
       "key": "apps/web/src/lib/agents-api.ts|AgentsApi.startAgentGithubAppSetup",
@@ -16342,6 +16371,7 @@
     "POST /api/jait-todos/{}/work",
     "POST /chat/completions",
     "POST /v1/chat/completions",
+    "PUT /_matrix/client/v3/rooms/{}/send/m.reaction/{}",
     "PUT /api/architecture"
   ]
 }

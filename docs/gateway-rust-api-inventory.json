@@ -984,7 +984,7 @@
     "rustSourceMatches": 385,
     "withoutRustSourceMatch": 37,
     "percentNativeTested": null,
-    "rustOnlyRoutes": 99,
+    "rustOnlyRoutes": 100,
     "clientPathsWithoutNodeRoute": 10,
     "catchAllFallbacksExcluded": 3
   },
@@ -4522,7 +4522,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2685
+        "line": 2692
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4544,7 +4544,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2685
+        "line": 2692
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4566,7 +4566,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2685
+        "line": 2692
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4588,7 +4588,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2707
+        "line": 2714
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4609,7 +4609,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2697
+        "line": 2704
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4631,7 +4631,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2697
+        "line": 2704
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4653,7 +4653,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2697
+        "line": 2704
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4675,7 +4675,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2703
+        "line": 2710
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4696,7 +4696,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2689
+        "line": 2696
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4717,7 +4717,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2689
+        "line": 2696
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4738,7 +4738,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2722
+        "line": 2729
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4757,7 +4757,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2712
+        "line": 2719
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4776,7 +4776,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2721
+        "line": 2728
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4795,7 +4795,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2713
+        "line": 2720
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4817,7 +4817,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2717
+        "line": 2724
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4839,7 +4839,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2693
+        "line": 2700
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4860,7 +4860,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2693
+        "line": 2700
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -4881,7 +4881,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/messenger.rs",
-        "line": 2711
+        "line": 2718
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -10158,6 +10158,12 @@
     }
   ],
   "rustOnly": [
+    {
+      "method": "PUT",
+      "path": "/_matrix/client/v3/rooms/{}/send/m.reaction/{}",
+      "file": "packages/gateway-rust/src/routes/messenger/reactions.rs",
+      "line": 297
+    },
     {
       "method": "POST",
       "path": "/api/agents/{}/github-app/installation-url",
