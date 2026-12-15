@@ -999,7 +999,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 2328
+        "line": 2326
       },
       "rustDispatchCandidate": null,
       "binaryTests": [],
@@ -2505,6 +2505,7 @@
       "rustDispatchCandidate": null,
       "binaryTests": [
         "packages/gateway-rust/tests/binary_git_routes.rs",
+        "packages/gateway-rust/tests/binary_plans_routes.rs",
         "packages/gateway-rust/tests/binary_profiles_and_services.rs",
         "packages/gateway-rust/tests/binary_repos.rs",
         "packages/gateway-rust/tests/binary_state_consent.rs"
@@ -5555,7 +5556,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-        "line": 36
+        "line": 29
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -5578,7 +5579,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-        "line": 37
+        "line": 30
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9795,7 +9796,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1912
+        "line": 1910
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -9940,7 +9941,7 @@
       },
       "rust": {
         "file": "packages/gateway-rust/src/runtime/application.rs",
-        "line": 1767
+        "line": 1768
       },
       "rustDispatchCandidate": null,
       "binaryTests": [
@@ -10484,49 +10485,49 @@
       "method": "GET",
       "path": "/api/plan-runs/{}",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 42
+      "line": 35
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/apply",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 44
+      "line": 37
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/cancel",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 50
+      "line": 43
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/cleanup",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 45
+      "line": 38
     },
     {
       "method": "GET",
       "path": "/api/plan-runs/{}/integration",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 43
+      "line": 36
     },
     {
       "method": "POST",
       "path": "/api/plan-runs/{}/resume",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 51
+      "line": 44
     },
     {
       "method": "GET",
       "path": "/api/plan-runs/{}/tasks/{}/attempts",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 46
+      "line": 39
     },
     {
       "method": "POST",
       "path": "/api/plan-templates/{}/instantiate",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 38
+      "line": 31
     },
     {
       "method": "GET|PATCH|DELETE",
@@ -10544,7 +10545,7 @@
       "method": "POST",
       "path": "/api/plans/{}/runs",
       "file": "packages/gateway-rust/src/routes/plan_runs.rs",
-      "line": 35
+      "line": 28
     },
     {
       "method": "POST",
