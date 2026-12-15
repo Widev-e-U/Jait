@@ -1648,9 +1648,23 @@ impl Application {
             .map_err(std::io::Error::other)?;
         email_routes.calendar = Some(calendar.clone());
         let email = email_routes.email.clone();
+        let profile_launcher: Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> =
+            Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher);
+        // Keep explicit command overrides paired. Private setup shares the pinned
+        // local engine, never an ambient Docker context or a project mount.
+        #[cfg(unix)]
+        let profile_launcher = match &managed_preview {
+            Some(config)
+                if !std::env::var("JAIT_BROWSER_PROFILE_SETUP_CMD")
+                    .is_ok_and(|cmd| !cmd.trim().is_empty()) =>
+            {
+                config.profile_launcher()
+            }
+            _ => profile_launcher,
+        };
         let browser_profiles = Arc::new(crate::routes::browser_profiles::BrowserProfileState::new(
             crate::services::browser_profiles::BrowserProfiles::new(&state_dir),
-            Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher),
+            profile_launcher,
         ));
         let live_view_ports = crate::routes::preview_proxy::PreviewPortRegistry::with_profiles(
             browser_profiles.clone(),

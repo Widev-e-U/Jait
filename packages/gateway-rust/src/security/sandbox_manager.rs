@@ -62,7 +62,7 @@ impl SandboxKind {
             Self::Windows => ("Windows", "jait-windows-sb-", "Windows VM", 1.0),
         }
     }
-    fn image(self) -> &'static str {
+    pub(crate) fn image(self) -> &'static str {
         match self {
             Self::Browser => "jait/sandbox-browser:recovery-v3",
             Self::LinuxDesktop => "jait/sandbox-linux-desktop:latest",

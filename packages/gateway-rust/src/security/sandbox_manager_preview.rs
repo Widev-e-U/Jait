@@ -202,6 +202,35 @@ impl PreviewBrowserLauncher {
         self.host.run_docker(argv, timeout_ms).await
     }
 
+    #[cfg(unix)]
+    pub(crate) async fn inspect_profile(
+        &self,
+        name: &str,
+        attempt: &str,
+    ) -> Result<Option<(String, Option<NonZeroU16>)>> {
+        let Some(report) = self
+            .inspect(name)
+            .await?
+            .filter(|r| r.matches_attempt(name, attempt))
+        else {
+            return Ok(None);
+        };
+        let port = report
+            .running
+            .then(|| report.loopback_port(6080, 1))
+            .flatten();
+        Ok(Some((report.id, port)))
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn wait_for_profile(port: NonZeroU16) -> Result<()> {
+        SandboxManager::wait_browser_ready(
+            |target: PreviewBrowserProbe, timeout| Box::pin(target.ready(timeout)),
+            PreviewBrowserProbe::novnc(port),
+        )
+        .await
+    }
+
     async fn inspect(&self, reference: &str) -> Result<Option<ContainerInspect>> {
         let response = self
             .run(
@@ -337,18 +366,20 @@ impl ContainerInspect {
             && self.attempt.as_deref() == Some(attempt)
     }
 
-    fn loopback_ports(&self) -> Option<PreviewPorts> {
+    fn loopback_port(&self, port: u16, expected: usize) -> Option<NonZeroU16> {
         let ports = self.ports.as_ref()?;
-        if ports.values().filter(|binding| binding.is_some()).count() != PUBLISHED_PORTS.len() {
+        if ports.values().filter(|binding| binding.is_some()).count() != expected {
             return None;
         }
-        let lookup = |port| {
-            let [binding] = ports.get(&format!("{port}/tcp"))?.as_deref()? else {
-                return None;
-            };
-            (binding.host_ip == Ipv4Addr::LOCALHOST).then(|| binding.host_port.parse().ok())?
+        let [binding] = ports.get(&format!("{port}/tcp"))?.as_deref()? else {
+            return None;
         };
-        let [novnc, vnc, cdp] = PUBLISHED_PORTS.map(lookup);
+        (binding.host_ip == Ipv4Addr::LOCALHOST).then(|| binding.host_port.parse().ok())?
+    }
+
+    fn loopback_ports(&self) -> Option<PreviewPorts> {
+        let [novnc, vnc, cdp] =
+            PUBLISHED_PORTS.map(|port| self.loopback_port(port, PUBLISHED_PORTS.len()));
         let (novnc, vnc, cdp) = (novnc?, vnc?, cdp?);
         (novnc != vnc && novnc != cdp && vnc != cdp).then_some(PreviewPorts { novnc, vnc, cdp })
     }

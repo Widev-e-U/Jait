@@ -559,6 +559,16 @@ mod unix_impl {
     }
 
     impl ManagedPreviewConfig {
+        pub(crate) fn profile_launcher(
+            &self,
+        ) -> Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> {
+            Arc::new(super::super::preview_docker::DockerProfileLauncher::new(
+                self.docker.clone(),
+                self.launcher.clone(),
+                std::env::var("JAIT_MAX_BROWSER_SANDBOXES").ok().as_deref(),
+            ))
+        }
+
         pub(crate) fn new(
             state_dir: &Path,
             executable: &Path,

@@ -50,7 +50,7 @@ impl Gateway {
                     && value["event"] == "gateway.ready"
                 {
                     let _ = tx.send(value["address"].as_str().unwrap_or("").to_owned());
-                    return;
+                    // Keep draining stdout so shutdown can emit its final event.
                 }
             }
         });
@@ -405,6 +405,173 @@ async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binar
         "test-profile-box"
     );
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_the_binary() {
+    // All HTTP requests reach the production composition without setup command overrides.
+    let mut gateway = Gateway::start(&[
+        (
+            "JAIT_RUST_PREVIEW_DOCKER_EXECUTABLE",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fake-profile-docker.py"
+            )
+            .to_owned(),
+        ),
+        (
+            "JAIT_RUST_PREVIEW_DOCKER_SOCKET",
+            "/run/jait-profiles-fixture.sock".to_owned(),
+        ),
+        ("JAIT_MAX_BROWSER_SANDBOXES", "1".into()),
+    ]);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .unwrap();
+    let (alice, bob) = register_two_users(&client, &gateway.base).await;
+    let url = format!("{}/api/browser-profiles", gateway.base);
+    let post = |user: &str, body: Value| client.post(&url).bearer_auth(user).json(&body).send();
+    let created: Value = post(&alice, json!({"action":"create","name":"Personal"}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = &created["profiles"][0]["id"];
+    let open = |store: bool| post(&alice, json!({"action":"open","id":id,"store":store}));
+    let close = || post(&alice, json!({"action":"close","id":id}));
+
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = http.local_addr().unwrap().port();
+    std::fs::write(gateway.directory.join("port"), port.to_string()).unwrap();
+    let probes = Arc::new(AtomicUsize::new(0));
+    let count = probes.clone();
+    let viewer = tokio::spawn(async move {
+        let app = axum::Router::new().route(
+            "/vnc_lite.html",
+            axum::routing::get(move || async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                "ready"
+            }),
+        );
+        axum::serve(http, app).await.unwrap();
+    });
+    let scenario = |value: &str| {
+        std::fs::write(gateway.directory.join("scenario"), value).unwrap();
+        std::fs::write(gateway.directory.join("operations"), "").unwrap();
+    };
+    let ops = || std::fs::read_to_string(gateway.directory.join("operations")).unwrap();
+    let lease = gateway.directory.join("lease");
+    for (mode, expected) in [
+        ("full", "info\nps\n"),
+        ("collision", "info\nps\nimage\ncreate\ninspect\n"),
+        ("lost", "info\nps\nimage\ncreate\ninspect\nrm\n"),
+        (
+            "public",
+            "info\nps\nimage\ncreate\ninspect\nstart\ninspect\nrm\n",
+        ),
+        (
+            "debugger",
+            "info\nps\nimage\ncreate\ninspect\nstart\ninspect\nrm\n",
+        ),
+    ] {
+        scenario(mode);
+        let response = open(false).await.unwrap();
+        assert_eq!(response.status(), 503, "{mode}");
+        assert_eq!(ops(), expected, "{mode}");
+        assert_eq!(lease.exists(), mode == "collision", "{mode}");
+        let snapshot: Value = client
+            .get(&url)
+            .bearer_auth(&alice)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(snapshot["setup"].is_null());
+        assert!(snapshot["profiles"][0].get("busy").is_none());
+    }
+    assert_eq!(probes.load(Ordering::SeqCst), 0);
+    scenario("store");
+    let opened: Value = open(true)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        ops(),
+        "info\nps\nimage\ncreate\ninspect\nstart\ninspect\ninspect\n"
+    );
+    assert_eq!(opened["profiles"][0]["busy"], "private");
+    assert_eq!(
+        opened["setup"],
+        json!({
+            "id": id, "source": format!("/noVNC/vnc_lite.html?path=api/live-view/{port}/websockify"),
+        })
+    );
+    assert_eq!(probes.load(Ordering::SeqCst), 1);
+    let first: Value = serde_json::from_slice(&std::fs::read(&lease).unwrap()).unwrap();
+    assert_eq!(
+        post(&bob, json!({"action":"close","id":id}))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert!(lease.exists());
+    scenario("stop-failed");
+    assert_eq!(close().await.unwrap().status(), 503);
+    assert_eq!(open(false).await.unwrap().status(), 409);
+    assert_eq!(ops(), "stop\n");
+    assert!(lease.exists());
+    scenario("settings");
+    let closed: Value = close()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(closed["setup"].is_null());
+    assert!(closed["profiles"][0].get("busy").is_none());
+    assert!(!lease.exists());
+    assert_eq!(open(false).await.unwrap().status(), 200);
+    let second: Value = serde_json::from_slice(&std::fs::read(&lease).unwrap()).unwrap();
+    assert_eq!(first["name"], second["name"]);
+    assert_ne!(first["attempt"], second["attempt"]);
+    assert_eq!(probes.load(Ordering::SeqCst), 2);
+    scenario("shutdown");
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &gateway.child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(status) = gateway.child.try_wait().unwrap() {
+                assert!(status.success(), "gateway shutdown failed: {status}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("graceful gateway shutdown");
+    assert_eq!(ops(), "stop\n");
+    assert!(!lease.exists());
+    viewer.abort();
 }
 
 #[tokio::test]

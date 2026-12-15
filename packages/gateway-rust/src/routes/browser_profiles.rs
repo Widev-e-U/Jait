@@ -26,10 +26,11 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone, Debug)]
 pub struct StartedProfileBrowser {
     pub container_name: String,
+    /// The Docker launcher pins teardown to the immutable launch ID.
+    pub stop_id: String,
     pub novnc_port: u16,
 }
 
-#[derive(Clone, Debug)]
 pub struct StartProfileBrowserRequest {
     pub profile_key: String,
     pub viewer_token: String,
@@ -89,6 +90,7 @@ impl ProfileBrowserLauncher for EnvOrUnavailableProfileLauncher {
                 .filter(|p| *p > 0)
                 .ok_or_else(|| "Missing novncPort".to_owned())?;
             Ok(StartedProfileBrowser {
+                stop_id: container_name.clone(),
                 container_name,
                 novnc_port,
             })
@@ -123,18 +125,15 @@ impl ProfileBrowserLauncher for EnvOrUnavailableProfileLauncher {
     }
 }
 
-struct ViewerRecord {
-    owner: String,
-    token: String,
-    container_name: String,
-}
-
 struct ActiveSetupSession {
     id: String,
     port: u16,
+    token: String,
     container_name: String,
+    stop_id: String,
     lease: Arc<ProfileLease>,
     timeout_handle: tokio::task::AbortHandle,
+    closing: tokio::sync::Mutex<()>,
 }
 
 // Hold the reservation until the session is published, even across launcher awaits.
@@ -155,8 +154,8 @@ impl Drop for Opening<'_> {
 pub struct BrowserProfileState {
     pub profiles: BrowserProfiles,
     launcher: Arc<dyn ProfileBrowserLauncher>,
-    viewers: Mutex<HashMap<u16, ViewerRecord>>,
-    sessions: Arc<Mutex<HashMap<String, ActiveSetupSession>>>,
+    sessions: Mutex<HashMap<String, Arc<ActiveSetupSession>>>,
+    closed: tokio::sync::RwLock<bool>,
     opening: Mutex<HashSet<String>>,
 }
 
@@ -165,93 +164,202 @@ impl BrowserProfileState {
         Self {
             profiles,
             launcher,
-            viewers: Mutex::new(HashMap::new()),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Mutex::new(HashMap::new()),
+            closed: tokio::sync::RwLock::new(false),
             opening: Mutex::new(HashSet::new()),
         }
     }
 
-    // Check owner and credential from the same setup, even across port reuse.
+    // The viewer and its owning session share a single publication/removal point.
     pub(crate) fn viewer_credentials(&self, port: u16) -> Option<(String, String)> {
-        self.viewers
+        self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&port)
-            .map(|v| (v.owner.clone(), v.token.clone()))
+            .iter()
+            .find(|(_, s)| s.port == port)
+            .map(|(owner, s)| (owner.clone(), s.token.clone()))
     }
 
     pub fn private_browser_owner(&self, port: u16) -> Option<String> {
-        self.viewers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&port)
-            .map(|v| v.owner.clone())
+        self.viewer_credentials(port).map(|(owner, _)| owner)
     }
 
     pub fn private_viewer_token(&self, port: u16) -> Option<String> {
-        self.viewers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&port)
-            .map(|v| v.token.clone())
+        self.viewer_credentials(port).map(|(_, token)| token)
     }
 
     pub fn private_browser_containers(&self) -> Vec<String> {
-        self.viewers
+        self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .map(|v| v.container_name.clone())
+            .map(|s| s.container_name.clone())
             .collect()
     }
 
-    async fn close_session(&self, owner: &str, expected_id: Option<&str>) -> Result<(), String> {
-        let removed = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            match sessions.get(owner) {
-                Some(s) if expected_id.is_none_or(|id| s.id == id) => sessions.remove(owner),
-                _ => None,
+    async fn open_session(
+        self: &Arc<Self>,
+        owner: String,
+        id: String,
+        store: bool,
+    ) -> Result<(), ProfileError> {
+        // Once admitted, launch must finish even if the request goes away. Keep
+        // the owner and lease until either publication or compensating teardown.
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let state = self.clone();
+        tokio::spawn(async move {
+            let closed = state.closed.read().await;
+            if *closed || send.is_closed() {
+                return;
             }
-        };
-        let Some(session) = removed else {
-            return Ok(());
-        };
-        // Keep session, viewer and lease until stop succeeds, so a failed stop
-        // leaves the profile busy and closable again. The spawn keeps cleanup
-        // running even if the client disconnects.
-        let launcher = self.launcher.clone();
-        let sessions = self.sessions.clone();
-        let owner_owned = owner.to_owned();
-        let port = session.port;
-        let result = tokio::spawn(async move {
-            let result = launcher.stop(session.container_name.clone()).await;
-            match &result {
-                Ok(()) => {
-                    // Expiry runs inside the timer itself. Aborting it would cancel cleanup.
-                    if Some(session.timeout_handle.id()) != tokio::task::try_id() {
-                        session.timeout_handle.abort();
+            match state.start_session(&owner, id, store).await {
+                Err(error) => {
+                    let _ = send.send(Err(error));
+                }
+                Ok(session) => {
+                    if send.send(Ok(())).is_err() {
+                        let _ = state.close_active(owner, session).await;
                     }
-                    session.lease.release();
-                }
-                Err(_) => {
-                    let mut sessions = sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    sessions.entry(owner_owned).or_insert_with(|| session);
                 }
             }
-            result
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-        if result.is_ok() {
-            let mut viewers = self.viewers.lock().unwrap_or_else(|e| e.into_inner());
-            if viewers.get(&port).is_some_and(|v| v.owner == owner) {
-                viewers.remove(&port);
-            }
-        }
-        result
+        });
+        receive
+            .await
+            .map_err(|_| ProfileError::Io("Browser launch interrupted".into()))?
     }
 
-    pub async fn shutdown(&self) {
+    async fn start_session(
+        self: &Arc<Self>,
+        owner: &str,
+        id: String,
+        store: bool,
+    ) -> Result<Arc<ActiveSetupSession>, ProfileError> {
+        {
+            let mut opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            if self
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(owner)
+                || !opening.insert(owner.to_owned())
+            {
+                return Err(ProfileError::Conflict(
+                    "Finish the open setup first.".into(),
+                ));
+            }
+        }
+        let _reservation = Opening {
+            owners: &self.opening,
+            owner,
+        };
+        let lease = self
+            .profiles
+            .acquire(owner, ProfileUse::Private, Some(&id))?
+            .ok_or_else(|| ProfileError::Conflict("Profile not found.".into()))?;
+        let mut token_bytes = [0u8; 32];
+        getrandom::fill(&mut token_bytes).map_err(|e| ProfileError::Io(e.to_string()))?;
+        let token = hex::encode(token_bytes);
+        let started = self
+            .launcher
+            .start(StartProfileBrowserRequest {
+                profile_key: lease.key.clone(),
+                viewer_token: token.clone(),
+                setup: if store { "store" } else { "settings" },
+            })
+            .await
+            .map_err(ProfileError::Io)?;
+        let port = started.novnc_port;
+        {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if !sessions.values().any(|session| session.port == port) {
+                let state = Arc::downgrade(self);
+                let timeout_owner = owner.to_owned();
+                let session = Arc::new_cyclic(|weak: &std::sync::Weak<ActiveSetupSession>| {
+                    let timeout_session = weak.clone();
+                    let timeout_handle = tokio::spawn(async move {
+                        tokio::time::sleep(SETUP_TIMEOUT).await;
+                        if let (Some(state), Some(session)) =
+                            (state.upgrade(), timeout_session.upgrade())
+                        {
+                            let _ = state.close_active(timeout_owner, session).await;
+                        }
+                    })
+                    .abort_handle();
+                    ActiveSetupSession {
+                        id,
+                        port,
+                        token,
+                        container_name: started.container_name,
+                        stop_id: started.stop_id,
+                        lease: Arc::new(lease),
+                        timeout_handle,
+                        closing: tokio::sync::Mutex::new(()),
+                    }
+                });
+                sessions.insert(owner.to_owned(), session.clone());
+                return Ok(session);
+            }
+        }
+        let _ = self.launcher.stop(started.stop_id).await;
+        Err(ProfileError::Io(
+            "Browser viewer port already in use".into(),
+        ))
+    }
+
+    async fn close_session(
+        self: &Arc<Self>,
+        owner: &str,
+        expected_id: Option<&str>,
+    ) -> Result<(), String> {
+        let session = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(owner)
+            .filter(|s| expected_id.is_none_or(|id| s.id == id))
+            .cloned();
+        if let Some(session) = session {
+            self.close_active(owner.to_owned(), session).await?;
+        }
+        Ok(())
+    }
+
+    async fn close_active(
+        self: &Arc<Self>,
+        owner: String,
+        session: Arc<ActiveSetupSession>,
+    ) -> Result<(), String> {
+        let state = self.clone();
+        let caller = tokio::task::try_id();
+        tokio::spawn(async move {
+            // Keep the reservation, viewer and lease through a failed stop.
+            // A late close must never act on the next launch of the same profile.
+            let _closing = session.closing.lock().await;
+            if !state
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&owner)
+                .is_some_and(|active| Arc::ptr_eq(active, &session))
+            {
+                return Ok(());
+            }
+            state.launcher.stop(session.stop_id.clone()).await?;
+            if Some(session.timeout_handle.id()) != caller {
+                session.timeout_handle.abort();
+            }
+            let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.remove(&owner);
+            session.lease.release();
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn shutdown(self: &Arc<Self>) {
+        // Drain admitted launches before taking the snapshot.
+        *self.closed.write().await = true;
         let owners: Vec<String> = self
             .sessions
             .lock()
@@ -260,7 +368,9 @@ impl BrowserProfileState {
             .cloned()
             .collect();
         for owner in owners {
-            let _ = self.close_session(&owner, None).await;
+            if self.close_session(&owner, None).await.is_err() {
+                eprintln!("Private browser shutdown could not confirm stop");
+            }
         }
     }
 }
@@ -442,112 +552,15 @@ async fn post_profiles(
             }
         }
         ParsedAction::Open { id, store } => {
-            {
-                let mut opening = routes
-                    .state
-                    .opening
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                let has_session = routes
-                    .state
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .contains_key(&owner);
-                if opening.contains(&owner) || has_session {
-                    return no_store_json(409, json!({ "error": "Finish the open setup first." }));
-                }
-                opening.insert(owner.clone());
-            }
-            let _reservation = Opening {
-                owners: &routes.state.opening,
-                owner: &owner,
-            };
-            let lease = match routes
-                .state
-                .profiles
-                .acquire(&owner, ProfileUse::Private, Some(&id))
-            {
-                Ok(Some(lease)) => Arc::new(lease),
-                Ok(None) => {
-                    return no_store_json(409, json!({ "error": "Profile not found." }));
-                }
-                Err(ProfileError::Conflict(msg)) => {
-                    return no_store_json(409, json!({ "error": msg }));
-                }
-                Err(ProfileError::Io(_)) => {
-                    return no_store_json(
+            if let Err(error) = routes.state.open_session(owner.clone(), id, store).await {
+                return match error {
+                    ProfileError::Conflict(msg) => no_store_json(409, json!({ "error": msg })),
+                    ProfileError::Io(_) => no_store_json(
                         503,
                         json!({ "error": "Browser unavailable. Check the gateway container runtime and try again." }),
-                    );
-                }
-            };
-            let mut token_bytes = [0u8; 32];
-            if getrandom::fill(&mut token_bytes).is_err() {
-                lease.release();
-                return no_store_json(
-                    503,
-                    json!({ "error": "Browser unavailable. Check the gateway container runtime and try again." }),
-                );
+                    ),
+                };
             }
-            let viewer_token = hex::encode(token_bytes);
-            let started = routes
-                .state
-                .launcher
-                .start(StartProfileBrowserRequest {
-                    profile_key: lease.key.clone(),
-                    viewer_token: viewer_token.clone(),
-                    setup: if store { "store" } else { "settings" },
-                })
-                .await;
-            let started = match started {
-                Ok(s) => s,
-                Err(_) => {
-                    lease.release();
-                    return no_store_json(
-                        503,
-                        json!({ "error": "Browser unavailable. Check the gateway container runtime and try again." }),
-                    );
-                }
-            };
-            let timeout_state = routes.state.clone();
-            let timeout_owner = owner.clone();
-            let timeout_id = id.clone();
-            let timeout_handle = tokio::spawn(async move {
-                tokio::time::sleep(SETUP_TIMEOUT).await;
-                let _ = timeout_state
-                    .close_session(&timeout_owner, Some(&timeout_id))
-                    .await;
-            })
-            .abort_handle();
-            routes
-                .state
-                .viewers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    started.novnc_port,
-                    ViewerRecord {
-                        owner: owner.clone(),
-                        token: viewer_token,
-                        container_name: started.container_name.clone(),
-                    },
-                );
-            routes
-                .state
-                .sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    owner.clone(),
-                    ActiveSetupSession {
-                        id,
-                        port: started.novnc_port,
-                        container_name: started.container_name,
-                        lease,
-                        timeout_handle,
-                    },
-                );
         }
     }
     match build_response(&routes.state, &owner) {
@@ -614,23 +627,18 @@ mod tests {
             rx.await.unwrap();
             expiry.close_session("alice", None).await.unwrap();
         });
-        state.viewers.lock().unwrap().insert(
-            6080,
-            ViewerRecord {
-                owner: "alice".into(),
-                token: "test".into(),
-                container_name: "private".into(),
-            },
-        );
         state.sessions.lock().unwrap().insert(
             "alice".into(),
-            ActiveSetupSession {
+            Arc::new(ActiveSetupSession {
                 id: id.clone(),
                 port: 6080,
+                token: "test".into(),
                 container_name: "private".into(),
+                stop_id: "private".into(),
                 lease,
                 timeout_handle: timer.abort_handle(),
-            },
+                closing: tokio::sync::Mutex::new(()),
+            }),
         );
         tx.send(()).unwrap();
         timer.await.unwrap();
@@ -688,24 +696,19 @@ mod tests {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let state = Arc::new(BrowserProfileState::new(profiles, launcher.clone()));
-        state.viewers.lock().unwrap().insert(
-            6081,
-            ViewerRecord {
-                owner: "alice".into(),
-                token: "test".into(),
-                container_name: "private".into(),
-            },
-        );
         let timer = tokio::spawn(async {});
         state.sessions.lock().unwrap().insert(
             "alice".into(),
-            ActiveSetupSession {
+            Arc::new(ActiveSetupSession {
                 id: id.clone(),
                 port: 6081,
+                token: "test".into(),
                 container_name: "private".into(),
+                stop_id: "private".into(),
                 lease,
                 timeout_handle: timer.abort_handle(),
-            },
+                closing: tokio::sync::Mutex::new(()),
+            }),
         );
         assert!(state.close_session("alice", None).await.is_err());
         assert_eq!(state.private_viewer_token(6081).as_deref(), Some("test"));
