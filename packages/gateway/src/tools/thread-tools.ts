@@ -1,4 +1,5 @@
 import { agentHaltedBody } from "../services/agent-control.js";
+import { sleep } from "../lib/small-utils.js";
 import { existsSync } from "node:fs";
 import type { WsEventType } from "@jait/shared";
 import type { AppConfig } from "../config.js";
@@ -222,10 +223,6 @@ function normalizeTimeoutMs(timeoutMinutes: number | undefined, defaultMinutes: 
     : defaultMinutes;
   if (minutes === undefined || minutes <= 0) return undefined;
   return Math.max(1, Math.floor(minutes * 60_000));
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function shouldGenerateSchedulerThreadTitle(title: unknown): boolean {

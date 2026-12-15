@@ -1,4 +1,5 @@
 import { getStateDirectory } from "../state-directory.js";
+import { parsePositiveInteger } from "../lib/small-utils.js";
 /**
  * DiskJanitor — reclaims disk that Jait allocates but never frees.
  *
@@ -91,11 +92,6 @@ const consoleLogger: DiskJanitorLogger = {
 function parseBoolean(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) return fallback;
   return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
-
-function parsePositiveInteger(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function parseDaysMs(value: string | undefined, fallbackMs: number): number {

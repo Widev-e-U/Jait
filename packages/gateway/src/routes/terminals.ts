@@ -5,6 +5,7 @@
  */
 
 import type { FastifyInstance } from "fastify";
+import { escapeRegExp } from "../lib/small-utils.js";
 import type { AppConfig } from "../config.js";
 import { loadConfig } from "../config.js";
 import { requireAuth } from "../security/http-auth.js";
@@ -30,10 +31,6 @@ import { tmpdir } from "node:os";
 function stripAnsi(s: string): string {
   // eslint-disable-next-line no-control-regex
   return s.replace(/\x1B(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, "");
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function isPowerShellShell(shell: string): boolean {

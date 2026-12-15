@@ -1,4 +1,5 @@
 import { getStateDirectory } from "./state-directory.js";
+import { parsePositiveInteger } from "./lib/small-utils.js";
 // Must be the very first import — patches globalThis.crypto before jose loads
 import "./crypto-polyfill.js";
 import { BrowserWorkflowService } from "./services/browser-workflows.js";
@@ -142,10 +143,7 @@ async function withCatalogueBudget<T>(
 }
 
 function parsePositiveIntegerEnv(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return parsePositiveInteger(process.env[name], fallback);
 }
 
 /**

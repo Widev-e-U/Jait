@@ -1,4 +1,5 @@
 import { getStateDirectory } from "../../state-directory.js";
+import { asRecordOrEmpty } from "../../lib/small-utils.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -51,12 +52,6 @@ export interface CodeGraphServiceOptions {
   runner?: GraphifyRunner;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
 function firstString(record: Record<string, unknown>, keys: string[]): string | undefined {
   for (const key of keys) {
     const value = record[key];
@@ -80,7 +75,7 @@ function firstNumber(record: Record<string, unknown>, keys: string[]): number | 
 
 function edgeEndpoint(value: unknown): string | undefined {
   if (typeof value === "string" || typeof value === "number") return String(value);
-  return firstString(asRecord(value), ["id", "key", "name"]);
+  return firstString(asRecordOrEmpty(value), ["id", "key", "name"]);
 }
 
 function normalizeConfidence(value: unknown): CodeGraphConfidence {
@@ -138,7 +133,7 @@ function missingIndex(projectRoot: string): CodeGraphIndex {
 }
 
 function parseGraph(raw: unknown): ParsedGraph {
-  const graph = asRecord(raw) as RawGraph;
+  const graph = asRecordOrEmpty(raw) as RawGraph;
   const rawNodes = Array.isArray(graph.nodes) ? graph.nodes : [];
   const rawEdges = Array.isArray(graph.links)
     ? graph.links
@@ -149,7 +144,7 @@ function parseGraph(raw: unknown): ParsedGraph {
   const nodes: CodeGraphNode[] = [];
   const nodeById = new Map<string, CodeGraphNode>();
   for (const value of rawNodes) {
-    const record = asRecord(value);
+    const record = asRecordOrEmpty(value);
     const id = firstString(record, ["id", "key", "name"]);
     if (!id || nodeById.has(id)) continue;
     const label = firstString(record, ["label", "name", "title"]) ?? id;
@@ -172,7 +167,7 @@ function parseGraph(raw: unknown): ParsedGraph {
 
   const edges: CodeGraphEdge[] = [];
   for (const [index, value] of rawEdges.entries()) {
-    const record = asRecord(value);
+    const record = asRecordOrEmpty(value);
     const source = edgeEndpoint(record["source"]);
     const target = edgeEndpoint(record["target"]);
     if (!source || !target || !nodeById.has(source) || !nodeById.has(target)) continue;

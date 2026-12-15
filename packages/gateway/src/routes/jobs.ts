@@ -56,6 +56,9 @@ function normalizeToolName(name: string): string {
   return `${trimmed.slice(0, firstUnderscore)}.${trimmed.slice(firstUnderscore + 1)}`;
 }
 
+// NOTE: deliberately array-inclusive (unlike lib/small-utils isRecord),
+// because the value feeds payload shaping / an approval hash where
+// array inputs must keep their current exact semantics.
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }

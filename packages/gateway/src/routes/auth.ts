@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { asRecordOrNull } from "../lib/small-utils.js";
 import type { AppConfig } from "../config.js";
 import type { UserService, ThemeMode, SttProvider, ChatProvider, ReasoningEffort, ChatStreamingAction, ModelPinRecord, ModelRecentRecord } from "../services/users.js";
 import { REASONING_EFFORT_VALUES } from "../services/users.js";
@@ -36,11 +37,6 @@ const STT_PROVIDER_VALUES = new Set<SttProvider>(["wyoming", "whisper", "gpt", "
 // Default composer action while the agent is streaming (Settings → General).
 export const CHAT_STREAMING_ACTION_VALUES = new Set<string>(["steer", "queue", "thread"]);
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object") return null;
-  return value as Record<string, unknown>;
-}
-
 function sanitizeApiKeys(input: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(input)) {
@@ -63,7 +59,7 @@ function sanitizeModelPins(
   const out: Array<ModelPinRecord | ModelRecentRecord> = [];
   const seen = new Set<string>();
   for (const entry of input) {
-    const record = asRecord(entry);
+    const record = asRecordOrNull(entry);
     if (!record) continue;
     const provider = typeof record.provider === "string" ? record.provider.trim() : "";
     const modelId = typeof record.modelId === "string" ? record.modelId.trim() : "";
@@ -239,7 +235,7 @@ export function registerAuthRoutes(
       patch.theme = body.theme as ThemeMode;
     }
 
-    const apiKeysInput = asRecord(body.api_keys);
+    const apiKeysInput = asRecordOrNull(body.api_keys);
     if (apiKeysInput) {
       patch.apiKeys = sanitizeApiKeys(apiKeysInput);
     }

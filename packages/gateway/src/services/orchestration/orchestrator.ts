@@ -6,6 +6,7 @@
  * re-runs them on its own.
  */
 import { ORCHESTRATION_LIMITS } from "@jait/shared";
+import { errorMessage } from "../../lib/small-utils.js";
 import type {
   AgentTaskReport,
   OrchestrationAttemptView,
@@ -281,10 +282,6 @@ const TIMEOUT_REASON = "attempt timed out; outcome unknown, not retried automati
 const HALT_REASON = "stopped by agent halt; outcome unknown, not retried automatically";
 const SHUTDOWN_REASON = "gateway shutting down; outcome unknown, not retried automatically";
 const RESTART_REASON = "gateway restarted before the attempt finished; outcome unknown, not retried automatically";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 const MAX_LISTED_PATHS = 20;
 

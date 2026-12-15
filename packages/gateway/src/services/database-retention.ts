@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from "../db/index.js";
+import { parsePositiveInteger } from "../lib/small-utils.js";
 import { limitUtf8, serializeBoundedJson } from "../lib/bounded-json.js";
 import { serializePersistedToolCalls } from "../lib/persisted-tool-calls.js";
 
@@ -107,11 +108,6 @@ const consoleLogger: RetentionLogger = {
 function parseBoolean(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) return fallback;
   return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
-
-function parsePositiveInteger(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function parseOptionalDays(value: string | undefined, fallback: number | null): number | null {

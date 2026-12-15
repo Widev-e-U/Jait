@@ -21,6 +21,7 @@
  * is progress, not a loop.
  */
 import { createHash } from "node:crypto";
+import { asRecordOrNull } from "../lib/small-utils.js";
 import type { TodoItem } from "./core/todo.js";
 
 /** Structural view of a tracked execution, as the monitor reports it. */
@@ -85,12 +86,6 @@ export function isExecutionPoll(toolName: string, args: unknown): boolean {
 
 function hashOutput(output: string): string {
   return createHash("sha256").update(output).digest("hex").slice(0, 16);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
 }
 
 function commandFromData(data: Record<string, unknown>, tool: string): string {
@@ -169,7 +164,7 @@ export class WorkLedger {
   recordToolResult(input: {
     tool: string; data?: unknown; args?: unknown; round: number;
   }): TrackedExecution | null {
-    const data = asRecord(input.data);
+    const data = asRecordOrNull(input.data);
     if (!data) return null;
     const terminalId = typeof data.terminalId === "string" ? data.terminalId : "";
     const executionId = typeof data.executionId === "string" ? data.executionId : "";

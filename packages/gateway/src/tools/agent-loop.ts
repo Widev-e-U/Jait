@@ -1,4 +1,5 @@
 import { cachedModelContextWindow } from "../providers/model-fetchers.js";
+import { sleepUntilAborted } from "../lib/small-utils.js";
 import { contextRejection, effectiveContextWindow, modelContextKey, observedModelContext, rememberModelContext } from "../services/model-context-limit.js";
 import { fitRequestContext, isContextCheckpoint } from "./request-context.js";
 import { isToolDisabled, toolPolicyNames } from "./tool-names.js";
@@ -2173,20 +2174,6 @@ async function executeOneToolCall(opts: ExecuteOneOptions): Promise<{
       name: tc.function.name,
     },
   };
-}
-
-/** Sleep that resolves early when `signal` aborts, so cancels aren't held up by backoff. */
-function sleepUntilAborted(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    signal?.addEventListener("abort", finish, { once: true });
-  });
 }
 
 /**

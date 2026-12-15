@@ -1,4 +1,5 @@
 import { browserProfiles, BrowserProfileRequest } from "../services/browser-profiles.js";
+import { parsePositiveInteger } from "../lib/small-utils.js";
 import type {
   Surface,
   SurfaceStartInput,
@@ -895,7 +896,7 @@ export async function launchLocalBrowser<T>(
   chromium: { launch: (options: Record<string, unknown>) => Promise<T> },
   headless = true,
 ): Promise<T> {
-  const launchTimeoutMs = parsePositiveIntegerEnv(
+  const launchTimeoutMs = parsePositiveInteger(
     process.env["BROWSER_LAUNCH_TIMEOUT_MS"],
     DEFAULT_BROWSER_LAUNCH_TIMEOUT_MS,
   );
@@ -1005,9 +1006,9 @@ async function createInProcessPlaywrightDriver(
   };
   const events: BrowserRuntimeEvent[] = [];
   const consoleGuard = createConsoleFloodGuard({
-    windowMs: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_WINDOW_MS"], CONSOLE_FLOOD_WINDOW_MS),
-    threshold: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_THRESHOLD"], CONSOLE_FLOOD_THRESHOLD),
-    cooldownMs: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_COOLDOWN_MS"], CONSOLE_FLOOD_COOLDOWN_MS),
+    windowMs: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_WINDOW_MS"], CONSOLE_FLOOD_WINDOW_MS),
+    threshold: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_THRESHOLD"], CONSOLE_FLOOD_THRESHOLD),
+    cooldownMs: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_COOLDOWN_MS"], CONSOLE_FLOOD_COOLDOWN_MS),
   });
 
   const instrumentedPages = new WeakSet<object>();
@@ -1452,15 +1453,15 @@ async function createNodeBridgePlaywrightDriver(
 ): Promise<BrowserDriver> {
   const nodeBinary = process.env["BROWSER_NODE_BINARY"]?.trim() || "node";
   const scriptPath = resolveNodeBridgeScriptPath();
-  const launchTimeoutMs = parsePositiveIntegerEnv(
+  const launchTimeoutMs = parsePositiveInteger(
     process.env["BROWSER_LAUNCH_TIMEOUT_MS"],
     DEFAULT_BROWSER_LAUNCH_TIMEOUT_MS,
   );
-  const readyTimeoutMs = parsePositiveIntegerEnv(
+  const readyTimeoutMs = parsePositiveInteger(
     process.env["BROWSER_NODE_BRIDGE_READY_TIMEOUT_MS"],
     Math.max(DEFAULT_NODE_BRIDGE_READY_TIMEOUT_MS, launchTimeoutMs + 15_000),
   );
-  const commandTimeoutMs = parsePositiveIntegerEnv(
+  const commandTimeoutMs = parsePositiveInteger(
     process.env["BROWSER_NODE_BRIDGE_COMMAND_TIMEOUT_MS"],
     DEFAULT_NODE_BRIDGE_COMMAND_TIMEOUT_MS,
   );
@@ -1502,9 +1503,9 @@ async function createNodeBridgePlaywrightDriver(
   const pending = new Map<number, PendingRequest>();
   const events: BrowserRuntimeEvent[] = [];
   const consoleGuard = createConsoleFloodGuard({
-    windowMs: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_WINDOW_MS"], CONSOLE_FLOOD_WINDOW_MS),
-    threshold: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_THRESHOLD"], CONSOLE_FLOOD_THRESHOLD),
-    cooldownMs: parsePositiveIntegerEnv(process.env["BROWSER_CONSOLE_FLOOD_COOLDOWN_MS"], CONSOLE_FLOOD_COOLDOWN_MS),
+    windowMs: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_WINDOW_MS"], CONSOLE_FLOOD_WINDOW_MS),
+    threshold: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_THRESHOLD"], CONSOLE_FLOOD_THRESHOLD),
+    cooldownMs: parsePositiveInteger(process.env["BROWSER_CONSOLE_FLOOD_COOLDOWN_MS"], CONSOLE_FLOOD_COOLDOWN_MS),
   });
   let nextId = 1;
   let stopped = false;
@@ -1810,13 +1811,6 @@ function resolveNodeBridgeScriptPath(): string {
   throw new Error(
     `Unable to locate Playwright node bridge script. Looked in: ${candidates.join(", ")}`,
   );
-}
-
-function parsePositiveIntegerEnv(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return parsed;
 }
 
 function buildBrowserLaunchStrategies(headless: boolean, timeoutMs: number): BrowserLaunchStrategy[] {

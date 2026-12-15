@@ -1,5 +1,6 @@
 import type { ToolCallInfo } from '@/components/chat/tool-call-card'
 import { normalizeToolName } from './tool-call-body'
+import { asRecordOrUndefined } from '@/lib/record'
 
 interface AgentReport {
   status?: string
@@ -32,11 +33,6 @@ const acpOperations = new Map([
 ])
 const collaborationTools = new Set(['agent', ...acpOperations.values()])
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown> : undefined
-}
-
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
@@ -54,7 +50,7 @@ function collaborationTool(call: ToolCallInfo, result: Record<string, unknown> |
 }
 
 export function isCodexCollaborationCall(call: ToolCallInfo): boolean {
-  return collaborationTool(call, asRecord(call.result?.data)) !== undefined
+  return collaborationTool(call, asRecordOrUndefined(call.result?.data)) !== undefined
 }
 
 export function getCodexAgentStates(...sources: Array<Record<string, unknown> | undefined>): Map<string, AgentReport> {
@@ -66,10 +62,10 @@ export function getCodexAgentStates(...sources: Array<Record<string, unknown> | 
         if (typeof id === 'string' && id && !agents.has(id)) agents.set(id, {})
       }
     }
-    const states = asRecord(data?.agentsStates ?? data?.agents_states)
+    const states = asRecordOrUndefined(data?.agentsStates ?? data?.agents_states)
     for (const [id, value] of Object.entries(states ?? {})) {
       if (!id) continue
-      const state = asRecord(value)
+      const state = asRecordOrUndefined(value)
       const previous = agents.get(id)
       agents.set(id, {
         status: text(state?.status) ?? previous?.status,
@@ -94,7 +90,7 @@ export function collectCodexSubAgents(calls: ToolCallInfo[]): CodexSubAgentActiv
     // Leave tool approvals and explicit child transcripts with their own cards.
     if (call.detailsDeferred || call.approvalRequestId || parentIds.has(call.callId)
       || (call.parentCallId && callIds.has(call.parentCallId))) continue
-    const result = asRecord(call.result?.data)
+    const result = asRecordOrUndefined(call.result?.data)
     const tool = collaborationTool(call, result)
     if (!tool) continue
 

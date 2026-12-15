@@ -3,6 +3,7 @@
  * limits. Deterministic and free of I/O. Invalid plans never reach the scheduler.
  */
 import { isJaitBackend, JAIT_BACKENDS, ORCHESTRATION_LIMITS, WORKFLOW_TOOL_NAMES } from "@jait/shared";
+import { isRecord } from "../../lib/small-utils.js";
 import type { ResolvedAgentWorker, TaskWorker, VerificationCheck, VerificationGate } from "@jait/shared/types";
 import { readJsonSchema } from "./json-schema-lite.js";
 import {
@@ -78,10 +79,6 @@ const MAX_COMMAND = 2000;
 const MAX_GATE_TIMEOUT_SECONDS = 3600;
 
 type Issues = PlanGraphIssue[];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function addIssue(issues: Issues, code: PlanGraphIssueCode, taskId: string | null, message: string): void {
   issues.push({ code, taskId, message });

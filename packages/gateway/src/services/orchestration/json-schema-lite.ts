@@ -4,6 +4,7 @@
  * subset up front, so an unknown keyword is an error rather than silently ignored.
  */
 import type { WorkflowJsonSchema } from "@jait/shared/types";
+import { isRecord } from "../../lib/small-utils.js";
 
 const TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
 const KEYWORDS = new Set([
@@ -14,10 +15,6 @@ const MAX_DEPTH = 8;
 const MAX_NODES = 200;
 const MAX_ENUM = 50;
 const MAX_ERRORS = 20;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The schema in canonical form, or an error message when it is outside the subset. */
 export function readJsonSchema(raw: unknown): { ok: true; schema: WorkflowJsonSchema } | { ok: false; reason: string } {

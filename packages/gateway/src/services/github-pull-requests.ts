@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { asRecordOrEmpty } from "../lib/small-utils.js";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -224,16 +225,12 @@ function runGh(
   });
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? value as Record<string, unknown> : {};
-}
-
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
 function actor(value: unknown): PullRequestActor | null {
-  const raw = asRecord(value);
+  const raw = asRecordOrEmpty(value);
   const login = asString(raw.login).trim();
   if (!login) return null;
   const name = asString(raw.name).trim();
@@ -250,7 +247,7 @@ function state(value: unknown): PullRequestState {
 function labels(value: unknown): PullRequestLabel[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     return { name: asString(raw.name), color: asString(raw.color) };
   }).filter((label) => label.name);
 }
@@ -258,7 +255,7 @@ function labels(value: unknown): PullRequestLabel[] {
 function checks(value: unknown): PullRequestCheck[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     return {
       name: asString(raw.name) || asString(raw.context) || "Check",
       status: asString(raw.status) || asString(raw.state),
@@ -269,7 +266,7 @@ function checks(value: unknown): PullRequestCheck[] {
 }
 
 function summary(value: unknown): PullRequestSummary {
-  const raw = asRecord(value);
+  const raw = asRecordOrEmpty(value);
   return {
     number: Number(raw.number ?? 0),
     title: asString(raw.title),
@@ -294,7 +291,7 @@ function summary(value: unknown): PullRequestSummary {
 function comments(value: unknown): PullRequestComment[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     return {
       id: asString(raw.id),
       author: actor(raw.author),
@@ -308,7 +305,7 @@ function comments(value: unknown): PullRequestComment[] {
 function reviews(value: unknown): PullRequestReview[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     return {
       id: asString(raw.id),
       author: actor(raw.author),
@@ -322,7 +319,7 @@ function reviews(value: unknown): PullRequestReview[] {
 function commits(value: unknown): PullRequestCommit[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     const rawAuthors = Array.isArray(raw.authors) ? raw.authors : [];
     return {
       oid: asString(raw.oid),
@@ -336,7 +333,7 @@ function commits(value: unknown): PullRequestCommit[] {
 function files(value: unknown): PullRequestFile[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
-    const raw = asRecord(item);
+    const raw = asRecordOrEmpty(item);
     return {
       path: asString(raw.path),
       additions: Number(raw.additions ?? 0),
@@ -396,7 +393,7 @@ export class GitHubPullRequestService {
     const result = await this.runner([
       "pr", "view", String(number), "--repo", repo, "--json", DETAIL_FIELDS,
     ]);
-    const parsed = asRecord(JSON.parse(result.stdout || "{}"));
+    const parsed = asRecordOrEmpty(JSON.parse(result.stdout || "{}"));
     return {
       ...summary(parsed),
       body: asString(parsed.body),
@@ -691,7 +688,7 @@ export class GitHubPullRequestService {
     const view = await this.runner([
       "pr", "view", String(number), "--repo", repo, "--json", "headRepository",
     ]);
-    const rawHeadUrl = asString(asRecord(asRecord(JSON.parse(view.stdout)).headRepository).url);
+    const rawHeadUrl = asString(asRecordOrEmpty(asRecordOrEmpty(JSON.parse(view.stdout)).headRepository).url);
     const headUrl = sanitizeHttpsRemote(rawHeadUrl);
     if (!headUrl) {
       throw new Error("Could not determine the pull request branch repository.");
