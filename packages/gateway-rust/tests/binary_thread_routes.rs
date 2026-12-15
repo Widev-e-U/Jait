@@ -1864,6 +1864,8 @@ async fn recorded_model() -> (
 
 #[tokio::test]
 async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat() {
+    let summary =
+        "[conversation-summary]\nPreserved setup from the earlier turn.\n[/conversation-summary]";
     let (base, mut requests, model) = recorded_model().await;
     let mut gateway = Gateway::start();
     let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
@@ -1891,7 +1893,8 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute(
             "INSERT INTO messages(id,session_id,role,content,created_at)
-            VALUES('old-human',?1,'user','First request','2024-01-01T00:00:00Z'),
+            VALUES('old-summarized',?1,'user','Superseded setup','2023-12-31T23:59:59Z'),
+            ('old-human',?1,'user','First request','2024-01-01T00:00:00Z'),
             ('old-card',?1,'assistant','Previous answer','2024-01-01T00:00:01Z'),
             ('old-notice',?1,'system','Display only notice','2024-01-01T00:00:02Z')",
             [id],
@@ -1899,6 +1902,11 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
         .unwrap();
         db.execute("UPDATE messages SET tool_calls=? WHERE id='old-card'",
             [json!([{"tool":"file.read","callId":"prior-call","args":{"path":"missing.txt"},"ok":true,"output":"historical tool response"}]).to_string()]).unwrap();
+        assert_eq!(db.execute(
+            "INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+             SELECT id,user_id,'old-human','old-human',?2 FROM sessions WHERE id=?1",
+            rusqlite::params![id, json!({"summary": summary, "summarizedPrompts": 1}).to_string()],
+        ).unwrap(), 1);
     }
     let report = |mode: &str| {
         let result = history(mode);
@@ -1912,7 +1920,7 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
         serde_json::from_str::<Value>(&stdout).unwrap()
     };
     let check = report("--check-node-history");
-    assert_eq!(check["messages"], 3);
+    assert_eq!(check["messages"], 4);
     assert_eq!(check["applied"], false);
     assert_eq!(report("--import-node-history")["sessions"], 1);
     assert_eq!(report("--import-node-history")["alreadyNative"], 1);
@@ -1943,12 +1951,21 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
     ] {
         assert!(sent.contains(text), "missing {text}");
     }
+    assert!(
+        captured["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| { message["role"] == "system" && message["content"] == summary }),
+        "the imported checkpoint must be sent to the model"
+    );
+    assert!(!sent.contains("Superseded setup"));
     assert!(!sent.contains("Display only notice"));
     assert!(requests.try_recv().is_err());
     let db =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
-    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE session_id=?1 AND id IN ('old-human','old-card','old-notice')",[id],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE session_id=?1 AND id IN ('old-summarized','old-human','old-card','old-notice')",[id],|r|r.get::<_,i64>(0)).unwrap(),4);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM messages WHERE session_id=?1 AND content='Direct answer'",
