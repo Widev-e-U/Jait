@@ -123,8 +123,8 @@ export function registerSessionRoutes(
         return reply.status(403).send({ error: "NODE_FORBIDDEN", details: "The selected node does not belong to this user" });
       }
     }
-    const runtimeMode = body["runtimeMode"];
-    let session = sessionService.create({
+    const runtimeMode = (body["chat"] as { runtimeMode?: unknown } | undefined)?.runtimeMode;
+    let session = sessionService.createChat({
       runtimeMode: runtimeMode === "supervised" || runtimeMode === "full-access" ? runtimeMode : undefined,
       userId: authUser.id,
       projectId,

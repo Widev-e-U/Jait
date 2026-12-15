@@ -1386,29 +1386,29 @@ impl McpBearerAuth {
         }
         let scope = grant.clone();
         let default_root = self.project_root.clone();
-        let allowed = self
+        let (allowed, attachments) = self
             .auth
             .with_database(move |db| {
-                use crate::services::{projects, sessions::SessionService, users::UserService};
+                use crate::services::{sessions::SessionService, users::UserService};
                 let Some(session) = SessionService::new(db)
                     .get(&scope.session, Some(&scope.owner))?
                     .filter(|s| s.status.as_deref() == Some("active"))
                 else {
-                    return Ok(false);
+                    return Ok((false, false));
                 };
                 let root = session
                     .project_path
                     .as_deref()
                     .map(std::path::Path::new)
                     .unwrap_or(default_root.as_path());
-                Ok(session.project_id == scope.scope.project_id
+                let allowed = session.project_id == scope.scope.project_id
                     && root == std::path::Path::new(&scope.scope.project_root)
                     && UserService::new(db).find_by_id(&scope.owner)?.is_some()
-                    && projects::local_execution_allowed(
-                        db,
-                        &scope.owner,
-                        session.project_id.as_deref(),
-                    )?)
+                    && session.allows_local_execution(db, &scope.owner)?;
+                let uploads = allowed
+                    && scope.attachments
+                    && super::chat_attachments::available(db, &scope.session)?;
+                Ok((allowed, uploads))
             })
             .await
             .map_err(|_| internal_error())?;
@@ -1421,6 +1421,7 @@ impl McpBearerAuth {
             project_root: Some(grant.scope.project_root.clone()),
             question_resume: Some(grant.scope),
             acp_terminal: grant.terminal,
+            acp_attachments: attachments,
             acp_revoked: Some(grant.revoked),
             ..Default::default()
         })
@@ -1494,9 +1495,7 @@ struct ProjectMcpTools {
     project_root: std::path::PathBuf,
     auth: crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
-    messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
-    calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    services: super::tools_mount::InteractiveTools,
     questions: crate::services::input_requests::UserQuestionService,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
@@ -1530,18 +1529,25 @@ impl ProjectMcpTools {
         auth: crate::routes::auth::AuthState,
         consent: crate::security::consent_manager::ConsentManager,
         project_root: std::path::PathBuf,
-        messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
-        calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
-        chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+        services: super::tools_mount::InteractiveTools,
         questions: crate::services::input_requests::UserQuestionService,
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
-                    "file.read" | "file.list" | "file.stat" | "jait.catalog" | "jait.link"
-                    | "tools.list" | "tools.search" | "decision.evaluate" | "calendar_list"
-                    | "calendar_events" => "read",
+                    "file.read"
+                    | "file.list"
+                    | "file.stat"
+                    | "jait.catalog"
+                    | "jait.link"
+                    | "tools.list"
+                    | "tools.search"
+                    | "decision.evaluate"
+                    | "calendar_list"
+                    | "calendar_events"
+                    | "chat.attachment.list"
+                    | "chat.attachment.read" => "read",
                     "terminal.run" => "execute",
                     "user.ask" => "low",
                     name if name.starts_with("messenger.") => "read",
@@ -1562,9 +1568,7 @@ impl ProjectMcpTools {
             project_root,
             auth,
             consent,
-            messenger,
-            calendar,
-            chat_terminals,
+            services,
             questions,
             descriptors,
         })
@@ -1586,10 +1590,16 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 .descriptors
                 .iter()
                 .filter(|tool| {
+                    if tool.name.starts_with("chat.attachment.")
+                        && (ctx.session_id.is_none() || ctx.session_id_inferred)
+                    {
+                        return false;
+                    }
                     ctx.acp_revoked.is_none()
-                        || super::acp_mcp::admits_tool(
+                        || super::acp_mcp::session_tool(
                             &tool.name,
-                            ctx.acp_terminal && self.chat_terminals.is_some(),
+                            ctx.acp_terminal && self.services.chat_terminals.is_some(),
+                            ctx.acp_attachments,
                         )
                 })
                 .filter(|tool| !crate::tools::tool_names::is_tool_disabled(&tool.name, &disabled))
@@ -1614,10 +1624,13 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolOutcome, String>> {
         Box::pin(async move {
             if self.get(name).is_none()
+                || (name.starts_with("chat.attachment.")
+                    && (ctx.session_id.is_none() || ctx.session_id_inferred))
                 || (ctx.acp_revoked.is_some()
-                    && !super::acp_mcp::admits_tool(
+                    && !super::acp_mcp::session_tool(
                         name,
-                        ctx.acp_terminal && self.chat_terminals.is_some(),
+                        ctx.acp_terminal && self.services.chat_terminals.is_some(),
+                        ctx.acp_attachments,
                     ))
             {
                 return Err(format!("Unknown tool: {name}"));
@@ -1638,6 +1651,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .and_then(|scope| scope.project_id.clone())
                         .ok_or("Missing ACP project")?,
                 )
+            } else if ctx.acp_revoked.is_some() && name.starts_with("chat.attachment.") {
+                ctx.question_resume
+                    .as_ref()
+                    .and_then(|scope| scope.project_id.clone())
             } else {
                 None
             };
@@ -1651,11 +1668,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .get(&lookup, Some(&owner))?
                         .filter(|session| session.status.as_deref() == Some("active"));
                     match session {
-                        Some(session) => Ok(crate::services::projects::local_execution_allowed(
-                            db,
-                            &owner,
-                            session.project_id.as_deref(),
-                        )?),
+                        Some(session) => Ok(session.allows_local_execution(db, &owner)?),
                         None => Ok(false),
                     }
                 })
@@ -1706,22 +1719,17 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
-                    decision_db: Some(self.auth.worker()),
-                    messenger: Some(self.messenger.clone()),
-                    calendar: Some(self.calendar.clone()),
-                    terminals: self.chat_terminals.clone(),
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
-                    ..Default::default()
+                    ..self.services.options(&self.auth)
                 },
             )?;
-            std::sync::Arc::get_mut(&mut executor)
-                .expect("new MCP executor")
-                .set_effect_authority(super::chat_tools::project_session_authority(
-                    self.auth.clone(),
-                    self.project_root.clone(),
-                    pinned_project,
-                ));
+            super::chat_tools::enforce_project_authority(
+                &mut executor,
+                self.auth.clone(),
+                self.project_root.clone(),
+                pinned_project,
+            );
             use crate::security::consent_executor::ExecutionOrigin;
             let context = crate::security::consent_executor::ToolExecutionContext {
                 user_id,
@@ -1769,9 +1777,7 @@ pub(crate) fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
-    messenger: std::sync::Arc<crate::services::messenger_bridge::MessengerBridge>,
-    calendar: std::sync::Arc<crate::tools::calendar::CalendarTools>,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    services: super::tools_mount::InteractiveTools,
     (questions, acp): (
         crate::services::input_requests::UserQuestionService,
         super::acp_mcp::Grants,
@@ -1783,9 +1789,7 @@ pub(crate) fn mcp_routes(
                 auth.clone(),
                 consent,
                 project_root.clone(),
-                messenger,
-                calendar,
-                chat_terminals,
+                services,
                 questions,
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {

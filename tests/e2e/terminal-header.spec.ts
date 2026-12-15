@@ -24,6 +24,17 @@ test.describe('mobile terminal header', () => {
     expect(rightEdge).toBeLessThanOrEqual(320)
     expect(await picker.getByText('d02f6b82').evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true)
 
+    const pickerBox = (await picker.boundingBox())!
+    const pickerCenterY = pickerBox.y + pickerBox.height / 2
+    const iconCenters = await picker.locator('svg').evaluateAll((icons) => icons.map((icon) => {
+      const { top, height } = icon.getBoundingClientRect()
+      return top + height / 2
+    }))
+    expect(iconCenters).toHaveLength(2)
+    for (const centerY of iconCenters) {
+      expect(Math.abs(centerY - pickerCenterY)).toBeLessThan(1)
+    }
+
     await picker.tap()
     await expect(page.getByRole('menuitemradio', { name: /d02f6b82.*Waiting/ })).toHaveAttribute('aria-checked', 'true')
     await page.getByRole('menuitemradio', { name: /b3e20ac4.*Waiting/ }).tap()

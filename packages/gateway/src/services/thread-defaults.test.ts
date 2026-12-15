@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { normalizeReasoningEffort, parseSessionTurnSelection, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers } from "./thread-defaults.js";
+import { normalizeReasoningEffort, parseSessionTurnSelection, resolveChatSelection, resolveThreadSelectionDefaults, sessionTurnSelectionDiffers } from "./thread-defaults.js";
 import type { SessionStateService } from "./session-state.js";
 import type { UserService, UserSettingsRecord } from "./users.js";
 
@@ -41,14 +41,14 @@ function makeSessionState(state: Record<string, unknown>): SessionStateService {
   } as unknown as SessionStateService;
 }
 
-describe("resolveThreadSelectionDefaults", () => {
+describe("resolveChatSelection", () => {
   it("returns empty defaults when given no context at all", () => {
-    expect(resolveThreadSelectionDefaults({})).toEqual({ providerId: undefined });
+    expect(resolveChatSelection({})).toEqual({ providerId: undefined });
   });
 
   it("never falls back to the account's default provider", () => {
     const userService = makeUserService("claude-code");
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       userService,
@@ -66,7 +66,7 @@ describe("resolveThreadSelectionDefaults", () => {
 
   it("never falls back to the account's default provider when there is no session", () => {
     const userService = makeUserService("codex");
-    const result = resolveThreadSelectionDefaults({ userId: "user-1", userService });
+    const result = resolveChatSelection({ userId: "user-1", userService });
 
     expect(result.providerId).toBeUndefined();
     expect(result.model).toBeUndefined();
@@ -74,7 +74,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("returns the provider the user recorded on this chat", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       userService: makeUserService("claude-code"),
@@ -85,19 +85,19 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("trims the recorded provider and treats whitespace as unselected", () => {
-    expect(resolveThreadSelectionDefaults({
+    expect(resolveChatSelection({
       sessionId: "session-1",
       sessionState: makeSessionState({ "chat.provider": "  codex  " }),
     }).providerId).toBe("codex");
 
-    expect(resolveThreadSelectionDefaults({
+    expect(resolveChatSelection({
       sessionId: "session-1",
       sessionState: makeSessionState({ "chat.provider": "   " }),
     }).providerId).toBeUndefined();
   });
 
   it("does not consult session state when sessionState service is missing", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       userService: makeUserService("codex"),
@@ -107,8 +107,15 @@ describe("resolveThreadSelectionDefaults", () => {
     expect(result.model).toBeUndefined();
   });
 
+  it("omits chat access from thread defaults", () => {
+    const sessionState = makeSessionState({ "chat.provider": "codex", "chat.providerRuntimeMode": "supervised" });
+    const defaults = resolveThreadSelectionDefaults({ sessionId: "origin", sessionState });
+    expect(defaults.providerId).toBe("codex");
+    expect(defaults).not.toHaveProperty("runtimeMode");
+  });
+
   it("resolves runtimeMode when set to a supported value", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -124,7 +131,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("ignores unrecognized runtimeMode values", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -136,7 +143,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("picks the model remembered for this chat's own provider", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -156,7 +163,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("reports no model when the chat only remembers one for a different provider", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       userService: makeUserService("jait"),
@@ -176,7 +183,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("returns no model when the matching cliModels entry is empty or the wrong type", () => {
-    const empty = resolveThreadSelectionDefaults({
+    const empty = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -186,7 +193,7 @@ describe("resolveThreadSelectionDefaults", () => {
     });
     expect(empty.model).toBeUndefined();
 
-    const nonObject = resolveThreadSelectionDefaults({
+    const nonObject = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -198,7 +205,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("does not return a model when no provider is resolved", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       sessionId: "session-1",
       sessionState: makeSessionState({
         "chat.cliModels": { codex: "gpt-5-codex" },
@@ -220,7 +227,7 @@ describe("resolveThreadSelectionDefaults", () => {
       },
     } as unknown as SessionStateService;
 
-    resolveThreadSelectionDefaults({
+    resolveChatSelection({
       userId: "user-1",
       sessionId: "  session-7  ",
       userService: makeUserService("codex"),
@@ -231,7 +238,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("inherits the chat's reasoning effort so a spawned thread runs at the same level", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -244,7 +251,7 @@ describe("resolveThreadSelectionDefaults", () => {
   });
 
   it("drops a malformed reasoning effort instead of passing it to the CLI", () => {
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -273,10 +280,10 @@ describe("parseSessionTurnSelection / sessionTurnSelectionDiffers", () => {
     expect(sessionTurnSelectionDiffers({ ...stored, model: null }, { model: null })).toBe(false);
   });
 
-  it("detects provider, model, effort and runtime changes, and drops malformed values", () => {
+  it("detects provider, model and effort changes, and drops malformed values", () => {
     expect(sessionTurnSelectionDiffers(stored, { model: "other-model" })).toBe(true);
     expect(sessionTurnSelectionDiffers(stored, { reasoningEffort: "low" })).toBe(true);
-    expect(sessionTurnSelectionDiffers(stored, { runtimeMode: "full-access" })).toBe(true);
+    expect(parseSessionTurnSelection({ runtimeMode: "supervised" })).toEqual({});
     // Malformed effort normalizes to the provider-default marker (null);
     // blank provider and unknown runtime mode are dropped entirely.
     expect(parseSessionTurnSelection({ providerId: "  ", reasoningEffort: "has space", runtimeMode: "yolo" })).toEqual({ reasoningEffort: null });

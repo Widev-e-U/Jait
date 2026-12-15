@@ -1,7 +1,7 @@
 import { getInternalChatRequestHeaders } from "../services/internal-chat-request.js";
 import type { LightMyRequestResponse } from "fastify";
 import { signAuthToken } from "../security/http-auth.js";
-import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { resolveChatSelection } from "../services/thread-defaults.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ProjectMessageToolDeps } from "./project-message-tool.js";
 import { waitForChatAcceptance } from "./project-chat-tool.js";
@@ -98,7 +98,7 @@ export function createChatControlTool(deps: Pick<ProjectMessageToolDeps, "sessio
         return { ok: false, message: "That chat is running a turn. Use steer to redirect it, queue to run after it, or stop first.", data: { ...base, accepted: false } };
       }
       // Only the selection the user made in the target chat is used.
-      const selection = resolveThreadSelectionDefaults({ sessionId, sessionState: deps.sessionState });
+      const selection = resolveChatSelection({ sessionId, sessionState: deps.sessionState });
       if (!selection.providerId) return { ok: false, message: "That chat has no recorded provider selection; open it and choose one first.", data: { ...base, accepted: false } };
       if (context.signal?.aborted) return { ok: false, message: "Submission was cancelled before it started.", data: { ...base, accepted: false } };
       try {

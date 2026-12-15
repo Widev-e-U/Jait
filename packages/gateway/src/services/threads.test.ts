@@ -21,6 +21,12 @@ describe("ThreadService activity persistence", () => {
     }).id;
   });
 
+  it("normalizes legacy thread records and ignores supervised updates", () => {
+    sqlite.prepare("UPDATE agent_threads SET runtime_mode = 'supervised' WHERE id = ?").run(threadId);
+    expect(service.getById(threadId)).not.toHaveProperty("runtimeMode");
+    expect(service.update(threadId, { title: "Updated", ...JSON.parse('{"runtimeMode":"supervised"}') })).not.toHaveProperty("runtimeMode");
+  });
+
   afterEach(() => {
     sqlite.close();
   });

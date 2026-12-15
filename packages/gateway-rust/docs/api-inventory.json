@@ -11,12 +11,12 @@
     "wsInbound": 48,
     "wsOutboundCandidates": 107,
     "wsWithoutDirectionalRustReference": 0,
-    "clientPathCandidates": 292,
+    "clientPathCandidates": 286,
     "clientOnlyRoutes": 4,
-    "rustOnlyRoutes": 27,
-    "clientRequestCalls": 462,
-    "clientNonLiteralRequestCalls": 119,
-    "clientReviewedRequestSites": 88,
+    "rustOnlyRoutes": 28,
+    "clientRequestCalls": 451,
+    "clientNonLiteralRequestCalls": 120,
+    "clientReviewedRequestSites": 89,
     "backgroundServices": 39,
     "backgroundServicesMissing": 0,
     "httpRustStatus": {
@@ -3946,6 +3946,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
         }
       ],
       "rustStatus": "native-tested"
@@ -4867,6 +4871,10 @@
         {
           "file": "tests/binary_session_routes.rs",
           "name": "agent_control_halt_stops_running_work_through_the_binary"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
         }
       ],
       "rustStatus": "native-tested"
@@ -4884,6 +4892,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "agent_control_halt_and_resume_are_owner_scoped"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
         }
       ],
       "rustStatus": "native-tested"
@@ -8726,6 +8738,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
         }
       ],
       "rustStatus": "native-tested"
@@ -8743,6 +8759,10 @@
         {
           "file": "tests/binary_misc_routes.rs",
           "name": "team_rooms_enforce_thread_ownership_and_persist_messages"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree"
         }
       ],
       "rustStatus": "native-tested"
@@ -8981,6 +9001,10 @@
         {
           "file": "tests/binary_tool_policy.rs",
           "name": "direct_execution_tracks_live_disabled_tool_settings"
+        },
+        {
+          "file": "tests/binary_thread_routes.rs",
+          "name": "team_chat_tool_requires_consent_and_records_only_private_authority"
         }
       ],
       "rustStatus": "native-tested"
@@ -11759,7 +11783,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1109 scheduler.start",
+        "index.ts:1108 scheduler.start",
         "scheduler/service.ts:305 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11865,15 +11889,15 @@
       "name": "teamChatRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/team-chat.ts:273 service.recover"
+        "routes/team-chat.ts:270 service.recover"
       ],
-      "rustKeywordHint": false,
-      "rustFile": "runtime/application.rs",
+      "rustKeywordHint": true,
+      "rustFile": "runtime/team_chat_mount.rs",
       "status": "native-tested",
       "binaryTests": [
         {
-          "file": "tests/binary_session_routes.rs",
-          "name": "background_services_janitor_reaper_and_recovery_run_through_the_binary"
+          "file": "tests/binary_thread_routes.rs",
+          "name": "gateway_restart_recovers_team_deliveries_before_accepting_requests"
         }
       ],
       "rustStatus": "native-tested"
@@ -11899,7 +11923,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1110 threadReviewSync.start",
+        "index.ts:1109 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12010,7 +12034,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1423 mcpManager.connectAll"
+        "index.ts:1422 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12027,7 +12051,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1380 pluginManager.syncAndLoad"
+        "index.ts:1379 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12369,7 +12393,7 @@
       "name": "threadRestartRecovery",
       "kind": "boot-task",
       "nodeSites": [
-        "routes/threads.ts:290 threadService.queueRestartRecovery"
+        "routes/threads.ts:286 threadService.queueRestartRecovery"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12429,14 +12453,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4966 setInterval",
-        "routes/chat.ts:7240 setInterval",
-        "routes/chat.ts:7354 setInterval",
-        "routes/chat.ts:7362 setInterval",
-        "routes/chat.ts:7450 setInterval",
-        "routes/chat.ts:7484 setInterval",
-        "routes/chat.ts:7562 setInterval",
-        "routes/chat.ts:7578 setInterval"
+        "routes/chat.ts:4968 setInterval",
+        "routes/chat.ts:7242 setInterval",
+        "routes/chat.ts:7356 setInterval",
+        "routes/chat.ts:7364 setInterval",
+        "routes/chat.ts:7452 setInterval",
+        "routes/chat.ts:7486 setInterval",
+        "routes/chat.ts:7564 setInterval",
+        "routes/chat.ts:7580 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12479,22 +12503,22 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5850 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5852 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
     {
       "key": "routes/team-chat.ts|registerTeamChatRoutes",
       "sites": [
-        "routes/team-chat.ts:93 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20)",
-        "routes/team-chat.ts:115 while (!service.isClosed())"
+        "routes/team-chat.ts:90 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20)",
+        "routes/team-chat.ts:112 while (!service.isClosed())"
       ],
       "reason": "team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service"
     },
     {
       "key": "tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion",
       "sites": [
-        "tools/thread-tools.ts:482 while (!context.signal?.aborted)"
+        "tools/thread-tools.ts:473 while (!context.signal?.aborted)"
       ],
       "reason": "waits for one thread tool call, bounded by deadline and cancellation"
     },
@@ -12508,7 +12532,7 @@
     {
       "key": "routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages",
       "sites": [
-        "routes/threads.ts:561 while (true)"
+        "routes/threads.ts:560 while (true)"
       ],
       "reason": "drains one session queue until it is empty"
     },
@@ -13266,16 +13290,6 @@
       "reviewedPrefix": true
     },
     {
-      "path": "/api/dev-file/{}",
-      "files": [
-        "apps/web/src/components/chat/dev-preview-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "GET /api/dev-file/:encodedPath"
-      ]
-    },
-    {
       "path": "/api/dev-proxy",
       "files": [
         "apps/web/src/lib/chat-image-url.ts",
@@ -13284,16 +13298,6 @@
       "serverPathReference": false,
       "serverRoutes": [],
       "reviewedPrefix": true
-    },
-    {
-      "path": "/api/dev-proxy/{}",
-      "files": [
-        "apps/web/src/components/chat/dev-preview-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "ALL /api/dev-proxy/:port"
-      ]
     },
     {
       "path": "/api/email/accounts",
@@ -14147,21 +14151,9 @@
       ]
     },
     {
-      "path": "/api/preview/inspect/{}",
-      "files": [
-        "apps/web/src/components/project/project-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "GET /api/preview/inspect/:sessionId"
-      ]
-    },
-    {
       "path": "/api/preview/restart",
       "files": [
-        "apps/web/src/components/chat/chat-browser-view.tsx",
-        "apps/web/src/components/chat/dev-preview-panel.tsx",
-        "apps/web/src/components/project/project-panel.tsx"
+        "apps/web/src/components/chat/chat-browser-view.tsx"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -14169,21 +14161,9 @@
       ]
     },
     {
-      "path": "/api/preview/screenshot/{}",
-      "files": [
-        "apps/web/src/components/chat/dev-preview-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "GET /api/preview/screenshot/:sessionId"
-      ]
-    },
-    {
       "path": "/api/preview/session/{}",
       "files": [
         "apps/web/src/components/chat/chat-browser-view.tsx",
-        "apps/web/src/components/chat/dev-preview-panel.tsx",
-        "apps/web/src/components/project/project-panel.tsx",
         "apps/web/src/components/remote/browser-address-bar.tsx"
       ],
       "serverPathReference": true,
@@ -14194,35 +14174,11 @@
     {
       "path": "/api/preview/share",
       "files": [
-        "apps/web/src/components/chat/chat-browser-view.tsx",
-        "apps/web/src/components/chat/dev-preview-panel.tsx",
-        "apps/web/src/components/project/project-panel.tsx"
+        "apps/web/src/components/chat/chat-browser-view.tsx"
       ],
       "serverPathReference": true,
       "serverRoutes": [
         "POST /api/preview/share"
-      ]
-    },
-    {
-      "path": "/api/preview/start",
-      "files": [
-        "apps/web/src/components/chat/dev-preview-panel.tsx",
-        "apps/web/src/components/project/project-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "POST /api/preview/start"
-      ]
-    },
-    {
-      "path": "/api/preview/stop",
-      "files": [
-        "apps/web/src/components/chat/dev-preview-panel.tsx",
-        "apps/web/src/components/project/project-panel.tsx"
-      ],
-      "serverPathReference": true,
-      "serverRoutes": [
-        "POST /api/preview/stop"
       ]
     },
     {
@@ -16145,6 +16101,11 @@
       "reason": "request() empty suffix: the /api/messenger root"
     },
     {
+      "key": "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.react",
+      "count": 1,
+      "reason": "request() posts reaction toggles to '/command' under /api/messenger"
+    },
+    {
       "key": "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshRemote",
       "count": 1,
       "reason": "request() query suffix under /api/messenger"
@@ -16342,6 +16303,7 @@
     "POST /api/jait-todos/{}/work",
     "POST /chat/completions",
     "POST /v1/chat/completions",
+    "PUT /_matrix/client/v3/rooms/{}/send/m.reaction/{}",
     "PUT /api/architecture"
   ]
 }

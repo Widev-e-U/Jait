@@ -1,3 +1,4 @@
+import { ConsentQueue } from '@/components/consent'
 import { LoadingState } from '@/components/ui/loading-state'
 import { ThreadApprovalNotice } from './thread-approval-notice'
 import { AlertTriangle, RefreshCw, Loader2 as SpinnerIcon } from 'lucide-react'
@@ -22,7 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { TooltipHint } from '@/components/ui/tooltip'
 import { inferThreadRepositoryName } from '@/lib/automation-repositories'
-import { agentsApi, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
+import { agentsApi, type ProviderId } from '@/lib/agents-api'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import type { ChatAttachment } from '@/hooks/useChat'
 import { parseContextFlowEvent } from '@/lib/context-flow'
@@ -36,7 +37,6 @@ interface ThreadsPageProps {
   availableFiles: any[]
   availableSkills: any[]
   chatProvider: ProviderId
-  chatProviderRuntimeMode: RuntimeMode
   chatReasoningEffort: SessionReasoningEffort | null
   chatResponseStyle: ResponseStyle
   cliModel: string | null
@@ -62,7 +62,6 @@ interface ThreadsPageProps {
     providerId?: ProviderId
     model?: string | null
     reasoningEffort?: string | null
-    runtimeMode?: RuntimeMode
   } | null
   voiceLevels: number[]
   voiceRecording: boolean
@@ -78,7 +77,6 @@ interface ThreadsPageProps {
   onMoveRepoToGateway: (...args: any[]) => void
   onOpenMessagePath: (path: string) => void
   onProviderChange: (provider: ProviderId) => void
-  onProviderRuntimeModeChange: (mode: RuntimeMode) => void
   onReasoningEffortChange: (reasoningEffort: SessionReasoningEffort | null) => void
   onRefreshThreads: () => void
   onReorderManagerQueueItem: (threadId: string, sourceId: string, targetId: string | null, placement: any) => void
@@ -107,7 +105,6 @@ export function ThreadsPage({
   availableFiles,
   availableSkills,
   chatProvider,
-  chatProviderRuntimeMode,
   chatReasoningEffort,
   chatResponseStyle,
   cliModel,
@@ -138,7 +135,6 @@ export function ThreadsPage({
   onMoveRepoToGateway,
   onOpenMessagePath,
   onProviderChange,
-  onProviderRuntimeModeChange,
   onReasoningEffortChange,
   onRefreshThreads,
   onReorderManagerQueueItem,
@@ -194,7 +190,6 @@ export function ThreadsPage({
   const effectiveThreadEffort = selectionOverride && 'reasoningEffort' in selectionOverride
     ? selectionOverride.reasoningEffort ?? null
     : automation.selectedThread?.reasoningEffort ?? null
-  const effectiveThreadRuntimeMode = selectionOverride?.runtimeMode ?? automation.selectedThread?.runtimeMode
   // Only the fields thread-control items render (see mergeLiveThreadItems);
   // updatedAt-only thread updates must not bust every cached message.
   const threadControlFingerprint = useMemo(
@@ -380,6 +375,7 @@ export function ThreadsPage({
                   {automation.selectedThreadTodos.length > 0 && (
                     <TodoList items={automation.selectedThreadTodos} merged />
                   )}
+                  <ConsentQueue compact merged thread sessionId={automation.selectedThread.id} />
                   {inlinePrompts}
                 </div>
                 <ErrorBoundary name="Thread composer" variant="section" resetKeys={[automation.selectedThread?.id, inputVersion]}>
@@ -405,18 +401,13 @@ export function ThreadsPage({
                     // A stopped thread's selection can be changed for its
                     // next message (e.g. after the previous provider ran
                     // out of quota); a running thread's stays locked on the
-                    // selection its live session was started with. Persona
-                    // threads always run full-access, so their runtime
-                    // selector stays locked either way.
+                    // selection its live session was started with.
                     controlsDisabled={threadRunning}
-                    runtimeSelectorDisabled={Boolean(automation.selectedThread?.personaAgentId)}
                     placeholder={automation.selectedThread?.providerSessionId || threadRunning || automationMessages.length > 0 ? 'Send a follow-up message...' : 'Describe what you want to do...'}
                     responseStyle={chatResponseStyle}
                     onResponseStyleChange={onResponseStyleChange}
                     provider={effectiveThreadProvider}
                     onProviderChange={onProviderChange}
-                    providerRuntimeMode={effectiveThreadRuntimeMode}
-                    onProviderRuntimeModeChange={onProviderRuntimeModeChange}
                     reasoningEffort={effectiveThreadEffort}
                     onReasoningEffortChange={onReasoningEffortChange}
                     cliModel={effectiveThreadModel}
@@ -470,8 +461,6 @@ export function ThreadsPage({
                   onResponseStyleChange={onResponseStyleChange}
                   provider={chatProvider}
                   onProviderChange={onProviderChange}
-                  providerRuntimeMode={chatProviderRuntimeMode}
-                  onProviderRuntimeModeChange={onProviderRuntimeModeChange}
                   reasoningEffort={chatReasoningEffort}
                   onReasoningEffortChange={onReasoningEffortChange}
                   cliModel={cliModel}
@@ -497,7 +486,7 @@ export function ThreadsPage({
             </div>
           </div>
           <section aria-labelledby="threads-list-heading" className="mx-auto w-full max-w-4xl">
-            <div className="ui-workspace-header sticky top-0 z-10 flex items-center justify-between px-2.5 sm:px-3">
+            <div className="ui-workspace-header sticky top-0 z-10 flex items-center justify-between gap-2 px-1.5">
               <div className="flex items-center gap-3">
                 <h2 id="threads-list-heading" className="ui-workspace-heading">Threads</h2>
                 <Badge variant="secondary" className="h-5 rounded-md px-1.5 text-2xs">
@@ -507,8 +496,7 @@ export function ThreadsPage({
               <TooltipHint content="Refresh threads">
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="size-8 [@media(pointer:coarse)]:size-11"
+                  size="panel-icon"
                   aria-label="Refresh threads"
                   disabled={automation.loading}
                   onClick={onRefreshThreads}

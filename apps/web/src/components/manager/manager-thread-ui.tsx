@@ -211,11 +211,10 @@ export function ManagerRepositoryPanel({
       actions={(
         <Button
           variant="ghost"
-          size="sm"
-          className="h-8 gap-1 px-2 text-xs"
+          size="panel"
           onClick={onAddRepository}
         >
-          <Plus className="size-icon-xs" />
+          <Plus aria-hidden="true" />
           Add
         </Button>
       )}

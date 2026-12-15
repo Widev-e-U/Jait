@@ -133,7 +133,7 @@ export function createTeamChatTool(service: TeamChatService, _sessions: SessionS
           recipientIds: input.recipientIds, targetSessionId: input.targetSessionId, clientKey: input.clientKey ?? context.actionId ?? uuidv7(), parentMessageId: work?.messageId,
           sourceProjectRoot: context.projectRoot,
           handoffAuthority: {
-            runtimeMode: context.runtimeMode === "full-access" ? "full-access" : "supervised",
+            runtimeMode: context.threadLaunchApproved || context.runtimeMode === "full-access" ? "full-access" : "supervised",
             allowedTools: context.handoffToolScope ?? null,
             consentSessionId: context.consentSessionId ?? context.sessionId,
           },

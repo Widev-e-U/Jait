@@ -76,7 +76,31 @@ fn has_client_ids(db: &Connection) -> Result<bool, Error> {
     )?)
 }
 
-pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(), Error> {
+/// Only profile messages written by the notification service are admitted.
+/// The event cursor keeps a briefing behind the turn that was already active.
+pub(crate) fn register_briefing(
+    db: &Connection,
+    session: &str,
+    message: &str,
+) -> rusqlite::Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS rust_chat_briefings(
+        message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        after_log INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS rust_chat_briefing_position ON rust_chat_briefings(session_id,after_log)")?;
+    db.execute(
+        "INSERT INTO rust_chat_briefings(message_id,session_id,after_log)
+        VALUES(?1,?2,(SELECT COALESCE(max(log_id),0) FROM session_events WHERE session_id=?2))",
+        params![message, session],
+    )?;
+    Ok(())
+}
+
+pub(super) fn has_briefings(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_chat_briefings')",[],|r|r.get(0))
+}
+
+pub(super) fn has_foreign_history(db: &Connection, session: &str) -> Result<bool, Error> {
     let prefix = prefix(session);
     // Client-supplied user message IDs are native once recorded for this session.
     let mut sql = String::from(
@@ -92,9 +116,23 @@ pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(
             " AND id NOT IN (SELECT message_id FROM rust_chat_fork_messages WHERE session_id=?1)",
         );
     }
+    if has_briefings(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT message_id FROM rust_chat_briefings WHERE session_id=?1)",
+        );
+    }
+    if super::chat_history_import::installed(db)? {
+        sql.push_str(
+            " AND id NOT IN (SELECT i.message_id FROM rust_chat_imports i JOIN sessions s
+                ON s.id=i.session_id AND s.user_id=i.owner_id WHERE i.session_id=?1)",
+        );
+    }
     sql.push(')');
-    let foreign: bool = db.query_row(&sql, params![session, prefix], |row| row.get(0))?;
-    if foreign {
+    Ok(db.query_row(&sql, params![session, prefix], |row| row.get(0))?)
+}
+
+pub(crate) fn require_native_history(db: &Connection, session: &str) -> Result<(), Error> {
+    if has_foreign_history(db, session)? {
         return Err("Existing non-native model history requires an explicit importer".into());
     }
     Ok(())
@@ -648,6 +686,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         }
         let event: TurnEvent = serde_json::from_value(value["event"].clone())?;
         match event {
+            TurnEvent::HistoryCheckpoint { .. } | TurnEvent::UploadedUser { .. } => {
+                return Err("Unexpected model-only event in storage".into());
+            }
             // chat.ts:4558-4562: an internal continuation enters provider history as a user message
             // but never becomes a user bubble. Only the short notice is persisted, as a gray
             // `system` row that the history reader flags with `systemNotice: true`.
@@ -1091,6 +1132,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     } else {
         None
     };
+    if let Some(imported) = super::chat_history_import::last_stamp(db, session)? {
+        last_stamp = Some(last_stamp.map_or(imported, |last| last.max(imported)));
+    }
     for row in &mut projected {
         let millis = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp_millis();
         row.created_at = next_stamp(millis, &mut last_stamp)?;

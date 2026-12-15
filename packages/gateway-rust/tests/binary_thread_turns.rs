@@ -648,7 +648,15 @@ async fn user_question_frames_are_owner_scoped_through_the_binary() {
     let submit = format!("/api/user-questions/requests/{id}/submit");
     let answer = json!({"answers":{"color":{"selected":["Blue"]}}});
     let (status, body) = post_json(&client, base, &stranger, &submit, answer.clone()).await;
-    assert_eq!(status, 404, "{body}");
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body,
+        json!({"error":"Question request belongs to another user"})
+    );
+    assert_eq!(
+        pending_question_snapshot(&mut owner_socket).await,
+        json!([{"id":id,"sessionId":session}])
+    );
     let (status, body) = post_json(&client, base, &owner, &submit, answer).await;
     assert_eq!(status, 200, "{body}");
     let resolved = owner_socket
@@ -3642,6 +3650,20 @@ async fn question_fork_restricts_native_chat_to_enabled_ask_tools() {
             .flatten()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<Vec<_>>();
+        // The Ask allowlist includes shared-preview navigation and inspection.
+        // Clicks, form changes, recording and network history stay unavailable.
+        #[cfg(unix)]
+        let expected_tools = [
+            expected_tools,
+            vec![
+                "browser_open",
+                "browser_navigate",
+                "browser_snapshot",
+                "browser_wait",
+                "browser_inspect",
+            ],
+        ]
+        .concat();
         assert_eq!(tools, expected_tools);
         assert!(
             request["messages"][0]["content"]

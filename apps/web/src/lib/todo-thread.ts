@@ -1,4 +1,4 @@
-import type { AutomationRepo, CreateThreadRequest, JaitTodo, ProviderId, RuntimeMode, StartThreadOptions } from '@/lib/agents-api'
+import type { AutomationRepo, CreateThreadRequest, JaitTodo, ProviderId, StartThreadOptions } from '@/lib/agents-api'
 
 export function buildTodoThreadTitle(repoName: string): string {
   return `[${repoName}] Generating title\u2026`
@@ -7,14 +7,12 @@ export function buildTodoThreadTitle(repoName: string): string {
 export function buildTodoThreadRequest({
   repo,
   providerId,
-  runtimeMode,
   model,
   workingDirectory,
   branch,
 }: {
   repo: AutomationRepo
   providerId: ProviderId
-  runtimeMode: RuntimeMode
   model?: string | null
   workingDirectory: string
   branch: string
@@ -22,7 +20,6 @@ export function buildTodoThreadRequest({
   return {
     title: buildTodoThreadTitle(repo.name),
     providerId,
-    runtimeMode,
     ...(model ? { model } : {}),
     kind: 'delivery',
     workingDirectory,

@@ -220,7 +220,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     };
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "--desktop-host") {
+    let command = args.next();
+    if let Some(mode @ ("--check-node-history" | "--import-node-history")) =
+        command.as_deref().and_then(std::ffi::OsStr::to_str)
+    {
+        if args.next().is_some() {
+            return Err("History commands accept only the explicit JAIT_RUST_DB path".into());
+        }
+        let path = std::env::var_os("JAIT_RUST_DB")
+            .ok_or("JAIT_RUST_DB is required for history import")?;
+        let report = jait_gateway::runtime::application::node_history(
+            std::path::Path::new(&path),
+            mode == "--import-node-history",
+        )?;
+        println!("{report}");
+        return Ok(());
+    }
+    if command.is_some_and(|arg| arg == "--desktop-host") {
         #[cfg(target_os = "linux")]
         return desktop_host::run(args, shutdown).await;
         #[cfg(not(target_os = "linux"))]

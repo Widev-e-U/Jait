@@ -261,55 +261,39 @@ export function DiffView({
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* Top toolbar */}
-      <div className="flex flex-col gap-2 px-3 py-2 border-b bg-muted/30 shrink-0 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="ui-panel-toolbar flex-wrap justify-between">
+        <div className="flex min-w-0 flex-1 basis-36 items-center gap-1.5 px-1.5">
           <TooltipHint content={filePath}>
-          <span className="text-xs font-medium truncate">
-            {fileName}
-          </span>
+            <h2 tabIndex={0} className="ui-workspace-heading min-w-0 truncate rounded-sm focus-visible:outline-ring">
+              {fileName}
+            </h2>
           </TooltipHint>
           {hunks.length > 0 && (
-            <span className="text-2xs text-muted-foreground shrink-0">
+            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
               {hunks.length} change{hunks.length !== 1 ? 's' : ''}
               {undecidedCount > 0 && (
-                <span className="text-amber-500 ml-1">{undecidedCount} pending</span>
+                <span className="ml-1 text-amber-500">{undecidedCount} pending</span>
               )}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 shrink-0">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            onClick={acceptAll}
-            disabled={undecidedCount === 0}
-          >
-            <Check className="h-3 w-3 mr-1" />
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+          <Button type="button" size="panel" variant="ghost" onClick={acceptAll} disabled={undecidedCount === 0}>
+            <Check aria-hidden="true" />
             Accept all
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            onClick={rejectAll}
-            disabled={undecidedCount === 0}
-          >
-            <Undo2 className="h-3 w-3 mr-1" />
+          <Button type="button" size="panel" variant="ghost" onClick={rejectAll} disabled={undecidedCount === 0}>
+            <Undo2 aria-hidden="true" />
             Reject all
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 p-0"
-            onClick={onClose}
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
+          <TooltipHint content="Close diff">
+            <Button type="button" size="panel-icon" variant="ghost" onClick={onClose} aria-label="Close diff">
+              <X aria-hidden="true" />
+            </Button>
+          </TooltipHint>
         </div>
-      </div>
+      </header>
 
       {/* Monaco DiffEditor — inline mode with floating nav */}
       <div className="flex-1 min-h-0 relative">

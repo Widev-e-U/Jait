@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
 import type {
   CodeGraphEdge,
@@ -7,13 +8,15 @@ import type {
   CodeGraphQueryResult,
   CodeGraphSnapshot,
 } from '@jait/shared'
-import { AlertCircle, Braces, DatabaseZap, GitBranch, Loader2, RefreshCw, Search, X, Sparkles } from 'lucide-react'
+import { AlertCircle, Braces, DatabaseZap, GitBranch, Loader2, Minus, MoreHorizontal, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { LoadingState } from '@/components/ui/loading-state'
 import { Textarea } from '@/components/ui/textarea'
 import { apiFetch } from '@/lib/api-fetch'
 import { getApiUrl } from '@/lib/gateway-url'
-import { TooltipHint } from '@/components/ui/tooltip'
+import type { ArchitectureViewControls } from './architecture-workspace'
 
 interface GraphNode extends CodeGraphNode {
   x?: number
@@ -30,6 +33,10 @@ interface GraphLink {
 }
 
 interface CodeGraphPanelProps {
+  controls: ArchitectureViewControls
+  fullscreen: boolean
+  onQuery: () => void
+  queryBack: ReactNode
   projectRoot?: string | null
   mode: 'graph' | 'query'
   theme?: 'dark' | 'light'
@@ -56,60 +63,19 @@ async function readJson<T>(response: Response): Promise<T> {
   return data
 }
 
-function IndexSummary({ index }: { index: CodeGraphIndex }) {
-  const stats = index.stats
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
-      <span className="inline-flex items-center gap-1">
-        <span className={`h-1.5 w-1.5 rounded-full ${index.status === 'ready' ? 'bg-emerald-500' : index.status === 'error' ? 'bg-destructive' : 'bg-amber-500'}`} />
-        Graphify {index.status}
-      </span>
-      {stats ? <span>{stats.nodeCount.toLocaleString()} nodes</span> : null}
-      {stats ? <span>{stats.edgeCount.toLocaleString()} edges</span> : null}
-      <span>GraphRAG {index.graphRagStatus}</span>
-      {index.sourceRevision ? <TooltipHint content={index.sourceRevision}><span>revision {index.sourceRevision.slice(0, 8)}</span></TooltipHint> : null}
-    </div>
-  )
+const QUERY_MODES: Record<CodeGraphQueryResult['mode'], string> = {
+  structural: 'Structural',
+  hybrid: 'Hybrid',
+  global: 'Global',
 }
 
-function EmptyGraph({
-  index,
-  busy,
-  error,
-  onIndex,
-}: {
-  index: CodeGraphIndex | null
-  busy: boolean
-  error: string | null
-  onIndex: () => void
-}) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl border bg-muted/30">
-        <GitBranch className="h-5 w-5 text-muted-foreground" />
-      </div>
-      <div className="max-w-md space-y-1">
-        <h3 className="text-sm font-medium">Build the repository knowledge graph</h3>
-        <p className="text-xs text-muted-foreground">
-          Graphify extracts symbols and typed relationships locally. Jait then exposes that graph to the UI and agent tools.
-        </p>
-      </div>
-      {error ? (
-        <div className="max-w-lg rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs text-destructive">
-          {error}
-        </div>
-      ) : null}
-      <Button size="sm" onClick={onIndex} disabled={busy}>
-        {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-        {index?.status === 'error' ? 'Retry index' : 'Index with Graphify'}
-      </Button>
-      <p className="text-2xs text-muted-foreground">Graphify is installed and versioned automatically by Jait.</p>
-    </div>
-  )
-}
-
-export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphPanelProps) {
+export function CodeGraphPanel({ controls, fullscreen, onQuery, queryBack, projectRoot, mode, theme = 'dark' }: CodeGraphPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const filterInput = useRef<HTMLInputElement>(null)
+  const queryInput = useRef<HTMLTextAreaElement>(null)
+  const previousMode = useRef(mode)
+  const previousFullscreen = useRef(fullscreen)
+  const fitAfterFullscreen = useRef(false)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
   const [index, setIndex] = useState<CodeGraphIndex | null>(null)
@@ -120,6 +86,7 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
   const [queryMode, setQueryMode] = useState<CodeGraphQueryResult['mode']>('hybrid')
   const [queryResult, setQueryResult] = useState<CodeGraphQueryResult | null>(null)
   const [loading, setLoading] = useState(false)
+  const [checking, setChecking] = useState(Boolean(projectRoot))
   const [querying, setQuerying] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -134,6 +101,30 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
     observer.observe(element)
     return () => observer.disconnect()
   }, [mode, snapshot])
+
+  useEffect(() => {
+    if (fullscreen !== previousFullscreen.current) {
+      previousFullscreen.current = fullscreen
+      fitAfterFullscreen.current = Boolean(graphRef.current)
+    }
+    const container = containerRef.current
+    if (!fitAfterFullscreen.current || !container || !graphRef.current) return
+    // Wait for the resize observer to send the new viewport dimensions to the canvas.
+    if (Math.round(dimensions.width) !== container.clientWidth || Math.round(dimensions.height) !== container.clientHeight) return
+
+    const frame = window.requestAnimationFrame(() => {
+      fitAfterFullscreen.current = false
+      graphRef.current?.zoomToFit(0, 52)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [dimensions, fullscreen])
+
+  useEffect(() => {
+    if (previousMode.current === mode) return
+    previousMode.current = mode
+    if (mode === 'query') queryInput.current?.focus()
+    else filterInput.current?.focus()
+  }, [mode])
 
   const loadStatus = useCallback(async () => {
     if (!projectRoot) return
@@ -151,7 +142,6 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
     const data = await readJson<{ snapshot: CodeGraphSnapshot }>(response)
     setSnapshot(data.snapshot)
     setIndex(data.snapshot.index)
-    window.setTimeout(() => graphRef.current?.zoomToFit(500, 40), 80)
   }, [projectRoot])
 
   useEffect(() => {
@@ -161,9 +151,11 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
     setSelectedNode(null)
     setError(null)
     if (!projectRoot) return
+    setChecking(true)
     void loadStatus()
       .then((nextIndex) => nextIndex?.status === 'ready' ? loadSnapshot() : undefined)
       .catch((loadError) => setError(loadError instanceof Error ? loadError.message : 'Failed to load code graph'))
+      .finally(() => setChecking(false))
   }, [loadSnapshot, loadStatus, projectRoot])
 
   const handleIndex = useCallback(async () => {
@@ -262,122 +254,138 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
   }, [selectedNode, theme])
 
   if (!projectRoot) {
-    return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Open a project to build its code graph.</div>
+    return <div className="grid min-h-0 flex-1 place-content-center px-6 text-center text-sm text-muted-foreground">Open a project to see its code graph.</div>
   }
+
+  function adjustZoom(factor: number) {
+    const graph = graphRef.current
+    if (graph) graph.zoom(graph.zoom() * factor)
+  }
+
+  const graphReady = index?.status === 'ready'
+  const graphBuilding = index?.status === 'building' || loading
+  const visibleNode = selectedNode && graphData.nodes.some((node) => node.id === selectedNode.id) ? selectedNode : null
+  const actionMenu = controls.actionsContainer && createPortal(
+    mode === 'query' ? queryBack : (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="panel-icon" variant="ghost" title="Code graph options" aria-label="Code graph options">
+            <MoreHorizontal aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" portalContainer={controls.menuContainer}>
+          <DropdownMenuItem disabled={!graphReady} onSelect={onQuery} className="gap-2">
+            <Braces aria-hidden="true" className="size-icon-md" />
+            Query code graph
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={graphBuilding || checking} onSelect={() => void handleIndex()} className="gap-2">
+            <RefreshCw aria-hidden="true" className="size-icon-md" />
+            {graphReady ? 'Refresh code index' : 'Build code index'}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!graphReady || preparing} onSelect={() => void handlePrepareGraphRag()} className="gap-2">
+            <DatabaseZap aria-hidden="true" className="size-icon-md" />
+            {index?.graphRagStatus === 'prepared' ? 'Rebuild GraphRAG' : 'Prepare GraphRAG'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ),
+    controls.actionsContainer,
+  )
+  const errorMessage = error && (
+    <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 text-xs text-destructive">
+      <AlertCircle aria-hidden="true" className="size-icon-sm shrink-0" />
+      <span className="min-w-0 flex-1 break-words py-2">{error}</span>
+      <Button size="panel-icon" variant="ghost" onClick={() => setError(null)} aria-label="Dismiss error"><X aria-hidden="true" /></Button>
+    </div>
+  )
 
   if (mode === 'query') {
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="border-b bg-muted/10 p-3">
-          <div className="mx-auto flex max-w-4xl flex-col gap-2">
-            <div className="flex items-center gap-2">
+      <div className="flex min-h-0 flex-1 flex-col">
+        {actionMenu}
+        {errorMessage}
+        <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+          <div className="mx-auto max-w-3xl">
+            <h2 className="mb-3 text-sm font-medium">Query code graph</h2>
+            <form className="rounded-xl border border-border bg-background p-2 focus-within:ring-1 focus-within:ring-ring" onSubmit={(event) => {
+              event.preventDefault()
+              if (!querying && graphReady) void handleQuery()
+            }}>
               <Textarea
+                ref={queryInput}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') void handleQuery()
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !querying && graphReady) {
+                    event.preventDefault()
+                    void handleQuery()
+                  }
                 }}
                 placeholder="Trace a request from the API route to storage…"
-                className="min-h-[64px] resize-none text-sm"
+                aria-label="Graph query"
+                className="min-h-16 resize-y border-none shadow-none focus-visible:ring-0"
               />
-              <Button className="h-[64px] px-4" onClick={() => void handleQuery()} disabled={querying || !query.trim() || index?.status !== 'ready'}>
-                {querying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Braces className="h-4 w-4" />}
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {(['structural', 'hybrid', 'global'] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setQueryMode(value)}
-                  className={`rounded-md border px-2 py-1 text-2xs transition-colors ${queryMode === value ? 'border-primary/40 bg-primary/10 text-foreground' : 'text-muted-foreground hover:bg-muted'}`}
-                >
-                  {value}
-                </button>
-              ))}
-              <span className="text-2xs text-muted-foreground">Ctrl/⌘ + Enter to query</span>
-              <div className="ml-auto">
-                {index ? <IndexSummary index={index} /> : null}
-              </div>
-            </div>
-          </div>
-        </div>
-        {error ? <div className="border-b bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div> : null}
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          {!queryResult ? (
-            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-3 text-center text-muted-foreground">
-              <DatabaseZap className="h-8 w-8" />
-              <p className="text-sm">Retrieve a traceable multi-hop context from the repository graph.</p>
-              <p className="text-xs">Structural mode works from Graphify alone. Prepare GraphRAG below to stage global reasoning datasets.</p>
-              {index?.status === 'ready' && index.graphRagStatus !== 'prepared' ? (
-                <Button variant="outline" size="sm" onClick={() => void handlePrepareGraphRag()} disabled={preparing}>
-                  {preparing ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <DatabaseZap className="mr-1.5 h-3.5 w-3.5" />}
-                  Prepare GraphRAG stage
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" size="panel" variant="ghost" aria-label={`Query mode, ${QUERY_MODES[queryMode]}`} title="Query mode">
+                      <Braces aria-hidden="true" className="text-muted-foreground" />
+                      {QUERY_MODES[queryMode]}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" portalContainer={controls.menuContainer}>
+                    <DropdownMenuLabel>Query mode</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={queryMode} onValueChange={(value) => setQueryMode(value as CodeGraphQueryResult['mode'])}>
+                      {Object.entries(QUERY_MODES).map(([value, label]) => (
+                        <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button type="submit" size="panel" disabled={querying || !query.trim() || !graphReady}>
+                  {querying && <Loader2 aria-hidden="true" className="animate-spin" />}
+                  {querying ? 'Querying…' : 'Run query'}
                 </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
-              <div className="rounded-lg border bg-muted/10 p-3">
-                <div className="mb-2 flex items-center gap-2 text-xs font-medium">
-                  <Braces className="h-3.5 w-3.5" />
-                  Retrieved graph context
+              </div>
+            </form>
+            {queryMode === 'global' && index?.graphRagStatus !== 'prepared' && (
+              <Button size="panel" variant="ghost" disabled={preparing} onClick={() => void handlePrepareGraphRag()} className="mt-2">
+                {preparing ? <Loader2 aria-hidden="true" className="animate-spin" /> : <DatabaseZap aria-hidden="true" />}
+                {preparing ? 'Preparing GraphRAG…' : 'Prepare GraphRAG for global queries'}
+              </Button>
+            )}
+            {queryResult && (
+              <section className="mt-5 space-y-3 border-t border-border pt-4" aria-label="Query result">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">Retrieved context</h3>
+                  <span className="text-xs text-muted-foreground">{queryResult.nodes.length} nodes · {queryResult.edges.length} relationships</span>
                 </div>
                 <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-muted-foreground">{queryResult.context}</pre>
-              </div>
-              <div className="space-y-3">
-                <div className="rounded-lg border p-3 text-xs">
-                  <div className="mb-2 font-medium">Result</div>
-                  <div className="space-y-1 text-muted-foreground">
-                    <div>{queryResult.nodes.length} nodes</div>
-                    <div>{queryResult.edges.length} relationships</div>
-                    <div>{queryResult.mode} retrieval</div>
-                    <div>GraphRAG {queryResult.graphRagStatus}</div>
-                  </div>
-                </div>
-                <div className="rounded-lg border p-3 text-xs">
-                  <div className="mb-2 font-medium">Top symbols</div>
-                  <div className="space-y-1 text-muted-foreground">
-                    {queryResult.nodes.slice(0, 12).map((node) => (
-                      <TooltipHint key={node.id} content={node.sourceFile}><div className="truncate">{node.label} <span className="opacity-60">· {node.type}</span></div></TooltipHint>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+                {queryResult.nodes.length > 0 && (
+                  <details className="border-t pt-3 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer text-foreground">Top symbols</summary>
+                    <ul className="mt-2 space-y-1">
+                      {queryResult.nodes.slice(0, 12).map((node) => (
+                        <li key={node.id} className="break-words" title={node.sourceFile}>{node.label} · {node.type}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
+            )}
+          </div>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-9 flex-wrap items-center gap-2 border-b bg-muted/10 px-2 py-1.5">
-        <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter symbols, files, types…" className="h-7 pl-7 text-xs" />
-        </div>
-        {index ? <IndexSummary index={index} /> : null}
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void handleIndex()} disabled={loading}>
-          {loading ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
-          Refresh
-        </Button>
-        {index?.status === 'ready' ? (
-          <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => void handlePrepareGraphRag()} disabled={preparing}>
-            {preparing ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <DatabaseZap className="mr-1 h-3 w-3" />}
-            {index.graphRagStatus === 'prepared' ? 'Rebuild GraphRAG' : 'Prepare GraphRAG'}
-          </Button>
-        ) : null}
-      </div>
-      {error ? (
-        <div className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 flex-1">{error}</span>
-          <button type="button" onClick={() => setError(null)}><X className="h-3.5 w-3.5" /></button>
-        </div>
-      ) : null}
-      <div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden bg-background">
+    <div className="flex min-h-0 flex-1 flex-col">
+      {actionMenu}
+      {errorMessage}
+      {preparing && <LoadingState label="Preparing GraphRAG…" variant="inline" className="border-b px-3 py-1 text-xs" />}
+      <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
         {snapshot && graphData.nodes.length > 0 && dimensions.width > 0 && dimensions.height > 0 ? (
           <ForceGraph2D
             ref={graphRef}
@@ -397,6 +405,7 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
             linkDirectionalArrowLength={2.5}
             linkDirectionalArrowRelPos={1}
             onNodeClick={(node: GraphNode) => setSelectedNode(node)}
+            onEngineStop={() => graphRef.current?.zoomToFit(0, 52)}
             cooldownTicks={100}
             d3VelocityDecay={0.3}
             minZoom={0.3}
@@ -406,40 +415,78 @@ export function CodeGraphPanel({ projectRoot, mode, theme = 'dark' }: CodeGraphP
             enablePanInteraction
             backgroundColor="transparent"
           />
-        ) : index?.status === 'building' || loading ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-            <Loader2 className="h-6 w-6 animate-spin" />
-            Graphify is indexing the repository…
-          </div>
+        ) : checking || graphBuilding ? (
+          <LoadingState label={graphBuilding ? 'Building the code index…' : 'Loading code graph…'} className="h-full" />
+        ) : snapshot ? (
+          <p className="grid h-full place-content-center px-6 text-center text-sm text-muted-foreground">
+            {filter ? 'No symbols match the filter.' : queryResult ? 'No symbols match the query.' : 'The code index contains no symbols.'}
+          </p>
         ) : (
-          <EmptyGraph index={index} busy={loading} error={error} onIndex={() => void handleIndex()} />
+          <div className="flex h-full flex-col items-center justify-center gap-3 overflow-auto px-6 text-center">
+            <GitBranch aria-hidden="true" className="size-6 text-muted-foreground" />
+            <div className="max-w-xs space-y-1">
+              <h2 className="text-sm font-medium">{error ? 'Couldn’t load the code graph' : 'No code graph yet'}</h2>
+              <p className="text-xs text-muted-foreground">Index the project to explore its symbols and how they connect.</p>
+            </div>
+            <Button size="panel" onClick={() => void handleIndex()}>
+              <GitBranch aria-hidden="true" />
+              {error || index?.status === 'error' ? 'Retry indexing' : 'Build code index'}
+            </Button>
+          </div>
         )}
-        {snapshot?.truncated ? (
-          <div className="absolute bottom-2 left-2 rounded border bg-background/90 px-2 py-1 text-2xs text-muted-foreground shadow-sm">
-            Showing the 2,500 highest-degree nodes.
-          </div>
-        ) : null}
-        {selectedNode ? (
-          <div className="absolute inset-y-2 right-2 w-[290px] overflow-auto rounded-lg border bg-background/95 p-3 shadow-xl backdrop-blur">
-            <div className="flex items-start gap-2">
-              <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: nodeColor(selectedNode) }} />
+        {snapshot && (
+          <>
+            <div className="absolute inset-x-2 top-2 flex w-auto max-w-xs flex-col items-start gap-1.5">
+              <div className="relative w-full">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-icon-md -translate-y-1/2 text-muted-foreground" />
+                <Input ref={filterInput} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter symbols, files, types…" aria-label="Filter code graph" className="h-11 bg-background pl-8 [@media(pointer:fine)]:h-8 [@media(pointer:fine)]:text-sm" />
+              </div>
+              {queryResult && (
+                <Button size="panel" variant="outline" className="bg-background" onClick={() => setQueryResult(null)}>
+                  <X aria-hidden="true" />
+                  Clear query filter
+                </Button>
+              )}
+            </div>
+            {graphData.nodes.length > 0 && (
+              <div className="absolute bottom-2 right-2 flex items-center rounded-lg border bg-background p-0.5 text-muted-foreground" role="group" aria-label="Graph zoom">
+                <Button size="panel-icon" variant="ghost" aria-label="Zoom out" title="Zoom out" onClick={() => adjustZoom(0.8)}><Minus aria-hidden="true" /></Button>
+                <Button size="panel" variant="ghost" aria-label="Fit graph to view" title="Fit graph to view" onClick={() => graphRef.current?.zoomToFit(0, 52)}>
+                  Fit
+                </Button>
+                <Button size="panel-icon" variant="ghost" aria-label="Zoom in" title="Zoom in" onClick={() => adjustZoom(1.25)}><Plus aria-hidden="true" /></Button>
+              </div>
+            )}
+          </>
+        )}
+        {snapshot?.truncated && !queryResult && (
+          <p className="absolute bottom-2 left-2 max-w-[calc(100%-10rem)] rounded-md border bg-background px-2 py-1 text-2xs text-muted-foreground">
+            Showing the 2,500 most connected nodes.
+          </p>
+        )}
+        {visibleNode && (
+          <div className="absolute bottom-14 right-2 max-h-[45%] w-[min(17rem,calc(100%-1rem))] overflow-auto rounded-lg border bg-background p-3 shadow-sm">
+            <div className="flex items-center gap-2">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: nodeColor(visibleNode) }} aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <div className="break-words text-sm font-medium">{selectedNode.label}</div>
-                <div className="text-2xs text-muted-foreground">{selectedNode.type} · degree {selectedNode.degree}</div>
+                <p className="break-words text-sm font-medium">{visibleNode.label}</p>
+                <p className="text-xs text-muted-foreground">{visibleNode.type} · {visibleNode.degree} connections</p>
               </div>
-              <button type="button" onClick={() => setSelectedNode(null)} className="rounded p-1 hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
+              <Button size="panel-icon" variant="ghost" onClick={() => setSelectedNode(null)} aria-label="Close symbol details"><X aria-hidden="true" /></Button>
             </div>
-            {selectedNode.sourceFile ? (
-              <div className="mt-3 rounded-md bg-muted/40 p-2 font-mono text-xs">
-                {selectedNode.sourceFile}{selectedNode.line ? `:${selectedNode.line}` : ''}
-              </div>
-            ) : null}
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded border p-2"><div className="text-2xs text-muted-foreground">Community</div>{selectedNode.community ?? '—'}</div>
-              <div className="rounded border p-2"><div className="text-2xs text-muted-foreground">File type</div>{selectedNode.fileType ?? '—'}</div>
-            </div>
+            {visibleNode.sourceFile && (
+              <p className="mt-2 break-all rounded-md bg-muted/40 p-2 font-mono text-xs">
+                {visibleNode.sourceFile}{visibleNode.line ? `:${visibleNode.line}` : ''}
+              </p>
+            )}
+            {(visibleNode.community || visibleNode.fileType) && (
+              <dl className="mt-3 grid grid-cols-2 gap-2 border-t pt-2 text-xs">
+                {visibleNode.community && <div><dt className="text-muted-foreground">Community</dt><dd>{visibleNode.community}</dd></div>}
+                {visibleNode.fileType && <div><dt className="text-muted-foreground">File type</dt><dd>{visibleNode.fileType}</dd></div>}
+              </dl>
+            )}
           </div>
-        ) : null}
+        )}
       </div>
     </div>
   )

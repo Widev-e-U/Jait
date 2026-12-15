@@ -168,7 +168,6 @@ function Harness() {
     messageQueue: approvalMode || fileReview || retryMode || goalMode || messageRailMode || pagedHistory || deferredTool ? [] : items,
     messages: fixtureMessages,
     pendingPlan: null,
-    previewOpen: false,
     promptBeforeProcessingQueuedMessage: false,
     projectSuggestions: [],
     projects: goalProject ? [goalProject] : [],

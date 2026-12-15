@@ -143,6 +143,34 @@ describe("saved tool approvals", () => {
     }
   });
 
+  it("saves only the reviewed outgoing call and supports revocation", async () => {
+    registry.register({ name: "email_send", description: "Send", tier: "standard", category: "network",
+      source: "builtin", parameters: { type: "object", properties: {} }, execute: run });
+    const agent: ToolContext = { ...context, requestedBy: "agent", personaAgentId: "captain", runtimeMode: "full-access" };
+    const input = { to: "alex@example.test", body: "Ready" };
+    const result = execute("email_send", input, agent, { suppressApprovalPrompt: true });
+    const [request] = manager.listPending();
+    expect(request).toMatchObject({ individualApproval: true, canApproveForever: true });
+    expect(manager.approveForever(request!.id, otherContext.userId!)).toBe("unavailable");
+    const decision = await app.inject({ method: "POST", url: `/api/consent/${request!.id}/approve`, headers, payload: { scope: "forever" } });
+    expect(decision.statusCode).toBe(200);
+    await expect(result).resolves.toMatchObject({ ok: true });
+    const reloaded = new ConsentManager({ db: opened.db });
+    const fresh = createExecutor(reloaded);
+    const check = (args = input, ctx = agent) => fresh.execute("email_send", args, ctx, { dryRun: true });
+    await expect(check()).resolves.toMatchObject({ data: { requiresConsent: false } });
+    await expect(fresh.execute("email_send", input, agent)).resolves.toMatchObject({ ok: true });
+    expect(run).toHaveBeenCalledTimes(2);
+    for (const changed of [check({ ...input, body: "Changed" }), check({ ...input, to: "other@example.test" }),
+      check(input, { ...agent, personaAgentId: "sir" }), check(input, { ...agent, sessionId: "other" })]) {
+      await expect(changed).resolves.toMatchObject({ data: { requiresConsent: true } });
+    }
+    const key = reloaded.listToolApprovals(agent.userId!)[0]!.toolName;
+    expect(key).toMatch(/^outgoing:email_send:[a-f0-9]{64}$/);
+    expect((await app.inject({ method: "DELETE", url: `${approvalsUrl}/${encodeURIComponent(key)}`, headers })).statusCode).toBe(200);
+    await expect(check()).resolves.toMatchObject({ data: { requiresConsent: true } });
+  });
+
   it("requires a fresh decision for an elevated command even when ordinary commands are saved", async () => {
     expect((await app.inject({ method: "POST", url: approvalsUrl, headers, payload: { toolName: "terminal.run" } })).statusCode).toBe(200);
     const command = execute("terminal.run", { command: "pwd", elevated: true });

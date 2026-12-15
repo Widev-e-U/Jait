@@ -14,11 +14,9 @@ Remote-node projects are intentionally rejected by the gateway routes until grap
 
 ## Architecture workspace
 
-Open a project's Architecture tab and choose:
+Open **Architecture** in Chat and choose **Floor plan** to explore the repository by subsystem, or **Code graph** to inspect Graphify symbols and relationships. Use **Enter fullscreen** to give the canvas the whole screen. **Exit fullscreen** returns to the editor.
 
-- **Overview** for the existing Mermaid architecture diagram.
-- **Code Graph** to index, filter, navigate, and inspect Graphify symbols and typed relationships.
-- **Query** to retrieve a compact multi-hop subgraph with file and line provenance.
+The Architecture menu includes **Query code graph** for retrieving a compact subgraph with file and line references. Index and refresh actions are available from the menu for the current view.
 
 The graph is stored under `~/.jait/data/code-graphs/` and its status, source revision, Graphify version, statistics, and GraphRAG stage are tracked in SQLite.
 

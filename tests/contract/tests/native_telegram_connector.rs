@@ -58,6 +58,9 @@ struct Fixture {
     events: Arc<ChannelConnectorEvents>,
 }
 fn fixture(allow_send: bool) -> Fixture {
+    fixture_with_token(allow_send, Some("123456:private-test-token".into()))
+}
+fn fixture_with_token(allow_send: bool, token: Option<String>) -> Fixture {
     let (tx, rx) = mpsc::channel(32);
     let transport = Arc::new(MockTransport {
         calls: Mutex::new(Vec::new()),
@@ -79,7 +82,7 @@ fn fixture(allow_send: bool) -> Fixture {
             })
         }),
         TelegramOptions {
-            token: Some("123456:private-test-token".into()),
+            token,
             retry_min_ms: 1,
             retry_max_ms: 2,
             ..Default::default()
@@ -371,6 +374,166 @@ async fn choice_tokens_round_trip_and_command_scopes_are_independent() {
         3
     );
     f.connector.stop_connector().await.unwrap();
+}
+
+#[tokio::test]
+async fn typed_requests_preserve_wire_shapes_and_ignore_duplicate_deliveries() {
+    let f = fixture(true);
+    f.connector
+        .start_connector(f.events.clone(), paired_config(), None)
+        .await
+        .unwrap();
+    let live = f
+        .connector
+        .send_live("-42".into(), "starting".into())
+        .unwrap()
+        .await
+        .unwrap();
+    let id = live.unwrap();
+    assert_eq!(id, "42");
+    f.connector
+        .edit_live("-42".into(), id, "finished".into())
+        .unwrap()
+        .await
+        .unwrap();
+    let stop = f.connector.start_typing("-42").unwrap();
+    until(|| {
+        f.transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _)| m == "sendChatAction")
+    })
+    .await;
+    stop();
+    f.connector
+        .set_command_menu(vec![ChannelCommandDescriptor {
+            name: "help".into(),
+            description: "Commands".into(),
+        }])
+        .unwrap()
+        .await
+        .unwrap();
+    let delivery = json!({"update_id":100,"message":message("only once")});
+    f.updates.send(json!({"ok":true,"result":[delivery,delivery,{"update_id":101,"message":message("second")}]})).await.unwrap();
+    until(|| {
+        f.transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, v)| m == "getUpdates" && v["offset"] == 102)
+    })
+    .await;
+    assert_eq!(
+        f.inbound
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>(),
+        ["only once", "second"]
+    );
+    f.connector.stop_connector().await.unwrap();
+    let calls = f.transport.calls.lock().unwrap();
+    assert!(calls.contains(&(
+        "sendMessage".into(),
+        json!({"chat_id":"-42","text":"starting"})
+    )));
+    assert!(calls.contains(&(
+        "editMessageText".into(),
+        json!({"chat_id":"-42","message_id":42,"text":"finished"})
+    )));
+    assert!(calls.contains(&(
+        "sendChatAction".into(),
+        json!({"chat_id":"-42","action":"typing"})
+    )));
+    for scope in ["default", "all_private_chats", "all_group_chats"] {
+        assert!(calls.contains(&(
+            "setMyCommands".into(),
+            json!({"scope":{"type":scope},"commands":[{"command":"help","description":"Commands"}]})
+        )));
+    }
+}
+
+#[tokio::test]
+async fn replacement_bot_cannot_inherit_update_cursor_or_pending_choice() {
+    let f = fixture_with_token(true, None);
+    let config = |token: &str| ChannelConfig {
+        token: Some(token.into()),
+        ..paired_config()
+    };
+    f.connector
+        .start_connector(f.events.clone(), config("101:fixture-one"), None)
+        .await
+        .unwrap();
+    f.updates
+        .send(json!({"ok":true,"result":[{"update_id":200,"message":message("first account")}]}))
+        .await
+        .unwrap();
+    until(|| {
+        f.transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, v)| m == "getUpdates" && v["offset"] == 201)
+    })
+    .await;
+    f.connector
+        .send_message(OutboundMessage {
+            conversation_id: "-42".into(),
+            text: "Choose".into(),
+            choices: Some(vec![ChannelChoice {
+                label: "Before".into(),
+                value: "old private value".into(),
+            }]),
+        })
+        .await
+        .unwrap();
+    let token = f
+        .transport
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(m, _)| m == "sendMessage")
+        .unwrap()
+        .1["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        .clone();
+    assert!(token.is_string());
+    f.connector.stop_connector().await.unwrap();
+    f.transport.calls.lock().unwrap().clear();
+    f.connector
+        .start_connector(f.events.clone(), config("102:fixture-two"), None)
+        .await
+        .unwrap();
+    until(|| {
+        f.transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, v)| m == "getUpdates" && v["offset"] == 0)
+    })
+    .await;
+    f.updates.send(json!({"ok":true,"result":[
+        {"update_id":1,"callback_query":{"id":"expired","from":{"id":7},"data":token,"message":message("button")}},
+        {"update_id":2,"message":message("second account")}
+    ]})).await.unwrap();
+    until(|| {
+        f.transport.calls.lock().unwrap().iter().any(|(m, v)| {
+            m == "answerCallbackQuery"
+                && v["callback_query_id"] == "expired"
+                && v["text"].is_string()
+        })
+    })
+    .await;
+    f.connector.stop_connector().await.unwrap();
+    let items = f.inbound.lock().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1].text, "second account");
 }
 
 #[tokio::test]

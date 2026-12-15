@@ -100,10 +100,9 @@ import { NewChatContextSelector } from '@/components/chat/new-chat-context-selec
 import { primeStateCache, primeStateValue } from '@/lib/state-batch'
 import { useAutomation } from '@/hooks/useAutomation'
 import { normalizeChangedFiles } from '@/lib/changed-files'
-import { emitPreviewSession } from '@/lib/preview-events'
 import type { ViewMode } from '@/lib/view-mode'
 import type { SendTarget } from '@/components/chat/send-target-selector'
-import type { ProjectEditorOpenData, ProjectOpenData, TerminalFocusData, FsChangesPayload, DevPreviewPanelState, ProjectUIState, ResponseStyle } from '@jait/shared'
+import type { ProjectEditorOpenData, ProjectOpenData, TerminalFocusData, FsChangesPayload, ProjectUIState, ResponseStyle } from '@jait/shared'
 import { ProjectContextDialog, type ProjectContextDraft } from '@/components/project/project-context-dialog'
 import { getProjectRepositoryId } from '@/lib/project-repositories'
 import { resolveProjectContextView, type ProjectContextTarget } from '@/components/project/project-context-target'
@@ -148,7 +147,6 @@ import { areAvailableFilesEqual, type AvailableFileForMention } from '@/lib/ment
 import { activeProjectDuringSwitch, areActiveProjectsEqual, type ActiveProjectState } from '@/lib/active-project'
 import {
   areProjectUiValuesEqual,
-  getPersistablePreviewTarget,
   getProjectUiRestoreKey,
   mergeProjectLayout
 } from '@/lib/project-ui-state'
@@ -226,7 +224,6 @@ type ManagerQueuedMessage = QueuedChatMessage & {
   displaySegments?: UserMessageSegment[]
   attachments?: string[]
   providerId: ProviderId
-  runtimeMode?: RuntimeMode
   model?: string | null
   reasoningEffort?: string | null
 }
@@ -332,16 +329,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [])
   const projectRestoreRef = useRef<(() => void) | null>(null)
   const closeProjectPanelRef = useRef<(() => void) | null>(null)
-  const [devPreviewTarget, setDevPreviewTarget] = useState<string | null>(null)
-  const [projectPreviewRequest, setProjectPreviewRequest] = useState<{ target?: string | null; key: number } | null>(null)
-  const projectPreviewRequestKeyRef = useRef(0)
-  const previewTogglePendingRef = useRef(false)
-  const [projectPreviewState, setProjectPreviewState] = useState<DevPreviewPanelState>({
-    open: false,
-    target: null,
-    displayState: 'hidden',
-    displayTarget: null,
-  })
   const [showScreenShare, setShowScreenShare] = useState(false)
   const [messengerListHidden, setMessengerListHidden] = useMessengerListHidden()
   const [showProjectTree, setShowProjectTree] = useState(true)
@@ -381,7 +368,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [draftSettingsRequest, setDraftSettingsRequest] = useState<{ token: string; status: 'loading' | 'error' } | null>(null)
   const draftSettingsAbortRef = useRef<AbortController | null>(null)
   const [chatReasoningEffort, setChatReasoningEffort] = useState<SessionReasoningEffort | null>(null)
-  const [managerProviderRuntimeMode, setManagerProviderRuntimeMode] = useState<RuntimeMode>('supervised')
   const [managerReasoningEffort, setManagerReasoningEffort] = useState<SessionReasoningEffort | null>(null)
   const [cliModelsByProvider, setCliModelsByProvider] = useState<Partial<Record<CliProviderId, string | null>>>(
     () => loadLegacyCliModelsByProvider('jait')
@@ -392,20 +378,18 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const threadProvider = viewMode === 'manager' ? managerProvider : chatProvider
   const threadCliModel = viewMode === 'manager' ? managerCliModel : cliModel
   const threadReasoningEffort = viewMode === 'manager' ? managerReasoningEffort : chatReasoningEffort
-  // Per-thread provider/model/effort/runtime picks made in a stopped
+  // Per-thread provider/model/effort picks made in a stopped
   // thread's composer for its next message. Keyed by thread id; an absent
   // field means "use the thread's stored selection".
   const [threadSelectionOverrides, setThreadSelectionOverrides] = useState<Record<string, {
     providerId?: ProviderId
     model?: string | null
     reasoningEffort?: string | null
-    runtimeMode?: RuntimeMode
   }>>({})
   const updateThreadSelectionOverride = useCallback((threadId: string, patch: {
     providerId?: ProviderId
     model?: string | null
     reasoningEffort?: string | null
-    runtimeMode?: RuntimeMode
   }) => {
     setThreadSelectionOverrides((current) => ({
       ...current,
@@ -428,7 +412,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     const override = thread.status !== 'running' ? threadSelectionOverrides[thread.id] : undefined
     return {
       providerId: override?.providerId ?? thread.providerId,
-      runtimeMode: override?.runtimeMode ?? thread.runtimeMode,
       model: override && 'model' in override ? override.model : thread.model,
       reasoningEffort: override && 'reasoningEffort' in override ? override.reasoningEffort : thread.reasoningEffort,
     }
@@ -555,33 +538,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setShowArchitecture(true)
     setArchitectureRequest({ key: ++architectureRequestKeyRef.current })
   }, [activeProject?.projectRoot, showProject, showProjectEditorPanel],)
-  const closeProjectPreview = useCallback(() => {
-    projectRef.current?.closePreviewTarget()
-  }, [])
-  const currentProjectPreviewRef = useRef(projectPreviewState)
-  currentProjectPreviewRef.current = projectPreviewState
-
-  const routePreviewToProject = useCallback((target?: string | null, projectRoot?: string | null) => {
-    const trimmed = target?.trim() || null
-    const nextPreviewState: DevPreviewPanelState = {
-      open: true,
-      target: trimmed,
-      projectRoot: projectRoot?.trim() || activeProjectRef.current?.projectRoot || null,
-      displayState: trimmed ? 'connected' : 'blank',
-      displayTarget: trimmed,
-    }
-    setCurrentView('chat')
-    setDevPreviewTarget(trimmed)
-    setProjectPreviewState(nextPreviewState)
-    if (!showProjectRef.current) {
-      showProjectRef.current = true
-      setShowProject(true)
-    }
-    showProjectEditorPanel()
-    setProjectPreviewRequest({ target: trimmed, key: ++projectPreviewRequestKeyRef.current })
-    return true
-  }, [showProjectEditorPanel])
-
   const {
     floatingSSPos,
     floatingSSSize,
@@ -607,14 +563,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   } = useAuth()
   useEffect(() => { roomDrafts.current.clear() }, [token])
   useEffect(() => () => { agentChatRequest.current++ }, [token, currentView])
-  const managerRuntimePreferenceKey = user?.id ? `jait.manager.runtimeMode.${user.id}` : null
-  useEffect(() => {
-    let mode: RuntimeMode = 'supervised'
-    try {
-      if (managerRuntimePreferenceKey && localStorage.getItem(managerRuntimePreferenceKey) === 'full-access') mode = 'full-access'
-    } catch { /* storage may be disabled */ }
-    setManagerProviderRuntimeMode(mode)
-  }, [managerRuntimePreferenceKey])
   const meetingRecording = useMeetingRecording(isAuthenticated ? user?.id : undefined, appPlatform)
 
   const authForm = useAuthForm({
@@ -753,7 +701,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const chatProviderRuntimeMode = activeSessionId
     ? (savedProviderRuntimeMode === 'full-access' ? 'full-access' : 'supervised')
     : draftRuntimeMode ?? defaultChatRuntimeMode
-  const threadProviderRuntimeMode = viewMode === 'manager' ? managerProviderRuntimeMode : chatProviderRuntimeMode
   // Local read receipts and list mutations must also refresh the badge when the
   // websocket is disconnected; off-page chats are covered by chat events below.
   useEffect(() => { scheduleUnreadChatsRefresh() }, [projects, personalSessions, scheduleUnreadChatsRefresh])
@@ -940,7 +887,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
             await jobsApi.updateJob(task.jobId, {
               name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, colleagues)}`,
               provider: saved.providerId, model: saved.model ?? null,
-              payload: { personaAgentId: saved.id, skillIds, runtimeMode: 'full-access' },
+              payload: { personaAgentId: saved.id, skillIds },
             })
           }
         } catch (error) { toast.error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
@@ -1464,10 +1411,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     updateProjectUI('terminal', v, options)
   }, [updateProjectUI],)
 
-  const setSavedDevPreview = useCallback((v: DevPreviewPanelState | null) => {
-    updateProjectUI('preview', v)
-  }, [updateProjectUI],)
-
   const loadingProjectLayout = loadingProjectUI && !!activeProjectId && !!token
   const setSavedProjectLayout = useCallback((v: ProjectUIState['layout'], options?: { immediate?: boolean }) => {
     updateProjectUI('layout', v, { immediate: options?.immediate ?? true })
@@ -1504,7 +1447,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     updateProjectUI('tabs', v)
   }, [updateProjectUI],)
 
-  const savedDevPreview = projectUI?.preview ?? null
 
   const [, setSavedScreenShare] = useBackendState<{ open: boolean }>('sessions',
     activeSessionId, 'screen-share.panel', token
@@ -1652,7 +1594,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   ])
 
   useEffect(() => {
-    setProjectPreviewRequest(null)
   }, [activeProjectId])
 
   // Reset active project state when switching projects so the editor
@@ -1661,7 +1602,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     setActiveProjectIfChanged(null)
   }, [activeProjectId, setActiveProjectIfChanged])
 
-  // Editor mode (project panel, architecture, dev preview) is project-only.
+  // Editor mode (project panel, architecture) is project-only.
   // When navigating to a plain chat (activeProjectId -> null), hide it
   // immediately instead of leaving the previous project's panel visibility
   // stuck on — these flags otherwise only ever get reset by project-scoped
@@ -1684,8 +1625,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     showProjectRef.current = false
     setShowProject(false)
     setShowArchitecture(false)
-    setDevPreviewTarget(null)
-    setProjectPreviewState({ open: false, target: null, displayState: 'hidden', displayTarget: null, })
     setProjectFiles([])
     setActiveProjectFileId(null)
     // Reset tree/editor visibility to the defaults so the previous project's
@@ -1704,7 +1643,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const [, setSavedChangedFiles] = useBackendState<SavedChangedFile[]>('sessions',activeSessionId, 'changed_files', token)
 
   // ── Deferred project state from WS push ──────────────────────────
-  // Panel and preview fields depend on activeProjectRecord (loaded async
+  // Panel fields depend on activeProjectRecord (loaded async
   // from REST). This effect applies the stashed WS state once available.
   useEffect(() => {
     const pending = pendingWsProjectStateRef.current
@@ -1782,19 +1721,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       // (changing activeProjectId) after the WS push arrived.
       if (ui.tabs) setProjectTabsState(ui.tabs)
 
-      // Apply dev preview
-      const dp = ui.preview
-      if (dp) {
-        const nextTarget = getPersistablePreviewTarget(dp.target)
-        if (nextTarget) setDevPreviewTarget(nextTarget)
-        const currentPreview = currentProjectPreviewRef.current
-        if (dp.open && nextTarget && (!currentPreview.open
-          || currentPreview.target !== nextTarget
-          || currentPreview.projectRoot !== (dp.projectRoot ?? activeProjectRef.current?.projectRoot ?? null))) {
-          routePreviewToProject(nextTarget, dp.projectRoot ?? null)
-        }
-      }
-
       pendingWsProjectStateRef.current = null
       if (!cancelled) {
                 setProjectStateReady(true)
@@ -1806,7 +1732,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     return () => {
       cancelled = true
     }
-  }, [activeSessionId, activeProjectRecord, activeProjectId, loadingProjectUI, routePreviewToProject, projectUI]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeSessionId, activeProjectRecord, activeProjectId, loadingProjectUI, projectUI]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Project activity notifications refresh the record while the filesystem
   // surface is opening. Restore only depends on the record identity and location.
@@ -1898,18 +1824,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         setShowProject(false)
               }
 
-      const dp = ui.preview
-      if (dp) {
-        const nextTarget = getPersistablePreviewTarget(dp.target)
-        if (nextTarget) setDevPreviewTarget(nextTarget)
-        const currentPreview = currentProjectPreviewRef.current
-        if (dp.open && nextTarget && (!currentPreview.open
-          || currentPreview.target !== nextTarget
-          || currentPreview.projectRoot !== (dp.projectRoot ?? activeProjectRef.current?.projectRoot ?? null))) {
-          routePreviewToProject(nextTarget, dp.projectRoot ?? null)
-        }
-      }
-
       if (!cancelled) {
         projectUiRestoreKeyRef.current = restoreKey
         setProjectStateReady(true)
@@ -1929,7 +1843,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     activeProjectRecordNodeId,
     isMobile,
     loadingProjectUI,
-    routePreviewToProject,
     suppressNextUiSync,
     token,
     projectStateReady,
@@ -2131,7 +2044,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         break
       }
     }
-  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, routePreviewToProject, closeProjectPreview, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
+  }, [activeSessionId, token, setTodoList, addChangedFile, setChangedFiles, setMessageQueueState, isMobile, suppressNextUiSync, applySavedProviderRuntimeMode, activeProject?.nodeId, activeProject?.surfaceId, activeProject?.projectRoot],)
 
   const restoreChatSelection = useCallback((
     savedProvider: ProviderId | null,
@@ -2379,13 +2292,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           })
         }
       }, [setSavedTerminal, setActiveTerminalId],),
-      'dev-preview.open': useCallback((data: { target?: string | null; projectRoot?: string | null }) => {
-        const target = typeof data.target === 'string' ? data.target.trim() : ''
-        setCurrentView('chat')
-        setDevPreviewTarget(target || null)
-        setSavedDevPreview({ open: true, target: target || null, projectRoot: data.projectRoot ?? null, })
-        routePreviewToProject(target || null, data.projectRoot ?? null)
-      }, [routePreviewToProject, setSavedDevPreview],),
       'screen-share.open': useCallback(() => {
         setShowScreenShare(true)
         setSavedScreenShare({ open: true })
@@ -2399,7 +2305,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         openArchitectureInProject(data.projectRoot)
       }, [openArchitectureInProject],),
     },
-    onPreviewSessionEvent: emitPreviewSession,
   })
 
   const handleProjectTabsStateChange = useCallback((state: ProjectTabsState | null) => {
@@ -2615,13 +2520,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     saveProjectReasoningEffortSelection(activeProjectId, chatProvider, reasoningEffort)
   }, [activeFullStateKey, activeProjectId, chatProvider],)
 
-  const handleManagerProviderRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
-    setManagerProviderRuntimeMode(runtimeMode)
-    try {
-      if (managerRuntimePreferenceKey) localStorage.setItem(managerRuntimePreferenceKey, runtimeMode)
-    } catch { /* storage may be disabled */ }
-  }, [managerRuntimePreferenceKey])
-
   const handleCliModelChange = useCallback((model: string | null) => {
     if (developerChatProviderLoadingRef.current) return
     if (activeChatAgent) {
@@ -2686,15 +2584,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     }
     handleManagerReasoningEffortChange(reasoningEffort)
   }, [automation.selectedThread, handleManagerReasoningEffortChange, updateThreadSelectionOverride])
-
-  const handleThreadComposerRuntimeModeChange = useCallback((runtimeMode: RuntimeMode) => {
-    const thread = automation.selectedThread
-    if (thread && thread.status !== 'running') {
-      updateThreadSelectionOverride(thread.id, { runtimeMode })
-      return
-    }
-    handleManagerProviderRuntimeModeChange(runtimeMode)
-  }, [automation.selectedThread, handleManagerProviderRuntimeModeChange, updateThreadSelectionOverride])
 
   const prevCliModelsPayloadRef = useRef<string | null>(null)
   useEffect(() => {
@@ -2826,15 +2715,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [viewMode, showDebugPanel])
 
   const {
-    closeDevPreviewPanel,
     closeProjectPanel,
     closeScreenSharePanel,
     closeTerminalPanel,
-    handleProjectPreviewOpenChange,
-    openDevPreviewPanel,
     openScreenSharePanel,
     openTerminalPanel,
-    previewOpen,
     showMobileProjectEditorTab,
     showMobileProjectTreeTab,
     toggleProjectEditor,
@@ -2843,21 +2728,11 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     activeProject,
     activeSessionId,
     closeProjectPanelRef,
-    closeProjectPreview,
     consumeSuppressedUiSync,
-    devPreviewTarget,
     isMobile,
     prevProjectPanelPayloadRef,
-    projectPreviewState,
-    routePreviewToProject,
-    savedDevPreview,
     sendUIState,
-    setCurrentView,
-    setDevPreviewTarget,
     setMobileTreeTab,
-    setProjectPreviewRequest,
-    setProjectPreviewState,
-    setSavedDevPreview,
     setSavedProject,
     setSavedScreenShare,
     setSavedTerminal,
@@ -3169,7 +3044,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       if (sessionId === activeSessionId) return
       // If the project's editor surface isn't open yet (e.g. right after a
       // page load where only the project id was restored), open it so the
-      // editor / preview / architecture controls are available. Otherwise
+      // editor and architecture controls are available. Otherwise
       // selecting a chat of an already-active project looks like a plain
       // chat with no project controls.
       if (!activeProjectRef.current) {
@@ -3547,8 +3422,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     if (isMobile) {
       applyProjectLayout(getReopenedMobileProjectLayout(options?.mobileTarget), { immediateSync: true })
     } else if (options?.forceEditor) {
-      // Explicit "open the editor" request (e.g. source control, architecture,
-      // preview) — force the editor pane visible regardless of saved layout.
+      // Open the editor explicitly for source control and architecture.
       setShowProjectTree(true)
       showProjectEditorPanel()
     } else {
@@ -3610,31 +3484,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     return null
   }, [reopenPersistedProject, waitForProjectHydration])
 
-  const handleSidebarPreviewToggle = useCallback(async () => {
-    if (!beginEditorSubpanelToggle(previewTogglePendingRef)) return
-    try {
-      const intent = getEditorSubpanelToggleIntent({
-        editorOpen: showProject && showProjectEditor,
-        subpanelOpen: previewOpen,
-      })
-      if (intent === 'close') {
-        closeDevPreviewPanel()
-        return
-      }
-
-      const project = await ensureProjectReadyForSidebarAction()
-      if (!project) return
-      const nextTarget = projectPreviewState.target
-        ?? devPreviewTarget?.trim()
-        ?? savedDevPreview?.target?.trim()
-        ?? null
-      if (routePreviewToProject(nextTarget, project.projectRoot ?? null)) return
-      openDevPreviewPanel(nextTarget)
-    } finally {
-      endEditorSubpanelToggle(previewTogglePendingRef)
-    }
-  }, [closeDevPreviewPanel, devPreviewTarget, ensureProjectReadyForSidebarAction, openDevPreviewPanel, previewOpen, routePreviewToProject, savedDevPreview?.target, projectPreviewState.target, showProject, showProjectEditor])
-
   const handleSidebarArchitectureToggle = useCallback(async () => {
     if (!beginEditorSubpanelToggle(architectureTogglePendingRef)) return
     try {
@@ -3658,11 +3507,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   }, [ensureProjectReadyForSidebarAction, openArchitectureInProject, showArchitecture, showProject, showProjectEditor])
 
   const closeEditorSubpanels = useCallback(() => {
-    closeDevPreviewPanel()
     projectRef.current?.closeArchitectureTab()
     setArchitectureRequest(null)
     setShowArchitecture(false)
-  }, [closeDevPreviewPanel])
+  }, [])
 
   const handleToggleEditor = useCallback(async () => {
     if (showProject && !isMobile) {
@@ -4066,11 +3914,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     () => enrichChangedFilesWithDiffCounts(changedFiles, composerGitStatus, activeProjectRoot),
     [activeProjectRoot, changedFiles, composerGitStatus]
   )
-  const previewProjectRoot =
-    projectPreviewState.projectRoot
-    ?? savedDevPreview?.projectRoot
-    ?? activeProject?.projectRoot
-    ?? null
   const activeProjectDisplayName = useMemo(() => {
     const title = activeProjectRecord?.title?.trim()
     if (title) return title
@@ -4119,7 +3962,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     handleOpenTerminalFromToolCall,
     handleReferenceFile,
     handleReferenceFileSelection,
-    handleReferencePreviewElement,
     handleReferenceTerminalSelection,
     handleToggleTerminal
   } = useTerminalInteractionHandlers({
@@ -4575,12 +4417,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       : undefined
     const effectiveThreadSelection = existingThread ? {
       providerId: usableOverride?.providerId ?? existingThread.providerId,
-      runtimeMode: usableOverride?.runtimeMode ?? existingThread.runtimeMode,
       model: usableOverride && 'model' in usableOverride ? usableOverride.model : existingThread.model,
       reasoningEffort: usableOverride && 'reasoningEffort' in usableOverride ? usableOverride.reasoningEffort : existingThread.reasoningEffort,
     } : {
       providerId: threadProvider,
-      runtimeMode: threadProviderRuntimeMode,
       model: threadCliModel ?? undefined,
       reasoningEffort: threadReasoningEffort,
     }
@@ -4595,7 +4435,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         displaySegments: nextDisplaySegments,
         attachments: prepared?.attachments,
         providerId: effectiveThreadSelection.providerId,
-        runtimeMode: effectiveThreadSelection.runtimeMode,
         model: effectiveThreadSelection.model,
         reasoningEffort: effectiveThreadSelection.reasoningEffort,
         queuedAt: Date.now(),
@@ -4939,7 +4778,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         const newThread = await agentsApi.createThread({
           title: `[${repo.name}] Generating title…`,
           providerId: item.providerId,
-          runtimeMode: item.runtimeMode,
           ...(item.model ? { model: item.model } : {}),
           kind: 'delivery',
           workingDirectory: worktreePath ?? repo.localPath,
@@ -5086,7 +4924,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           nextItem.fullContent,
           {
             providerId: nextItem.providerId,
-            runtimeMode: nextItem.runtimeMode,
             model: nextItem.model,
             reasoningEffort: nextItem.reasoningEffort,
           },
@@ -5576,9 +5413,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     'workspace.toggleEditor': () => {
       void handleToggleEditor()
     },
-    'workspace.togglePreview': () => {
-      void handleSidebarPreviewToggle()
-    },
     'workspace.toggleArchitecture': () => {
       void handleSidebarArchitectureToggle()
     },
@@ -5840,7 +5674,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       currentView={currentView}
       isMobile={isMobile}
       mobileProjectControlState={mobileProjectControlState}
-      previewOpen={previewOpen}
       showArchitecture={showArchitecture}
       showDebugPanel={showDebugPanel}
       showProject={showProject}
@@ -5861,9 +5694,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       onToggleEditor={() => {
         if (viewMode === 'manager') setCurrentView('chat')
         void handleToggleEditor()
-      }}
-      onTogglePreview={() => {
-        void handleSidebarPreviewToggle()
       }}
       onToggleSidebar={() => setShowSidebar((s) => !s)}
       onToggleTerminal={() => {
@@ -5993,7 +5823,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       availableFiles={availableFilesForMention}
                       availableSkills={availableSkills}
                       chatProvider={managerProvider}
-                      chatProviderRuntimeMode={managerProviderRuntimeMode}
                       chatReasoningEffort={managerReasoningEffort}
                       chatResponseStyle={chatResponseStyle}
                       cliModel={managerCliModel}
@@ -6024,7 +5853,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onMoveRepoToGateway={handleMoveRepoToGateway}
                       onOpenMessagePath={(path) => { setCurrentView('chat'); handleOpenMessagePath(path) }}
                       onProviderChange={handleThreadComposerProviderChange}
-                      onProviderRuntimeModeChange={handleThreadComposerRuntimeModeChange}
                       onReasoningEffortChange={handleThreadComposerReasoningEffortChange}
                       onRefreshThreads={() => {
                         void automation.refresh()
@@ -6085,7 +5913,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                   apiKeys={settings.api_keys}
                   appPlatform={appPlatform}
                   chatProvider={chatProvider}
-                  chatProviderRuntimeMode={chatProviderRuntimeMode}
                   cliModel={cliModel}
                   currentView={currentView}
                   isMobile={isMobile}
@@ -6190,7 +6017,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       hasMoreProjects={hasMoreProjects}
                       isMobile={isMobile}
                       personalSessions={sidebarPersonalSessions}
-                      previewOpen={previewOpen}
                       projectListLimit={projectListLimit}
                       projects={projects}
                       projectsLoading={projectsLoading}
@@ -6259,9 +6085,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onToggleArchitecture={() => {
                         void handleSidebarArchitectureToggle()
                       }}
-                      onTogglePreview={() => {
-                        void handleSidebarPreviewToggle()
-                      }}
                       onSelectSidebarView={(view) => {
                         void handleDeveloperSidebarView(view)
                       }}
@@ -6278,21 +6101,17 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                     activeProjectId={activeProjectId}
                     activeProjectFileId={activeProjectFileId}
                     activeProjectRoot={activeProjectRoot}
-                    activeSessionId={activeSessionId}
                     activeTerminalId={activeProjectTerminalId}
                     architectureRequest={architectureRequest}
                     changedPaths={changedPaths}
                     chatCollapsed={chatCollapsed}
                     chatProvider={chatProvider}
                     cliModel={cliModel}
-                    devPreviewTarget={devPreviewTarget}
                     fsWatcherPayload={fsWatcherPayload}
                     fsWatcherVersion={fsWatcherVersion}
                     isMobile={isMobile}
                     mobileTreeTab={mobileTreeTab}
-                    previewProjectRoot={previewProjectRoot}
                     projectFiles={projectFiles}
-                    projectPreviewRequest={projectPreviewRequest}
                     projectRef={projectRef}
                     projectRestoreRef={projectRestoreRef}
                     projectStateReady={projectStateReady}
@@ -6333,10 +6152,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       void handleFileDrop(files)
                     }}
                     onKillTerminal={handleKillTerminal}
-                    onPreviewOpenChange={handleProjectPreviewOpenChange}
                     onReferenceFile={handleReferenceFile}
                     onReferenceFileSelection={handleReferenceFileSelection}
-                    onReferencePreviewElement={handleReferencePreviewElement}
                     onReferenceTerminalSelection={handleReferenceTerminalSelection}
                     onSetChatCollapsed={setChatCollapsed}
                     onSetMobileTreeTab={setMobileTreeTab}
@@ -6448,7 +6265,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         voiceTranscript={activeVoiceTranscript}
                         promptBeforeProcessingQueuedMessage={promptBeforeProcessingQueuedMessage}
                         pendingPlan={pendingPlan}
-                        previewOpen={previewOpen}
                         projectNodeId={activeProject?.nodeId ?? activeProjectRecord?.nodeId}
                         projectSuggestions={projectSuggestions}
                         projects={projects}
@@ -6781,7 +6597,6 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           planRepo={planRepo}
           onPlanRepoChange={setPlanRepo}
           provider={managerProvider}
-          runtimeMode={managerProviderRuntimeMode}
           model={managerCliModel}
         />
 

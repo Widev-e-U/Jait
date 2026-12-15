@@ -316,7 +316,6 @@ export interface ThreadInfo {
   model: string | null;
   /** Provider-specific reasoning/thinking effort this thread runs with. */
   reasoningEffort: string | null;
-  runtimeMode: RuntimeMode;
   kind: ThreadKind;
   skillIds: string[] | null;
   workingDirectory: string | null;
@@ -387,7 +386,6 @@ export interface CreateThreadRequest {
   providerId: ProviderId;
   model?: string;
   reasoningEffort?: string | null;
-  runtimeMode?: RuntimeMode;
   kind?: ThreadKind;
   skillIds?: string[] | null;
   workingDirectory?: string;
@@ -404,7 +402,6 @@ export interface UpdateThreadRequest {
   title?: string;
   model?: string | null;
   reasoningEffort?: string | null;
-  runtimeMode?: RuntimeMode;
   kind?: ThreadKind;
   skillIds?: string[] | null;
   workingDirectory?: string;

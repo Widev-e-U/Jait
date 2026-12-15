@@ -8,7 +8,6 @@ import {
   ProjectEditorOpenData,
   TerminalFocusData,
   FileHighlightData,
-  DevPreviewOpenData,
   FsChangesPayload,
   SessionStreamingData,
   SessionStreamingSnapshotData,
@@ -145,7 +144,6 @@ type CommandDataMap = {
   'project.editor.open': ProjectEditorOpenData
   'terminal.focus': TerminalFocusData
   'file.highlight': FileHighlightData
-  'dev-preview.open': DevPreviewOpenData
   'floorplan.update': { projectRoot?: string; phase?: string }
 }
 
@@ -158,7 +156,6 @@ interface Listeners {
   'project.editor.open'?: UICommandListener<'project.editor.open'>
   'terminal.focus'?: UICommandListener<'terminal.focus'>
   'file.highlight'?: UICommandListener<'file.highlight'>
-  'dev-preview.open'?: UICommandListener<'dev-preview.open'>
   'floorplan.update'?: UICommandListener<'floorplan.update'>
   'screen-share.open'?: (data: Record<string, unknown>) => void
   'screen-share.close'?: (data: Record<string, unknown>) => void
@@ -244,8 +241,6 @@ interface UseUICommandsOptions {
   onAgentHaltEvent?: (payload: unknown) => void
   /** Called when the gateway broadcasts a thread lifecycle event. */
   onThreadEvent?: ThreadEventHandler
-  /** Called when the gateway broadcasts preview session state changes. */
-  onPreviewSessionEvent?: (session: Record<string, unknown>) => void
   /** Called when the gateway pushes native filesystem change events. */
   onFsChanges?: (payload: FsChangesPayload) => void
   /** Called when the UI command WebSocket connects, disconnects, or reconnects. */
@@ -285,7 +280,6 @@ export function useUICommands(opts: UseUICommandsOptions) {
     onThreadEvent,
     onFsChanges,
     onConnectionStateChange,
-    onPreviewSessionEvent,
   } = opts
   const listenersRef = useRef(listeners)
   listenersRef.current = listeners
@@ -311,8 +305,6 @@ export function useUICommands(opts: UseUICommandsOptions) {
   onAgentHaltEventRef.current = onAgentHaltEvent
   const onThreadEventRef = useRef(onThreadEvent)
   onThreadEventRef.current = onThreadEvent
-  const onPreviewSessionEventRef = useRef(onPreviewSessionEvent)
-  onPreviewSessionEventRef.current = onPreviewSessionEvent
   const onFsChangesRef = useRef(onFsChanges)
   onFsChangesRef.current = onFsChanges
   const onConnectionStateChangeRef = useRef(onConnectionStateChange)
@@ -534,9 +526,6 @@ export function useUICommands(opts: UseUICommandsOptions) {
         // Thread, repo, plan, filesystem-node, node-registry, project and chat
         // events — forward to automation hook
         onThreadEventRef.current?.(msg.type, msg.payload as Record<string, unknown>)
-      } else if (msg.type === 'preview.session') {
-        const session = (msg.payload as Record<string, unknown>)?.session as Record<string, unknown> | undefined
-        if (session) onPreviewSessionEventRef.current?.(session)
       }
     } catch {
       // ignore parse errors

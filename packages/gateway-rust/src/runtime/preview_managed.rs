@@ -11,8 +11,8 @@ use crate::{
         preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
     },
     security::sandbox_manager::{
-        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewPageMetrics,
-        PreviewRfbAccess,
+        PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewDockerHost, PreviewInteraction,
+        PreviewNetworkGrant, PreviewPageMetrics, PreviewRfbAccess,
     },
     services::preview_host::ReadyPreviewOrigin,
     tools::core_io::HostError,
@@ -24,7 +24,10 @@ use url::Url;
 
 type Result<T> = std::result::Result<T, HostError>;
 
+type NetworkGrant = Arc<std::sync::Mutex<Option<Arc<PreviewNetworkGrant>>>>;
+
 struct OriginAuthority {
+    network_grant: NetworkGrant,
     origin: ReadyPreviewOrigin,
     session: LocalPreviewSessionAuthority,
 }
@@ -36,6 +39,10 @@ impl PreviewBrowserAuthority for OriginAuthority {
             self.session.authorize_start().await?;
             require_current(&self.origin)
         })
+    }
+
+    fn network_grant(&self) -> Option<Arc<PreviewNetworkGrant>> {
+        self.network_grant.lock().ok()?.clone()
     }
 
     fn authorize_capture(&self) -> BoxFuture<'_, Result<()>> {
@@ -61,8 +68,16 @@ type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 enum BrowserRequest {
     Metrics(MetricsReply),
     Events(oneshot::Sender<Vec<serde_json::Value>>),
+    Network(
+        PreviewInteraction,
+        oneshot::Sender<Option<serde_json::Value>>,
+    ),
     Change(ManagedPageChange, MetricsReply),
-    Inspect(Option<String>, oneshot::Sender<Option<serde_json::Value>>),
+    Inspect(
+        Option<String>,
+        Option<PreviewInteraction>,
+        oneshot::Sender<Option<serde_json::Value>>,
+    ),
     Screenshot(oneshot::Sender<Option<String>>),
 }
 
@@ -83,6 +98,7 @@ pub(super) enum ManagedPageChange {
 
 #[derive(Clone)]
 pub(super) struct ManagedPreviewMetrics {
+    network_grant: NetworkGrant,
     requests: mpsc::Sender<BrowserRequest>,
     // The last bounded event list belongs to this lease only. Revoking
     // sharing must not queue an event read behind a blocked page capture.
@@ -92,6 +108,26 @@ pub(super) struct ManagedPreviewMetrics {
 }
 
 impl ManagedPreviewMetrics {
+    pub(super) fn set_network_grant(&self, grant: Option<ProcessCancellation>) {
+        if let Ok(mut current) = self.network_grant.lock() {
+            *current = grant.map(|revoked| {
+                Arc::new(PreviewNetworkGrant {
+                    started_at: std::time::SystemTime::now(),
+                    revoked,
+                })
+            });
+        }
+    }
+
+    pub(super) async fn network(&self, request: PreviewInteraction) -> Option<serde_json::Value> {
+        let (reply, result) = oneshot::channel();
+        self.requests
+            .send(BrowserRequest::Network(request, reply))
+            .await
+            .ok()?;
+        result.await.ok()?
+    }
+
     pub async fn read(&self) -> Option<PreviewPageMetrics> {
         let (reply, result) = oneshot::channel();
         self.requests
@@ -130,10 +166,14 @@ impl ManagedPreviewMetrics {
         Some(events)
     }
 
-    pub async fn inspect(&self, selector: Option<String>) -> Option<serde_json::Value> {
+    pub async fn inspect(
+        &self,
+        selector: Option<String>,
+        interaction: Option<PreviewInteraction>,
+    ) -> Option<serde_json::Value> {
         let (reply, result) = oneshot::channel();
         self.requests
-            .send(BrowserRequest::Inspect(selector, reply))
+            .send(BrowserRequest::Inspect(selector, interaction, reply))
             .await
             .ok()?;
         result.await.ok()?
@@ -178,7 +218,9 @@ impl ManagedPreviewLease {
         origin: ReadyPreviewOrigin,
     ) -> Result<Self> {
         let owner = origin.owner().to_owned();
+        let network_grant = NetworkGrant::default();
         let authority = Arc::new(OriginAuthority {
+            network_grant: network_grant.clone(),
             session: LocalPreviewSessionAuthority::new(
                 database,
                 owner.clone(),
@@ -220,15 +262,39 @@ impl ManagedPreviewLease {
                         BrowserRequest::Events(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.browser_events().await);
                         }
-                        BrowserRequest::Metrics(reply) if !reply.is_closed() => {
-                            let _ = reply.send(browser.page_metrics().await);
-                        }
-                        BrowserRequest::Inspect(selector, reply) if !reply.is_closed() => {
-                            let result = if authority.authorize_capture().await.is_ok()
+                        BrowserRequest::Network(request, reply) if !reply.is_closed() => {
+                            let log = if !request.cancelled()
+                                && authority.authorize_capture().await.is_ok()
                                 && !reply.is_closed()
                             {
                                 browser
-                                    .inspect(&authority.origin.url().origin(), selector.as_deref())
+                                    .network(&authority.origin.url().origin(), &request)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                            } else {
+                                None
+                            };
+                            let _ = reply.send(log);
+                        }
+                        BrowserRequest::Metrics(reply) if !reply.is_closed() => {
+                            let _ = reply.send(browser.page_metrics().await);
+                        }
+                        BrowserRequest::Inspect(selector, interaction, reply)
+                            if !reply.is_closed() =>
+                        {
+                            let result = if authority.authorize_capture().await.is_ok()
+                                && !reply.is_closed()
+                                && !interaction
+                                    .as_ref()
+                                    .is_some_and(PreviewInteraction::cancelled)
+                            {
+                                browser
+                                    .inspect(
+                                        &authority.origin.url().origin(),
+                                        selector.as_deref(),
+                                        interaction.as_ref(),
+                                    )
                                     .await
                                     .ok()
                                     .flatten()
@@ -305,6 +371,7 @@ impl ManagedPreviewLease {
             registration: None,
             rfb_access,
             metrics: ManagedPreviewMetrics {
+                network_grant,
                 requests: metrics,
                 events: Arc::default(),
                 publication: Arc::new(Mutex::new(())),

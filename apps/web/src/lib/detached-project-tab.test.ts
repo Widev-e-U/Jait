@@ -59,6 +59,15 @@ describe('detached-project-tab', () => {
     expect(storageMap.has('jait:detached-project-tab:broken')).toBe(false)
   })
 
+  it('ignores a saved detached web preview', () => {
+    storageMap.set(`jait:detached-project-tab:${samplePayload.id}`, JSON.stringify({
+      ...samplePayload,
+      tab: { ...samplePayload.tab, type: 'preview', previewSrc: 'https://example.test/preview' },
+    }))
+
+    expect(loadDetachedProjectTab(samplePayload.id)).toBeNull()
+  })
+
   it('swallows storage read and write errors', () => {
     localStorageMock.setItem.mockImplementationOnce(() => {
       throw new Error('quota exceeded')

@@ -1,4 +1,5 @@
 //! Supervised delivery thread startup for an assigned Todo.
+use super::thread_workspace;
 use super::{ChatRoutes, ThreadAction, admit_thread_turn, auth, body, check_thread_halt, response};
 use crate::services::{
     agent_control::AgentControlService,
@@ -15,7 +16,6 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -121,98 +121,6 @@ pub(super) fn may_admit(
         && can_execute(db, &repo, owner)?
         && thread_state(db, thread, owner)?
             .is_some_and(|(status, has_message)| status == "idle" && !has_message))
-}
-
-async fn git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let mut command = tokio::process::Command::new("git");
-    command
-        .current_dir(cwd)
-        .args([
-            "-c",
-            if cfg!(windows) {
-                "core.hooksPath=NUL"
-            } else {
-                "core.hooksPath=/dev/null"
-            },
-        ])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true);
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-    ] {
-        command.env_remove(key);
-    }
-    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
-        .await
-        .ok()?
-        .ok()?;
-    output.status.success().then(|| {
-        String::from_utf8_lossy(&output.stdout)
-            .trim_end_matches(['\n', '\r'])
-            .to_owned()
-    })
-}
-
-async fn worktree(repo: &RepositoryRecord, attempt: &str) -> Option<(String, String)> {
-    let attempt = uuid::Uuid::parse_str(attempt).ok()?.to_string();
-    let source = Path::new(&repo.local_path);
-    if !source.is_absolute() {
-        return None;
-    }
-    let root = tokio::fs::canonicalize(source).await.ok()?;
-    if tokio::fs::canonicalize(git(&root, &["rev-parse", "--show-toplevel"]).await?)
-        .await
-        .ok()?
-        != root
-    {
-        return None;
-    }
-    let repo_dir = git(
-        &root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .await?;
-    let common = tokio::fs::canonicalize(repo_dir).await.ok()?;
-    let branch = format!("jait/todo-{attempt}");
-    let target = root.parent()?.join(format!(
-        "{}-jait-todo-{attempt}",
-        root.file_name()?.to_str()?
-    ));
-    let target_str = target.to_str()?;
-    if tokio::fs::symlink_metadata(&target)
-        .await
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    {
-        let base = format!("refs/heads/{}^{{commit}}", repo.default_branch);
-        let commit = git(&root, &["rev-parse", "--verify", "--end-of-options", &base]).await?;
-        let _ = git(
-            &root,
-            &["worktree", "add", "-b", &branch, target_str, &commit],
-        )
-        .await;
-    }
-    if tokio::fs::canonicalize(&target).await.ok()? != target
-        || tokio::fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"]).await?)
-            .await
-            .ok()?
-            != target
-        || git(&target, &["symbolic-ref", "HEAD"]).await? != format!("refs/heads/{branch}")
-    {
-        return None;
-    }
-    let target_dir = git(
-        &target,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .await?;
-    if tokio::fs::canonicalize(target_dir).await.ok()? != common {
-        return None;
-    }
-    Some((target_str.to_owned(), branch))
 }
 
 fn reserve(
@@ -425,7 +333,7 @@ pub(super) async fn start(
             Err(_) => return auth::internal_error(),
         }
     }
-    let Some((path, branch)) = worktree(&repo, &attempt).await else {
+    let Some((path, branch)) = thread_workspace::todo(&repo, &attempt).await else {
         return response(
             409,
             json!({"error":"Could not prepare or verify the Todo worktree"}),
@@ -471,7 +379,7 @@ pub(super) async fn start(
             ThreadAction::Start,
             json!({"message":message,"displayContent":todo.message}),
             None,
-            Some(id),
+            Some(super::ThreadStatusGuard::TodoStart(id)),
         )
         .await;
         if !start.status().is_success() {

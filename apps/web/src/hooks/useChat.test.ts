@@ -297,7 +297,7 @@ describe('turn-ending error handling', () => {
     // A POST that failed before the gateway accepted it produces nothing on the
     // subscription, so `sendMessage` itself owns the failure. If it stopped
     // rendering it, the turn would fail silently.
-    const catchStart = src.indexOf('    } catch (error) {', src.indexOf('const sendMessage = useCallback(async ('))
+    const catchStart = src.indexOf('\n    } catch (error) {', src.indexOf('const sendMessage = useCallback(async ('))
     const catchBlock = src.slice(catchStart, src.indexOf("return 'retry'", catchStart))
 
     expect(catchBlock).toContain('const owned = releasePlaceholder()')
@@ -406,7 +406,7 @@ describe('durable subscription lifecycle', () => {
     const effect = src.slice(effectStart, effectEnd)
 
     expect(effect).toContain('const requestAbort = new AbortController()')
-    expect(effect.match(/signal: requestAbort\.signal/g)).toHaveLength(2)
+    expect(effect.match(/signal: AbortSignal\.any\(\[requestAbort\.signal, AbortSignal\.timeout\(/g)).toHaveLength(2)
     expect(effect).toContain('return () => {\n      cancelled = true\n      requestAbort.abort()')
   })
 
@@ -559,7 +559,7 @@ describe('gateway-drained queue messages', () => {
     const src = source()
     // Set inside the single-consumer send path, cleared inside the turn-start
     // handler, and matched on trimmed content with a bounded arrival window.
-    expect(src).toContain('const pendingSend = { content, at: Date.now() }')
+    expect(src).toContain('const pendingSend = { content, at: Date.now(), confirmed: false }')
     expect(src).toContain('localPendingSendRef.current = pendingSend')
     expect(src).toContain('localPendingSendRef.current = null')
     expect(src).toContain('LOCAL_SEND_TURN_START_TOLERANCE_MS')

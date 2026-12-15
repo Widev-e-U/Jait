@@ -9,6 +9,7 @@
  * without executing anything, regardless of consent level.
  */
 
+import { createHash } from "node:crypto";
 import { parseChannelSessionId, resolveChannelTarget } from "../tools/channel-tools.js";
 import { SETTINGS_UPDATE } from "../tools/settings-tools.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
@@ -19,6 +20,8 @@ import type { TrustEngine } from "./trust-engine.js";
 import type { ProfileName } from "./tool-profiles.js";
 import type { ToolPermission } from "./tool-permissions.js";
 import { requiresConsent, isCommandAllowed, classifyIrreversibleCommand, resolveToolPermission } from "./tool-permissions.js";
+
+import { agentOutgoingAction } from "./agent-outgoing.js";
 
 const COMMAND_TOOL_NAMES = new Set(["terminal.run", "terminal.stream", "execute", "jait.terminal"]);
 const ACTION_APPROVAL_TOOLS = new Set([SETTINGS_UPDATE, "email_send", "browser.eval"]);
@@ -62,7 +65,7 @@ export interface ExecuteOptions {
   onApprovalRequired?: () => void;
   /** Supplied only by the scheduler after matching the stored reviewed revision. */
   schedulerApproved?: boolean;
-  /** Stop at the consent boundary instead of prompting for an autonomous saved agent. */
+  /** Suppress routine approval prompts for a saved agent. External actions still ask. */
   suppressApprovalPrompt?: boolean;
   /** Authenticated one-to-one agent chat eligible for an exact team-message approval. */
   allowDirectTeamRelay?: boolean;
@@ -116,22 +119,32 @@ export class ConsentAwareExecutor {
     // A cancelled turn must not enqueue another approval or begin a tool call.
     if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
 
+    const agent = context.personaAgentId || context.threadId || options.suppressApprovalPrompt
+      || context.requestedBy.startsWith("sub-agent:");
+    const outgoing = Boolean(agent && agentOutgoingAction(toolName, (input ?? {}) as Record<string, unknown>, this.toolRegistry.get(toolName)));
+    // Bind approval to a snapshot even if a caller reuses its argument object.
+    if (outgoing) input = structuredClone(input);
     const settingsWrite = toolName === SETTINGS_UPDATE;
     const args = (input ?? {}) as Record<string, unknown>;
     if (toolName === "email_send" && (typeof args.to !== "string" || !args.to.trim())) {
       return { ok: false, message: "Specify the recipient address in to so it can be reviewed before sending." };
     }
     const activeChannel = toolName === "channel.send" ? parseChannelSessionId(context.sessionId) : null;
-    const destination = toolName === "channel.send" ? resolveChannelTarget(args, context) : null;
+    const destination = toolName === "channel.send" || (outgoing && toolName === "channel.remind") ? resolveChannelTarget(args, context) : null;
     const sendsOutsideChannel = destination && (!activeChannel || destination.channelId !== activeChannel.channelId || destination.conversationId !== activeChannel.conversationId);
     const isFullAccess = context.runtimeMode === "full-access";
     const directTeamRelay = !isFullAccess && options.allowDirectTeamRelay === true
       && toolName === "team.chat" && args.action === "send"
       && typeof args.roomId === "string" && args.roomId.trim().length > 0
       && typeof args.content === "string" && args.content.trim().length > 0;
+    // Delegate only after consent to this specific full-access action. The chat stays supervised.
+    const delegatesWork = !isFullAccess && (
+      (toolName === "thread.control" && ["create", "create_many", "start", "send", "update"].includes(String(args.action))) ||
+      (toolName === "team.chat" && args.action === "send") || toolName === "project.message"
+    );
     const changesDefaultAccess = settingsWrite && (Object.hasOwn(args, "defaultChatRuntimeMode") || Object.hasOwn(args, "defaultAgentSandbox"));
-    const requiresActionApproval = changesDefaultAccess || (!isFullAccess && (
-      directTeamRelay || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
+    const requiresActionApproval = outgoing || changesDefaultAccess || (!isFullAccess && (
+      delegatesWork || toolName === "email_send" || toolName === "browser.eval" || Boolean(sendsOutsideChannel)
     ));
 
     if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
@@ -144,7 +157,7 @@ export class ConsentAwareExecutor {
     // Build a summary for the consent card
     const summary = toolName === "email_send" ? `Send email to ${args.to}`
       : sendsOutsideChannel ? `Send to ${destination.channelId} conversation ${destination.conversationId}`
-      : directTeamRelay ? "Send a message to the selected team chat"
+      : delegatesWork ? "Allow this request to run work in full-access threads"
       : toolName === "browser.eval" ? "Run JavaScript in the browser"
       : this.buildSummary(toolName, input);
     const preview = destination ? { ...this.buildPreview(toolName, input), ...destination } : this.buildPreview(toolName, input);
@@ -169,15 +182,23 @@ export class ConsentAwareExecutor {
     const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
     // Account approvals apply to interactive tools where the account owner authorized the call.
     // Jobs, workers with their own review, and delegated senders keep their existing authority.
-    const approvalUserId = !requiresActionApproval && !irreversibleReason && supportsPermanentToolApproval(toolName)
+    // Separate grants from ordinary chat tools. Store a digest instead of message contents.
+    const approvalKey = outgoing && context.userId && context.sessionId && !irreversibleReason
+      && !settingsWrite && toolName !== "browser.eval" && !context.supervisedTeamHandoff
+      && !["scheduler", "workflow"].includes(context.requestedBy) && !context.requestedBy.startsWith("channel:")
+      && (context.requestedBy !== "mcp-client" || context.authenticatedMcpSession) && this.toolRegistry.get(toolName)
+      ? `outgoing:${toolName}:${createHash("sha256").update(JSON.stringify([
+        context.sessionId, context.personaAgentId, context.threadId, context.projectRoot, context.requestedBy, toolName, args, destination,
+      ])).digest("hex")}` : undefined;
+    const approvalUserId = approvalKey ? context.userId : !requiresActionApproval && !irreversibleReason && supportsPermanentToolApproval(toolName)
       && !context.supervisedTeamHandoff && !options.suppressApprovalPrompt
       && context.requestedBy !== "scheduler" && context.requestedBy !== "workflow" && context.requestedBy !== "loop.check"
       && !context.requestedBy.startsWith("channel:")
       && (context.requestedBy !== "mcp-client" || context.authenticatedMcpSession)
       && this.toolRegistry.get(toolName)
       ? context.userId : undefined;
-    const hasSavedApproval = Boolean(!isFullAccess && needsConsent && approvalUserId
-      && this.consentManager.hasToolApproval(approvalUserId, toolName));
+    const hasSavedApproval = Boolean((approvalKey || (!isFullAccess && needsConsent)) && approvalUserId
+      && this.consentManager.hasToolApproval(approvalUserId, approvalKey ?? toolName));
 
     // ── Dry-run mode: return plan without executing ──
     if (options.dryRun) {
@@ -190,7 +211,7 @@ export class ConsentAwareExecutor {
           input,
           summary,
           preview,
-          requiresConsent: requiresActionApproval || (!isFullAccess && needsConsent && !hasSavedApproval),
+          requiresConsent: !hasSavedApproval && (requiresActionApproval || (!isFullAccess && needsConsent)),
           trustLevel,
           risk: permission.risk,
           policy: {
@@ -206,7 +227,7 @@ export class ConsentAwareExecutor {
 
     // Scheduled executions do not inherit chat trust, full access, or approve-all.
     if (context.requestedBy === "scheduler") {
-      if (settingsWrite || irreversibleReason) {
+      if (outgoing || settingsWrite || irreversibleReason) {
         return { ok: false, message: "This action requires interactive approval and cannot run as a scheduled job." };
       }
       if (!options.schedulerApproved) {
@@ -224,7 +245,7 @@ export class ConsentAwareExecutor {
     const consentSessionId = context.consentSessionId ?? context.sessionId;
     const approveAllEnabled = !context.supervisedTeamHandoff
       && this.consentManager.isApproveAllEnabledForSession(consentSessionId);
-    if (requiresActionApproval && sendsOutsideChannel && typeof args.prompt === "string" && args.prompt.trim()) {
+    if (requiresActionApproval && (sendsOutsideChannel || (outgoing && (toolName === "channel.send" || toolName === "channel.remind"))) && typeof args.prompt === "string" && args.prompt.trim()) {
       return { ok: false, message: "Use a fixed message when sending to another conversation so the exact text can be approved" };
     }
 
@@ -242,7 +263,7 @@ export class ConsentAwareExecutor {
       return result;
     }
 
-    if (options.suppressApprovalPrompt && !directTeamRelay) {
+    if (options.suppressApprovalPrompt && !outgoing && !directTeamRelay) {
       return { ok: false, message: "This action is outside the saved agent's current execution authority." };
     }
 
@@ -262,6 +283,8 @@ export class ConsentAwareExecutor {
       sessionId: consentSessionId,
       timeoutMs: options.consentTimeoutMs,
       approvalUserId,
+      approvalKey,
+      individualApproval: outgoing,
       onPending: options.onApprovalRequired,
       // Close an approval with the live call or worker that requested it.
       signal: requiresActionApproval || ["voice-assistant", "workflow", "loop.check"].includes(context.requestedBy)
@@ -280,10 +303,10 @@ export class ConsentAwareExecutor {
 
     // ── Approved: execute the tool ──
     if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
-    const result = await this.runTool(toolName, input, context);
+    const result = await this.runTool(toolName, input, delegatesWork ? { ...context, threadLaunchApproved: true } : context);
 
     // An explicit once or forever decision only grants its chosen scope.
-    if (result.ok && !decision.approvalScope) {
+    if (result.ok && !outgoing && !decision.approvalScope) {
       this.trustEngine.recordApproval(toolName);
       // Mark as session-approved for "once" consent level
       if (permission.consentLevel === "once") {

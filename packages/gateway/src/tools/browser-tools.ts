@@ -826,6 +826,7 @@ async function clickWithActionReview(
     const decision = await consentManager.requestConsent({
       actionId: context.actionId,
       toolName: "browser.click",
+      individualApproval: true,
       summary: review.kind === "submit" ? `Submit form to ${destination.host || destination.protocol}` : `Click ${review.label || "browser control"}`,
       preview: { action: review.label, destination: destination.href, method: review.method, fields: review.fields },
       risk: "high",

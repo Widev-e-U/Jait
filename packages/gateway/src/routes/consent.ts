@@ -208,6 +208,7 @@ export function registerConsentRoutes(
     if (!pending || pending.status !== "pending" || !access.session(pending.sessionId, user.id)) {
       return reply.status(404).send({ error: "NOT_FOUND", details: "Consent request not found or already resolved" });
     }
+    if (pending.individualApproval) return reply.status(409).send({ error: "INDIVIDUAL_APPROVAL_REQUIRED" });
     const sessionId = pending.sessionId;
     const body = (request.body as Record<string, unknown> | undefined) ?? {};
     const switchToFullAccess = body["switchToFullAccess"] === true;
@@ -217,6 +218,7 @@ export function registerConsentRoutes(
     const reason = switchToFullAccess ? "consent.approve-all.full-access" : "notification.approve-all";
     const approvedRequestIds: string[] = [];
     for (const entry of consentManager.listPending(sessionId)) {
+      if (entry.individualApproval) continue;
       if (consentManager.approve(entry.id, "click", reason)) {
         approvedRequestIds.push(entry.id);
         audit.write({
@@ -244,6 +246,7 @@ export function registerConsentRoutes(
     const approvedRequestIds: string[] = [];
 
     for (const req of pending) {
+      if (req.individualApproval) continue;
       const ok = consentManager.approve(req.id, "click", reason);
       if (ok) {
         approvedRequestIds.push(req.id);

@@ -239,7 +239,7 @@ function ReactionBar({ service, position, onPick, onSearch, disabled, barRef, ac
       key={emoji} type="button" disabled={disabled} aria-label={'React with ' + emoji}
       onClick={() => onPick(emoji)}
       className="grid h-7 w-7 place-items-center rounded-full text-base leading-none transition hover:scale-110 hover:bg-muted disabled:opacity-40"
-    ><span className="messenger-emoji-glyph">{emoji}</span></button>)}
+    ><CenteredEmoji emoji={emoji} className="messenger-emoji-glyph" /></button>)}
     <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
     <TooltipHint content="Search emoji">
       <button
@@ -311,8 +311,12 @@ export function MessengerBubble({ service, message, roomId, disabled, variant = 
       const old = before.get(reaction.key)
       if (old && reaction.count <= old.count && (!reaction.own || old.own)) continue
       glyph.animate(
-        [{ scale: 0.88 }, { scale: 1.18, offset: 0.55 }, { scale: 1 }],
-        { duration: 180, easing: 'ease-out' },
+        [
+          { transform: 'scale(.55)', easing: 'cubic-bezier(.2, .7, .35, 1)' },
+          { transform: 'scale(1.25)', offset: 0.6, easing: 'ease-in-out' },
+          { transform: 'scale(1)' },
+        ],
+        { duration: 250 },
       )
     }
   }, [message.id, message.reactions])
@@ -332,7 +336,14 @@ export function MessengerBubble({ service, message, roomId, disabled, variant = 
   /** A body made only of a short emoji run gets the jumbo treatment. */
   const emojiOnly = !albumTile && !standaloneImage && !editing && isStandaloneEmoji(message.body)
   const hasStatus = message.edited || message.pending || message.failed
-  const react = (emoji: string) => { if (store.react) void run(() => store.react!(roomId, message.id, emoji)) }
+  const react = async (emoji: string) => {
+    if (!store.react || unavailable) return
+    setPosition(null)
+    setPickerOpen(false)
+    setError('')
+    try { await store.react(roomId, message.id, emoji) }
+    catch { setError('Could not update your reaction. Please try again.') }
+  }
   const startEditing = () => {
     setEditWidth(bubbleFrame.current?.getBoundingClientRect().width ?? null)
     setText(message.body)

@@ -39,13 +39,27 @@ describe("notification bulk consent", () => {
     await app.close();
     opened.sqlite.close();
   });
-  function request(sessionId: string) {
+  function request(sessionId: string, individualApproval = false) {
     return manager.requestConsent({
-      sessionId, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
+      sessionId, individualApproval, actionId: "action", toolName: "terminal.run", summary: "Run command", preview: {}, risk: "medium",
       policy: { consentLevel: "always", description: "Ask first", knownTool: true, source: "profile" },
     });
   }
   const approve = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/consent/${id}/approve-all`, headers: auth });
+
+  it("excludes individual decisions from both bulk approval endpoints", async () => {
+    const chat = sessions.create({ userId: "owner" });
+    const decision = request(chat.id, true);
+    void request(chat.id);
+    const [external, ordinary] = manager.listPending(chat.id);
+    expect((await approve(external!.id)).statusCode).toBe(409);
+    expect((await approve(ordinary!.id)).json().approvedCount).toBe(1);
+    const bulk = await app.inject({ method: "POST", url: `/api/consent/pending/${chat.id}/approve-all`, headers });
+    expect(bulk.json().approvedCount).toBe(0);
+    expect(manager.listPending(chat.id)).toEqual([external]);
+    manager.reject(external!.id, "click");
+    expect((await decision).approved).toBe(false);
+  });
 
   it("offers three consent notification actions", () => {
     expect(CONSENT_ATTENTION_ACTIONS.map(action => action.id)).toEqual(["approve", "reject", "approve-all"]);

@@ -182,6 +182,7 @@ export const CLIENT_REQUEST_SITES = [
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.browserNotificationImage", count: 1, reason: "fetch(getApiUrl() + '/api/messenger/notification-image'): a literal /api path, concatenated rather than templated, so POST /api/messenger/notification-image is read from this file" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.connect", count: 1, reason: "request() empty suffix: the /api/messenger root" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.disconnect", count: 1, reason: "request() empty suffix: the /api/messenger root" },
+  { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.react", count: 1, reason: "request() posts reaction toggles to '/command' under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshRemote", count: 1, reason: "request() query suffix under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshSearch", count: 1, reason: "request() suffix '/search?query=' under /api/messenger" },
   { key: "apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.remove", count: 1, reason: "request() suffix '/command' under /api/messenger" },

@@ -2495,19 +2495,10 @@ async fn maintenance_runs_are_served_and_execution_needs_consent() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-// Provider discovery reads channel config through the production runtime.
+// The catalogue check lives in binary_jobs_routes, which can isolate the
+// child process's ACP configuration from the developer's installed adapters.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jobs_are_created_listed_and_removed() {
-    let catalogue = axum::Router::new().route(
-        "/v1/models",
-        axum::routing::get(|| async {
-            axum::Json(serde_json::json!({"data": [{"id": "fixture-job-model"}]}))
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let catalogue_base = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, catalogue).await.unwrap() });
-
     let (base, stop, task, dir) = start().await;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -2516,19 +2507,6 @@ async fn jobs_are_created_listed_and_removed() {
     let anon = client.get(format!("{base}/api/jobs")).send().await.unwrap();
     assert_eq!(anon.status(), 401);
     let token = token(&client, &base).await;
-    let saved = client
-        .patch(format!("{base}/api/auth/settings"))
-        .bearer_auth(&token)
-        .json(&serde_json::json!({"api_keys": {
-            "OPENAI_API_KEY": "fixture-key",
-            "OPENAI_BASE_URL": format!("{catalogue_base}/v1"),
-            "OLLAMA_URL": catalogue_base,
-            "OMNIROUTE_BASE_URL": catalogue_base,
-        }}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(saved.status(), 200);
     let created = client
         .post(format!("{base}/api/jobs"))
         .bearer_auth(&token)
@@ -2549,18 +2527,6 @@ async fn jobs_are_created_listed_and_removed() {
         .await
         .unwrap();
     assert!(list.to_string().contains(&id));
-    let providers = client
-        .get(format!("{base}/api/jobs/providers/available"))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(providers.status(), 200);
-    let providers: serde_json::Value = providers.json().await.unwrap();
-    assert_eq!(
-        providers["providers"]["jait"]["models"],
-        serde_json::json!(["fixture-job-model"]),
-    );
     let deleted = client
         .delete(format!("{base}/api/jobs/{id}"))
         .bearer_auth(&token)
@@ -7564,7 +7530,7 @@ async fn user_question_routes_validate_and_report_missing_requests() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(listed["requests"], json!([]));
-    let (status, _) = call(
+    let (status, body) = call(
         &client,
         &base,
         owner,
@@ -7574,7 +7540,8 @@ async fn user_question_routes_validate_and_report_missing_requests() {
     )
     .await;
     assert_eq!(status, 400);
-    let (status, _) = call(
+    assert_eq!(body, json!({"error":"answers object is required"}));
+    let (status, body) = call(
         &client,
         &base,
         owner,
@@ -7583,8 +7550,9 @@ async fn user_question_routes_validate_and_report_missing_requests() {
         json!({"answers":{"0":{"selected":["a"]}}}),
     )
     .await;
-    assert_eq!(status, 404);
-    let (status, _) = call(
+    assert_eq!(status, 409);
+    assert_eq!(body, json!({"error":"Question request already resolved"}));
+    let (status, body) = call(
         &client,
         &base,
         owner,
@@ -7593,7 +7561,8 @@ async fn user_question_routes_validate_and_report_missing_requests() {
         json!({}),
     )
     .await;
-    assert_eq!(status, 404);
+    assert_eq!(status, 409);
+    assert_eq!(body, json!({"error":"Question request already resolved"}));
     let _ = stop.send(());
     let _ = task.await;
     drop(dir);
@@ -8553,7 +8522,14 @@ async fn mcp_enforces_each_owners_live_disabled_tool_settings() {
     assert!(owner_list.contains("\"file_list\""), "{owner_list}");
     assert!(list(other).await.contains("\"file_read\""));
     let denied = invoke(&owner, &owner_session).await.text().await.unwrap();
-    assert!(denied.contains("disabled"), "{denied}");
+    // Hidden tools must be indistinguishable from unknown tools. Dispatch
+    // resolves from the same caller-filtered catalogue as tools/list.
+    let denial: serde_json::Value = serde_json::from_str(&denied).unwrap();
+    assert_eq!(denial["result"]["isError"], true);
+    assert_eq!(
+        denial["result"]["content"][0]["text"],
+        "Unknown tool: file.read"
+    );
     assert!(!denied.contains("mcp-policy-marker"), "{denied}");
     assert!(
         invoke(other, &other_session)

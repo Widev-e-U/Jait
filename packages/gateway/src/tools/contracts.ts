@@ -46,6 +46,8 @@ export interface ToolContext {
   runtimeMode?: string;
   /** Effective tool allowlist supplied by the gateway when dispatching a team handoff. */
   handoffToolScope?: string[];
+  /** One explicitly approved delegation from a supervised chat. */
+  threadLaunchApproved?: boolean;
   /** Saved persona profile this call runs as (agent chat or persona thread), when resolved by the gateway. Loop tools refuse agent chats. */
   personaAgentId?: string;
   /** Supervised team handoffs require authorization for their own effects. */

@@ -238,28 +238,28 @@ export function JobsPage() {
   return (
     <div className="container mx-auto flex h-full max-w-6xl flex-col px-3 py-4 sm:px-4 sm:py-6">
       {/* Header */}
-      <div className="ui-workspace-header mb-4 flex items-center justify-between gap-3 pb-2">
+      <header className="ui-workspace-header mb-4 flex flex-wrap items-center justify-between gap-2 py-1.5">
         <div className="min-w-0">
           <h1 className="ui-workspace-heading flex items-center gap-2">
-            <Calendar aria-hidden="true" className="size-icon-md shrink-0" />
+            <Calendar aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
             Scheduled Jobs
           </h1>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TooltipHint content="Refresh">
-          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} className="min-w-11 shrink-0 px-3 sm:px-4 [@media(pointer:coarse)]:h-11" aria-label="Refresh">
+          <Button variant="outline" onClick={() => void loadJobs(page, pageSize)} disabled={isLoading} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="Refresh">
             <RefreshCw className={`size-icon-md ${isLoading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
           </TooltipHint>
           <TooltipHint content="New Job">
-          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} className="min-w-11 shrink-0 px-3 sm:px-4 [@media(pointer:coarse)]:h-11" aria-label="New Job">
+          <Button ref={newJobButton} onClick={() => setIsCreateOpen(true)} size="panel" className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11" aria-label="New Job">
             <Plus className="size-icon-md" />
             <span className="hidden sm:inline">New Job</span>
           </Button>
           </TooltipHint>
         </div>
-      </div>
+      </header>
 
       {jobs.length > 0 && (
         <p className="mb-3 text-xs tabular-nums text-muted-foreground">

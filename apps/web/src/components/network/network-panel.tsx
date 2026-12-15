@@ -967,16 +967,16 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
     : 0
 
   if (showServiceChecks) return <div className="flex h-full flex-col">
-    <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+    <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
       <h1 className="ui-workspace-heading">Network · Security assessments</h1>
-      <Button size="sm" variant="ghost" onClick={() => setShowServiceChecks(false)}>Back to network</Button>
+      <Button size="panel" variant="ghost" onClick={() => setShowServiceChecks(false)}>Back to network</Button>
     </header>
     <SecurityWorkbench token={token ?? null} sessionId={sessionId} />
   </div>
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Wifi aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
           <h1 className="ui-workspace-heading">Network</h1>
@@ -998,23 +998,23 @@ export function NetworkPanel({ token, sessionId }: NetworkPanelProps) {
               const id = event.target.value
               if (id) setShowJaitNodes(false)
               setSelectedNode(graphData.nodes.find(node => node.id === id)?.data ?? topology?.resources?.find(resource => resource.id === id) ?? null)
-            }} className="ui-inset-surface h-11 max-w-44 rounded-lg border border-input px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:text-xs">
+            }} className="ui-inset-surface h-8 max-w-44 rounded-lg border border-input px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:h-11 sm:text-xs">
             <option value="">Inspect resource…</option>
             {resourceOptions}
           </select>
           {(topology?.resources?.filter(resource => resource.category === 'sandbox').length ?? 0) > 1 &&
-            <Button size="sm" variant="outline" onClick={() => { setSandboxesExpanded(value => !value); setSelectedNode(null) }}>
+            <Button size="panel" variant="outline" onClick={() => { setSandboxesExpanded(value => !value); setSelectedNode(null) }}>
               {sandboxesExpanded ? 'Collapse sandboxes' : 'Expand sandboxes'}
             </Button>}
-          <Button size="sm" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
-          <Button size="sm" variant="ghost" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
+          <Button size="panel" variant={showJaitNodes ? 'selected' : 'ghost'} aria-pressed={showJaitNodes} onClick={() => { setShowJaitNodes(value => !value); setSelectedNode(null); setDeployIp(null) }}>Jait nodes</Button>
+          <Button size="panel" variant="ghost" onClick={() => setShowServiceChecks(true)}>Security checks</Button>
           <TooltipHint content="Refresh">
-            <Button size="icon" variant="ghost" className="sm:[@media(pointer:fine)]:size-8" onClick={() => void fetchTopology()} disabled={topologyLoading} aria-label="Refresh">
+            <Button size="panel-icon" variant="ghost" onClick={() => void fetchTopology()} disabled={topologyLoading} aria-label="Refresh">
               <RefreshCw aria-hidden="true" />
             </Button>
           </TooltipHint>
           <Button
-            size="sm"
+            size="panel"
             variant="default"
             onClick={() => void handleScan()}
             disabled={scanning}

@@ -606,7 +606,7 @@ describe("thread routes", () => {
     const userService = new UserService(db);
     const user = userService.createUser("restart-owner", "password123");
     const thread = threadService.create({ title: "Fix the bug", providerId: "codex", userId: user.id,
-      workingDirectory: process.cwd(), runtimeMode: "supervised", model: "test-model", kind: "delegation" });
+      workingDirectory: process.cwd(), model: "test-model", kind: "delegation" });
     threadService.addActivity(thread.id, "message", "Fix the bug", { role: "user", content: "Fix the bug" });
     threadService.addActivity(thread.id, "message", "Patched parser", { role: "assistant", content: "Patched parser; still need validation." + "x".repeat(16000) + "Remaining: run tests." });
     threadService.markRunning(thread.id, "lost-session");
@@ -621,7 +621,7 @@ describe("thread routes", () => {
     await recover();
     await waitFor(() => provider.sendTurn.mock.calls.length > 0);
     expect(provider.startSessionCalls).toHaveLength(1);
-    expect(provider.startSessionCalls[0]).toMatchObject({ threadId: thread.id, mode: "supervised", model: "test-model", workingDirectory: process.cwd() });
+    expect(provider.startSessionCalls[0]).toMatchObject({ threadId: thread.id, mode: "full-access", model: "test-model", workingDirectory: process.cwd() });
     const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
     expect(sent).toContain("Fix the bug");
     expect(sent).toContain("Patched parser; still need validation.");
@@ -955,7 +955,8 @@ describe("thread routes", () => {
     const created = await app.inject({ method: "POST", url: "/api/threads", headers: owner,
       payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1", runtimeMode: "supervised" } });
     expect(created.statusCode).toBe(201);
-    expect(created.json()).toMatchObject({ personaAgentId: "agent-1", runtimeMode: "full-access" });
+    expect(created.json()).toMatchObject({ personaAgentId: "agent-1" });
+    expect(created.json()).not.toHaveProperty("runtimeMode");
     const removed = await app.inject({ method: "DELETE", url: "/api/persona-agents/agent-1", headers: owner });
     expect(removed.statusCode).toBe(200);
     const remaining = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });
@@ -1092,7 +1093,6 @@ describe("thread routes", () => {
       title: "Helper",
       providerId: "codex",
       model: "gpt-5-codex",
-      runtimeMode: "supervised",
       status: "idle",
       providerSessionId: null,
     });
@@ -2132,7 +2132,7 @@ describe("thread routes", () => {
     sqlite.close();
   });
 
-  it.each(["expired", "expired-running", "live", "unsupported", "wrong-mode"] as const)("keeps supervised self-check permissions on a %s provider session", async state => {
+  it.each(["expired", "expired-running", "live", "unsupported", "wrong-mode"] as const)("keeps full-access self-check permissions on a %s provider session", async state => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const app = Fastify();
@@ -2152,14 +2152,14 @@ describe("thread routes", () => {
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         expect(response.statusCode).toBe(200);
-        expect(provider.startSessionCalls).toMatchObject([{ threadId: thread.id, mode: "supervised" }]);
+        expect(provider.startSessionCalls).toMatchObject([{ threadId: thread.id, mode: "full-access" }]);
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         expect(provider.sendTurn).toHaveBeenCalledOnce();
         expect(provider.sendTurn.mock.calls[0]?.slice(0, 2)).toEqual(["mock-session-1", expect.stringContaining("Ready for review")]);

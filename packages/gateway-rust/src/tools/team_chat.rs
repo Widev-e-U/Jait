@@ -39,7 +39,7 @@ pub struct TeamChat<C> {
     pub service: JaitPort<C>,
     pub retry_key: Arc<dyn Fn() -> String + Send + Sync>,
 }
-impl<C: Send + Sync> TeamChat<C> {
+impl<C> TeamChat<C> {
     pub async fn execute(&self, input: &Value, context: &Value, host: &C) -> Value {
         if !truthy(&context["userId"]) {
             return fail("Authenticated user required.");
@@ -92,6 +92,30 @@ impl<C: Send + Sync> TeamChat<C> {
         let work = self
             .call("workForSession", vec![owner.clone(), session.clone()], host)
             .await?;
+        // A solo profile has a direct chat and no hierarchy room. Only the
+        // production host can admit a turn there with a private tool grant.
+        if context["directRelay"] == true
+            && input["action"] == "send"
+            && !truthy(&input["roomId"])
+            && work.is_null()
+            && truthy(&input["agentId"])
+            && !truthy(&input["targetSessionId"])
+        {
+            let result = self
+                .call(
+                    "directRelay",
+                    vec![
+                        owner.clone(),
+                        input["agentId"].clone(),
+                        input["content"].clone(),
+                    ],
+                    host,
+                )
+                .await?;
+            if !result.is_null() {
+                return Ok(result);
+            }
+        }
         let room_id = if let Some(id) =
             nullish(input.get("roomId")).or_else(|| nullish(work.get("roomId")))
         {

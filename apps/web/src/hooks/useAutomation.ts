@@ -24,7 +24,6 @@ import {
   type ThreadActivity,
   type ThreadMessageMetadata,
   type ProviderId,
-  type RuntimeMode,
 } from '@/lib/agents-api'
 import {
   buildRepositoryFallbackUnavailableMessage,
@@ -172,7 +171,6 @@ export function bumpThreadProgressTime<T extends { id: string; updatedAt: string
  */
 export interface ThreadSendSelection {
   providerId?: ProviderId
-  runtimeMode?: RuntimeMode
   model?: string | null
   reasoningEffort?: string | null
 }
@@ -866,7 +864,6 @@ export function useAutomation(enabled = true) {
       // thread. (Defaulting providerId to 'jait' here used to make every
       // unspecified follow-up look like a provider switch to 'jait'.)
       const providerId = selection.providerId ?? targetThread?.providerId ?? 'jait'
-      const runtimeMode = selection.runtimeMode ?? targetThread?.runtimeMode ?? 'full-access'
       const providerChanged = Boolean(
         targetThread
         && selection.providerId !== undefined
@@ -887,11 +884,9 @@ export function useAutomation(enabled = true) {
         providerChanged
         || (selection.model !== undefined && selection.model !== (targetThread.model ?? null))
         || (selection.reasoningEffort !== undefined && selection.reasoningEffort !== (targetThread.reasoningEffort ?? null))
-        || (selection.runtimeMode !== undefined && selection.runtimeMode !== targetThread.runtimeMode)
       ))
       const selectionPayload = {
         providerId: providerId as ProviderId,
-        runtimeMode,
         model: effectiveModel,
         reasoningEffort: effectiveReasoningEffort,
       }
@@ -1012,7 +1007,6 @@ export function useAutomation(enabled = true) {
             const thread = await agentsApi.createThread({
               title: `[${repo.name}] Generating title…`,
               providerId,
-              runtimeMode,
               ...(model ? { model } : {}),
               ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
               kind: 'delivery',

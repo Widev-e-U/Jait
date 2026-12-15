@@ -25,6 +25,8 @@ const buttonVariants = cva(
         default: "h-11 px-4 py-2 sm:h-9",
         sm: "h-10 px-3 text-sm sm:h-8 sm:text-xs",
         lg: "h-11 px-8 sm:h-10",
+        panel: "h-11 gap-1.5 rounded-md px-2 text-xs [@media(pointer:fine)]:h-8",
+        "panel-icon": "size-11 rounded-md [@media(pointer:fine)]:size-8",
         icon: "h-11 w-11 sm:[@media(pointer:fine)]:h-9 sm:[@media(pointer:fine)]:w-9",
       },
     },

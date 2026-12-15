@@ -55,18 +55,15 @@ export function CenteredEmoji({ emoji, className = '' }: { emoji: string; classN
       const span = element.current
       const probe = baseline.current
       if (!active || !span || !probe) return
-      const box = span.getBoundingClientRect()
-      if (!box.width || !box.height) return
+      if (!span.offsetWidth || !span.offsetHeight) return
       const style = getComputedStyle(span)
       const size = parseFloat(style.fontSize)
       const ink = measureInk(emoji, `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, size)
       if (!ink) return
-      // Measure from the untransformed layout so repeated runs stay idempotent.
-      span.style.transform = ''
-      const rect = span.getBoundingClientRect()
-      const baselineY = probe.getBoundingClientRect().top - rect.top
-      const x = (rect.width - ink.right - ink.left) / 2
-      const y = rect.height / 2 - baselineY + (ink.ascent - ink.descent) / 2
+      // Layout offsets ignore the animated scale and rotation of the parent.
+      // The positioned span is the baseline probe's offset parent.
+      const x = (span.offsetWidth - ink.right - ink.left) / 2
+      const y = span.offsetHeight / 2 - probe.offsetTop + (ink.ascent - ink.descent) / 2
       span.style.transform = `translate(${x}px, ${y}px)`
     }
     align()
@@ -79,7 +76,7 @@ export function CenteredEmoji({ emoji, className = '' }: { emoji: string; classN
     ref={element}
     aria-hidden
     data-reaction-emoji
-    className={'inline-block whitespace-nowrap leading-none ' + className}
+    className={'relative inline-block shrink-0 whitespace-nowrap leading-none ' + className}
   >
     <span>{emoji}</span><span ref={baseline} aria-hidden="true" className="inline-block h-0 w-0 align-baseline" />
   </span>

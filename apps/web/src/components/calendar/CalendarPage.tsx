@@ -169,12 +169,12 @@ export function CalendarPage() {
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-3 px-4 py-3 sm:px-6">
-      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2">
+      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 py-1.5">
         <div>
           <h1 className="ui-workspace-heading flex items-center gap-2"><CalendarDays aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />Calendar</h1>
         </div>
         {isAndroid && (
-          <Button size="sm" onClick={() => void syncAndroid()} disabled={syncing}>
+          <Button size="panel" onClick={() => void syncAndroid()} disabled={syncing}>
             {syncing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Smartphone className="mr-2 h-4 w-4" />}
             Sync Samsung calendar
           </Button>

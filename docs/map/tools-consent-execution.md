@@ -10,6 +10,12 @@
 - Follow [ConsentAwareExecutor](../../packages/gateway/src/security/consent-executor.ts), [ConsentManager](../../packages/gateway/src/security/consent-manager.ts), and the [consent routes](../../packages/gateway/src/routes/consent.ts) when changing execution policy or interactive approvals.
 - If the change alters which calls wait for consent, check how the original call resumes or cancels and where the effect executes. Start with the [executor tests](../../packages/gateway/src/security/consent-executor.test.ts) and [consent workflow tests](../../packages/gateway/src/routes/consent-workflow.test.ts).
 
+### Agent outgoing actions
+
+[The agent action check](../../packages/gateway/src/security/agent-outgoing.ts) applies to saved agents, threads and sub-agents using the TypeScript gateway. Ordinary web reads, local work and internal Jait messages receive no extra prompt. Connected mailbox changes, external messages, web writes, some browser interactions and recognized publishing commands require individual approval. For eligible requests, “Approve forever” saves a separate account grant for repeat calls in the same execution session with the same tool and inputs. Settings → Tools can revoke it. Ordinary chat grants never authorize outgoing agent actions. Matching arguments do not guarantee identical effects if external state or referenced file contents change. Treat external extensions as unverified, even for apparent reads. The gateway skips these requests during bulk approval and cancels on rejection or timeout.
+
+This policy classifies tool operations. It does not inspect network traffic or identify a trusted LAN. Scripts, native provider tools, redirects and requests that change state through read endpoints can escape classification. A strict boundary requires isolated workers with direct network access disabled and a gateway that mediates permitted reads and approved writes.
+
 ### Chat approval across reconnects
 
 In **Projects & Chats**, the waiting-for-approval indicators for a background chat and its project should remain visible while an approval is pending, including after reload. Both should clear when the last request resolves and stay clear after another reload.

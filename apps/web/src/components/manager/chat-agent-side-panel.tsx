@@ -193,7 +193,7 @@ export function ChatAgentSidePanel({
             prompt: `Task: ${task.name}\n\n${agentTaskPrompt(agent, task.prompt, agentsRef.current)}`,
             provider: agent.providerId,
             model: agent.model ?? null,
-            payload: { personaAgentId: agent.id, skillIds: agentSkillIds(agent, availableSkills), runtimeMode: 'full-access' },
+            payload: { personaAgentId: agent.id, skillIds: agentSkillIds(agent, availableSkills) },
           })
         }
       })

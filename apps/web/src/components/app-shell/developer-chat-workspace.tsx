@@ -128,7 +128,6 @@ interface DeveloperChatWorkspaceProps {
   messages: any[]
   voiceTranscript?: readonly VoiceTranscriptEntry[]
   pendingPlan: any
-  previewOpen: boolean
   promptBeforeProcessingQueuedMessage: boolean
   projectNodeId?: string | null
   projectSuggestions: any[]
@@ -270,7 +269,6 @@ export function DeveloperChatWorkspace({
   messages: liveMessages,
   voiceTranscript,
   pendingPlan,
-  previewOpen,
   promptBeforeProcessingQueuedMessage,
   projectNodeId,
   projectSuggestions,
@@ -754,7 +752,7 @@ export function DeveloperChatWorkspace({
     chatProvider,
     token,
     loadHistoryToolDetails,
-    showProject || showScreenShare || previewOpen,
+    showProject || showScreenShare,
     managerThreads,
     onOpenTerminalFromToolCall,
     renderInlineSecretPrompt,
@@ -847,7 +845,7 @@ export function DeveloperChatWorkspace({
           loadHistoryToolDetails={loadHistoryToolDetails}
           segments={msg.segments}
           isStreaming={isStreaming}
-          compact={showProject || showScreenShare || previewOpen}
+          compact={showProject || showScreenShare}
           preferLlmUi
           provider={chatProvider}
           threadControlThreads={managerThreads as unknown as Record<string, unknown>[]}

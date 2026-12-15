@@ -27,7 +27,7 @@ import { LOOP_TOOL_NAMES } from "./tools/loop-tools.js";
 import { findRegisteredMcpToolName } from "./tools/mcp-tool-names.js";
 import { TeamChatService } from "./services/team-chat.js";
 import { notifySessionsOfGatewayRestart, publishInvitedReply, syncActiveCliRuntimeMode } from "./routes/chat.js";
-import { resolveThreadSelectionDefaults } from "./services/thread-defaults.js";
+import { resolveChatSelection } from "./services/thread-defaults.js";
 import { SETTINGS_UPDATE } from "./tools/settings-tools.js";
 import { createRemoteToolExecutor, resolveCallNodeTarget, resolveRemoteNodeForSession } from "./tools/remote-executor.js";
 import { SchedulerService } from "./scheduler/service.js";
@@ -761,6 +761,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     onRequest: (request) => {
       // A plan-run worker's approval also shows in the chat that started the run.
       const originSessionId = workflowRunIdOf(request.sessionId) === null ? null : (workflowOriginOf?.(request.sessionId) ?? null);
+      const thread = threadService.getById(request.sessionId);
       ws.broadcastAll({
         type: "consent.required",
         sessionId: request.sessionId,
@@ -778,8 +779,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         // High-risk actions block the agent on a 2-minute timer, so they get
         // heads-up treatment; routine ones stay in the shade.
         urgent: request.risk === "high",
-        actions: workflowRunIdOf(request.sessionId) === null ? CONSENT_ATTENTION_ACTIONS : WORKER_CONSENT_ATTENTION_ACTIONS,
-        link: `/?session=${encodeURIComponent(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
+        actions: !thread && !request.individualApproval && workflowRunIdOf(request.sessionId) === null ? CONSENT_ATTENTION_ACTIONS : WORKER_CONSENT_ATTENTION_ACTIONS,
+        link: thread ? `/threads?threadId=${encodeURIComponent(thread.id)}`
+          : `/?session=${encodeURIComponent(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
         detail: request as unknown as Record<string, unknown>,
         expiresAt: request.expiresAt,
       });
@@ -895,12 +897,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         ? callerThread
         : undefined;
       const liveRuntimeMode =
-        (ownedThread?.runtimeMode === "full-access" || ownedThread?.runtimeMode === "supervised"
-          ? ownedThread.runtimeMode
-          : undefined)
-        ?? resolveThreadSelectionDefaults({ sessionId: ownerSessionId, sessionState }).runtimeMode;
+        ownedThread ? "full-access" : resolveChatSelection({ sessionId: ownerSessionId, sessionState }).runtimeMode;
       if (liveRuntimeMode) {
-        context = { ...context, runtimeMode: liveRuntimeMode };
+        context = { ...context, threadId: ownedThread?.id ?? context.threadId, runtimeMode: liveRuntimeMode };
       }
     }
     const selectedSupervised = context.runtimeMode === "supervised";
@@ -994,9 +993,9 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
       if (execution.toolName === "thread.control") {
         const threadInput = input as Record<string, unknown> | null;
         if (threadInput?.["action"] !== "create") {
-          return { ok: false, message: "Scheduled jobs can create a supervised work thread." };
+          return { ok: false, message: "Scheduled jobs can only create a new work thread." };
         }
-        input = { ...threadInput, runtimeMode: "supervised", workingDirectory: execution.projectRoot };
+        input = { ...threadInput, workingDirectory: execution.projectRoot };
       }
       const context = {
         sessionId: execution.sessionId,
@@ -1432,6 +1431,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // Voice assistant (OpenAI Realtime — global session, not project-scoped)
   const voiceAssistantService = new VoiceAssistantService({
     config,
+    consentManager,
     ws,
     verifyToken: (token) => verifyAuthToken(token, config.jwtSecret),
     userService,

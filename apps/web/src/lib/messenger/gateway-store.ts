@@ -63,6 +63,9 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   private refreshing = false;
   private pageActive = false;
   private foreground = false;
+  private pendingReactions = new Map<string, {
+    roomId: string; eventId: string; key: string; own: boolean;
+  }>();
   private roomCache = new Map<string, MessengerMessage[]>();
   private requestGeneration = 0;
   private visible: string | null = null;
@@ -129,8 +132,29 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     this.remoteSnapshot = next;
     this.remoteListeners.forEach((listener) => listener());
   }
+  private withReaction(messages: MessengerMessage[], eventId: string, key: string, own: boolean) {
+    const userId = this.remoteSnapshot.session?.userId;
+    return messages.map(message => {
+      if (message.id !== eventId) return message;
+      const reactions = [...(message.reactions ?? [])];
+      const index = reactions.findIndex(item => item.key === key);
+      const old = reactions[index];
+      if (!!old?.own === own) return message;
+      if (!old) reactions.push({ key, own, count: 1, senders: ['You'] });
+      else if (!own && old.count === 1) reactions.splice(index, 1);
+      else reactions[index] = {
+        ...old, own, count: old.count + (own ? 1 : -1),
+        senders: own ? [...old.senders, 'You'] : old.senders.filter(id => id !== userId && id !== 'You'),
+      };
+      return { ...message, reactions };
+    });
+  }
   /** Server messages plus local echoes the gateway has not delivered yet. */
   private withOptimistic(roomId: string, messages: MessengerMessage[]) {
+    for (const pending of this.pendingReactions.values()) {
+      if (pending.roomId === roomId)
+        messages = this.withReaction(messages, pending.eventId, pending.key, pending.own);
+    }
     if (this.optimistic.size === 0) return messages;
     const known = new Set(messages.map((message) => message.id));
     const merged = [...messages];
@@ -219,6 +243,8 @@ export class GatewayMessengerStore implements MessengerStoreApi {
   private forgetRoom(roomId: string) {
     for (const [id, entry] of this.optimistic)
       if (entry.roomId === roomId) this.optimistic.delete(id);
+    for (const [id, entry] of this.pendingReactions)
+      if (entry.roomId === roomId) this.pendingReactions.delete(id);
     this.roomCache.delete(roomId);
   }
   private async request(path: string, method = 'GET', body?: unknown) {
@@ -353,7 +379,10 @@ export class GatewayMessengerStore implements MessengerStoreApi {
       this.notificationRooms = new Map(snapshot.rooms.map(room => [room.id, room]));
     }
     this.notificationKey = key;
-    if (!sameAccount) this.roomCache.clear();
+    if (!sameAccount) {
+      this.roomCache.clear();
+      this.pendingReactions.clear();
+    }
     const current = this.remoteSnapshot;
     const selectedRoomId = current.selectedRoomId;
     const includesTimeline = !!roomId && roomId === selectedRoomId && !!snapshot.session;
@@ -489,7 +518,34 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     await this.action({ action: 'edit', roomId, eventId, text });
   }
   async react(roomId: string, eventId: string, key: string) {
-    await this.action({ action: 'react', roomId, eventId, key });
+    const id = JSON.stringify([roomId, eventId, key]);
+    const pending = this.pendingReactions.get(id);
+    if (pending) {
+      pending.own = !pending.own;
+      this.publishMessages(roomId);
+      return;
+    }
+    const message = this.roomCache.get(roomId)?.find(item => item.id === eventId);
+    const change = { roomId, eventId, key, own: !message?.reactions?.some(r => r.key === key && r.own) };
+    this.pendingReactions.set(id, change);
+    this.publishMessages(roomId);
+    // The gateway toggles. Serialize taps on this emoji and skip cancelling pairs.
+    try {
+      let sent: boolean;
+      do {
+        sent = change.own;
+        await this.request('/command', 'POST', { action: 'react', roomId, eventId, key });
+        if (this.pendingReactions.get(id) !== change) return;
+        const cached = this.roomCache.get(roomId);
+        if (cached) this.roomCache.set(roomId, this.withReaction(cached, eventId, key, sent));
+      } while (sent !== change.own);
+    } finally {
+      if (this.pendingReactions.get(id) === change) {
+        this.pendingReactions.delete(id);
+        this.publishMessages(roomId);
+        void this.refreshRemote().catch(() => {});
+      }
+    }
   }
   async remove(roomId: string) {
     await this.request('/command', 'POST', { action: 'remove', roomId });
@@ -665,6 +721,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     clearBlobCache();
     this.roomCache.clear();
     this.optimistic.clear();
+    this.pendingReactions.clear();
     await this.refreshRemote();
   }
   dispose() {
@@ -681,6 +738,7 @@ export class GatewayMessengerStore implements MessengerStoreApi {
     this.refreshPending = false;
     this.roomCache.clear();
     this.optimistic.clear();
+    this.pendingReactions.clear();
     this.remoteListeners.clear();
   }
 }

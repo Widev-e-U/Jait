@@ -48,8 +48,8 @@ async function createSession(
   return { projectId: project.id, sessionId: session.id, sessionName }
 }
 
-test.describe('WS UI reactions for project and preview tools', () => {
-  test('project.editor.open and preview.open update the UI, and architecture stays available', async ({ page, request }, testInfo) => {
+test.describe('WS UI reactions for project tools', () => {
+  test('editor and architecture commands still work after removing the preview panel', async ({ page, request }, testInfo) => {
     test.setTimeout(90000)
     test.skip(testInfo.project.name.startsWith('mobile'), 'desktop toolbar assertions only')
 
@@ -58,11 +58,20 @@ test.describe('WS UI reactions for project and preview tools', () => {
     const { token } = await registerUser(request)
     const { projectId, sessionId } = await createSession(request, token, 'ws-ui-e2e', projectRoot)
 
+    const legacyPreview = { open: true, target: FRONTEND_URL, projectRoot }
+    const saveLegacyState = await request.patch(`${API_URL}/api/projects/${projectId}/state`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        'project.ui': { panel: null, tabs: null, terminal: null, layout: null, preview: legacyPreview },
+      },
+    })
+    expect(saveLegacyState.ok()).toBeTruthy()
+
     await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
-  await page.addInitScript(([gatewayUrl, authToken]) => {
+    await page.addInitScript(([gatewayUrl, authToken]) => {
       window.localStorage.setItem('jait-gateway-url', gatewayUrl)
       window.localStorage.setItem('jait-auth-token', authToken)
-      const testWindow = window as typeof window & { __e2eUiWsSessionId?: string }
+      const testWindow = window as typeof window & { __e2eUiWsSessionId?: string; __e2eUiWsSocket?: WebSocket }
       const BrowserWebSocket = window.WebSocket
       window.WebSocket = class extends BrowserWebSocket {
         constructor(url: string | URL, protocols?: string | string[]) {
@@ -77,6 +86,7 @@ test.describe('WS UI reactions for project and preview tools', () => {
               }
               if (message.type === 'session.created' && message.payload?.subscribed && message.sessionId) {
                 testWindow.__e2eUiWsSessionId = message.sessionId
+                testWindow.__e2eUiWsSocket = this
               }
             } catch {}
           })
@@ -109,48 +119,24 @@ test.describe('WS UI reactions for project and preview tools', () => {
     const projectBody = await openProject.json() as { ok: boolean }
     expect(projectBody.ok).toBe(true)
 
-    await expect(page.getByRole('button', { name: 'Hide editor', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Hide editor', exact: true })).toBeVisible({ timeout: 20_000 })
 
-    const openPreview = await request.post(`${API_URL}/api/tools/execute`, {
-      data: {
-        tool: 'preview.open',
-        input: {
-          target: FRONTEND_URL,
-          projectRoot,
-        },
-        sessionId,
-        projectRoot,
-      },
-    })
-    expect(openPreview.ok()).toBeTruthy()
-    const previewBody = await openPreview.json() as { ok: boolean; message?: string }
-    expect(previewBody.ok, `preview.open failed: ${previewBody.message ?? 'no message'}`).toBe(true)
+    await page.evaluate(({ sessionId, target, projectRoot }) => {
+      const testWindow = window as typeof window & { __e2eUiWsSocket?: WebSocket }
+      if (!testWindow.__e2eUiWsSocket) throw new Error('Chat WebSocket is unavailable')
+      const command = (name: string, data: Record<string, unknown>) => {
+        testWindow.__e2eUiWsSocket?.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({ type: 'ui.command', sessionId, payload: { command: name, data } }),
+        }))
+      }
+      command('dev-preview.open', { target, projectRoot })
+      command('floorplan.update', { projectRoot, phase: 'ready' })
+    }, { sessionId, target: FRONTEND_URL, projectRoot })
 
-    await expect(page.locator(`iframe[title="${FRONTEND_URL}"]`)).toBeVisible({ timeout: 20000 })
+    const architecture = page.getByRole('region', { name: 'Architecture', exact: true })
+    await expect(architecture.getByRole('tab', { name: 'Floor plan' })).toBeVisible({ timeout: 20_000 })
 
-    const sendArchitecture = await request.post(`${API_URL}/api/tools/execute`, {
-      data: {
-        tool: 'architecture.generate',
-        input: {
-          diagram: 'flowchart TD\nA[Gateway] --> B[Web UI]',
-        },
-        sessionId,
-        projectRoot,
-      },
-    })
-    expect(sendArchitecture.ok()).toBeTruthy()
-    const architectureBody = await sendArchitecture.json() as { ok: boolean }
-    expect(architectureBody.ok).toBe(true)
-
-    await expect(page.getByRole('button', { name: 'Regenerate diagram', exact: true })).toBeVisible({ timeout: 20_000 })
-
-    await request.post(`${API_URL}/api/tools/execute`, {
-      data: {
-        tool: 'preview.stop',
-        input: {},
-        sessionId,
-        projectRoot,
-      },
-    })
+    await expect(page.getByRole('button', { name: /^(Preview|Open preview|Close preview)$/i })).toHaveCount(0)
+    await expect(page.locator(`iframe[title="${FRONTEND_URL}"]`)).toHaveCount(0)
   })
 })

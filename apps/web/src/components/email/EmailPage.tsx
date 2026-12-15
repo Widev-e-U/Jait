@@ -382,13 +382,13 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
           </Select>
           <Button size="icon" variant="ghost" asChild><MessageLink aria-label="Email settings" href={EMAIL_SETTINGS_HREF}><Settings2 aria-hidden="true" /></MessageLink></Button>
         </div>}
-        <form role="search" aria-label="Mail" onSubmit={(event) => { event.preventDefault(); if (!loadingList) submitSearch() }} className="ui-workspace-header flex items-center gap-1.5 px-2 py-1">
-          <Input type="search" aria-label="Search mail" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mail" className={cn("min-w-0 flex-1", isMobile ? "h-11 text-base" : "h-9 text-xs")} />
-          <Button type="submit" variant="ghost" size="icon" disabled={loadingList} aria-label={query !== appliedQuery ? 'Search mail' : 'Refresh messages'}>
+        <form role="search" aria-label="Mail" onSubmit={(event) => { event.preventDefault(); if (!loadingList) submitSearch() }} className="ui-panel-toolbar">
+          <Input type="search" aria-label="Search mail" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search mail" className="h-8 min-w-0 flex-1 text-compact-label [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-base" />
+          <Button type="submit" variant="ghost" size="panel-icon" disabled={loadingList} aria-label={query !== appliedQuery ? 'Search mail' : 'Refresh messages'}>
             {query !== appliedQuery ? <Search /> : <RefreshCw className={cn(loadingList && 'animate-spin')} />}
           </Button>
           {isMobile && (
-            <Button type="button" variant="ghost" size="icon" aria-label="Compose" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
+            <Button type="button" variant="ghost" size="panel-icon" aria-label="Compose" onClick={() => setCompose({ accountId: activeAccount?.id, to: '', subject: '', body: '' })}>
               <Pencil />
             </Button>
           )}
@@ -443,20 +443,20 @@ export function EmailPage({ isMobile = false }: EmailPageProps) {
       {showDetailPane && (
         <section aria-label="Reading pane" className="flex min-h-0 min-w-0 flex-1 flex-col">
           {(isMobile || openMessage) && (
-            <header className="ui-workspace-header flex items-center gap-1 px-2 py-1">
+            <header className="ui-panel-toolbar">
               {isMobile && (
-                <Button variant="ghost" size="icon" aria-label="Back to messages" onClick={closeMessage}>
+                <Button variant="ghost" size="panel-icon" aria-label="Back to messages" onClick={closeMessage}>
                   <ArrowLeft />
                 </Button>
               )}
               {openMessage && <>
-                <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => startReply(openMessage)}>
+                <Button variant="ghost" size="panel" onClick={() => startReply(openMessage)}>
                   <Reply /> Reply
                 </Button>
-                <Button variant="ghost" size="icon" aria-label="Star message" aria-pressed={isStarred} onClick={() => toggleStar(openMessage)}>
+                <Button variant="ghost" size="panel-icon" aria-label="Star message" aria-pressed={isStarred} onClick={() => toggleStar(openMessage)}>
                   <Star className={cn(isStarred && 'fill-yellow-400 text-yellow-400')} />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label="Delete message" className="ml-auto text-destructive" onClick={() => remove(openMessage.id)}>
+                <Button variant="ghost" size="panel-icon" aria-label="Delete message" className="ml-auto text-destructive" onClick={() => remove(openMessage.id)}>
                   <Trash2 />
                 </Button>
               </>}

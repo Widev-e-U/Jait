@@ -11,8 +11,22 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+// The generated Bot API types encode the protocol. Keep transport in the
+// gateway so every call still uses pinned addresses, byte limits and cancellation.
+use frankenstein::{
+    methods::{
+        AnswerCallbackQueryParams, EditMessageReplyMarkupParams, EditMessageTextParams,
+        GetUpdatesParams, SendChatActionParams, SendMessageParams, SetMyCommandsParams,
+    },
+    response::MethodResponse,
+    types::{
+        AllowedUpdate, BotCommand, BotCommandScope, ChatAction, ChatId, InlineKeyboardButton,
+        InlineKeyboardMarkup, ReplyMarkup,
+    },
+};
 use futures_util::{StreamExt, future::BoxFuture};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, Weak},
@@ -54,6 +68,31 @@ pub trait TelegramTransport: Send + Sync {
         budget: Duration,
     ) -> BoxFuture<'_, Result<Value, String>>;
 }
+pub(crate) fn validate_api_request(token: &str, method: &str) -> Result<(), String> {
+    if token.is_empty()
+        || token.len() > 1024
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+    {
+        return Err("Invalid Telegram credential".into());
+    }
+    if !matches!(
+        method,
+        "getMe"
+            | "getUpdates"
+            | "sendMessage"
+            | "editMessageText"
+            | "setMyCommands"
+            | "sendChatAction"
+            | "answerCallbackQuery"
+            | "editMessageReplyMarkup"
+    ) {
+        return Err("Unsupported Telegram operation".into());
+    }
+    Ok(())
+}
+
 pub struct TelegramHttpTransport;
 impl TelegramTransport for TelegramHttpTransport {
     fn request(
@@ -65,27 +104,7 @@ impl TelegramTransport for TelegramHttpTransport {
     ) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
             // No caller-selected URL, credential path segments, redirects or proxies.
-            if token.is_empty()
-                || token.len() > 1024
-                || !token
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
-            {
-                return Err("Invalid Telegram credential".into());
-            }
-            if !matches!(
-                method,
-                "getMe"
-                    | "getUpdates"
-                    | "sendMessage"
-                    | "editMessageText"
-                    | "setMyCommands"
-                    | "sendChatAction"
-                    | "answerCallbackQuery"
-                    | "editMessageReplyMarkup"
-            ) {
-                return Err("Unsupported Telegram operation".into());
-            }
+            validate_api_request(&token, method)?;
             let host = "api.telegram.org";
             let addresses = tokio::net::lookup_host((host, 443))
                 .await
@@ -292,6 +311,9 @@ fn truncate_utf16(text: &str, max: usize) -> String {
     String::from_utf16_lossy(&text.encode_utf16().take(max).collect::<Vec<_>>())
 }
 pub fn to_telegram_commands(commands: &[ChannelCommandDescriptor]) -> Value {
+    json!(bot_commands(commands))
+}
+fn bot_commands(commands: &[ChannelCommandDescriptor]) -> Vec<BotCommand> {
     let mut result = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for entry in commands {
@@ -311,12 +333,16 @@ pub fn to_telegram_commands(commands: &[ChannelCommandDescriptor]) -> Value {
         if command.is_empty() || description.is_empty() || !seen.insert(command.clone()) {
             continue;
         }
-        result.push(json!({"command":command,"description":description}));
+        result.push(BotCommand {
+            command,
+            description,
+            is_ephemeral: None,
+        });
         if result.len() == 100 {
             break;
         }
     }
-    Value::Array(result)
+    result
 }
 
 #[derive(Clone)]
@@ -334,7 +360,8 @@ struct State {
     task: Option<tokio::task::JoinHandle<()>>,
     run: Option<Run>,
     config: ChannelConfig,
-    offset: u64,
+    offset: i64,
+    offset_token: Option<[u8; 32]>,
     pairing: Option<String>,
     expiry: i64,
     bot_username: Option<String>,
@@ -396,6 +423,7 @@ impl TelegramConnector {
                 run: None,
                 config: ChannelConfig::default(),
                 offset: 0,
+                offset_token: None,
                 pairing: None,
                 expiry: 0,
                 bot_username: None,
@@ -469,6 +497,14 @@ impl TelegramConnector {
                 old.send_replace(true);
             }
             s.generation = s.generation.wrapping_add(1);
+            // Offsets are scoped to a bot. A replacement credential must
+            // never acknowledge updates from a different account.
+            let fingerprint: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+            if s.offset_token.replace(fingerprint) != Some(fingerprint) {
+                s.offset = 0;
+            }
+            s.choices.clear();
+            s.bot_username = None;
             s.events = Some(events);
             s.config = config;
             s.cancel = Some(tx);
@@ -519,6 +555,7 @@ impl TelegramConnector {
                 cancel.send_replace(true);
             }
             s.run = None;
+            s.choices.clear();
             s.pairing = None;
             s.expiry = 0;
             s.last_poll_error = None;
@@ -648,7 +685,9 @@ impl Inner {
             return Err("Telegram response too large".into());
         }
         match value["ok"].as_bool() {
-            Some(true) => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
+            Some(true) => serde_json::from_value::<MethodResponse<Option<Value>>>(value)
+                .map(|response| response.result.unwrap_or(Value::Null))
+                .map_err(|_| TelegramError::from("Invalid Telegram response")),
             Some(false) => Err(TelegramError {
                 message: value["description"]
                     .as_str()
@@ -829,8 +868,15 @@ impl Inner {
                 .api(
                     run,
                     "getUpdates",
-                    Some(json!({"timeout":seconds,"offset":offset,
-                "allowed_updates":["message","callback_query"]})),
+                    Some(json!(GetUpdatesParams {
+                        timeout: Some(seconds as u32),
+                        offset: Some(offset),
+                        limit: None,
+                        allowed_updates: Some(vec![
+                            AllowedUpdate::Message,
+                            AllowedUpdate::CallbackQuery
+                        ]),
+                    })),
                     Duration::from_secs(seconds + 15),
                 )
                 .await;
@@ -863,11 +909,21 @@ impl Inner {
                         if !self.active(run) {
                             return;
                         }
-                        if let Some(id) = update["update_id"].as_u64() {
-                            let mut s = self.state.lock().unwrap();
-                            s.offset = s.offset.max(id.saturating_add(1));
-                        } else {
+                        let Some(id) = update["update_id"]
+                            .as_i64()
+                            .filter(|n| (0..i64::MAX).contains(n))
+                        else {
                             continue;
+                        };
+                        {
+                            let mut s = self.state.lock().unwrap();
+                            if s.generation != run.generation {
+                                return;
+                            }
+                            if id < s.offset {
+                                continue;
+                            }
+                            s.offset = id + 1;
                         }
                         if update.get("callback_query").is_some() {
                             self.handle_callback(run, &update["callback_query"]).await;
@@ -964,9 +1020,15 @@ impl Inner {
             },
         )
         .await?;
-        let mut body = json!({"chat_id":message.conversation_id,"text":message.text});
+        let mut body = SendMessageParams::builder()
+            .chat_id(ChatId::String(message.conversation_id.clone()))
+            .text(message.text)
+            .build();
         if let Some(choices) = message.choices.filter(|v| !v.is_empty()) {
             let mut s = self.state.lock().unwrap();
+            if s.generation != run.generation {
+                return Err("Telegram cancelled".into());
+            }
             let mut rows = Vec::new();
             for choice in choices {
                 s.choice_seq = s.choice_seq.saturating_add(1);
@@ -976,11 +1038,20 @@ impl Inner {
                 while s.choices.len() > MAX_CHOICES {
                     s.choices.pop_front();
                 }
-                rows.push(json!([{"text":truncate_utf16(&choice.label,64),"callback_data":token}]));
+                rows.push(vec![
+                    InlineKeyboardButton::builder()
+                        .text(truncate_utf16(&choice.label, 64))
+                        .callback_data(token)
+                        .build(),
+                ]);
             }
-            body["reply_markup"] = json!({"inline_keyboard":rows});
+            body.reply_markup = Some(ReplyMarkup::InlineKeyboardMarkup(InlineKeyboardMarkup {
+                inline_keyboard: rows,
+                force_reply: None,
+            }));
         }
-        self.api(run, "sendMessage", Some(body), CALL_TIMEOUT).await
+        self.api(run, "sendMessage", Some(json!(body)), CALL_TIMEOUT)
+            .await
     }
     async fn handle_start(&self, run: &Run, message: &Value, payload: &str) {
         let Some(inbound) = message_to_inbound(message, (self.clock)()) else {
@@ -1063,22 +1134,34 @@ impl Inner {
                 .find(|(key, chat, _)| key == token && Some(chat) == conversation.as_ref())
                 .map(|(_, _, value)| value.clone())
         });
-        let mut body = json!({"callback_query_id":query["id"]});
+        let Some(callback_query_id) = query["id"].as_str().filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let mut ack = AnswerCallbackQueryParams::builder()
+            .callback_query_id(callback_query_id.to_owned())
+            .build();
         if value.as_ref().is_none_or(|v| v.is_empty()) {
-            body["text"] = json!("That menu has expired — send /model again.");
+            ack.text = Some("That menu has expired — send /model again.".into());
         }
-        self.cosmetic(run, "answerCallbackQuery", body);
+        self.cosmetic(run, "answerCallbackQuery", json!(ack));
         let Some(value) = value.filter(|s| !s.is_empty()) else {
             return;
         };
         let Some(mut message) = query.get("message").filter(|m| m.is_object()).cloned() else {
             return;
         };
-        self.cosmetic(
-            run,
-            "editMessageReplyMarkup",
-            json!({"chat_id":message["chat"]["id"],"message_id":message["message_id"]}),
-        );
+        if let (Ok(chat_id), Some(message_id)) = (
+            serde_json::from_value::<ChatId>(message["chat"]["id"].clone()),
+            message["message_id"]
+                .as_i64()
+                .and_then(|id| i32::try_from(id).ok()),
+        ) {
+            let clear = EditMessageReplyMarkupParams::builder()
+                .chat_id(chat_id)
+                .message_id(message_id)
+                .build();
+            self.cosmetic(run, "editMessageReplyMarkup", json!(clear));
+        }
         message["from"] = query["from"].clone();
         message["text"] = json!(value);
         if let Some(inbound) = message_to_inbound(&message, (self.clock)()) {
@@ -1189,8 +1272,17 @@ impl ChannelConnector for TelegramConnector {
                     )
                     .await
                     .is_ok()
+                && let Ok(id) = message.parse::<i32>()
             {
-                let _=self.inner.api(&run,"editMessageText",Some(json!({"chat_id":conversation,"message_id":message.parse::<f64>().ok(),"text":text})),CALL_TIMEOUT).await;
+                let edit = EditMessageTextParams::builder()
+                    .chat_id(ChatId::String(conversation))
+                    .message_id(id)
+                    .text(text)
+                    .build();
+                let _ = self
+                    .inner
+                    .api(&run, "editMessageText", Some(json!(edit)), CALL_TIMEOUT)
+                    .await;
             }
             Ok(())
         }))
@@ -1203,17 +1295,25 @@ impl ChannelConnector for TelegramConnector {
             let Ok(run) = self.run() else {
                 return Ok(());
             };
-            let commands = to_telegram_commands(&commands);
-            if commands.as_array().is_none_or(|v| v.is_empty()) {
+            let commands = bot_commands(&commands);
+            if commands.is_empty() {
                 return Ok(());
             }
-            for scope in ["default", "all_private_chats", "all_group_chats"] {
+            for scope in [
+                BotCommandScope::Default,
+                BotCommandScope::AllPrivateChats,
+                BotCommandScope::AllGroupChats,
+            ] {
                 let _ = self
                     .inner
                     .api(
                         &run,
                         "setMyCommands",
-                        Some(json!({"commands":commands,"scope":{"type":scope}})),
+                        Some(json!(SetMyCommandsParams {
+                            commands: commands.clone(),
+                            scope: Some(scope),
+                            language_code: None
+                        })),
                         CALL_TIMEOUT,
                     )
                     .await;
@@ -1245,7 +1345,8 @@ impl ChannelConnector for TelegramConnector {
                             _=cancelled(&mut stopped)=>return,
                             _=async {
                                 if inner.authorize(&run,TelegramAction::Send {conversation_id:conversation.clone(),text:String::new()}).await.is_ok() {
-                                    let _=inner.api(&run,"sendChatAction",Some(json!({"chat_id":conversation,"action":"typing"})),CALL_TIMEOUT).await;
+                                    let typing=SendChatActionParams::builder().chat_id(ChatId::String(conversation.clone())).action(ChatAction::Typing).build();
+                                    let _=inner.api(&run,"sendChatAction",Some(json!(typing)),CALL_TIMEOUT).await;
                                 }
                             }=>{}
                         }

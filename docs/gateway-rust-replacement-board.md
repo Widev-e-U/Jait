@@ -103,6 +103,25 @@ while reviewing the inventory rules. These dispositions award no native credit.
   [Benchmark caller](../packages/gateway/src/surfaces/browser-bench/browser-flow.bench.test.ts#L6) ·
   [Speed test caller](../packages/gateway/src/surfaces/browser-speed.integration.test.ts#L5).
 
+### Route candidates from the literal API inventory
+
+The refreshed [literal API inventory](gateway-rust-api-inventory.json) found
+three additional shared routes. The two tool-approval routes have matching
+owner-scoped handlers and use the same path as the settings client. The Teams
+passkey route has matching registrations and a Rust binary fixture for
+validation, owner scoping, and unavailable reauthentication. [TypeScript
+approvals](../packages/gateway/src/routes/consent.ts#L67) · [Rust
+approvals](../packages/gateway-rust/src/routes/consent.rs#L234) · [Settings
+client](../apps/web/src/components/settings/ToolApprovalsSettings.tsx#L21) ·
+[TypeScript passkey](../packages/gateway/src/routes/messenger.ts#L177) · [Rust
+passkey fixture](../packages/gateway-rust/tests/binary_coverage_100_batch4.rs#L3410).
+
+| Candidate | Source disposition |
+| --- | --- |
+| `DELETE /api/consent/tool-approvals/:toolName` | The TypeScript route uses a generic parameter and the Rust route has the same path. Include it in the shared approval contract. [TypeScript route](../packages/gateway/src/routes/consent.ts#L91) · [Rust route](../packages/gateway-rust/src/routes/consent.rs#L238). |
+| `GET` and `POST /api/browser-profiles` | The TypeScript route declares both methods in one registration, as does Rust. Include both methods in the shared browser profile contract. [TypeScript route](../packages/gateway/src/routes/browser-profiles.ts#L18) · [Rust route](../packages/gateway-rust/src/routes/browser_profiles.rs#L388). |
+| `PUT /_matrix/client/v3/rooms/:room/send/m.reaction/:txn` | A local test homeserver receives a Matrix reaction and delays its response so the test can check stale acknowledgements. Treat this candidate as an upstream fixture. [Rust test](../packages/gateway-rust/src/routes/messenger/reactions.rs#L289). |
+
 ### HTTP and WebSocket reconciliation
 
 On 2026-12-09, the API inventory freshness check passed on an archived
@@ -673,17 +692,16 @@ and a second user is denied.
 ## Managed preview screenshots
 
 The standalone gateway returns `{screenshot: string | null}` from the owned
-managed browser, as consumed by the preview panel. The screenshot uses the
+managed browser. The screenshot uses the
 current preview generation's attached Chromium pipe. Capture is confined to the
 approved origin and tied to the main frame and document loader. The actor checks
 the owned local session and secret-safe state before and after the request. The
-route returns `{screenshot: null, suppressed: true}` in secret-safe mode, which
-the panel handles. An HTTP-only snapshot returns `null`. The configured legacy
+route returns `{screenshot: null, suppressed: true}` in secret-safe mode. An
+HTTP-only snapshot returns `null`. The configured legacy
 CDP endpoint grants no screenshot authority. Responses retain the route's 2 MiB
 JSON cap, and the capture-specific CDP reply cap is 4 MiB. Agent-owned browser
 capture remains open.
 [TypeScript screenshot service](../packages/gateway/src/services/preview.ts#L649) ·
-[Preview panel screenshot consumer](../apps/web/src/components/chat/dev-preview-panel.tsx#L387) ·
 [Native Chromium pipe](../packages/gateway-rust/src/runtime/preview_docker.rs).
 
 All seven focused composed Rust tests, formatting and strict Clippy for the
@@ -1040,14 +1058,14 @@ configuration, the existing Rust local preview path remains available.
 The preview mount launches the isolated browser after the consented local HTTP
 origin passes readiness. It publishes `remoteBrowser.novncUrl` and a numeric
 `novncPort` handle that fits exactly in a JavaScript number. `vncPort` is `null`
-because the raw RFB socket stays inside the container. The web preview panels
-use the viewer URL and the existing signed grant. The gateway revokes the
+because the raw RFB socket stays inside the container. The Browser view uses
+the viewer URL and the existing signed grant. The gateway revokes the
 lease on replacement, stop, archival and shutdown, and waits for pending
 Docker cleanup during graceful shutdown. The binary fixture exercises the
 signed RFB path and the lifecycle against a fake local engine. The standalone
 Chromium run above confirms startup and rendered RFB output with `recovery-v3`.
 [Preview mount](../packages/gateway-rust/src/runtime/preview_mount.rs) ·
-[Project preview panel](../apps/web/src/components/project/project-panel.tsx) ·
+[Browser session view](../apps/web/src/components/remote/no-vnc-session-view.tsx) ·
 [Binary fixture](../packages/gateway-rust/tests/binary_session_routes.rs).
 
 The local Docker adapter implements the separate typed browser image build

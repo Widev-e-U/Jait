@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /** Actual jobs routes, actual scheduler, SQLite and registry; only provider catalogues are scripted. */
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -44,7 +45,7 @@ export async function dispatch(call:any) {
   writeFileSync(dir+'/catalogue.ts','import {dispatch} from '+JSON.stringify(peers)+';\nexport async function listJaitModels(options:any){const r:any=await dispatch({op:"nativejaitmodels.list",payload:{...options,script:{}}});return r.models;}\n');
   let source=readFileSync(root+'/packages/gateway/src/routes/jobs.ts','utf8');
   source=source.replace('from "../services/jait-models.js"','from "./catalogue.ts"');
-  for(const match of [...source.matchAll(/from "(\.\.\/[^"]+)"/g)]){
+  for(const match of source.matchAll(/from "(\.\.\/[^"]+)"/g)){
    const target=new URL(match[1],pathToFileURL(root+'/packages/gateway/src/routes/jobs.ts')).href.replace(/\.js$/i,'.ts');source=source.replaceAll(match[0],'from '+JSON.stringify(target));
   }
   writeFileSync(dir+'/jobs.ts',source);
@@ -68,6 +69,19 @@ export async function dispatch(call:any) {
    const res=await fetch(base+path,{method:step.method,headers,body});
    const raw=await res.text();let value:any=raw;try{value=JSON.parse(raw)}catch{}
    if(step.alias&&value.id){if(!/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.id))throw Error('invalid job UUIDv7');aliases.set(value.id,step.alias);}
+   // Verify the exact persisted scope first. Each gateway generates its own
+   // UUID, so compare a second digest using the shared job alias for that ID.
+   for (const result of value?.items ?? [value]) {
+     const review = result?.execution_review;
+     if (!review) continue;
+     const job = scheduler.get(result.id);
+     if (!job) throw Error("Missing job for execution review");
+     const digest = (id: string) => createHash("sha256").update(JSON.stringify([
+       id, job.userId, job.cron, job.toolName, job.input, job.sessionId, job.projectRoot,
+     ])).digest("hex");
+     if (review.revision !== digest(job.id)) throw Error("Incorrect execution review revision");
+     review.revision = digest(aliases.get(job.id) ?? job.id);
+   }
    observe(value);
    results.push({status:res.status,body:value,contentType:res.headers.get("content-type")});
   }

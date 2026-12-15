@@ -27,12 +27,34 @@ pub struct PreviewPageMetrics {
     pub title: String,
 }
 
+/// Only the owner-scoped tool registry can create an interaction. Its sharing
+/// grant and cancellation follow the request through the browser worker.
+pub struct PreviewInteraction {
+    pub(crate) operation: Value,
+    pub(crate) revoked: ProcessCancellation,
+    pub(crate) cancel: ProcessCancellation,
+}
+
+impl PreviewInteraction {
+    pub(crate) fn cancelled(&self) -> bool {
+        self.revoked.is_cancelled() || self.cancel.is_cancelled()
+    }
+}
+
 pub trait PreviewPipeControl: Send {
     fn configure_event_capture(
         &mut self,
         _origin: url::Origin,
         _authority: Arc<dyn PreviewBrowserAuthority>,
     ) {
+    }
+    fn network<'a>(
+        &'a mut self,
+        _origin: &'a url::Origin,
+        _request: &'a PreviewInteraction,
+        _authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<Option<Value>>> {
+        Box::pin(async { Ok(None) })
     }
     fn browser_events(&mut self) -> BoxFuture<'_, Vec<Value>> {
         Box::pin(async { Vec::new() })
@@ -73,6 +95,7 @@ pub trait PreviewPipeControl: Send {
         &'a mut self,
         _origin: &'a url::Origin,
         _selector: Option<&'a str>,
+        _interaction: Option<&'a PreviewInteraction>,
         _authority: &'a dyn PreviewBrowserAuthority,
     ) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
         Box::pin(async { Ok(None) })
@@ -159,9 +182,25 @@ impl IsolatedPreviewBrowser {
         &mut self,
         origin: &url::Origin,
         selector: Option<&str>,
+        interaction: Option<&PreviewInteraction>,
     ) -> Result<Option<serde_json::Value>> {
         self.control
-            .inspect(origin, selector, self.rfb_access.authority.as_ref())
+            .inspect(
+                origin,
+                selector,
+                interaction,
+                self.rfb_access.authority.as_ref(),
+            )
+            .await
+    }
+
+    pub(crate) async fn network(
+        &mut self,
+        origin: &url::Origin,
+        request: &PreviewInteraction,
+    ) -> Result<Option<Value>> {
+        self.control
+            .network(origin, request, self.rfb_access.authority.as_ref())
             .await
     }
 

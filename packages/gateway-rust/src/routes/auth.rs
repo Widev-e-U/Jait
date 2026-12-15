@@ -438,11 +438,13 @@ fn token_response(user: AuthUser, state: &AuthState) -> Result<Response, Error> 
 fn settings_response(s: UserSettings) -> Value {
     json!({"theme":s.theme,"api_keys":s.api_keys,"disabled_tools":s.disabled_tools,"stt_provider":s.stt_provider,
         "default_chat_runtime_mode":s.default_chat_runtime_mode,
+        "default_agent_sandbox":s.default_agent_sandbox,
         "chat_streaming_action":s.chat_streaming_action,"chat_provider":s.chat_provider,"jait_backend":s.jait_backend,
         "recent_models":s.recent_models,"selected_model":s.selected_model,"reasoning_effort":s.reasoning_effort,
         "project_picker_path":s.project_picker_path,"project_picker_node_id":s.project_picker_node_id,
         "navigation_order":s.navigation_order.unwrap_or_default(),
-        "model_favorites":s.model_favorites,"model_recents":s.model_recents,"updated_at":s.updated_at})
+        "model_favorites":s.model_favorites.unwrap_or_default(),
+        "model_recents":s.model_recents.unwrap_or_default(),"updated_at":s.updated_at})
 }
 fn trimmed(body: &Value, key: &str) -> String {
     crate::text::js_trim(body[key].as_str().unwrap_or("")).into()
@@ -516,6 +518,7 @@ fn settings_patch(body: &Value) -> UserSettingsPatch {
             "default_chat_runtime_mode",
             &["supervised", "full-access"],
         ),
+        default_agent_sandbox: body.get("default_agent_sandbox").and_then(Value::as_bool),
         chat_streaming_action: enum_patch(
             body,
             "chat_streaming_action",

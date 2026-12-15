@@ -52,6 +52,7 @@ interface VoiceTiming {
 }
 
 export interface VoiceAssistantServiceDeps extends VoiceToolDeps {
+  consentManager?: Pick<import("../security/consent-manager.js").ConsentManager, "requestConsent">;
   ws?: WsControlPlane;
   /** Verify a JWT token → return user info or null. */
   verifyToken: (token: string) => Promise<{ id: string; username: string } | null>;
@@ -397,6 +398,21 @@ export class VoiceAssistantService {
           const runTool = this.deps.toolExecutor;
           const connectionDeps: VoiceToolDeps = {
             ...this.deps,
+            approveThreadLaunch: async (preview) => {
+              const sessionId = getToolSessionId();
+              if (!sessionId || !this.deps.consentManager || callLifetime.signal.aborted) return false;
+              const decision = await this.deps.consentManager.requestConsent({
+                sessionId, actionId: uuidv7(), toolName: "ask_agent_about_request", preview,
+                summary: `Start an autonomous thread with ${preview.providerId}`, risk: "high",
+                individualApproval: true, signal: callLifetime.signal,
+                policy: { consentLevel: "dangerous", description: "Allow this voice request to start a background worker.", knownTool: true, source: "profile" },
+                onPending: () => {
+                  pendingAnnouncements.unshift(approvalNotice);
+                  flushNextAnnouncement();
+                },
+              });
+              return !callLifetime.signal.aborted && decision.approved && decision.decidedVia !== "auto";
+            },
             toolExecutor: runTool && ((name, args, context) => {
               if (callLifetime.signal.aborted) return Promise.resolve({ ok: false, message: "The live call has ended." });
               const disabledTools = new Set(this.deps.userService?.getSettings(user.id).disabledTools);

@@ -3,7 +3,7 @@ import { projectLanguageForPath as inferLanguage } from './project-language'
 import { useGitChangeCounts, refreshGitChangeCounts } from '@/lib/git-service'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, useCallback, useRef, forwardRef, useImperativeHandle, memo, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import Editor, { loader } from '@monaco-editor/react'
-import { AlertCircle, Sparkles, Boxes, ChevronDown, ChevronRight, CloudUpload, Copy, Edit3, ExternalLink, EyeOff, Expand, FilePlus, FolderOpen, FolderPlus, FolderTree, GitBranch, GitCommit, Globe, List, Loader2, MessageSquare, Minimize2, Minus, MoreVertical, PencilLine, Play, Plus, RefreshCw, Save, Search, Settings2, Square, Trash2, Undo2, X } from 'lucide-react'
+import { Boxes, ChevronDown, ChevronRight, CloudUpload, Copy, Edit3, EyeOff, FileCode2, FilePlus, FolderOpen, FolderPlus, FolderTree, GitBranch, GitCommit, List, Loader2, MessageSquare, Minus, MoreVertical, PanelLeftClose, PanelLeftOpen, PencilLine, Plus, RefreshCw, Save, Search, Trash2, Undo2, X } from 'lucide-react'
 import { gitApi as gitApiImport, type FileDiffEntry, type GitStackedAction } from '@/lib/git-api'
 import type { ProviderId } from '@/lib/agents-api'
 import { RemoteProviderLogo, providerIconFor, providerRemoteIconUrl } from '@/components/chat/provider-model-selector'
@@ -24,8 +24,6 @@ import { useResolvedTheme } from '@/hooks/use-resolved-theme'
 import { useEditorThemeName } from '@/hooks/use-editor-theme'
 import { DiffView } from './diff-view'
 import { ReadOnlyDiffView } from '@/components/diff/read-only-diff-view'
-import { BrowserViewLayout } from '@/components/remote/browser-view-layout'
-import { NoVncSessionView } from '@/components/remote/no-vnc-session-view'
 import { ReviewableEditor } from './reviewable-editor'
 import { ProjectImageViewer } from './project-image-viewer'
 import { ProjectMarkdownView, ProjectPdfViewer } from './project-file-preview'
@@ -45,13 +43,6 @@ import {
 import { providerTypeFromId, type FsChangesPayload } from '@jait/shared'
 import { fsChangesIncludeFile, getFsWatcherRefreshDirs } from './project-fs-changes'
 import { DEVELOPER_SIDEBAR_MAX_WIDTH, DEVELOPER_SIDEBAR_MIN_WIDTH } from '@/lib/developer-sidebar'
-import {
-  PreviewMetricsPanel,
-  type PreviewInspectInteractiveElement,
-  type PreviewPerformanceMetrics,
-  ProjectPreviewInspectPanel,
-  type PreviewInspectRenderState,
-} from './project-preview-inspect-panel'
 
 /*
  * The Todos page is a large subtree (task lists, provider icons, editors) that the
@@ -113,8 +104,6 @@ interface ProjectPanelProps {
   onToggleTree?: () => void
   /** Called when user hides the editor pane from within the panel */
   onToggleEditor?: () => void
-  /** Insert a preview/browser element reference into the active chat composer. */
-  onReferencePreviewElement?: (element: PreviewInspectInteractiveElement) => void
   /** Controlled tree tab ('files' | 'git'). When provided, overrides internal state. */
   treeTab?: 'files' | 'git'
   /** Called when tree tab changes internally (for controlled mode). */
@@ -141,18 +130,6 @@ interface ProjectPanelProps {
   provider?: ProviderId
   /** Active provider model override from the chat composer. */
   cliModel?: string | null
-  /** Request to open a preview target in the editor. */
-  previewRequest?: { target?: string | null; key: number } | null
-  /** Notifies the app shell when a project preview tab is opened or closed. */
-  onPreviewOpenChange?: (state: { open: boolean; target: string | null }) => void
-  /** Session id for managed preview actions. */
-  previewSessionId?: string | null
-  /** Auth token for managed preview actions. */
-  previewToken?: string | null
-  /** Project root for managed preview actions. */
-  previewProjectRoot?: string | null
-  /** Initial preview target to prefill in the preview controls. */
-  previewInitialTarget?: string | null
   /** Request to open the architecture tab in the editor. */
   architectureRequest?: { key: number } | null
   /** Notifies the app shell when the architecture tab is opened or closed. */
@@ -186,12 +163,6 @@ export interface ProjectPanelHandle {
   readReferencePath: (path: string) => Promise<ProjectFile[]>
   /** Open a review diff tab with original/modified content. */
   openReviewDiff: (input: { path: string; originalContent: string; modifiedContent: string; language?: string }) => Promise<boolean>
-  /** Open a preview target inside the project editor. */
-  openPreviewTarget: (target?: string | null) => boolean
-  /** Close the current project preview tab, if any. */
-  closePreviewTarget: () => void
-  /** Refresh the current project preview tab, if any. */
-  refreshPreviewTarget: () => void
   /** Open the architecture tab. */
   openArchitectureTab: () => void
   /** Close the architecture tab, if any. */
@@ -337,8 +308,6 @@ function pathsMatchProjectFile(candidatePath: string, filePath: string, rootPath
 /*  Remote (server-backed) project helpers                           */
 /* ------------------------------------------------------------------ */
 import { getApiUrl } from '@/lib/gateway-url'
-import { deriveManagedPreviewSessionId, isSamePreviewSession, shouldStopManagedPreviewForTarget } from '@/lib/preview-session'
-import { subscribePreviewSession } from '@/lib/preview-events'
 import { TooltipHint } from '@/components/ui/tooltip'
 
 const API_URL = getApiUrl()
@@ -705,7 +674,6 @@ function isEditableProjectTab(tab: EditorTab | null): boolean {
 function getEditorTabTitle(tab: EditorTab): string {
   if (tab.type === 'architecture') return tab.label || 'Architecture'
   if (tab.type === 'todos') return tab.label || 'Todos'
-  if (tab.type === 'preview') return tab.label || 'Preview'
   if (tab.type !== 'diff') return tab.label
   const baseLabel = tab.label || (tab.path.split(/[\\/]/).pop() ?? tab.path)
   return `${baseLabel} <-> ${baseLabel}`
@@ -717,7 +685,7 @@ function getEditorTabTitle(tab: EditorTab): string {
 
 interface EditorTab {
   id: string
-  type: 'file' | 'diff' | 'preview' | 'architecture' | 'todos'
+  type: 'file' | 'diff' | 'architecture' | 'todos'
   path: string
   label: string
   version?: number
@@ -733,9 +701,6 @@ interface EditorTab {
   isDirty?: boolean
   isSaving?: boolean
   saveError?: string | null
-  previewTarget?: string
-  previewSrc?: string | null
-  previewMode?: 'raw' | 'managed' | null
 }
 
 interface EditorSearchHighlight {
@@ -745,91 +710,10 @@ interface EditorSearchHighlight {
   key: number
 }
 
-interface CloseTabOptions {
-  preserveManagedPreview?: boolean
-}
-
-interface PreviewBrowserEvent {
-  id: number
-  timestamp: string
-  type: 'console' | 'pageerror' | 'requestfailed' | 'response'
-  level?: string
-  text?: string
-  url?: string
-  method?: string
-  status?: number
-}
-
-interface PreviewLogEntry {
-  id: number
-  stream: 'stdout' | 'stderr' | 'system'
-  text: string
-  timestamp: string
-}
-
-interface PreviewSessionState {
-  id: string
-  sessionId: string
-  projectRoot: string | null
-  mode: 'local' | 'docker' | 'url'
-  status: 'starting' | 'ready' | 'error' | 'stopped'
-  target: string | null
-  command: string | null
-  port: number | null
-  url: string | null
-  browserId: string | null
-  sharedWithAgent: boolean
-  processId: number | null
-  containerId: string | null
-  logs: PreviewLogEntry[]
-  browserEvents: PreviewBrowserEvent[]
-  metrics: PreviewPerformanceMetrics | null
-  remoteBrowser: {
-    containerName: string
-    novncUrl: string
-    novncPort: number
-    vncPort: number | null
-    startedAt: string
-  } | null
-  lastError: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-function authHeaders(token?: string | null): HeadersInit {
-  return token ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' }
-}
-
-function getLivePreviewLabel(target?: string | null): string {
-  const trimmedTarget = target?.trim()
-  if (trimmedTarget) return trimmedTarget
-  return 'Live Preview'
-}
-
-function resolveProjectPreviewSrc(target?: string | null): string | null {
-  const trimmed = target?.trim()
-  if (!trimmed) return null
-  if (/^wss?:\/\//i.test(trimmed)) return trimmed
-  // Only allow noVNC viewer URLs through — plain HTTP or gateway reverse-proxy
-  // paths would embed the page directly in the user's browser context (sharing
-  // dark mode, cookies, network stack). Those must fall through to the isolated
-  // Playwright screenshot path instead.
-  if (/\/(?:noVNC\/)?vnc(?:_lite)?\.html(?:[?#].*)?$/i.test(trimmed)) {
-    return trimmed.startsWith('/') ? `${API_URL}${trimmed}` : trimmed
-  }
-  return null
-}
-
 export interface ProjectTabsState {
   remoteRoot: string
   tabs: Array<{ path: string; label: string }>
   activePath: string | null
-  activePreview?: boolean
-}
-
-function getPersistablePreviewTarget(target?: string | null): string | null {
-  const trimmed = target?.trim() || ''
-  return trimmed && trimmed !== '__preview__' ? trimmed : null
 }
 
 interface MobileTreeDragState {
@@ -1162,7 +1046,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
   dirChangesSet?: Set<string>
   mobileDragTargetPath?: string | null
 }) {
-  const paddingLeft = isMobile ? 6 + depth * 12 : 8 + depth * 14
+  const paddingLeft = isMobile ? 8 + depth * 12 : 8 + depth * 14
   const [dragOver, setDragOver] = useState(false)
   const openMobileMenu = useCallback((anchor: HTMLElement) => {
     const rect = anchor.getBoundingClientRect()
@@ -1188,7 +1072,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
       <>
         <div
           className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer select-none [-webkit-touch-callout:none] hover:bg-muted/40 active:bg-muted/40 ${
-            isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
+            isMobile ? 'min-h-11 text-sm' : 'min-h-7 text-compact-label'
           } ${(dragOver || mobileDragTargetPath === node.path) ? 'bg-primary/15 ring-1 ring-primary/40' : ''}`}
           style={{ paddingLeft }}
           data-tree-path={node.path}
@@ -1245,7 +1129,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
             <TooltipHint content="More actions">
             <button
               type="button"
-              className="rounded p-2 hover:bg-background touch-manipulation"
+              className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-muted/40 touch-manipulation"
               onPointerDown={handleMobileMenuPointerDown}
               onClick={handleMobileMenuClick} aria-label="More actions"
             >
@@ -1257,7 +1141,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
             <TooltipHint content="Add to chat">
             <button
               type="button"
-              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-background"
+              className="-my-1 grid size-6 shrink-0 place-items-center rounded-md opacity-0 hover:bg-muted/40 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
               onClick={(e) => { e.stopPropagation(); onContextFile(node) }} aria-label="Add to chat"
             >
               <Plus className="h-3 w-3" />
@@ -1294,9 +1178,9 @@ const TreeNodeRow = memo(function TreeNodeRow({
   return (
     <div
       className={`group flex items-center gap-1.5 rounded-md px-1.5 cursor-pointer select-none [-webkit-touch-callout:none] ${
-        isMobile ? 'py-2 text-sm' : 'py-1.5 text-compact-label'
+        isMobile ? 'min-h-11 text-sm' : 'min-h-7 text-compact-label'
       } ${
-        isActive ? 'bg-primary/15 text-foreground' : 'hover:bg-muted/40 active:bg-muted/40'
+        isActive ? 'bg-primary/15 font-medium text-foreground' : 'hover:bg-muted/40 active:bg-muted/40'
       }`}
       style={{ paddingLeft: paddingLeft + (isMobile ? 12 : 14) }}
       data-tree-path={node.path}
@@ -1317,7 +1201,7 @@ const TreeNodeRow = memo(function TreeNodeRow({
         <TooltipHint content="More actions">
         <button
           type="button"
-          className="rounded p-2 hover:bg-background touch-manipulation"
+          className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-muted/40 touch-manipulation"
           onPointerDown={handleMobileMenuPointerDown}
           onClick={handleMobileMenuClick} aria-label="More actions"
         >
@@ -1328,7 +1212,10 @@ const TreeNodeRow = memo(function TreeNodeRow({
         <TooltipHint content="Add to chat">
         <button
           type="button"
-          className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-background"
+          className={cn(
+            '-my-1 grid size-6 shrink-0 place-items-center rounded-md hover:bg-muted/40',
+            !isActive && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           onClick={(e) => { e.stopPropagation(); onContextFile(node) }} aria-label="Add to chat"
         >
           <Plus className="h-3 w-3" />
@@ -1359,7 +1246,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   showEditor: showEditorProp = true,
   onToggleTree,
   onToggleEditor,
-  onReferencePreviewElement,
   treeTab: treeTabProp,
   onTreeTabChange,
   changedPaths,
@@ -1372,12 +1258,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   onApplyDiff,
   provider,
   cliModel,
-  previewRequest,
-  onPreviewOpenChange,
-  previewSessionId,
-  previewToken,
-  previewProjectRoot,
-  previewInitialTarget,
   architectureRequest,
   onArchitectureOpenChange,
   onCollapsedChange,
@@ -1548,6 +1428,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [activeTab?.path, activeTab?.type, remoteRoot, projectNodeId, gitStatus, fsWatcherVersion])
   const activeTabEditable = isEditableProjectTab(activeTab)
   const canMaximizeActiveTab = Boolean(activeTab)
+  const tabSizeLabel = tabMaximized ? 'Restore tab size' : 'Expand active tab'
   const effectiveShowTree = showTreeProp && !tabMaximized && !panel.collapsed && !tree.collapsed
   const effectiveShowEditor = (showEditorProp || tabMaximized) && !panel.collapsed
   const ensureEditorVisible = useCallback(() => {
@@ -1598,183 +1479,12 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   const [fileSearchLoading, setFileSearchLoading] = useState(false)
   const [editorSearchHighlight, setEditorSearchHighlight] = useState<EditorSearchHighlight | null>(null)
   const fileSearchAbortRef = useRef<AbortController | null>(null)
-  const [managedPreviewSession, setManagedPreviewSession] = useState<PreviewSessionState | null>(null)
-  const [previewInput, setPreviewInput] = useState(previewInitialTarget?.trim() || '')
-  const [previewCommand, setPreviewCommand] = useState('')
-  const [previewPort, setPreviewPort] = useState('')
-  const [previewPanelError, setPreviewPanelError] = useState<string | null>(null)
-  const [previewPanelWarning, setPreviewPanelWarning] = useState<string | null>(null)
-  const [previewBusy, setPreviewBusy] = useState(false)
-  const [previewFrameLoading, setPreviewFrameLoading] = useState(false)
-  const [previewSidePanelOpen, setPreviewSidePanelOpen] = useState(false)
-  const [previewSideTab, setPreviewSideTab] = useState<'controls' | 'inspect' | 'logs' | 'console' | 'issues' | 'metrics'>('controls')
-  const [previewInspectState, setPreviewInspectState] = useState<PreviewInspectRenderState | null>(null)
-  const [previewInspectSelector, setPreviewInspectSelector] = useState('')
-  const [previewInspectLoading, setPreviewInspectLoading] = useState(false)
-  const [previewInspectError, setPreviewInspectError] = useState<string | null>(null)
-  const previewLogsEndRef = useRef<HTMLDivElement | null>(null)
-  const previewConsoleEndRef = useRef<HTMLDivElement | null>(null)
-  const activePreviewTab = useMemo(() => openTabs.find((tab) => tab.type === 'preview') ?? null, [openTabs])
-  const previewConsoleEvents = useMemo(
-    () => managedPreviewSession?.browserEvents.filter((event) => event.type === 'console') ?? [],
-    [managedPreviewSession],
-  )
-  const previewIssueEvents = useMemo(
-    () => managedPreviewSession?.browserEvents.filter((event) =>
-      event.type === 'pageerror' || event.type === 'requestfailed' || (event.type === 'response' && (event.status ?? 0) >= 400),
-    ) ?? [],
-    [managedPreviewSession],
-  )
-  const activePreviewSessionId = deriveManagedPreviewSessionId(previewSessionId)
-  const activePreviewSrc = useMemo(
-    () => managedPreviewSession?.remoteBrowser?.novncUrl
-      ?? activePreviewTab?.previewSrc
-      ?? resolveProjectPreviewSrc(managedPreviewSession?.url)
-      ?? resolveProjectPreviewSrc(activePreviewTab?.previewTarget)
-      ?? null,
-    [activePreviewTab?.previewSrc, activePreviewTab?.previewTarget, managedPreviewSession?.remoteBrowser?.novncUrl, managedPreviewSession?.url],
-  )
-
   const restoredTabsRootRef = useRef<string | null>(null)
   /** Bumped by every explicit open-file request (see the tab restore effect). */
   const explicitFileOpensRef = useRef(0)
   const restoringTabsRef = useRef(false)
-  const waitingForPreviewRef = useRef(false)
   const lastPersistedTabsRef = useRef<string>('')
-  const handledPreviewRequestKeyRef = useRef<number | null>(null)
   const handledArchitectureRequestKeyRef = useRef<number | null>(null)
-
-  const syncPreviewTab = useCallback((updater: (prev: EditorTab | null) => EditorTab | null, activate = false) => {
-    const currentPreviewTab = openTabs.find((tab) => tab.type === 'preview') ?? null
-    const nextTab = updater(currentPreviewTab)
-    setOpenTabs((prev) => {
-      const previewIndex = prev.findIndex((tab) => tab.type === 'preview')
-      if (!nextTab) {
-        if (previewIndex < 0) return prev
-        return prev.filter((tab) => tab.type !== 'preview')
-      }
-      // Skip update if nothing meaningful changed
-      if (previewIndex >= 0) {
-        const existing = prev[previewIndex]
-        if (
-          existing.label === nextTab.label &&
-          existing.previewTarget === nextTab.previewTarget &&
-          existing.previewSrc === nextTab.previewSrc &&
-          existing.path === nextTab.path
-        ) {
-          return prev
-        }
-        const next = [...prev]
-        next[previewIndex] = nextTab
-        return next
-      }
-      return [...prev, nextTab]
-    })
-
-    if (activate && nextTab) {
-      setActiveTabId(nextTab.id)
-      setScDiffFile(null)
-      setActiveNativePath(null)
-      setPreviewContent(null)
-      setPreviewPath(nextTab.previewTarget ?? nextTab.path)
-      setPreviewLanguage('plaintext')
-      onActiveFileChange('')
-    }
-  }, [onActiveFileChange, openTabs])
-
-  const stopManagedPreviewSession = useCallback(async (preserveTab: boolean) => {
-    if (activePreviewSessionId && previewToken) {
-      try {
-        await fetch(`${API_URL}/api/preview/stop`, {
-          method: 'POST',
-          headers: authHeaders(previewToken),
-          body: JSON.stringify({ sessionId: activePreviewSessionId }),
-        })
-      } catch {
-        // ignore
-      }
-    }
-
-    setManagedPreviewSession(null)
-    setPreviewBusy(false)
-    setPreviewFrameLoading(false)
-    setPreviewPanelError(null)
-
-    if (preserveTab) {
-      syncPreviewTab((current) => current ? {
-        ...current,
-        label: current.previewTarget || 'Preview',
-        previewSrc: null,
-        previewMode: null,
-      } : {
-        id: 'preview',
-        type: 'preview',
-        path: '__preview__',
-        label: 'Preview',
-        previewSrc: null,
-        previewMode: null,
-      })
-    }
-  }, [activePreviewSessionId, previewToken, syncPreviewTab])
-
-  const fetchManagedPreviewSession = useCallback(async () => {
-    if (!activePreviewSessionId || !previewToken) return null
-    try {
-      const response = await fetch(`${API_URL}/api/preview/session/${activePreviewSessionId}`, {
-        headers: authHeaders(previewToken),
-      })
-      if (!response.ok) {
-        setManagedPreviewSession(null)
-        return null
-      }
-      const data = await response.json() as { session: PreviewSessionState | null }
-      setManagedPreviewSession((current) => isSamePreviewSession(current, data.session) ? current : data.session)
-      return data.session
-    } catch {
-      return null
-    }
-  }, [activePreviewSessionId, previewToken])
-
-  const fetchPreviewInspection = useCallback(async (selector?: string) => {
-    if (!activePreviewSessionId || !previewToken) return null
-    setPreviewInspectLoading(true)
-    setPreviewInspectError(null)
-    try {
-      const search = new URLSearchParams()
-      if (selector?.trim()) search.set('selector', selector.trim())
-      const response = await fetch(`${API_URL}/api/preview/inspect/${activePreviewSessionId}${search.size ? `?${search.toString()}` : ''}`, {
-        headers: authHeaders(previewToken),
-      })
-      const data = await response.json().catch(() => ({})) as {
-        inspect?: PreviewInspectRenderState | null
-        suppressed?: boolean
-        reason?: string
-      }
-      if (!response.ok) {
-        throw new Error((data as { error?: string }).error || 'Failed to inspect preview')
-      }
-      if (data.suppressed) {
-        const suppressedState: PreviewInspectRenderState = {
-          status: managedPreviewSession?.status ?? 'ready',
-          url: managedPreviewSession?.url ?? null,
-          page: null,
-          snapshot: null,
-          target: null,
-          captureSuppressed: true,
-          suppressionReason: data.reason,
-        }
-        setPreviewInspectState(suppressedState)
-        return suppressedState
-      }
-      setPreviewInspectState(data.inspect ?? null)
-      return data.inspect ?? null
-    } catch (error) {
-      setPreviewInspectError(error instanceof Error ? error.message : 'Failed to inspect preview')
-      return null
-    } finally {
-      setPreviewInspectLoading(false)
-    }
-  }, [activePreviewSessionId, managedPreviewSession?.status, managedPreviewSession?.url, previewToken])
 
   // Auto-scroll active tab into view (VS Code behaviour)
   useEffect(() => {
@@ -1793,77 +1503,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     }
   }, [activeTabId, openTabs.length])
 
-  useEffect(() => {
-    const next = previewInitialTarget?.trim()
-    if (!next) return
-    setPreviewInput(next)
-  }, [previewInitialTarget])
-
-  useEffect(() => {
-    void fetchManagedPreviewSession()
-  }, [fetchManagedPreviewSession])
-
-  // Subscribe to WS-pushed preview session updates instead of polling
-  useEffect(() => {
-    if (!activePreviewSessionId) return
-    return subscribePreviewSession((session) => {
-      if (session.sessionId !== activePreviewSessionId) return
-      setManagedPreviewSession((current) => isSamePreviewSession(current, session as any) ? current : session as any)
-    })
-  }, [activePreviewSessionId])
-
-  useEffect(() => {
-    if (previewSideTab === 'logs') {
-      previewLogsEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
-    }
-  }, [previewSideTab, managedPreviewSession?.logs.length])
-
-  useEffect(() => {
-    if (previewSideTab === 'console') {
-      previewConsoleEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
-    }
-  }, [previewSideTab, previewConsoleEvents.length])
-
-  useEffect(() => {
-    if (previewSideTab !== 'inspect') return
-    if (!activePreviewTab && !managedPreviewSession) return
-    void fetchPreviewInspection(previewInspectSelector)
-  }, [activePreviewTab, fetchPreviewInspection, managedPreviewSession, previewInspectSelector, previewSideTab])
-
-  useEffect(() => {
-    if (!managedPreviewSession) return
-    syncPreviewTab((current) => {
-      if (!current) return current
-      // Keep the original stable target (e.g. http://127.0.0.1:8000/) for
-      // persistence. Ephemeral container URLs (noVNC) belong in previewSrc
-      // only so they don't get saved and break on reload.
-      const stableTarget = managedPreviewSession.target ?? current.previewTarget
-      return {
-        ...current,
-        label: getLivePreviewLabel(stableTarget ?? managedPreviewSession.url),
-        previewTarget: stableTarget,
-        previewSrc: managedPreviewSession.remoteBrowser?.novncUrl
-          ?? resolveProjectPreviewSrc(managedPreviewSession.url ?? stableTarget),
-        previewMode: 'managed',
-      }
-    })
-  }, [managedPreviewSession, syncPreviewTab])
-
   // Restore saved file tabs for the current remote project once per root.
   useEffect(() => {
     if (!remoteRoot || !savedTabsState || savedTabsState.remoteRoot !== remoteRoot) return
     if (restoredTabsRootRef.current === remoteRoot) return
     restoredTabsRootRef.current = remoteRoot
-    // If the saved state expects the preview tab to be active, flag it so
-    // the persist effect waits until the preview tab is actually created.
-    waitingForPreviewRef.current = savedTabsState.activePreview === true
-    if (savedTabsState.activePreview) {
-      // Directly activate the preview tab to cover the race where
-      // syncPreviewTab's setActiveTabId('preview') commits in a later
-      // render than its setOpenTabs call.  The preview tab may not be in
-      // openTabs yet — when it appears, activeTab will resolve via useMemo.
-      setActiveTabId('preview')
-    }
     if (savedTabsState.tabs.length === 0) return
 
     let cancelled = false
@@ -1901,12 +1545,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         ? preferred
         : restored[restored.length - 1]?.id ?? null
 
-      // When the preview tab was the active tab before reload, skip
-      // setting activeTabId to a file tab — the preview tab is activated
-      // directly above (or by the preview restoration flow). Likewise when a
-      // file was opened explicitly while this ran (e.g. tapping a path in chat
-      // mounts the panel on mobile): the restore must not steal its focus.
-      if (active && !savedTabsState.activePreview && explicitFileOpensRef.current === explicitOpensAtStart) {
+      // Respect any explicit file open that happened during restoration.
+      if (active && explicitFileOpensRef.current === explicitOpensAtStart) {
         const activeFile = restored.find((t) => t.id === active)
         setActiveTabId(active)
         if (activeFile) {
@@ -1933,13 +1573,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     if (!onTabsStateChange) return
     if (restoringTabsRef.current) return
     if (!stateReady) return
-    const hasPreviewTab = openTabs.some(t => t.type === 'preview')
-    if (waitingForPreviewRef.current) {
-      if (!hasPreviewTab) return
-      if (activeTabId !== 'preview') return
-      // Preview tab is present and active — restore complete.
-      waitingForPreviewRef.current = false
-    }
     if (!remoteRoot) {
       if (lastPersistedTabsRef.current !== '') {
         lastPersistedTabsRef.current = ''
@@ -1954,27 +1587,12 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     const activePath = activeTab && activeTab.type === 'file' && activeTab.id.startsWith('file:')
       ? activeTab.path
       : null
-    const previewTab = openTabs.find((tab) => tab.type === 'preview') ?? null
-    const activePreview = activeTabId === 'preview'
-      && Boolean(getPersistablePreviewTarget(previewTab?.previewTarget))
-    const nextState: ProjectTabsState = { remoteRoot, tabs: fileTabs, activePath, activePreview }
+    const nextState: ProjectTabsState = { remoteRoot, tabs: fileTabs, activePath }
     const serialized = JSON.stringify(nextState)
     if (serialized === lastPersistedTabsRef.current) return
     lastPersistedTabsRef.current = serialized
     onTabsStateChange(nextState)
-  }, [openTabs, activeTab, activeTabId, remoteRoot, stateReady, onTabsStateChange])
-
-  const lastNotifiedPreviewRef = useRef<string>('')
-  useEffect(() => {
-    if (!onPreviewOpenChange) return
-    const previewTab = openTabs.find((tab) => tab.type === 'preview') ?? null
-    const nextOpen = previewTab !== null
-    const nextTarget = getPersistablePreviewTarget(previewTab?.previewTarget)
-    const key = `${nextOpen}:${nextTarget ?? ''}`
-    if (key === lastNotifiedPreviewRef.current) return
-    lastNotifiedPreviewRef.current = key
-    onPreviewOpenChange({ open: nextOpen, target: nextTarget })
-  }, [openTabs, onPreviewOpenChange])
+  }, [openTabs, activeTab, remoteRoot, stateReady, onTabsStateChange])
 
   useEffect(() => {
     if (!onArchitectureOpenChange) return
@@ -2519,291 +2137,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       : activeExtFile
         ? { path: activeExtFile.path, language: activeExtFile.language, content: activeExtFile.content }
         : null
-
-  const renderPreviewSidePanel = () => (
-    <div className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[360px] flex-col border-l bg-background/95 shadow-2xl backdrop-blur">
-      <div className="flex items-center gap-2 border-b px-3 py-2 shrink-0">
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <div className="flex items-center gap-2 whitespace-nowrap overflow-hidden">
-            <Settings2 className="h-4 w-4 text-muted-foreground shrink-0" />
-            <span className="text-sm font-medium truncate">Preview Controls</span>
-            {managedPreviewSession && (
-              <span className="rounded bg-muted px-2 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">
-                {managedPreviewSession.status}
-              </span>
-            )}
-          </div>
-          {activePreviewTab?.label ? (
-            <TooltipHint content={activePreviewTab.label}>
-            <div className="truncate text-xs text-muted-foreground">
-              {activePreviewTab.label}
-            </div>
-            </TooltipHint>
-          ) : null}
-        </div>
-        <TooltipHint content="Hide preview controls">
-        <button
-          type="button"
-          className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={() => setPreviewSidePanelOpen(false)} aria-label="Hide preview controls"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-        </TooltipHint>
-      </div>
-
-      <div className="flex items-center gap-1 border-b px-2 py-1.5 text-xs">
-        {(['controls', 'inspect', 'logs', 'console', 'issues', 'metrics'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            className={`rounded px-2 py-1 transition-colors ${
-              previewSideTab === tab ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => setPreviewSideTab(tab)}
-          >
-            {tab === 'controls'
-              ? 'Controls'
-              : tab === 'inspect'
-                ? 'Inspect'
-                : tab === 'logs'
-                  ? 'Logs'
-                  : tab === 'console'
-                    ? `Console${previewConsoleEvents.length ? ` (${previewConsoleEvents.length})` : ''}`
-                    : tab === 'issues'
-                      ? `Issues${previewIssueEvents.length ? ` (${previewIssueEvents.length})` : ''}`
-                      : 'Metrics'}
-          </button>
-        ))}
-      </div>
-
-      {previewSideTab === 'controls' ? (
-        <div className="flex-1 space-y-3 overflow-auto p-3">
-          <div className="space-y-2">
-            <Input
-              value={previewInput}
-              onChange={(event) => setPreviewInput(event.target.value)}
-              placeholder="Optional target override such as 3000 or http://127.0.0.1:3000/"
-              className="h-8"
-            />
-            <Input
-              value={previewCommand}
-              onChange={(event) => setPreviewCommand(event.target.value)}
-              placeholder="Optional command override"
-              className="h-8"
-              disabled={!previewProjectRoot}
-            />
-            <Input
-              value={previewPort}
-              onChange={(event) => setPreviewPort(event.target.value)}
-              placeholder="Preferred port"
-              className="h-8"
-              disabled={!previewProjectRoot}
-            />
-            <Button type="button" size="sm" className="h-8 w-full" onClick={handleOpenPreviewFromControls} disabled={previewBusy}>
-              <Play className="mr-1 h-3 w-3" />
-              Start Live Preview
-            </Button>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={handleRefreshPreviewTarget}>
-              <RefreshCw className="mr-1 h-3 w-3" />
-              Refresh
-            </Button>
-            {managedPreviewSession && (
-              <>
-                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => { void handleRestartManagedPreview() }} disabled={previewBusy}>
-                  <RefreshCw className="mr-1 h-3 w-3" />
-                  Restart
-                </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => { void handleStopManagedPreview() }} disabled={previewBusy}>
-                  <Square className="mr-1 h-3 w-3" />
-                  Stop
-                </Button>
-              </>
-            )}
-            {previewExternalUrl && (
-              <a href={previewExternalUrl} target="_blank" rel="noreferrer" className="inline-flex">
-                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs">
-                  <ExternalLink className="mr-1 h-3 w-3" />
-                  Open
-                </Button>
-              </a>
-            )}
-          </div>
-
-          {previewProjectRoot ? (
-            <div className="rounded border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
-              Project: <code>{previewProjectRoot}</code>
-            </div>
-          ) : null}
-          {managedPreviewSession?.remoteBrowser ? (
-            <div className="rounded border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
-              Live view: <code>{managedPreviewSession.remoteBrowser.novncUrl}</code>
-            </div>
-          ) : null}
-          {managedPreviewSession?.lastError ? (
-            <div className="flex items-start gap-2 rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{managedPreviewSession.lastError}</span>
-            </div>
-          ) : null}
-          {previewPanelError ? (
-            <div className="flex items-start gap-2 rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{previewPanelError}</span>
-            </div>
-          ) : null}
-          {previewPanelWarning ? (
-            <div className="flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-700">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{previewPanelWarning}</span>
-            </div>
-          ) : null}
-        </div>
-      ) : previewSideTab === 'inspect' ? (
-        <div className="flex-1 space-y-3 overflow-auto p-3 text-xs">
-          <div className="flex gap-2">
-            <Input
-              value={previewInspectSelector}
-              onChange={(event) => setPreviewInspectSelector(event.target.value)}
-              placeholder="Optional selector to diagnose"
-              className="h-8"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-xs"
-              onClick={() => { void fetchPreviewInspection(previewInspectSelector) }}
-              disabled={previewInspectLoading}
-            >
-              <Search className="mr-1 h-3 w-3" />
-              Diagnose
-            </Button>
-          </div>
-          <ProjectPreviewInspectPanel
-            inspectState={previewInspectState}
-            loading={previewInspectLoading}
-            error={previewInspectError}
-            onInsertElementReference={onReferencePreviewElement}
-          />
-        </div>
-      ) : previewSideTab === 'logs' ? (
-        <div className="flex-1 overflow-auto bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100">
-          {managedPreviewSession?.logs.length ? managedPreviewSession.logs.map((entry) => (
-            <div key={entry.id} className="mb-1 whitespace-pre-wrap break-words">
-              <span className={entry.stream === 'stderr' ? 'text-red-400' : entry.stream === 'system' ? 'text-sky-300' : 'text-zinc-100'}>
-                [{entry.stream}]
-              </span>{' '}
-              {entry.text}
-            </div>
-          )) : (
-            <div className="text-zinc-400">No preview logs yet.</div>
-          )}
-          <div ref={previewLogsEndRef} />
-        </div>
-      ) : previewSideTab === 'console' ? (
-        <div className="flex-1 overflow-auto bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100">
-          {previewConsoleEvents.length ? previewConsoleEvents.map((event) => (
-            <div key={event.id} className="mb-1 whitespace-pre-wrap break-words">
-              <span className={
-                event.level === 'error' ? 'text-red-400'
-                  : event.level === 'warning' || event.level === 'warn' ? 'text-yellow-400'
-                  : event.level === 'info' ? 'text-sky-300'
-                  : 'text-zinc-300'
-              }>
-                [{event.level ?? 'log'}]
-              </span>{' '}
-              {event.text}
-            </div>
-          )) : (
-            <div className="text-zinc-400">No console messages yet.</div>
-          )}
-          <div ref={previewConsoleEndRef} />
-        </div>
-      ) : previewSideTab === 'metrics' ? (
-        <div className="flex-1 overflow-auto p-3 text-xs">
-          <PreviewMetricsPanel metrics={managedPreviewSession?.metrics} />
-        </div>
-      ) : (
-        <div className="flex-1 overflow-auto p-3 text-xs">
-          {previewIssueEvents.length ? previewIssueEvents.map((event) => (
-            <div key={event.id} className="mb-2 rounded border bg-background px-2 py-1.5">
-              <div className="font-medium">
-                {event.type}
-                {event.status ? ` (${event.status})` : ''}
-                {event.level ? ` · ${event.level}` : ''}
-              </div>
-              {event.text ? <div className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{event.text}</div> : null}
-              {event.url ? <div className="mt-0.5 break-all text-xs text-muted-foreground">{event.method ? `${event.method} ` : ''}{event.url}</div> : null}
-            </div>
-          )) : (
-            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              No browser issues captured yet.
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-
-  const renderPreviewPane = (emptyLabel: string) => (
-    <div className={cn("relative h-full bg-muted/5 overflow-hidden", managedPreviewSession?.sharedWithAgent && "preview-shared-frame")}>
-      {previewFrameLoading && (
-        <div className="absolute inset-x-0 top-0 z-10 h-1 overflow-hidden bg-transparent">
-          <div className="h-full w-full animate-pulse bg-primary/80" />
-        </div>
-      )}
-      {activePreviewSrc ? (
-        <BrowserViewLayout addressBar={managedPreviewSession?.status === 'ready' && managedPreviewSession.browserId && activePreviewSessionId ? {
-          sessionId: activePreviewSessionId, authToken: previewToken, currentUrl: managedPreviewSession.metrics?.url ?? managedPreviewSession.target,
-          sharedWithAgent: managedPreviewSession.sharedWithAgent,
-        } : undefined}>
-        <NoVncSessionView
-          key={`${activePreviewSrc}:${activeTab?.version ?? 0}`}
-          source={activePreviewSrc}
-          title={activeTab?.label ?? 'Live preview'}
-          className="h-full w-full bg-white"
-          onLoad={() => setPreviewFrameLoading(false)}
-        />
-        </BrowserViewLayout>
-      ) : managedPreviewSession?.status === 'starting' ? (
-        <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-          Starting preview session…
-        </div>
-      ) : managedPreviewSession?.status === 'ready' ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
-          <p>Preview is running but the VNC viewer could not connect.</p>
-          <p className="text-xs">Check that Docker is running and the <code>jait/sandbox-browser</code> image is available.</p>
-        </div>
-      ) : (
-        <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-          {emptyLabel}
-        </div>
-      )}
-      {managedPreviewSession?.status === 'ready' && managedPreviewSession.browserId ? (
-        <TooltipHint content={managedPreviewSession.sharedWithAgent
-          ? 'Agent can read and control this live browser, including its page and saved session data. Click to stop sharing.'
-          : 'Allow the agent to read and control this live browser, including its page and saved session data.'}>
-          <Button
-            type="button"
-            variant={managedPreviewSession.sharedWithAgent ? 'secondary' : 'outline'}
-            size="sm"
-            className="absolute left-3 top-3 z-10 h-8 bg-background/95 px-2 text-xs shadow-sm"
-            aria-pressed={managedPreviewSession.sharedWithAgent}
-            onClick={() => { void handleShareManagedPreview() }}
-            disabled={previewBusy}
-          >
-            <Sparkles className="mr-1 h-3 w-3" />
-            {managedPreviewSession.sharedWithAgent ? 'Sharing with Agent' : 'Share with Agent'}
-          </Button>
-        </TooltipHint>
-      ) : null}
-      {previewSidePanelOpen && renderPreviewSidePanel()}
-    </div>
-  )
 
   /* ---- Open directory ---- */
   const handleOpenDirectory = useCallback(async (handle?: FileSystemDirectoryHandle) => {
@@ -3852,39 +3185,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     return true
   }, [])
 
-  const handleOpenPreviewTarget = useCallback((target?: string | null): boolean => {
-    const trimmed = target?.trim() ?? ''
-
-    // Only stop the managed session when switching to a genuinely different
-    // target. Re-opening the same target (e.g. the gateway tool sending
-    // dev-preview.open right after preview.start) must NOT kill the container
-    // that was just created.
-    if (managedPreviewSession) {
-      if (shouldStopManagedPreviewForTarget(managedPreviewSession.target, trimmed)) {
-        void stopManagedPreviewSession(false)
-      }
-    }
-
-    setPreviewInput(trimmed || previewInput)
-    setPreviewPanelError(null)
-    setPreviewPanelWarning(null)
-    setPreviewFrameLoading(false)
-    setPreviewSideTab('controls')
-    syncPreviewTab((existing) => ({
-      id: 'preview',
-      type: 'preview',
-      path: trimmed || '__preview__',
-      label: getLivePreviewLabel(trimmed),
-      previewTarget: trimmed || undefined,
-      // Preserve the live previewSrc from the managed session sync if the
-      // managed session is still running (e.g. noVNC URL set by the sync
-      // effect). Only compute a fresh src when there's no existing one.
-      previewSrc: existing?.previewSrc ?? resolveProjectPreviewSrc(trimmed),
-      previewMode: null,
-    }), true)
-    return true
-  }, [managedPreviewSession, previewInput, stopManagedPreviewSession, syncPreviewTab])
-
   const handleOpenArchitectureTab = useCallback(() => {
     const tabId = 'architecture'
     const nextTab: EditorTab = {
@@ -3930,12 +3230,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             setPreviewContent(neighbor.content ?? null)
             setPreviewLanguage(neighbor.language ?? 'plaintext')
             setPreviewPath(neighbor.path)
-            setScDiffFile(null)
-          } else if (neighbor?.type === 'preview') {
-            setActiveNativePath(null)
-            setPreviewContent(null)
-            setPreviewLanguage('plaintext')
-            setPreviewPath(neighbor.previewTarget ?? neighbor.path)
             setScDiffFile(null)
           } else if (neighbor?.type === 'architecture') {
             setActiveNativePath(null)
@@ -3987,12 +3281,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           setPreviewLanguage(neighbor.language ?? 'plaintext')
           setPreviewPath(neighbor.path)
           setScDiffFile(null)
-        } else if (neighbor?.type === 'preview') {
-          setActiveNativePath(null)
-          setPreviewContent(null)
-          setPreviewLanguage('plaintext')
-          setPreviewPath(neighbor.previewTarget ?? neighbor.path)
-          setScDiffFile(null)
         } else if (neighbor?.type === 'architecture') {
           setActiveNativePath(null)
           setPreviewContent(null)
@@ -4013,179 +3301,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     })
   }, [activeTabId])
 
-  const handleClosePreviewTarget = useCallback(() => {
-    // The editor can unmount immediately after this callback. Stop the managed
-    // browser now; removing its tab alone leaves the browser and dev server alive.
-    if (activePreviewTab && (managedPreviewSession || previewBusy)) {
-      void stopManagedPreviewSession(false)
-    }
-    setPreviewSidePanelOpen(false)
-    setOpenTabs((prev) => {
-      const previewIndex = prev.findIndex((tab) => tab.type === 'preview')
-      if (previewIndex < 0) return prev
-      const previewTab = prev[previewIndex]
-      const next = prev.filter((tab) => tab.id !== previewTab?.id)
-      if (previewTab?.id === activeTabId) {
-        const neighbor = next[Math.min(previewIndex, next.length - 1)]
-        const newActiveId = neighbor?.id ?? null
-        setTimeout(() => {
-          setActiveTabId(newActiveId)
-          if (!newActiveId) {
-            setActiveNativePath(null)
-            setPreviewContent(null)
-            setScDiffFile(null)
-          } else if (neighbor?.type === 'file') {
-            setActiveNativePath(neighbor.path)
-            setPreviewContent(neighbor.content ?? null)
-            setPreviewLanguage(neighbor.language ?? 'plaintext')
-            setPreviewPath(neighbor.path)
-            setScDiffFile(null)
-          } else if (neighbor?.type === 'preview') {
-            setActiveNativePath(null)
-            setPreviewContent(null)
-            setPreviewLanguage('plaintext')
-            setPreviewPath(neighbor.previewTarget ?? neighbor.path)
-            setScDiffFile(null)
-          } else if (neighbor?.type === 'architecture') {
-            setActiveNativePath(null)
-            setPreviewContent(null)
-            setPreviewLanguage('plaintext')
-            setPreviewPath('__architecture__')
-            setScDiffFile(null)
-          } else if (neighbor?.type === 'diff') {
-            setScDiffFile(neighbor.diffMode === 'git' ? (neighbor.diffEntry ?? null) : null)
-          }
-        }, 0)
-      }
-      return next
-    })
-    onPreviewOpenChange?.({ open: false, target: null })
-  }, [activePreviewTab, activeTabId, managedPreviewSession, onPreviewOpenChange, previewBusy, stopManagedPreviewSession])
-
-  const handleRefreshPreviewTarget = useCallback(() => {
-    setPreviewFrameLoading(true)
-    void fetchManagedPreviewSession()
-    setOpenTabs((prev) => prev.map((tab) => (
-      tab.type === 'preview'
-        ? { ...tab, version: (tab.version ?? 0) + 1 }
-        : tab
-    )))
-  }, [fetchManagedPreviewSession])
-
-  const startManagedPreview = useCallback(async ({
-    target,
-    command,
-    port,
-    resetTab = true,
-  }: {
-    target?: string | null
-    command?: string | null
-    port?: number | null
-    resetTab?: boolean
-  }) => {
-    if (!activePreviewSessionId || !previewToken) {
-      setPreviewPanelError('Login is required to start a live preview session.')
-      return
-    }
-    setPreviewBusy(true)
-    setPreviewPanelError(null)
-    setPreviewPanelWarning(null)
-    setPreviewFrameLoading(true)
-    if (resetTab) {
-      handleOpenPreviewTarget(null)
-    }
-    try {
-      const response = await fetch(`${API_URL}/api/preview/start`, {
-        method: 'POST',
-        headers: authHeaders(previewToken),
-        body: JSON.stringify({
-          sessionId: activePreviewSessionId,
-          projectRoot: previewProjectRoot,
-          target: target?.trim() || null,
-          command: command?.trim() || null,
-          port: typeof port === 'number' ? port : null,
-        }),
-      })
-      const data = await response.json().catch(() => ({})) as { session?: PreviewSessionState; error?: string }
-      if (!response.ok || !data.session) {
-        throw new Error(data.error || 'Failed to start preview')
-      }
-      setManagedPreviewSession((current) => isSamePreviewSession(current, data.session ?? null) ? current : (data.session ?? null))
-      setPreviewSideTab('controls')
-    } catch (error) {
-      setPreviewPanelError(error instanceof Error ? error.message : 'Failed to start preview')
-      setPreviewFrameLoading(false)
-    } finally {
-      setPreviewBusy(false)
-    }
-  }, [activePreviewSessionId, handleOpenPreviewTarget, previewToken, previewProjectRoot])
-
-  const handleOpenPreviewFromControls = useCallback(() => {
-    const trimmed = previewInput.trim()
-    void startManagedPreview({
-      target: trimmed || null,
-      command: previewCommand.trim() || null,
-      port: previewPort.trim() ? Number.parseInt(previewPort.trim(), 10) : null,
-    })
-  }, [previewCommand, previewInput, previewPort, startManagedPreview])
-
-  const handleRestartManagedPreview = useCallback(async () => {
-    if (!activePreviewSessionId || !previewToken) return
-    setPreviewBusy(true)
-    setPreviewPanelError(null)
-    setPreviewFrameLoading(true)
-    try {
-      const response = await fetch(`${API_URL}/api/preview/restart`, {
-        method: 'POST',
-        headers: authHeaders(previewToken),
-        body: JSON.stringify({ sessionId: activePreviewSessionId }),
-      })
-      const data = await response.json().catch(() => ({})) as { session?: PreviewSessionState; error?: string }
-      if (!response.ok || !data.session) {
-        throw new Error(data.error || 'Failed to restart preview')
-      }
-      setManagedPreviewSession((current) => isSamePreviewSession(current, data.session ?? null) ? current : (data.session ?? null))
-    } catch (error) {
-      setPreviewPanelError(error instanceof Error ? error.message : 'Failed to restart preview')
-      setPreviewFrameLoading(false)
-    } finally {
-      setPreviewBusy(false)
-    }
-  }, [activePreviewSessionId, previewToken])
-
-  const handleShareManagedPreview = useCallback(async () => {
-    if (!activePreviewSessionId || !previewToken || !managedPreviewSession) return
-    setPreviewBusy(true)
-    setPreviewPanelError(null)
-    try {
-      const response = await fetch(`${API_URL}/api/preview/share`, {
-        method: 'POST',
-        headers: authHeaders(previewToken),
-        body: JSON.stringify({
-          sessionId: activePreviewSessionId,
-          sharedWithAgent: !managedPreviewSession.sharedWithAgent,
-        }),
-      })
-      const data = await response.json().catch(() => ({})) as { session?: PreviewSessionState; error?: string }
-      if (!response.ok || !data.session) throw new Error(data.error || 'Failed to update preview sharing')
-      setManagedPreviewSession(data.session)
-    } catch (error) {
-      setPreviewPanelError(error instanceof Error ? error.message : 'Failed to update preview sharing')
-    } finally {
-      setPreviewBusy(false)
-    }
-  }, [activePreviewSessionId, managedPreviewSession, previewToken])
-
-  const handleStopManagedPreview = useCallback(async () => {
-    setPreviewBusy(true)
-    await stopManagedPreviewSession(true)
-  }, [stopManagedPreviewSession])
-
-  const previewExternalUrl = managedPreviewSession?.remoteBrowser?.novncUrl
-    ?? managedPreviewSession?.url
-    ?? activePreviewTab?.previewTarget
-    ?? null
-
   useImperativeHandle(ref, () => ({
     openDirectory: handleOpenDirectory,
     openRemoteProject: handleOpenRemoteProject,
@@ -4193,28 +3308,12 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     readFileByPath: handleReadFileByPath,
     readReferencePath: handleReadReferencePath,
     openReviewDiff: handleOpenReviewDiff,
-    openPreviewTarget: handleOpenPreviewTarget,
-    closePreviewTarget: handleClosePreviewTarget,
-    refreshPreviewTarget: handleRefreshPreviewTarget,
     openArchitectureTab: handleOpenArchitectureTab,
     closeArchitectureTab: handleCloseArchitectureTab,
     openTodosTab: handleOpenTodosTab,
     closeTodosTab: handleCloseTodosTab,
     searchFiles: handleSearchFiles,
-  }), [handleOpenDirectory, handleOpenRemoteProject, handleOpenFileByPath, handleReadFileByPath, handleReadReferencePath, handleOpenReviewDiff, handleOpenPreviewTarget, handleClosePreviewTarget, handleRefreshPreviewTarget, handleOpenArchitectureTab, handleCloseArchitectureTab, handleOpenTodosTab, handleCloseTodosTab, handleSearchFiles])
-
-  useEffect(() => {
-    if (!previewRequest) return
-    if (handledPreviewRequestKeyRef.current === previewRequest.key) return
-    handledPreviewRequestKeyRef.current = previewRequest.key
-    handleOpenPreviewTarget(previewRequest.target)
-    const trimmedTarget = previewRequest.target?.trim() || ''
-    if (!trimmedTarget || !activePreviewSessionId || !previewToken) return
-    const activeTarget = managedPreviewSession?.target?.trim() || ''
-    const activeStatus = managedPreviewSession?.status
-    if (activeTarget === trimmedTarget && (activeStatus === 'starting' || activeStatus === 'ready')) return
-    void startManagedPreview({ target: trimmedTarget, resetTab: false })
-  }, [activePreviewSessionId, handleOpenPreviewTarget, managedPreviewSession?.status, managedPreviewSession?.target, previewRequest, previewToken, startManagedPreview])
+  }), [handleOpenDirectory, handleOpenRemoteProject, handleOpenFileByPath, handleReadFileByPath, handleReadReferencePath, handleOpenReviewDiff, handleOpenArchitectureTab, handleCloseArchitectureTab, handleOpenTodosTab, handleCloseTodosTab, handleSearchFiles])
 
   useEffect(() => {
     if (!architectureRequest) return
@@ -4416,12 +3515,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
   }, [ensureEditorVisible, onActiveFileChange, files])
 
   /* ---- Tab management ---- */
-  const handleCloseTab = useCallback((tabId: string, options?: CloseTabOptions) => {
-    const closingTab = openTabs.find((tab) => tab.id === tabId) ?? null
-    if (closingTab?.type === 'preview' && !options?.preserveManagedPreview) {
-      setPreviewSidePanelOpen(false)
-      if (managedPreviewSession || previewBusy) void stopManagedPreviewSession(false)
-    }
+  const handleCloseTab = useCallback((tabId: string) => {
     setOpenTabs(prev => {
       const idx = prev.findIndex(t => t.id === tabId)
       if (idx < 0) return prev
@@ -4443,12 +3537,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             setPreviewLanguage(neighbor.language ?? 'plaintext')
             setPreviewPath(neighbor.path)
             setScDiffFile(null)
-          } else if (neighbor?.type === 'preview') {
-            setActiveNativePath(null)
-            setPreviewContent(null)
-            setPreviewLanguage('plaintext')
-            setPreviewPath(neighbor.previewTarget ?? neighbor.path)
-            setScDiffFile(null)
           } else if (neighbor?.type === 'diff') {
             setScDiffFile(neighbor.diffMode === 'git' ? (neighbor.diffEntry ?? null) : null)
           }
@@ -4456,7 +3544,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       }
       return next
     })
-  }, [activeTabId, managedPreviewSession, openTabs, previewBusy, stopManagedPreviewSession])
+  }, [activeTabId])
 
   const handleDetachTab = useCallback(async (tabId: string) => {
     const tab = openTabs.find((entry) => entry.id === tabId) ?? null
@@ -4479,11 +3567,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         originalContent: tab.originalContent ?? null,
         modifiedContent: tab.modifiedContent ?? null,
         diffMode: tab.diffMode,
-        previewTarget: tab.previewTarget,
-        previewSrc: tab.previewSrc ?? null,
-        previewMode: tab.previewMode ?? null,
       },
-      projectRoot: previewProjectRoot ?? remoteRoot,
+      projectRoot: remoteRoot,
       createdAt: Date.now(),
     }
     saveDetachedProjectTab(payload)
@@ -4512,9 +3597,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     }
 
     if (!opened) return false
-    handleCloseTab(tabId, { preserveManagedPreview: true })
+    handleCloseTab(tabId)
     return true
-  }, [handleCloseTab, openTabs, previewProjectRoot, remoteRoot, resolvedTheme, surfaceId])
+  }, [handleCloseTab, openTabs, remoteRoot, resolvedTheme, surfaceId])
 
   const handleDetachedTabDragEnd = useCallback((event: React.DragEvent<HTMLDivElement>, tabId: string) => {
     setDraggingTabId(null)
@@ -4544,13 +3629,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       setPreviewPath(tab.path)
       setScDiffFile(null)
       onActiveFileChange(tab.id.startsWith('ext:') ? tab.id.slice(4) : '')
-    } else if (tab.type === 'preview') {
-      setActiveNativePath(null)
-      setPreviewContent(null)
-      setPreviewLanguage('plaintext')
-      setPreviewPath(tab.previewTarget ?? tab.path)
-      setScDiffFile(null)
-      onActiveFileChange('')
     } else if (tab.type === 'architecture') {
       setActiveNativePath(null)
       setPreviewContent(null)
@@ -5213,6 +4291,94 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
     />
   ) : null
 
+  const fileSearch = (
+    <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+      <div className="ui-inset-surface flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input ps-2.5 pe-1 focus-within:ring-2 focus-within:ring-ring [@media(pointer:fine)]:h-8">
+        <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+        <input
+          type="text"
+          aria-label={fileSearchMode === 'content' ? 'Search in files' : 'Search file names'}
+          placeholder={fileSearchMode === 'content' ? 'Search in files…' : 'Search file names…'}
+          value={fileSearchQuery}
+          onChange={(e) => setFileSearchQuery(e.target.value)}
+          className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-base outline-none [@media(pointer:fine)]:text-compact-label placeholder:text-muted-foreground"
+        />
+        {fileSearchQuery && (
+          <Button type="button" variant="ghost" size="panel-icon" aria-label="Clear file search"
+            className="-me-1 shrink-0 text-muted-foreground"
+            onClick={() => { setFileSearchQuery(''); setFileSearchResults(null) }}>
+            <X aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+      <TooltipHint content={fileSearchMode === 'files' ? 'Switch to content search' : 'Switch to filename search'}>
+        <Button type="button" variant={fileSearchMode === 'content' ? 'selected' : 'ghost'} size="panel"
+          className="shrink-0"
+          aria-label="Search file contents" aria-pressed={fileSearchMode === 'content'}
+          onClick={() => setFileSearchMode(m => m === 'files' ? 'content' : 'files')}>
+          {fileSearchMode === 'files' ? 'Name' : 'Content'}
+        </Button>
+      </TooltipHint>
+    </div>
+  )
+
+  const filesRootHeader = remoteRoot && (
+    <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2">
+      <div className="flex min-w-0 items-center gap-2 ps-2">
+        <FolderOpen className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+        <TooltipHint content={remoteRoot}>
+          <span className="truncate text-compact-label font-medium">{remoteRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? remoteRoot}</span>
+        </TooltipHint>
+      </div>
+      <div className="flex shrink-0 items-center">
+        <TooltipHint content="New file in project root">
+          <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
+            aria-label="New file in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'file' }) }}>
+            <FilePlus aria-hidden="true" />
+          </Button>
+        </TooltipHint>
+        <TooltipHint content="New folder in project root">
+          <Button type="button" variant="ghost" size="panel-icon" className="text-muted-foreground"
+            aria-label="New folder in project root" onClick={() => { setNewItemValue(''); setNewItemTarget({ parentDir: remoteRoot, kind: 'dir' }) }}>
+            <FolderPlus aria-hidden="true" />
+          </Button>
+        </TooltipHint>
+      </div>
+    </div>
+  )
+  const filesEmptyState = remoteTreeLoading ? (
+    <LoadingState label="Loading project files…" variant="inline" />
+  ) : (
+    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+      <FolderOpen className="size-6 text-muted-foreground" aria-hidden="true" />
+      {remoteTreeError ? (
+        <p role="status" className="break-words text-compact-label text-destructive">{`Could not load files: ${remoteTreeError}`}</p>
+      ) : (
+        <>
+          <p className="text-sm font-medium">{remoteRoot ? 'This folder is empty' : 'No project files'}</p>
+          {!remoteRoot && <p className="text-compact-label text-muted-foreground">Files appear here when the agent opens the project.</p>}
+        </>
+      )}
+    </div>
+  )
+  const editorEmptyState = (
+    <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+      <FileCode2 className="size-6 text-muted-foreground" aria-hidden="true" />
+      <p className="text-sm font-medium">No file open</p>
+      <p className="text-compact-label text-muted-foreground">Choose a file in Files to open it here.</p>
+    </div>
+  )
+  const filePath = activeTab?.type === 'file' ? projectRelativePath(activeTab.path, remoteRoot) : !activeTab ? editorFile?.path : null
+  const editorPathBar = filePath && (
+    <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-border/60 bg-muted/15 px-3 text-compact-label text-muted-foreground">
+      <FileIcon filename={filePath} className="size-icon-sm shrink-0" />
+      <TooltipHint content={filePath}>
+        <span dir="auto" className="min-w-0 flex-1 truncate">{filePath}</span>
+      </TooltipHint>
+      {activeTab?.isDirty && <span className="shrink-0 font-medium text-primary">Unsaved</span>}
+    </div>
+  )
+
   /* ---- Mobile layout ---- */
   if (isMobile) {
     // Auto-correct tab when its panel is hidden
@@ -5233,15 +4399,16 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       <div className="flex flex-col h-full min-h-0">
         {/* Tab bar — only show when editor tabs are available */}
         {showEditorProp && (
-        <div data-testid="mobile-project-tabbar" className="flex min-h-11 items-center border-b bg-muted/30 shrink-0 px-1.5 gap-1">
+        <div data-testid="mobile-project-tabbar" className="ui-panel-toolbar flex-wrap">
           {showEditorProp && (
           openTabs.length > 0 ? (
             <DropdownMenu onOpenChange={(open) => { if (open) selectMobileTab('editor') }}>
               <DropdownMenuTrigger asChild>
-                <button
-                  className={`flex min-h-10 items-center gap-1 rounded px-3 text-xs font-medium transition-colors min-w-0 ${
-                    effectiveMobileTab === 'editor' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-                  }`}
+                <Button
+                  type="button"
+                  size="panel"
+                  variant={effectiveMobileTab === 'editor' ? 'selected' : 'ghost'}
+                  className="min-w-0 max-w-full"
                 >
                   <span className="shrink-0">Editor</span>
                   {openTabs.length > 1 && (
@@ -5254,7 +4421,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                       {'\u2014'} {activeTab ? getEditorTabTitle(activeTab) : editorFile?.path.split('/').pop()}
                     </span>
                   )}
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-[min(20rem,calc(100vw-1rem))]">
                 <DropdownMenuLabel>Open tabs</DropdownMenuLabel>
@@ -5280,8 +4447,6 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                         <Boxes className="h-3.5 w-3.5 shrink-0" />
                       ) : tab.type === 'todos' ? (
                         <List className="h-3.5 w-3.5 shrink-0" />
-                      ) : tab.type === 'preview' ? (
-                        <Globe className="h-3.5 w-3.5 shrink-0" />
                       ) : (
                         <FileIcon filename={tab.path} className="h-3.5 w-3.5 shrink-0" />
                       )}
@@ -5304,10 +4469,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <button
-              className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-                effectiveMobileTab === 'editor' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'
-              }`}
+            <Button
+              type="button"
+              size="panel"
+              variant={effectiveMobileTab === 'editor' ? 'selected' : 'ghost'}
+              aria-pressed={effectiveMobileTab === 'editor'}
               onClick={() => selectMobileTab('editor')}
             >
               Editor
@@ -5316,84 +4482,58 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                   {'\u2014'} {editorFile.path.split('/').pop()}
                 </span>
               )}
-            </button>
+            </Button>
           )
           )}
           {showEditorProp && (
           <TooltipHint content={openTabs.some((tab) => tab.type === 'todos') ? 'Close Todos' : 'Open Todos'}>
-          <button
+          <Button
             type="button"
+            size="panel"
+            variant={activeTab?.type === 'todos' ? 'selected' : 'ghost'}
             onClick={() => {
-              if (openTabs.some((tab) => tab.type === 'todos')) handleCloseTodosTab()
+              if (hasTodosTab(openTabs)) handleCloseTodosTab()
               else { handleOpenTodosTab(); selectMobileTab('editor') }
             }}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors shrink-0 ${
-              activeTab?.type === 'todos' ? 'bg-primary/15 text-primary' : 'text-muted-foreground'
-            }`}
+            className="shrink-0"
             aria-label="Toggle Todos"
             aria-pressed={activeTab?.type === 'todos'}
             data-testid="mobile-project-tabbar-todos-toggle"
           >
-            <List className="h-3.5 w-3.5" />
+            <List aria-hidden="true" />
             <span>Todos</span>
-          </button>
+          </Button>
           </TooltipHint>
-          )}
-          {effectiveMobileTab === 'editor' && activeTab?.type === 'preview' && (
-            <>
-              <div className="flex-1" />
-              <TooltipHint content="Refresh preview">
-              <button
-                type="button"
-                onClick={handleRefreshPreviewTarget}
-                className="flex items-center text-xs text-muted-foreground hover:text-foreground px-1.5 shrink-0" aria-label="Refresh preview"
-              >
-                <RefreshCw className="h-3 w-3" />
-              </button>
-              </TooltipHint>
-              <TooltipHint content="Preview controls">
-              <button
-                type="button"
-                onClick={() => setPreviewSidePanelOpen((prev) => !prev)}
-                className="flex items-center text-xs text-muted-foreground hover:text-foreground px-1.5 shrink-0" aria-label="Preview controls"
-              >
-                <Settings2 className="h-3 w-3" />
-              </button>
-              </TooltipHint>
-            </>
           )}
           {effectiveMobileTab === 'editor' && activeTabEditable && (
             <>
               <div className="flex-1" />
               {(activeTab?.isDirty || activeTabGitDiffEntry) && (
                 <TooltipHint content={activeTab?.isDirty ? 'Revert unsaved edits' : 'Revert file changes'}>
-                <button
-                  type="button"
+                <Button
+                  type="button" variant="ghost" size="panel-icon"
                   onClick={() => { if (activeTabId) void handleRevertTab(activeTabId) }}
-                  className="flex h-9 w-9 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-red-500 disabled:opacity-50 shrink-0"
+                  className="shrink-0 text-muted-foreground hover:text-destructive"
                   aria-label={activeTab?.isDirty ? 'Revert unsaved edits' : 'Revert file changes'}
                   disabled={gitActionBusy}
                 >
-                  <Undo2 className="h-4 w-4" />
-                </button>
+                  <Undo2 aria-hidden="true" />
+                </Button>
                 </TooltipHint>
               )}
               <TooltipHint content={activeTab?.isSaving ? 'Saving...' : 'Save file'}>
-              <button
+              <Button
                 type="button"
+                size="panel"
+                variant={activeTab?.isDirty ? 'default' : 'ghost'}
+                className="shrink-0"
                 onClick={() => { if (activeTabId) void handleSaveTab(activeTabId) }}
-                className={cn(
-                  'flex h-9 items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors shrink-0',
-                  activeTab?.isDirty
-                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
                 aria-label="Save file"
                 disabled={activeTab?.isSaving}
               >
-                <Save className={`h-4 w-4 ${activeTab?.isSaving ? 'animate-pulse' : ''}`} />
+                <Save aria-hidden="true" className={activeTab?.isSaving ? 'animate-pulse' : undefined} />
                 <span>Save</span>
-              </button>
+              </Button>
               </TooltipHint>
             </>
           )}
@@ -5403,48 +4543,24 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Files tab */}
         {effectiveMobileTab === 'files' && showTreeProp && (
           <>
-          {/* Hide button header for files */}
           {!treeTabProp && (
-          <div className="flex items-center justify-end h-7 px-2 shrink-0 border-b bg-muted/10">
-            {onToggleTree && (
-              <button
-                onClick={onToggleTree}
-                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted"
-              >
-                <EyeOff className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+            <SidePanelHeader actions={onToggleTree && (
+              <Button type="button" variant="ghost" size="panel-icon" onClick={onToggleTree} aria-label="Hide files">
+                <EyeOff aria-hidden="true" />
+              </Button>
+            )}>
+              <h2 className="flex min-w-0 items-center gap-2">
+                <FolderTree className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate">Files</span>
+              </h2>
+            </SidePanelHeader>
           )}
-          {/* Mobile search bar */}
-          <div className="flex items-center gap-1 px-1.5 py-1 border-b shrink-0">
-            <Search className="h-3 w-3 text-muted-foreground shrink-0" />
-          <input
-            type="text"
-            placeholder={fileSearchMode === 'content' ? 'Search in files…' : 'Search file names…'}
-            value={fileSearchQuery}
-            onChange={(e) => setFileSearchQuery(e.target.value)}
-            className="min-w-0 flex-1 h-7 bg-transparent text-sm outline-none placeholder:text-muted-foreground/60"
-          />
-            {fileSearchQuery && (
-              <button onClick={() => { setFileSearchQuery(''); setFileSearchResults(null) }} className="p-0.5 rounded hover:bg-muted text-muted-foreground">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <TooltipHint content={fileSearchMode === 'files' ? 'Switch to content search' : 'Switch to filename search'}>
-            <button
-              onClick={() => setFileSearchMode(m => m === 'files' ? 'content' : 'files')}
-              className={`px-1.5 h-6 rounded text-2xs font-medium shrink-0 ${fileSearchMode === 'content' ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
-            >
-              {fileSearchMode === 'files' ? 'Name' : 'Content'}
-            </button>
-            </TooltipHint>
-          </div>
+          {fileSearch}
 
           {/* Mobile search results or file tree */}
           {fileSearchQuery.trim() ? (
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-1">
+            <div className="space-y-0.5 px-1.5 py-1.5">
               {fileSearchLoading && (
                 <div className="flex items-center gap-1.5 px-2 py-2 text-sm text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…
@@ -5454,7 +4570,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 fileSearchResults.files.map((f) => (
                   <div
                     key={f.path}
-                    className="flex items-center gap-1.5 rounded px-1 py-2 cursor-pointer text-sm hover:bg-muted active:bg-muted"
+                    className="flex items-center gap-1.5 rounded-md px-1.5 py-2 cursor-pointer text-sm hover:bg-muted/40 active:bg-muted/40"
                     style={{ paddingLeft: 8 }}
                     onClick={() => {
                       const fullPath = remoteRoot ? `${remoteRoot.replace(/\\/g, '/')}/${f.path}` : f.path
@@ -5473,7 +4589,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 fileSearchResults.matches.map((m, i) => (
                   <div
                     key={`${m.file}:${m.line}:${i}`}
-                    className="flex flex-col gap-0 rounded px-1 py-2 cursor-pointer text-sm hover:bg-muted active:bg-muted"
+                    className="flex flex-col gap-0 rounded-md px-1.5 py-2 cursor-pointer text-sm hover:bg-muted/40 active:bg-muted/40"
                     style={{ paddingLeft: 8 }}
                     onClick={() => {
                       const normalizedMatchPath = normalizePath(m.file)
@@ -5506,9 +4622,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             </div>
           </ScrollArea>
           ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+          {filesRootHeader}
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-1">
-
+            <div className="space-y-0.5 px-2 py-1">
               {hasNativeTree && lazyTree.map((node) => (
                 <TreeNodeRow
                   key={node.path}
@@ -5552,17 +4669,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 </>
               )}
 
-              {!hasNativeTree && !hasExtFiles && (
-                <div className="p-3 flex flex-col items-center gap-2">
-                  {remoteTreeLoading ? <LoadingState label="Loading project files…" variant="inline" /> : (
-                    <p className="text-sm text-muted-foreground text-center">
-                      {remoteTreeError ? `Could not load files: ${remoteTreeError}` : 'No files loaded yet. The project opens automatically when the agent works with files.'}
-                    </p>
-                  )}
-                </div>
-              )}
+              {!hasNativeTree && !hasExtFiles && filesEmptyState}
             </div>
           </ScrollArea>
+          </div>
           )}
           </>
         )}
@@ -5573,10 +4683,11 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             {sourceControlToolbar}
             {/* Commit message + actions (mobile) */}
             {remoteRoot && gitStatus && (
-            <div className="px-2 py-2 border-b bg-muted/5 shrink-0 space-y-2">
+            <div className="shrink-0 space-y-2 border-b border-border/60 px-1.5 pb-2 pt-1">
               <div className="relative">
-                <textarea
-                  className="w-full text-sm bg-background border rounded px-2 py-1.5 pr-8 resize-none placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50"
+                <Textarea
+                  className="min-h-[72px] resize-none pr-14 text-base sm:text-sm"
+                  aria-label="Commit message"
                   rows={2}
                   placeholder="Commit message"
                   value={commitMessage}
@@ -5585,12 +4696,12 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 />
                 <TooltipHint content={generateCommitMessageLabel}>
                 <button
-                  className="absolute top-1.5 right-1.5 p-0.5 rounded text-muted-foreground hover:text-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="ui-inline-action absolute right-1 top-1 size-11 justify-center disabled:opacity-40 [@media(pointer:fine)]:size-8"
                   aria-label={generateCommitMessageLabel}
                   onClick={handleGenerateCommitMessage}
                   disabled={!canGenerateCommitMessage}
                 >
-                  {renderCommitMessageIcon('h-3.5 w-3.5')}
+                  {renderCommitMessageIcon('size-icon-md')}
                 </button>
                 </TooltipHint>
               </div>
@@ -5611,9 +4722,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 <div className="p-4 text-sm text-muted-foreground text-center">No changes detected.</div>
               )}
               {gitStatus && changedFileCount > 0 && (
-                <div className="p-1">
+                <div className="space-y-0.5 px-1.5 py-1.5">
                   <div className="text-xs text-muted-foreground px-2 py-1.5 font-medium">
-                    Source Control ({changedFileCount})
+                    Changed files ({changedFileCount})
                     <span className="ml-1">
                       <span className="text-green-500">+{gitStatus.index.insertions + gitStatus.workingTree.insertions}</span>
                       {' '}
@@ -5636,6 +4747,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Editor tab */}
         {effectiveMobileTab === 'editor' && showEditorProp && (
           <div className="flex-1 flex flex-col min-h-0">
+            {editorPathBar}
             {activeTabEditable && activeTab?.saveError && (
               <div className="border-b bg-destructive/5 px-3 py-2 text-xs text-destructive shrink-0">
                 {activeTab.saveError}
@@ -5671,11 +4783,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                     scrollBeyondLastLine: false,
                   }}
                 />
-              ) : activeTab?.type === 'preview' ? renderPreviewPane(
-                'Open or start a preview from the side controls.',
               ) : activeTab?.type === 'architecture' ? (
                 <ArchitectureWorkspace
-                  projectRoot={previewProjectRoot ?? remoteRoot}
+                  projectRoot={remoteRoot}
                   theme={resolvedTheme}
                 />
               ) : activeTab?.type === 'todos' ? (
@@ -5719,11 +4829,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 <pre className="text-xs leading-relaxed p-2 font-mono whitespace-pre overflow-x-auto text-foreground">
                   <code>{editorFile.content}</code>
                 </pre>
-              ) : (
-                <div className="h-full flex items-center justify-center text-xs text-muted-foreground px-4 text-center">
-                  Tap a file in the Files tab to view it here.
-                </div>
-              )}
+              ) : editorEmptyState}
             </div>
           </div>
         )}
@@ -5941,8 +5047,8 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="shrink-0 text-muted-foreground sm:[@media(pointer:fine)]:size-8"
+              size="panel-icon"
+              className="shrink-0 text-muted-foreground"
               aria-label={treeTab === 'git' ? 'Hide source control' : 'Hide files'}
               onClick={() => {
                 if (onToggleTree) {
@@ -5958,18 +5064,21 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           </TooltipHint>
         }>
           {treeTabProp ? (
-            <h2 className="truncate">
-              {treeTab === 'git' ? 'Source control' : 'Files'}
-              {treeTab === 'git' && changedFileCount > 0 && ` (${changedFileCount})`}
+            <h2 className="flex min-w-0 items-center gap-2">
+              {treeTab === 'git' ? <GitBranch className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" /> : <FolderTree className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />}
+              <span className="truncate">
+                {treeTab === 'git' ? 'Source control' : 'Files'}
+                {treeTab === 'git' && changedFileCount > 0 && ` (${changedFileCount})`}
+              </span>
             </h2>
           ) : (
             <div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="Project panel view">
-              <Button type="button" size="sm" variant={treeTab === 'files' ? 'selected' : 'ghost'}
+              <Button type="button" size="panel" variant={treeTab === 'files' ? 'selected' : 'ghost'}
                 aria-pressed={treeTab === 'files'} onClick={() => { setTreeTab('files'); setScDiffFile(null) }}>
                 <FolderOpen aria-hidden="true" />
                 Files
               </Button>
-              <Button type="button" size="sm" variant={treeTab === 'git' ? 'selected' : 'ghost'}
+              <Button type="button" size="panel" variant={treeTab === 'git' ? 'selected' : 'ghost'}
                 aria-pressed={treeTab === 'git'} onClick={() => { setTreeTab('git'); setScDiffFile(null) }}>
                 <GitBranch aria-hidden="true" />
                 Source control{changedFileCount > 0 && ` (${changedFileCount})`}
@@ -5981,39 +5090,12 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         {/* Files tab */}
         {treeTab === 'files' && (
         <>
-        <div className="flex shrink-0 items-center gap-1 px-2 py-2">
-          <div className="flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-muted/80 px-2 focus-within:ring-2 focus-within:ring-ring sm:[@media(pointer:fine)]:h-8">
-            <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
-            <input
-              type="text"
-              aria-label={fileSearchMode === 'content' ? 'Search in files' : 'Search file names'}
-              placeholder={fileSearchMode === 'content' ? 'Search in files…' : 'Search file names…'}
-              value={fileSearchQuery}
-              onChange={(e) => setFileSearchQuery(e.target.value)}
-              className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-sm outline-none placeholder:text-muted-foreground"
-            />
-          </div>
-          {fileSearchQuery && (
-            <Button type="button" variant="ghost" size="icon" aria-label="Clear file search"
-              className="shrink-0 text-muted-foreground sm:[@media(pointer:fine)]:size-8"
-              onClick={() => { setFileSearchQuery(''); setFileSearchResults(null) }}>
-              <X aria-hidden="true" />
-            </Button>
-          )}
-          <TooltipHint content={fileSearchMode === 'files' ? 'Switch to content search' : 'Switch to filename search'}>
-            <Button type="button" variant={fileSearchMode === 'content' ? 'selected' : 'ghost'} size="sm"
-              className="h-11 shrink-0 px-2 sm:[@media(pointer:fine)]:h-8"
-              aria-label="Search file contents" aria-pressed={fileSearchMode === 'content'}
-              onClick={() => setFileSearchMode(m => m === 'files' ? 'content' : 'files')}>
-              {fileSearchMode === 'files' ? 'Name' : 'Content'}
-            </Button>
-          </TooltipHint>
-        </div>
+        {fileSearch}
 
         {/* Search results or file tree */}
         {fileSearchQuery.trim() ? (
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-1">
+            <div className="space-y-0.5 px-1.5 py-1.5">
               {fileSearchLoading && (
                 <div className="flex items-center gap-1.5 px-2 py-2 text-xs text-muted-foreground">
                   <Loader2 className="h-3 w-3 animate-spin" /> Searching…
@@ -6025,7 +5107,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 fileSearchResults.files.map((f) => (
                   <div
                     key={f.path}
-                    className="flex items-center gap-1 rounded px-1 py-1 cursor-pointer text-xs hover:bg-muted"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1.5 cursor-pointer text-compact-label hover:bg-muted/40"
                     style={{ paddingLeft: 8 }}
                     onClick={() => {
                       const fullPath = remoteRoot ? `${remoteRoot.replace(/\\/g, '/')}/${f.path}` : f.path
@@ -6045,7 +5127,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 fileSearchResults.matches.map((m, i) => (
                   <div
                     key={`${m.file}:${m.line}:${i}`}
-                    className="flex flex-col gap-0 rounded px-1 py-1 cursor-pointer text-xs hover:bg-muted"
+                    className="flex flex-col gap-0 rounded-md px-1.5 py-1.5 cursor-pointer text-compact-label hover:bg-muted/40"
                     style={{ paddingLeft: 8 }}
                     onClick={() => {
                       const normalizedMatchPath = normalizePath(m.file)
@@ -6079,9 +5161,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             </div>
           </ScrollArea>
         ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+        {filesRootHeader}
         <ScrollArea className="flex-1 min-h-0">
-          <div className="p-1">
-
+          <div className="space-y-0.5 px-2 py-1">
             {hasNativeTree && lazyTree.map((node) => (
               <TreeNodeRow
                 key={node.path}
@@ -6133,17 +5216,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               </>
             )}
 
-            {!hasNativeTree && !hasExtFiles && (
-              <div className="p-3 flex flex-col items-center gap-2">
-                {remoteTreeLoading ? <LoadingState label="Loading project files…" variant="inline" /> : (
-                  <p className="text-xs text-muted-foreground">
-                    {remoteTreeError ? `Could not load files: ${remoteTreeError}` : 'No files loaded yet. The project opens automatically when the agent works with files.'}
-                  </p>
-                )}
-              </div>
-            )}
+            {!hasNativeTree && !hasExtFiles && filesEmptyState}
           </div>
         </ScrollArea>
+        </div>
         )}
         </>
         )}
@@ -6154,7 +5230,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
           {sourceControlToolbar}
           {/* Commit message + actions */}
           {remoteRoot && gitStatus && (
-          <div className="shrink-0 space-y-2 border-b border-border/60 px-3 pb-3 pt-1">
+          <div className="shrink-0 space-y-2 border-b border-border/60 px-1.5 pb-2 pt-1">
             <div className="relative">
               <Textarea
                 className="min-h-[72px] resize-none pr-14 text-base sm:text-sm"
@@ -6207,9 +5283,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               </div>
             )}
             {gitStatus && changedFileCount > 0 && (
-              <div className="p-1">
+              <div className="space-y-0.5 px-1.5 py-1.5">
                 <div className="ui-eyebrow px-2 py-1">
-                  Source Control ({changedFileCount})
+                  Changed files ({changedFileCount})
                   <span className="normal-case tracking-normal ml-1">
                     <span className="text-green-500">+{gitStatus.index.insertions + gitStatus.workingTree.insertions}</span>
                     {' '}
@@ -6247,27 +5323,33 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
       {/* Editor pane */}
       {effectiveShowEditor && (
       <div className={tabMaximized ? 'absolute inset-0 z-20 flex flex-col bg-background' : 'flex-1 min-w-0 min-h-0 flex flex-col'}>
-        {/* Tab bar — VS Code style */}
-        <div className="flex items-center h-[35px] bg-[var(--tab-bg,hsl(var(--muted)/0.3))] border-b shrink-0 min-w-0">
+        {/* Editor tab bar */}
+        <div className="ui-panel-toolbar flex-wrap gap-y-1 px-2">
           {!effectiveShowTree && (showTreeProp || onToggleTree) && (
             <TooltipHint content="Show Files">
-            <button
+            <Button type="button" variant="ghost" size="panel-icon"
               onClick={() => { if (tree.collapsed) tree.restore(); else if (onToggleTree) onToggleTree() }}
-              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0 ml-1" aria-label="Show Files"
+              className="shrink-0 text-muted-foreground" aria-label="Show Files"
             >
-              <FolderTree className="h-3 w-3" />
-            </button>
+              <FolderTree aria-hidden="true" />
+            </Button>
             </TooltipHint>
           )}
           <div
             ref={tabScrollRef}
-            className="flex items-center flex-1 min-w-0 overflow-x-auto scrollbar-none"
+            className="flex min-w-0 flex-1 basis-16 items-center gap-1 overflow-x-auto scrollbar-none"
             onWheel={(e) => {
               if (e.deltaY === 0) return
               e.preventDefault()
               if (tabScrollRef.current) tabScrollRef.current.scrollLeft += e.deltaY
             }}
           >
+            {openTabs.length === 0 && (
+              <span className="ui-workspace-heading flex items-center gap-2 px-1.5">
+                <FileCode2 className="size-icon-md text-muted-foreground" aria-hidden="true" />
+                Editor
+              </span>
+            )}
             {openTabs.map((tab) => {
               const isActive = tab.id === activeTabId
               const gitStatus4tab = tab.type === 'diff' && tab.diffMode === 'git' && tab.diffEntry ? tab.diffEntry.status : undefined
@@ -6276,12 +5358,10 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                 <TooltipHint key={tab.id} content={tab.path}>
                 <div
                   data-tab-id={tab.id}
-                  className={`group relative flex items-center gap-1.5 h-[35px] px-3 border-r border-border/40 cursor-pointer shrink-0 text-xs select-none transition-colors ${
-                    isActive
-                      ? 'bg-background text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/50'
-                  }`}
-                  onClick={() => handleSwitchTab(tab.id)}
+                  className={cn(
+                    'group relative flex max-w-full shrink-0 items-center rounded-md transition-colors',
+                    isActive ? 'bg-primary/15 text-foreground' : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground',
+                  )}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     setTabContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY })
@@ -6322,35 +5402,46 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
                     handleReorderTabs(draggingTabId, tab.id)
                   }}
                 >
-                  {/* Active tab bottom highlight */}
-                  {isActive && <div className="absolute left-0 right-0 top-0 h-[2px] bg-primary" />}
                   {draggingTabId === tab.id && (
-                    <div className="absolute inset-0 border border-primary/60 pointer-events-none" />
+                    <div className="pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset ring-primary/60" />
                   )}
-                  {gitStatus4tab ? (
-                    <GitStatusBadge status={gitStatus4tab} className="text-2xs" />
-                  ) : tab.type === 'architecture' ? (
-                    <Boxes className="h-3.5 w-3.5 shrink-0" />
-                  ) : tab.type === 'todos' ? (
-                    <List className="h-3.5 w-3.5 shrink-0" />
-                  ) : tab.type === 'preview' ? (
-                    <Globe className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <FileIcon filename={tab.path} className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  {tab.isDirty && <span className="shrink-0 text-2xs leading-none text-primary">*</span>}
-                  <span className="truncate max-w-[220px]">
-                    {getEditorTabTitle(tab)}
-                  </span>
-                  <TooltipHint content="Close (Middle-click)">
                   <button
-                    className={`p-0.5 rounded-sm hover:bg-foreground/10 shrink-0 transition-opacity ${
-                      isActive ? 'opacity-50 hover:opacity-100' : 'opacity-0 group-hover:opacity-50 hover:!opacity-100'
-                    }`}
-                    onClick={(e) => { e.stopPropagation(); handleCloseTab(tab.id) }} aria-label="Close (Middle-click)"
+                    type="button"
+                    className={cn(
+                      'flex h-11 min-w-0 items-center gap-1.5 rounded-md px-2 text-compact-label focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:fine)]:h-8',
+                      isActive && 'font-medium',
+                    )}
+                    aria-pressed={isActive}
+                    onClick={() => handleSwitchTab(tab.id)}
                   >
-                    <X className="h-3 w-3" />
+                    {gitStatus4tab ? (
+                      <GitStatusBadge status={gitStatus4tab} className="text-2xs" />
+                    ) : tab.type === 'architecture' ? (
+                      <Boxes className="size-icon-sm shrink-0" />
+                    ) : tab.type === 'todos' ? (
+                      <List className="size-icon-sm shrink-0" />
+                    ) : (
+                      <FileIcon filename={tab.path} className="size-icon-sm shrink-0" />
+                    )}
+                    {tab.isDirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />}
+                    <span className="max-w-[220px] truncate">
+                      {getEditorTabTitle(tab)}
+                    </span>
                   </button>
+                  <TooltipHint content="Close (Middle-click)">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="panel-icon"
+                      className={cn(
+                        'shrink-0 text-muted-foreground [&_svg]:size-icon-xs [@media(pointer:fine)]:w-6',
+                        !isActive && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+                      )}
+                      onClick={() => handleCloseTab(tab.id)}
+                      aria-label={`Close ${getEditorTabTitle(tab)}`}
+                    >
+                      <X aria-hidden="true" />
+                    </Button>
                   </TooltipHint>
                 </div>
                 </TooltipHint>
@@ -6358,100 +5449,80 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
             })}
           </div>
           <TooltipHint content={hasTodosTab(openTabs) ? 'Close Todos' : 'Open Todos'}>
-          <button
-            type="button"
-            onClick={() => { if (hasTodosTab(openTabs)) handleCloseTodosTab(); else handleOpenTodosTab() }}
-            className={`flex items-center gap-1.5 text-xs transition-colors rounded px-2 py-0.5 shrink-0 ml-1 mr-1 ${
-              activeTab?.type === 'todos'
-                ? 'bg-primary/15 text-primary'
-                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-            }`}
-            aria-label="Toggle Todos"
-            aria-pressed={activeTab?.type === 'todos'}
-            data-testid="project-tabbar-todos-toggle"
-          >
-            <List className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Todos</span>
-          </button>
+            <Button
+              type="button"
+              size="panel"
+              variant={activeTab?.type === 'todos' ? 'selected' : 'ghost'}
+              onClick={() => { if (hasTodosTab(openTabs)) handleCloseTodosTab(); else handleOpenTodosTab() }}
+              className={cn('shrink-0', activeTab?.type !== 'todos' && 'text-muted-foreground')}
+              aria-label="Toggle Todos"
+              aria-pressed={activeTab?.type === 'todos'}
+              data-testid="project-tabbar-todos-toggle"
+            >
+              <List aria-hidden="true" />
+              <span className="hidden sm:inline">Todos</span>
+            </Button>
           </TooltipHint>
-          {(activeTabEditable || activeTab?.type === 'preview' || onToggleEditor || canMaximizeActiveTab) && (
-            <div className="flex items-center shrink-0">
+          {(activeTabEditable || onToggleEditor || canMaximizeActiveTab) && (
+            <div className="flex shrink-0 items-center border-l border-border/60 ps-1">
               {canMaximizeActiveTab && (
-                <TooltipHint content={tabMaximized ? 'Restore tab size' : 'Maximize active tab'}>
-                <button
+                <TooltipHint content={tabSizeLabel}>
+                <Button type="button" variant="ghost" size="panel-icon"
                   onClick={() => setTabMaximized((prev) => !prev)}
-                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0"
+                  aria-label={tabSizeLabel}
+                  className="shrink-0 text-muted-foreground"
                 >
-                  {tabMaximized ? <Minimize2 className="h-3 w-3" /> : <Expand className="h-3 w-3" />}
-                </button>
+                  {tabMaximized ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
+                </Button>
                 </TooltipHint>
               )}
               {activeTabEditable && (
                 <>
                   {(activeTab?.isDirty || activeTabGitDiffEntry) && (
                     <TooltipHint content={activeTab?.isDirty ? 'Revert unsaved edits' : 'Revert file changes'}>
-                    <button
+                    <Button type="button" variant="ghost" size="panel-icon"
                       onClick={() => { if (activeTabId) void handleRevertTab(activeTabId) }}
-                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-red-500 transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0" aria-label={activeTab?.isDirty ? 'Revert unsaved edits' : 'Revert file changes'}
+                      className="shrink-0 text-muted-foreground hover:text-destructive" aria-label={activeTab?.isDirty ? 'Revert unsaved edits' : 'Revert file changes'}
                       disabled={gitActionBusy}
                     >
-                      <Undo2 className="h-3 w-3" />
-                    </button>
+                      <Undo2 aria-hidden="true" />
+                    </Button>
                     </TooltipHint>
                   )}
                   <TooltipHint content={activeTab?.isSaving ? 'Saving...' : 'Save file (Ctrl/Cmd+S)'}>
-                  <button
+                  <Button type="button" variant="ghost" size="panel-icon"
                     onClick={() => { if (activeTabId) void handleSaveTab(activeTabId) }}
-                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0" aria-label={activeTab?.isSaving ? 'Saving...' : 'Save file (Ctrl/Cmd+S)'}
+                    className="shrink-0 text-muted-foreground" aria-label={activeTab?.isSaving ? 'Saving...' : 'Save file (Ctrl/Cmd+S)'}
                     disabled={activeTab?.isSaving}
                   >
-                    <Save className={`h-3 w-3 ${activeTab?.isSaving ? 'animate-pulse' : ''}`} />
-                  </button>
-                  </TooltipHint>
-                </>
-              )}
-              {activeTab?.type === 'preview' && (
-                <>
-                  <TooltipHint content="Refresh preview">
-                  <button
-                    onClick={handleRefreshPreviewTarget}
-                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0" aria-label="Refresh preview"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                  </button>
-                  </TooltipHint>
-                  <TooltipHint content="Preview controls">
-                  <button
-                    onClick={() => setPreviewSidePanelOpen((prev) => !prev)}
-                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0" aria-label="Preview controls"
-                  >
-                    <Settings2 className="h-3 w-3" />
-                  </button>
+                    <Save aria-hidden="true" className={activeTab?.isSaving ? 'animate-pulse' : undefined} />
+                  </Button>
                   </TooltipHint>
                 </>
               )}
               {onToggleEditor && !panel.collapsed && !panel.maxCollapsed && (
-                <button
+                <Button type="button" variant="ghost" size="panel-icon"
                   onClick={onToggleEditor}
                   aria-label="Hide editor"
-                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0 mx-1"
+                  className="shrink-0 text-muted-foreground"
                 >
-                  <EyeOff className="h-3 w-3" />
-                </button>
+                  <EyeOff aria-hidden="true" />
+                </Button>
               )}
               {panel.maxCollapsed && (
                 <TooltipHint content="Show Chat">
-                <button
+                <Button type="button" variant="ghost" size="panel-icon"
                   onClick={panel.restore}
-                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors rounded px-1.5 py-0.5 hover:bg-muted shrink-0" aria-label="Show Chat"
+                  className="shrink-0 text-muted-foreground" aria-label="Show Chat"
                 >
-                  <MessageSquare className="h-3 w-3" />
-                </button>
+                  <MessageSquare aria-hidden="true" />
+                </Button>
                 </TooltipHint>
               )}
             </div>
           )}
         </div>
+        {editorPathBar}
         {activeTabEditable && activeTab?.saveError && (
           <div className="border-b bg-destructive/5 px-3 py-1 text-xs text-destructive shrink-0">
             {activeTab.saveError}
@@ -6484,11 +5555,9 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               minimap: { enabled: false },
             }}
           />
-        ) : activeTab?.type === 'preview' ? renderPreviewPane(
-          'Open or start a preview from the side controls.',
         ) : activeTab?.type === 'architecture' ? (
           <ArchitectureWorkspace
-            projectRoot={previewProjectRoot ?? remoteRoot}
+            projectRoot={remoteRoot}
             theme={resolvedTheme}
           />
         ) : activeTab?.type === 'todos' ? (
@@ -6572,11 +5641,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
               automaticLayout: true,
             }}
           />
-        ) : (
-          <div className="h-full flex items-center justify-center text-sm text-muted-foreground text-center">
-            Open a file from the explorer to preview it here.
-          </div>
-        )}
+        ) : editorEmptyState}
         </div>
       </div>
       )}
@@ -6604,7 +5669,7 @@ export const ProjectPanel = forwardRef<ProjectPanelHandle, ProjectPanelProps>(fu
         </button>
         <button
           className="ui-menu-item"
-          disabled={(() => { const t = openTabs.find((tab) => tab.id === tabContextMenu.tabId)?.type; return t === 'preview' || t === 'todos' })()}
+          disabled={(() => { const t = openTabs.find((tab) => tab.id === tabContextMenu.tabId)?.type; return t === 'todos' })()}
           onClick={() => { void handleDetachTab(tabContextMenu.tabId) }}
         >
           Move to New Window

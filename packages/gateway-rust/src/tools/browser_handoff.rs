@@ -1,28 +1,7 @@
-//! Native port of the pure half of `packages/gateway/src/tools/browser-handoff.ts`.
-//!
-//! # What was ported (transport-free)
-//! - Input dispatch: `requestId` (truthy ⇒ resume) vs `message` (new handoff).
-//! - Instruction validation (`js_trim`, 1..=2000 UTF-16 code units).
-//! - The `pending` registry: session+user ownership, insertion-order dedupe/resume.
-//! - The decision table after the user answers: `done` / `unable` / `cancelled` /
-//!   `browser_changed`, including ownership-transfer bookkeeping.
-//! - Cancellation: abort ⇒ cancel the pending question ⇒ `cancelled` result.
-//! - The 15 s "still waiting" progress heartbeat.
-//!
-//! # What was NOT ported, and cannot be without a driver
-//! The reference reads `preview.get(sessionId)` returning
-//! `{status, browserId, url, createdAt}` and calls `getSessionByPreviewSessionId`.
-//! The native preview service models a *dev-server preview*
-//! (`OwnedPreview { session_id, generation, status, shared_with_agent, last_error, logs }`)
-//! and carries no `browser_id`, `url` or `created_at`, because the native browser
-//! surface has no production driver, no supervised Playwright transport and no
-//! effect authority. Those reads are therefore injected as [`PreviewPort`] and are
-//! deliberately **unimplemented** here — no stub returns a fake "ready" browser.
-//! A host must supply a real port once a browser session record exists natively.
-//!
-//! Wiring that does exist: [`QuestionsPort`] is implemented for the real
-//! [`UserQuestionService`], and `routes/user_questions.rs` already normalises client
-//! answers into the exact shape read below (`{selected: [..], freeText, skipped}`).
+//! Return a live shared browser to the owner before asking them to act. A
+//! completed question can restore the same viewer only under the original
+//! owner, session and uninterrupted control revision. The preview adapter
+//! checks that identity and updates sharing under one owner lock.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -76,12 +55,7 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
-/// JS `s.slice(0, max)` measured in UTF-16 code units. Where JS would keep a lone
-/// surrogate, Rust `String` cannot, so it becomes U+FFFD.
-fn utf16_truncate(s: &str, max: usize) -> String {
-    let units: Vec<u16> = s.encode_utf16().take(max).collect();
-    String::from_utf16_lossy(&units)
-}
+use crate::text::utf16_truncate;
 
 /// JS truthiness, used for `!answer?.skipped` and `!answer?.freeText`.
 fn js_truthy(v: &Value) -> bool {
@@ -152,6 +126,7 @@ pub struct BrowserPreview {
     pub browser_id: Option<String>,
     pub url: Option<String>,
     pub created_at: String,
+    pub control_revision: u64,
 }
 
 impl BrowserPreview {
@@ -161,6 +136,7 @@ impl BrowserPreview {
             browser_id: Some(browser_id.to_string()),
             url: Some(url.to_string()),
             created_at: created_at.to_string(),
+            control_revision: 0,
         }
     }
 
@@ -170,14 +146,21 @@ impl BrowserPreview {
     }
 }
 
-/// Injected seam over the preview/browser session store.
-///
-/// No production implementation exists natively: the browser surface has no driver,
-/// so nothing can answer `get()` with a real `{status, browserId, url, createdAt}`.
+pub struct ReturnedControl {
+    pub session: Option<Value>,
+}
+
+/// The host must authorize the user and make each transition atomically.
 pub trait PreviewPort: Send + Sync {
-    fn get(&self, session_id: &str) -> Option<BrowserPreview>;
-    fn set_shared_with_agent(&self, session_id: &str, shared: bool);
-    fn session_by_preview_session_id(&self, session_id: &str) -> Option<Value>;
+    fn relinquish<'a>(
+        &'a self,
+        ctx: &'a HandoffContext<'a>,
+    ) -> BoxFuture<'a, Option<BrowserPreview>>;
+    fn restore<'a>(
+        &'a self,
+        ctx: &'a HandoffContext<'a>,
+        expected: &'a PendingHandoff,
+    ) -> BoxFuture<'a, Option<ReturnedControl>>;
 }
 
 /// Injected seam over the user-question service.
@@ -245,6 +228,16 @@ pub struct PendingHandoff {
     pub user_id: Option<String>,
     pub browser_id: String,
     pub created_at: String,
+    pub control_revision: u64,
+}
+
+impl PendingHandoff {
+    pub fn matches(&self, current: &BrowserPreview) -> bool {
+        current.status == STATUS_READY
+            && current.browser_id.as_deref() == Some(&self.browser_id)
+            && current.created_at == self.created_at
+            && current.control_revision == self.control_revision
+    }
 }
 
 pub struct HandoffContext<'a> {
@@ -252,6 +245,7 @@ pub struct HandoffContext<'a> {
     pub user_id: Option<&'a str>,
     pub cancel: CancelToken,
     pub output: Option<OutputFn>,
+    pub project_root: Option<&'a std::path::Path>,
 }
 
 impl<'a> HandoffContext<'a> {
@@ -261,6 +255,7 @@ impl<'a> HandoffContext<'a> {
             user_id,
             cancel: CancelToken::new(),
             output: None,
+            project_root: None,
         }
     }
 
@@ -326,6 +321,9 @@ pub struct BrowserHandoffTool {
     ticker: Arc<dyn Ticker>,
     /// Insertion-ordered, exactly like the JS `Map` iterated by the dedupe scan.
     pending: Mutex<Vec<(String, PendingHandoff)>>,
+    // Prevent concurrent attempts from releasing the same browser twice.
+    // Only held until the question is posted, never while waiting for an answer.
+    starting: tokio::sync::Mutex<()>,
 }
 
 impl BrowserHandoffTool {
@@ -339,6 +337,7 @@ impl BrowserHandoffTool {
             questions,
             ticker,
             pending: Mutex::new(Vec::new()),
+            starting: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -391,6 +390,7 @@ impl BrowserHandoffTool {
         }
 
         // One handoff per session+user: resume the first matching pending entry.
+        let starting = self.starting.lock().await;
         let existing = {
             let pending = self.pending.lock().unwrap();
             pending
@@ -401,17 +401,20 @@ impl BrowserHandoffTool {
                 .map(|(id, _)| id.clone())
         };
         if let Some(existing) = existing {
+            drop(starting);
             return self.wait(&existing, ctx).await;
         }
 
         // `browser?.status !== "ready" || !browser.browserId || !browser.url`
-        let browser = match self.preview.get(ctx.session_id) {
+        let browser = match self.preview.relinquish(ctx).await {
             Some(browser) if browser.is_live() => browser,
             _ => return HandoffOutcome::error(MSG_NO_LIVE_BROWSER),
         };
 
         // Agent relinquishes control *before* the user is asked.
-        self.preview.set_shared_with_agent(ctx.session_id, false);
+        if ctx.cancel.is_cancelled() {
+            return HandoffOutcome::error(MSG_CANCELLED);
+        }
 
         let request_id = self.questions.start_resumable(QuestionInput {
             session_id: ctx.session_id.to_string(),
@@ -438,9 +441,11 @@ impl BrowserHandoffTool {
                 user_id: ctx.user_id.map(str::to_string),
                 browser_id: browser.browser_id.clone().unwrap_or_default(),
                 created_at: browser.created_at.clone(),
+                control_revision: browser.control_revision,
             },
         ));
 
+        drop(starting);
         self.wait(&request_id, ctx).await
     }
 
@@ -547,28 +552,15 @@ impl BrowserHandoffTool {
         }
 
         // Ownership transfer is only valid against *this* browser instance.
-        let unchanged = match self.preview.get(ctx.session_id) {
-            Some(current) => {
-                current.status == STATUS_READY
-                    && current.browser_id.as_deref() == Some(entry.browser_id.as_str())
-                    && current.created_at == entry.created_at
-            }
-            None => false,
-        };
-        if !unchanged {
+        let Some(returned) = self.preview.restore(ctx, &entry).await else {
             let mut data = Map::new();
             data.insert("status".into(), json!("browser_changed"));
             return HandoffOutcome::with_data(false, MSG_BROWSER_CHANGED, data);
-        }
-
-        self.preview.set_shared_with_agent(ctx.session_id, true);
-
+        };
         let mut data = Map::new();
         data.insert("status".into(), json!("done"));
         data.insert("browserId".into(), json!(entry.browser_id));
-        // `browserSession: preview.getSessionByPreviewSessionId(...)` — an undefined
-        // value loses the key entirely under JSON.stringify.
-        if let Some(session) = self.preview.session_by_preview_session_id(ctx.session_id) {
+        if let Some(session) = returned.session {
             data.insert("browserSession".into(), session);
         }
         HandoffOutcome::with_data(true, MSG_DONE, data)
@@ -639,11 +631,7 @@ mod tests {
         }
     }
 
-    impl PreviewPort for FakePreview {
-        fn get(&self, _session_id: &str) -> Option<BrowserPreview> {
-            self.current.lock().unwrap().clone()
-        }
-
+    impl FakePreview {
         fn set_shared_with_agent(&self, session_id: &str, shared: bool) {
             self.log.lock().unwrap().push(format!("shared:{shared}"));
             self.shared
@@ -651,9 +639,38 @@ mod tests {
                 .unwrap()
                 .push((session_id.to_string(), shared));
         }
+    }
 
-        fn session_by_preview_session_id(&self, _session_id: &str) -> Option<Value> {
-            self.session.lock().unwrap().clone()
+    impl PreviewPort for FakePreview {
+        fn relinquish<'a>(
+            &'a self,
+            ctx: &'a HandoffContext<'a>,
+        ) -> BoxFuture<'a, Option<BrowserPreview>> {
+            Box::pin(async move {
+                let browser = self
+                    .current
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .filter(BrowserPreview::is_live)?;
+                self.set_shared_with_agent(ctx.session_id, false);
+                Some(browser)
+            })
+        }
+        fn restore<'a>(
+            &'a self,
+            ctx: &'a HandoffContext<'a>,
+            expected: &'a PendingHandoff,
+        ) -> BoxFuture<'a, Option<ReturnedControl>> {
+            Box::pin(async move {
+                if !expected.matches(self.current.lock().unwrap().as_ref()?) {
+                    return None;
+                }
+                self.set_shared_with_agent(ctx.session_id, true);
+                Some(ReturnedControl {
+                    session: self.session.lock().unwrap().clone(),
+                })
+            })
         }
     }
 
@@ -857,6 +874,7 @@ mod tests {
                 user_id: user.map(str::to_string),
                 browser_id: "browser-1".into(),
                 created_at: "2024-01-01T00:00:00Z".into(),
+                control_revision: 0,
             },
         ));
     }
@@ -1160,6 +1178,14 @@ mod tests {
 
         let replacements = [
             None,
+            Some(BrowserPreview {
+                control_revision: 2,
+                ..BrowserPreview::ready(
+                    "browser-1",
+                    "http://localhost:3000",
+                    "2024-01-01T00:00:00Z",
+                )
+            }),
             Some(BrowserPreview {
                 status: "closed".into(),
                 ..BrowserPreview::ready(

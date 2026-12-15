@@ -22,7 +22,6 @@ interface AppPageOutletProps {
   apiKeys: Record<string, string>
   appPlatform: 'web' | 'desktop' | 'capacitor'
   chatProvider: ProviderId
-  chatProviderRuntimeMode: RuntimeMode
   cliModel: string | null
   currentView: AppView
   isMobile: boolean
@@ -89,7 +88,6 @@ export function AppPageOutlet({
   apiKeys,
   appPlatform,
   chatProvider,
-  chatProviderRuntimeMode,
   cliModel,
   currentView,
   isMobile,
@@ -157,7 +155,6 @@ export function AppPageOutlet({
           <TodoPage
             provider={chatProvider}
             model={cliModel}
-            runtimeMode={chatProviderRuntimeMode}
             onVoiceInput={onVoiceInput}
             voiceRecording={voiceRecording}
             voiceTranscribing={voiceTranscribing}

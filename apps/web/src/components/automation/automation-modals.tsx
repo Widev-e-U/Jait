@@ -1,7 +1,7 @@
 import { PlanModal } from '@/components/automation/PlanModal'
 import { StrategyModal } from '@/components/automation/StrategyModal'
 import type { AutomationRepository } from '@/lib/automation-repositories'
-import { agentsApi, type AutomationPlan, type PlanTask, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
+import { agentsApi, type AutomationPlan, type PlanTask, type ProviderId } from '@/lib/agents-api'
 import { gitApi } from '@/lib/git-api'
 
 interface AutomationModalsProps {
@@ -10,7 +10,6 @@ interface AutomationModalsProps {
   planRepo: AutomationRepository | null
   onPlanRepoChange: (repo: AutomationRepository | null) => void
   provider: ProviderId
-  runtimeMode: RuntimeMode
   model?: string | null
 }
 
@@ -20,7 +19,6 @@ export function AutomationModals({
   planRepo,
   onPlanRepoChange,
   provider,
-  runtimeMode,
   model,
 }: AutomationModalsProps) {
   const handleStartPlanThread = (task: PlanTask, plan: AutomationPlan) => {
@@ -40,7 +38,6 @@ export function AutomationModals({
       const thread = await agentsApi.createThread({
         title: `[${repo.name}] ${task.title}`,
         providerId: provider,
-        runtimeMode: provider !== 'jait' ? runtimeMode : undefined,
         kind: 'delivery',
         workingDirectory: worktreePath ?? repo.localPath,
         branch: branchName,

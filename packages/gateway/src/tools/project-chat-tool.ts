@@ -3,7 +3,7 @@ import { getInternalChatRequestHeaders } from "../services/internal-chat-request
 import { isAbsolute, win32 } from "node:path";
 import type { Readable } from "node:stream";
 import { signAuthToken } from "../security/http-auth.js";
-import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { resolveChatSelection } from "../services/thread-defaults.js";
 import type { WsEventType } from "@jait/shared/types";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ProjectMessageToolDeps } from "./project-message-tool.js";
@@ -83,7 +83,7 @@ export function createProjectChatTool(deps: ProjectMessageToolDeps): ToolDefinit
       const user = deps.userService?.findById(userId);
       if (!app || !user || !deps.config) return { ok: false, message: "The normal chat service is unavailable; no chat was created." };
 
-      const selection = resolveThreadSelectionDefaults({ sessionId: context.sessionId, sessionState: deps.sessionState });
+      const selection = resolveChatSelection({ sessionId: context.sessionId, sessionState: deps.sessionState });
       const provider = readString(body, "providerId") ?? selection.providerId ?? context.providerId;
       const model = readString(body, "model") ?? (provider === selection.providerId ? selection.model : undefined)
         ?? (provider === context.providerId ? context.model : undefined);

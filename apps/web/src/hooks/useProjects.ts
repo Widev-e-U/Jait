@@ -681,7 +681,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       const res = await fetch(url, {
         method: 'POST',
         headers: { ...authHeaders(token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, runtimeMode, ...(!targetProjectId && nodeId ? { nodeId } : {}) }),
+        body: JSON.stringify({ name, ...(runtimeMode ? { chat: { runtimeMode } } : {}), ...(!targetProjectId && nodeId ? { nodeId } : {}) }),
       })
       if (res.status === 401) {
         onLoginRequired?.()

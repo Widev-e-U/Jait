@@ -1416,7 +1416,6 @@ describe("mcp-server", () => {
         title: "Worker preflight",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
         workingDirectory: "/project/worker",
       });
       let capturedContext: ToolContext | undefined;
@@ -1455,7 +1454,7 @@ describe("mcp-server", () => {
         projectRoot: "/project/worker",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
+        runtimeMode: undefined,
       });
       const teamResponse = await app.inject({
         method: "POST",

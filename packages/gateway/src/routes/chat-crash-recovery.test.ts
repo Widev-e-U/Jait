@@ -98,6 +98,44 @@ afterEach(() => {
 });
 
 describe("gateway crash chat recovery", () => {
+  it("rejects sends during shutdown before acknowledging a stream and accepts a retry after restart", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const userService = new UserService(db);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const providerRegistry = new ProviderRegistry();
+    const provider = new RecoveryCliProvider();
+    providerRegistry.register(provider);
+    const user = userService.createUser("send-owner", "password123");
+    const chat = sessionService.create({ userId: user.id });
+    const deps = { db, sqlite, userService, sessionService, sessionState, providerRegistry };
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    const request = { method: "POST" as const, url: "/api/chat", headers: { authorization: `Bearer ${token}` },
+      payload: { sessionId: chat.id, content: "Send once", clientMessageId: "user-restart-1234", runtimeMode: "full-access", provider: "codex", model: "gpt-5-codex" } };
+    let app = await createServer(testConfig, deps);
+    try {
+      await app.ready();
+      executionSessionsFor(app, false).beginShutdown();
+      const status = await Promise.race([
+        app.inject(request).then(response => response.statusCode),
+        new Promise(resolve => setTimeout(() => resolve("no response"), 1500)),
+      ]);
+      expect(status).toBe(503);
+      expect(provider.sendTurn).not.toHaveBeenCalled();
+      await app.close();
+      app = await createServer(testConfig, deps);
+      const accepted = await app.inject(request);
+      expect(accepted.statusCode).toBe(200);
+      expect(accepted.body).toContain("Recovered with tools.");
+      expect((await app.inject(request)).statusCode).toBe(409);
+      expect(provider.sendTurn).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it.each([false, true])("runs startup recovery after shutdown cancellation (explicit stop: %s)", async (explicitStop) => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

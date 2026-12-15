@@ -18,6 +18,11 @@ interface ToolApprovalsData {
   tools: Array<{ name: string; displayName?: string }>
 }
 
+function approvalLabel(name: string) {
+  const match = /^outgoing:(.+):([a-f0-9]{64})$/.exec(name)
+  return match ? `${match[1]} · One outgoing action · ${match[2]!.slice(0, 8)}` : name
+}
+
 const approvalsUrl = `${getApiUrl()}/api/consent/tool-approvals`
 const approvalDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
@@ -100,7 +105,7 @@ export function ToolApprovalsSettings({ token }: { token: string | null }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <h2 className="text-base font-semibold">Saved tool approvals</h2>
-          <p className="text-sm text-muted-foreground">Use “Approve forever” to allow a tool in your chats and live calls without asking again.</p>
+          <p className="text-sm text-muted-foreground">Chat approvals apply to a tool. Outgoing agent approvals apply to one set of inputs in one session.</p>
         </div>
         <Dialog open={adding} onOpenChange={open => {
           if (saving) return
@@ -163,12 +168,12 @@ export function ToolApprovalsSettings({ token }: { token: string | null }) {
             <tbody>
               {data.approvals.map(approval => (
                 <tr key={approval.toolName} className="border-b">
-                  <th scope="row" className="px-1 py-2 font-normal"><code className="text-xs [overflow-wrap:anywhere]">{approval.toolName}</code></th>
+                  <th scope="row" className="px-1 py-2 font-normal"><code className="text-xs [overflow-wrap:anywhere]">{approvalLabel(approval.toolName)}</code></th>
                   <td className="px-1 py-2 text-xs text-muted-foreground">
                     <time dateTime={approval.approvedAt}>{approvalDate.format(new Date(approval.approvedAt))}</time>
                   </td>
                   <td className="py-1 text-right">
-                    <Button size="sm" variant="ghost" disabled={saving} aria-label={`Remove approval for ${approval.toolName}`}
+                    <Button size="sm" variant="ghost" disabled={saving} aria-label={`Remove approval for ${approvalLabel(approval.toolName)}`}
                       onClick={() => void changeApprovals('DELETE', approval.toolName)}>Remove</Button>
                   </td>
                 </tr>

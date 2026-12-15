@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1548,8 +1548,8 @@ esac
       await expect(provider.startLogin()).resolves.toMatchObject({
         ok: true, verificationUri: "https://example.com/device", userCode: "MUSE-1234",
       });
+      await expect.poll(() => existsSync(credentialFile) && readFileSync(credentialFile, "utf8")).toBe('{"test":true}');
       await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: true, logout: true });
-      expect(existsSync(credentialFile)).toBe(true);
       await expect(provider.logout()).resolves.toMatchObject({ ok: true });
       await expect(provider.getAuthStatus()).resolves.toMatchObject({ authenticated: false, logout: false });
     } finally {

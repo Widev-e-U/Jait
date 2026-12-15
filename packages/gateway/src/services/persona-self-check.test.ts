@@ -248,7 +248,7 @@ describe("saved-agent self-checks", () => {
       expect.objectContaining({ reply: expect.objectContaining({ persona: expect.objectContaining({ sourceThreadId: thread.id }) }) }));
   });
 
-  it("uses the assigned provider model without System One and opens a supervised, deduplicated update thread", async () => {
+  it("uses the assigned provider model without System One and opens a full-access, deduplicated update thread", async () => {
     apiKeys = {};
     vi.mocked(callJaitLlmCompletion).mockResolvedValue("update");
     await runner.sweep();
@@ -257,7 +257,7 @@ describe("saved-agent self-checks", () => {
     expect(startThread).toHaveBeenCalledTimes(1);
     const thread = threads.list(owner)[0]!;
     expect(thread).toMatchObject({ personaAgentId: profile.id, providerId: profile.providerId, model: profile.model });
-    expect(threads.handoffAuthority(owner, thread.id)?.runtimeMode).toBe("supervised");
+    expect(threads.handoffAuthority(owner, thread.id)?.runtimeMode).toBe("full-access");
     expect(threads.handoffAuthority("other", thread.id)).toBeUndefined();
     expect(startThread.mock.calls[0]?.[2]).toContain("Stay quiet by default");
     expect(startThread.mock.calls[0]?.[2]).toContain("do not call user.notify");
@@ -445,7 +445,7 @@ describe("saved-agent self-checks", () => {
     expect(startThread).not.toHaveBeenCalled();
   });
 
-  it("keeps a private clarification in the agent's supervised thread, including with a long history", async () => {
+  it("keeps a private clarification in the agent's full-access thread, including with a long history", async () => {
     const room = ensureTeam();
     const rules = "Report urgent changes only. ".repeat(20) + "Check once between 08:30 and 10:30.";
     threads.savePersonaAgent(owner, { ...profile, schedule: { kind: "adaptive", rules } });
@@ -465,7 +465,7 @@ describe("saved-agent self-checks", () => {
     expect(evidence.profile.adaptiveRules).toBe(rules);
     expect(team.deliveries(owner, room.id)).toHaveLength(0);
     expect(startThread.mock.calls[0]?.[2]).toContain("ask the responsible person one focused question");
-    expect(threads.list(owner)[0]?.runtimeMode).toBe("supervised");
+    expect(threads.list(owner)[0]).not.toHaveProperty("runtimeMode");
   });
 
   it.each(["adjust", "clarify"])("does not invent work or restart stopped work to %s", async choice => {
@@ -501,7 +501,7 @@ describe("saved-agent self-checks", () => {
     expect(startThread).toHaveBeenCalledTimes(1);
     const next = startThread.mock.calls[0]![1];
     expect(next).not.toBe(previous.sessionId);
-    expect(threads.getById(next)?.runtimeMode).toBe("supervised");
+    expect(threads.getById(next)).not.toHaveProperty("runtimeMode");
   });
 
   it.each([
@@ -527,7 +527,7 @@ describe("saved-agent self-checks", () => {
     expect(prompt).toContain(instruction);
     expect(prompt).toContain("Keep the check private");
     expect(prompt).toContain("Missing sample");
-    expect(threads.getById(id)).toMatchObject({ personaAgentId: profile.id, runtimeMode: "supervised", workingDirectory: "/agent-project" });
+    expect(threads.getById(id)).toMatchObject({ personaAgentId: profile.id, workingDirectory: "/agent-project" });
     expect(threads.handoffAuthority(owner, id)).toMatchObject({ selfCheck: true, allowedTools: expect.arrayContaining(["file.read"]) });
     expect(team.workForSession(owner, id)).toBeNull();
     expect(threads.getPersonaAgent(profile.id, owner)?.chatSessionId).toBeUndefined();
@@ -542,7 +542,7 @@ describe("saved-agent self-checks", () => {
     team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
     team.post(owner, room.id, { sender, clientKey: "old", content: "Previous review", recipientIds: [profile.id] });
     const previous = team.deliveries(owner, room.id)[0]!;
-    threads.update(previous.sessionId, { runtimeMode: "supervised", status: "completed", providerSessionId: "old-session",
+    threads.update(previous.sessionId, { status: "completed", providerSessionId: "old-session",
       providerId: change === "provider" ? "codex" : profile.providerId, model: change === "model" ? "old-model" : profile.model });
     database.db.update(teamDeliveries).set({ status: "completed" }).where(eq(teamDeliveries.id, previous.id)).run();
     vi.mocked(evaluateDecision).mockResolvedValue(decision("work"));
@@ -550,7 +550,7 @@ describe("saved-agent self-checks", () => {
     expect(team.deliveries(owner, room.id)).toHaveLength(1);
     const next = startThread.mock.calls[0]![1];
     expect(next).not.toBe(previous.sessionId);
-    expect(threads.getById(next)).toMatchObject({ providerId: profile.providerId, model: profile.model, runtimeMode: "supervised" });
+    expect(threads.getById(next)).toMatchObject({ providerId: profile.providerId, model: profile.model });
   });
 
   it("posts a direct chat error when a team self-check fails after dispatch", async () => {

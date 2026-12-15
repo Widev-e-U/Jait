@@ -1,6 +1,59 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('useChat stream resume lifecycle', () => {
+  for (const failure of ['503', 'disconnect']) {
+    test(`retries a send across gateway restart (${failure}) with the same message ID`, async ({ page }) => {
+      await page.goto(`/use-chat-resume-repro.html?restart-send=${failure}`)
+      await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
+      await page.getByRole('button', { name: 'Send race prompt' }).click()
+      await expect(page.getByTestId('race-send-result')).toHaveText('sent', { timeout: 3000 })
+      await expect(page.getByTestId('race-send-state')).toHaveText('received')
+      await expect(page.getByTestId('race-user-count')).toHaveText('1')
+      const posts = await page.evaluate(() => Reflect.get(window, '__resumePosts') as string[])
+      expect(posts).toHaveLength(2)
+      expect(posts[1]).toBe(posts[0])
+    })
+  }
+
+  test('recovers a completed turn when gateway restart interrupts the first subscription', async ({ page }) => {
+    await page.goto('/use-chat-resume-repro.html?finish-offline=1')
+    await expect(page.getByTestId('loading')).toHaveText('true')
+    await expect(page.getByTestId('loading')).toHaveText('false', { timeout: 3000 })
+    await expect(page.getByTestId('assistant-content')).toHaveText('finished')
+  })
+
+  test('an idle heartbeat repairs a missed completion on an open stream', async ({ page }) => {
+    await page.goto('/use-chat-resume-repro.html?idle-heartbeat=1')
+    await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
+    await expect(page.getByTestId('loading')).toHaveText('true')
+    await page.evaluate(() => Reflect.get(window, '__idleHeartbeat')())
+    await expect(page.getByTestId('loading')).toHaveText('false', { timeout: 3000 })
+    await expect(page.getByTestId('assistant-content')).toHaveText('finished')
+  })
+
+  test('recovers the saved answer after losing the send acknowledgement', async ({ page }) => {
+    await page.goto('/use-chat-resume-repro.html?restart-send=lost-ack')
+    await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
+    await page.getByRole('button', { name: 'Send race prompt' }).click()
+    await expect(page.getByTestId('race-send-result')).toHaveText('sent')
+    await expect(page.getByTestId('loading')).toHaveText('false')
+    await expect(page.getByTestId('assistant-content')).toHaveText('finished')
+    await expect(page.getByTestId('race-user-count')).toHaveText('1')
+  })
+
+  for (const failure of ['cancel', 'rejected']) {
+    test(`clears sending without retrying after ${failure}`, async ({ page }) => {
+      await page.goto(`/use-chat-resume-repro.html?restart-send=${failure}`)
+      await expect(page.getByTestId('stream-fetch-count')).toHaveText('1')
+      await page.getByRole('button', { name: 'Send race prompt' }).click()
+      if (failure === 'cancel') await page.getByRole('button', { name: 'Stop sending' }).click()
+      await expect(page.getByTestId('race-send-result')).toHaveText('retry')
+      await expect(page.getByTestId('race-send-state')).toHaveText('')
+      await expect(page.getByTestId('loading')).toHaveText('false')
+      expect(await page.evaluate(() => Reflect.get(window, '__resumePosts'))).toHaveLength(1)
+    })
+  }
+
   test('streams without synchronously reading or rewriting transcript startup snapshots', async ({ page }) => {
     await page.addInitScript(() => {
       const calls: string[] = []
@@ -66,7 +119,8 @@ test.describe('useChat stream resume lifecycle', () => {
   test('keeps exponential backoff across consecutive failed generations', async ({ page }) => {
     await page.goto('/use-chat-resume-repro.html?fail-first-two=1')
 
-    await expect(page.getByTestId('stream-fetch-count')).toHaveText('3', { timeout: 3_000 })
+    // Two failed opens, a successful reconnect, then a fresh snapshot subscription.
+    await expect(page.getByTestId('stream-fetch-count')).toHaveText('4', { timeout: 3_000 })
     const fetchTimes = await page.evaluate(() => Reflect.get(window, '__resumeStreamFetchTimes') as number[])
     const firstDelay = fetchTimes[1] - fetchTimes[0]
     const secondDelay = fetchTimes[2] - fetchTimes[1]

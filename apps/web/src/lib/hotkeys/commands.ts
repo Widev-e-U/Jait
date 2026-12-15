@@ -217,14 +217,6 @@ export const HOTKEY_COMMANDS = [
     keywords: ['files', 'explorer', 'code'],
   },
   {
-    id: 'workspace.togglePreview',
-    label: 'Toggle the dev preview',
-    description: 'Show or hide the live preview panel',
-    category: 'workspace',
-    defaultBinding: 'mod+shift+p',
-    keywords: ['browser', 'live'],
-  },
-  {
     id: 'workspace.toggleArchitecture',
     label: 'Toggle the architecture view',
     description: 'Show or hide the architecture diagram',

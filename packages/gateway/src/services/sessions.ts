@@ -14,7 +14,6 @@ export interface CreateSessionParams {
   name?: string;
   projectPath?: string;
   metadata?: Record<string, unknown>;
-  runtimeMode?: RuntimeMode;
 }
 
 export interface SessionForkLiveSnapshot {
@@ -47,6 +46,14 @@ export class SessionService {
 
   /** Create a new session. Returns the created session record. */
   create(params: CreateSessionParams = {}, transaction?: Pick<JaitDB, "insert">) {
+    return this.insertSession(params, transaction);
+  }
+
+  createChat({ runtimeMode, ...params }: CreateSessionParams & { runtimeMode?: RuntimeMode }, transaction?: Pick<JaitDB, "insert">) {
+    return this.insertSession(params, transaction, runtimeMode);
+  }
+
+  private insertSession(params: CreateSessionParams, transaction?: Pick<JaitDB, "insert">, runtimeMode?: RuntimeMode) {
     const id = uuidv7();
     const now = new Date().toISOString();
 
@@ -63,11 +70,11 @@ export class SessionService {
         status: "active",
         metadata: params.metadata ? JSON.stringify(params.metadata) : null,
       }).run();
-      if (params.runtimeMode) {
+      if (runtimeMode) {
         tx.insert(sessionState).values({
           sessionId: id,
           key: "chat.providerRuntimeMode",
-          value: JSON.stringify(params.runtimeMode),
+          value: JSON.stringify(runtimeMode),
           updatedAt: now,
         }).run();
       }

@@ -12,7 +12,6 @@ const thread = (overrides: Partial<AgentThread>): AgentThread => ({
   providerId: 'jait',
   model: null,
   reasoningEffort: null,
-  runtimeMode: 'full-access',
   kind: 'delivery',
   skillIds: null,
   workingDirectory: null,

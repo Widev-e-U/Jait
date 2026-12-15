@@ -9,7 +9,7 @@ const approve = (toolName: string) => ({ toolName, approvedAt: '2026-12-14T11:00
 
 test('Tools settings displays, adds, removes, and clears saved approvals', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  let approvals = [approve(assist), approve('homeassistant.states')]
+  let approvals = [approve(assist), approve(`outgoing:email_send:${'abcd0123'.repeat(8)}`)]
   let failedFirstLoad = false
   await page.routeWebSocket(/\/ws(?:[/?]|$)/, () => {})
   await page.route('**/api/**', route => {
@@ -34,7 +34,7 @@ test('Tools settings displays, adds, removes, and clears saved approvals', async
       }
       if (method === 'DELETE') {
         approvals = pathname.endsWith('/tool-approvals') ? []
-          : approvals.filter(approval => !pathname.endsWith(`/tool-approvals/${approval.toolName}`))
+          : approvals.filter(approval => !decodeURIComponent(pathname).endsWith(`/tool-approvals/${approval.toolName}`))
       }
       return route.fulfill({ json: { approvals: approvals.toSorted((a, b) => a.toolName.localeCompare(b.toolName)), tools } })
     }
@@ -71,6 +71,8 @@ test('Tools settings displays, adds, removes, and clears saved approvals', async
     await page.setViewportSize({ width, height: 800 })
     await expect.poll(() => card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   }
+  await card.getByRole('button', { name: /Remove approval for email_send/ }).click()
+  await expect(table.getByText(/One outgoing action/)).toHaveCount(0)
   await card.getByRole('button', { name: `Remove approval for ${assist}` }).click()
   await expect(table.getByText(assist)).toHaveCount(0)
   await card.getByRole('button', { name: 'Clear all', exact: true }).click()

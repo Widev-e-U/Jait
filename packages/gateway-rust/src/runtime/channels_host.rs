@@ -104,27 +104,7 @@ impl TelegramTransport for LoopbackTelegramTransport {
         let base = self.base.clone();
         let client = self.client.clone();
         Box::pin(async move {
-            if token.is_empty()
-                || token.len() > 1024
-                || !token
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
-            {
-                return Err("Invalid Telegram credential".into());
-            }
-            if !matches!(
-                method,
-                "getMe"
-                    | "getUpdates"
-                    | "sendMessage"
-                    | "editMessageText"
-                    | "setMyCommands"
-                    | "sendChatAction"
-                    | "answerCallbackQuery"
-                    | "editMessageReplyMarkup"
-            ) {
-                return Err("Unsupported Telegram operation".into());
-            }
+            crate::integrations::telegram::validate_api_request(&token, method)?;
             let url = format!("{base}/bot{token}/{method}");
             let request = if let Some(body) = body {
                 client.post(url).timeout(budget).json(&body)

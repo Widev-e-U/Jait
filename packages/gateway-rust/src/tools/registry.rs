@@ -120,7 +120,7 @@ fn source_metadata(v: &Value) -> Value {
         json!({"kind":"builtin"})
     }
 }
-fn external(v: &Value) -> bool {
+pub(crate) fn external(v: &Value) -> bool {
     field(v, "source", "").starts_with("plugin:") || v["source"] == "mcp" || v["tier"] == "external"
 }
 fn risk(v: &Value) -> &'static str {

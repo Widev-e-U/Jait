@@ -27,10 +27,13 @@ export interface ConsentRequestInfo {
   expiresAt: string
   status: 'pending' | 'approved' | 'rejected' | 'timeout'
   canApproveForever?: boolean
+  individualApproval?: boolean
 }
 
 export type ConsentChoice = 'approve' | 'approve-forever' | 'reject'
-export const FOREVER_APPROVAL_HELP = 'Allow future calls to this tool in your chats and live calls. Manage approvals in Settings → Tools.'
+export const foreverApprovalHelp = (request: ConsentRequestInfo) => request.individualApproval
+  ? 'Allow this exact action in this session until you revoke it in Settings → Tools.'
+  : 'Allow future calls to this tool in your chats and live calls. Manage approvals in Settings → Tools.'
 
 export interface ConsentPolicyInfo {
   activeProfileName: string | null
@@ -351,7 +354,7 @@ export function ActionCard({ request, onApprove, onReject, compact = false }: Ac
     setDeciding(false)
   }
   const foreverButton = request.canApproveForever && (
-    <TooltipHint content={FOREVER_APPROVAL_HELP}>
+    <TooltipHint content={foreverApprovalHelp(request)}>
       <button type="button" onClick={() => void handleDecision('approve-forever')} disabled={deciding}
         className="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">
         Approve forever

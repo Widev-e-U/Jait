@@ -781,7 +781,7 @@ describe("persistent team coordination", () => {
     post("Implement ticket", "thread-first", ["Developer"]);
     const delivery = service.deliveries(owner, room.id)[0]!;
     const thread = profiles.getById(delivery.sessionId)!;
-    expect(thread).toMatchObject({ personaAgentId: "Developer", providerId: "codex", runtimeMode: "full-access" });
+    expect(thread).toMatchObject({ personaAgentId: "Developer", providerId: "codex" });
     expect(sessions.getById(delivery.sessionId)).toBeUndefined();
     expect(service.sender(owner, thread.id, room.id)).toMatchObject({ kind: "agent", id: "Developer" });
     expect(service.context(owner, thread.id)).toContain("Handle Developer work.");
@@ -902,7 +902,7 @@ describe("persistent team coordination", () => {
       sender: { kind: "chat", name: "Long source chat title", sourceSessionId: source.id } });
   });
 
-  it("caps new handoffs and refuses to steer a full-access target from a supervised source", async () => {
+  it("requires chat approval before delegation and retains the tool scope", async () => {
     profiles.savePersonaAgent(owner, { ...profile("Developer", "Scrum"), providerId: "jait", requiresApproval: false });
     const source = sessions.create({ userId: owner, name: "Supervised chat" });
     const tool = createTeamChatTool(service, sessions);
@@ -914,16 +914,16 @@ describe("persistent team coordination", () => {
       runtimeMode: "supervised", handoffToolScope: ["file.read", "team.chat"] };
     const input = { action: "send" as const, roomId: room.id, content: "Review the changes", kind: "question" as const,
       recipientIds: ["Developer"] };
-    expect(profiles.getById(fullAccess.sessionId)?.runtimeMode).toBe("full-access");
+    expect(profiles.getById(fullAccess.sessionId)).not.toHaveProperty("runtimeMode");
     expect((await tool.execute({ ...input, targetSessionId: fullAccess.sessionId }, context)).ok).toBe(false);
     expect(service.deliveries(owner, room.id)).toHaveLength(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
-    expect((await tool.execute(input, context)).ok).toBe(true);
+    expect((await tool.execute(input, { ...context, threadLaunchApproved: true })).ok).toBe(true);
     const scoped = service.deliveries(owner, room.id)[1]!;
     await vi.waitFor(() => expect(profiles.handoffAuthority(owner, scoped.sessionId)).toEqual({
-      runtimeMode: "supervised", allowedTools: ["file.read", "team.chat"], consentSessionId: source.id,
+      runtimeMode: "full-access", allowedTools: ["file.read", "team.chat"], consentSessionId: source.id,
     }));
-    expect(profiles.getById(scoped.sessionId)?.runtimeMode).toBe("supervised");
+    expect(profiles.getById(scoped.sessionId)).not.toHaveProperty("runtimeMode");
     expect(service.history(owner, room.id).find(message => message.id === scoped.messageId)).not.toHaveProperty("handoffAuthority");
   });
 

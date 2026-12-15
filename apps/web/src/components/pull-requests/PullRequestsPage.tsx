@@ -526,11 +526,11 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className={cn('ui-workspace-header px-4 py-2 sm:px-6', mobileDetailOpen && 'hidden lg:block')}>
-        <div className="mx-auto flex max-w-[1600px] flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className={cn('ui-workspace-header px-4 py-1.5 sm:px-6', mobileDetailOpen && 'hidden lg:block')}>
+        <div className="mx-auto flex max-w-[1600px] flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <GitPullRequest aria-hidden="true" className="size-icon-md shrink-0" />
+              <GitPullRequest aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
               <h1 className="ui-workspace-heading">Pull requests</h1>
             </div>
           </div>
@@ -546,7 +546,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                 setDetail(null)
               }}
             >
-              <SelectTrigger aria-label="Repository" className="h-9 min-w-0 flex-1 basis-full sm:min-w-52 sm:max-w-80 sm:basis-auto [@media(pointer:coarse)]:h-11">
+              <SelectTrigger aria-label="Repository" className="h-8 min-w-0 flex-1 basis-full sm:min-w-52 sm:max-w-80 sm:basis-auto [@media(pointer:coarse)]:h-11">
                 <SelectValue placeholder="Choose repository" />
               </SelectTrigger>
               <SelectContent>
@@ -563,8 +563,8 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
                   key={value}
                   variant={listState === value ? 'selected' : 'ghost'}
                   aria-pressed={listState === value}
-                  size="sm"
-                  className="h-7 px-2 capitalize [@media(pointer:coarse)]:h-11"
+                  size="panel"
+                  className="capitalize"
                   onClick={() => setListState(value)}
                 >
                   {value}
@@ -573,8 +573,7 @@ export function PullRequestsPage({ repositories }: PullRequestsPageProps) {
             </div>
             <Button
               variant="outline"
-              size="icon"
-              className="size-9 [@media(pointer:coarse)]:size-11"
+              size="panel-icon"
               onClick={() => { void refreshList(); void refreshDetail() }}
               disabled={listLoading || detailLoading}
               aria-label="Refresh pull requests"

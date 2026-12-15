@@ -7,6 +7,7 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
+import { SidePanel, sidePanelRowClassName } from '@/components/ui/side-panel'
 import { cn } from '@/lib/utils'
 import { Loader2, X, FileCode, FilePlus, FileX, FileEdit } from 'lucide-react'
 import { gitApi, type FileDiffEntry } from '@/lib/git-api'
@@ -129,20 +130,20 @@ export function GitDiffViewer({ cwd, baseBranch, branch, onClose, threadId }: Gi
     >
       <div className="bg-popover border rounded-lg shadow-xl w-full max-w-6xl h-[85vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b shrink-0">
-          <div className="flex items-center gap-2">
-            <FileCode className="h-4 w-4 text-muted-foreground" />
-            <h3 className="text-sm font-medium">Changes</h3>
+        <header className="ui-panel-toolbar justify-between">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FileCode aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+            <h3 className="ui-workspace-heading">Changes</h3>
             {!loading && (
               <span className="text-xs text-muted-foreground">
                 {files.length} file{files.length !== 1 ? 's' : ''} changed
               </span>
             )}
           </div>
-          <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={onClose}>
-            <X className="h-4 w-4" />
+          <Button variant="ghost" size="panel-icon" className="shrink-0" onClick={onClose} aria-label="Close changes">
+            <X aria-hidden="true" />
           </Button>
-        </div>
+        </header>
 
         {loading ? (
           <div className="flex-1 flex items-center justify-center">
@@ -155,36 +156,34 @@ export function GitDiffViewer({ cwd, baseBranch, branch, onClose, threadId }: Gi
         ) : (
           <div className={cn('flex-1 flex min-h-0', isNarrow && 'flex-col')}>
             {/* File list sidebar */}
-            <div className={cn('flex flex-col shrink-0 border-r border-border/60 bg-background', isNarrow ? 'w-full border-b max-h-40' : 'w-56')}>
-              <div className="flex h-[35px] shrink-0 items-center border-b px-3">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Files</span>
-              </div>
-              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1.5 py-1.5">
-                {files.map((f, i) => (
-                  <TooltipHint key={f.path} content={`${f.path} (${statusLabel(f.status)})`}>
+            <SidePanel
+              label="Changed files"
+              title="Files"
+              className={cn('flex-none bg-background', isNarrow ? 'w-full max-h-40 border-b border-border/60' : 'w-56 border-r border-border/60')}
+            >
+              {files.map((file, index) => (
+                <TooltipHint key={file.path} content={`${file.path} (${statusLabel(file.status)})`}>
                   <button
-                    className={cn(
-                      'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-compact-label transition-colors hover:bg-muted/40',
-                      i === selectedIndex && 'bg-primary/15',
-                    )}
-                    onClick={() => { setSelectedIndex(i); setSelection(null) }}
+                    type="button"
+                    className={sidePanelRowClassName(index === selectedIndex, 'w-full text-left text-compact-label')}
+                    aria-current={index === selectedIndex || undefined}
+                    onClick={() => { setSelectedIndex(index); setSelection(null) }}
                   >
-                    <StatusIcon status={f.status} />
-                    <span className="truncate font-mono">{f.path.split(/[/\\]/).pop()}</span>
+                    <StatusIcon status={file.status} />
+                    <span className="truncate">{file.path.split(/[/\\]/).pop()}</span>
                   </button>
-                  </TooltipHint>
-                ))}
-              </div>
-            </div>
+                </TooltipHint>
+              ))}
+            </SidePanel>
 
             {/* Monaco diff editor */}
             <div className="flex-1 flex flex-col min-w-0">
               {/* File path bar */}
-              <div className="flex items-center gap-2 px-3 py-1.5 border-b bg-muted/10 shrink-0">
+              <div className="ui-panel-toolbar">
                 <StatusIcon status={selected?.status ?? 'M'} />
-                <span className="text-xs font-mono text-muted-foreground truncate">{selected?.path}</span>
+                <span className="min-w-0 truncate font-mono text-compact-label" title={selected?.path}>{selected?.path}</span>
                 <span className={cn(
-                  'text-2xs px-1.5 py-0.5 rounded font-medium',
+                  'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
                   selected?.status === 'A' || selected?.status === '?' ? 'bg-green-500/10 text-green-500' :
                   selected?.status === 'D' ? 'bg-red-500/10 text-red-500' :
                   'bg-yellow-500/10 text-yellow-500',
@@ -194,11 +193,11 @@ export function GitDiffViewer({ cwd, baseBranch, branch, onClose, threadId }: Gi
               </div>
 
               {threadId && (
-                <div className="flex items-center gap-2 border-b px-3 py-1.5 text-xs">
+                <div className="ui-panel-toolbar flex-wrap text-xs">
                   <span className="min-w-0 flex-1 text-muted-foreground">
                     {selection ? `${selection.side === 'original' ? 'Original' : 'Modified'} line${selection.startLine === selection.endLine ? ` ${selection.startLine}` : `s ${selection.startLine}–${selection.endLine}`}` : 'Select a line or range in the diff'}
                   </span>
-                  <Button size="sm" variant="outline" disabled={!selection || !!anchor} onClick={() => {
+                  <Button size="panel" variant="outline" disabled={!selection || !!anchor} onClick={() => {
                     if (selected && selection && threadId) {
                       setAnchor(makeDiffFeedbackAnchor(selected.path, selection.side === 'original' ? selected.original : selected.modified, selection))
                       setDraftContext({ threadId, baseBranch, branch })

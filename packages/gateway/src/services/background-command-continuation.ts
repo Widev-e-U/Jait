@@ -1,5 +1,5 @@
 import type { ProviderId, RuntimeMode } from "../providers/contracts.js";
-import { normalizeReasoningEffort, resolveThreadSelectionDefaults } from "./thread-defaults.js";
+import { normalizeReasoningEffort, resolveChatSelection } from "./thread-defaults.js";
 import type { SessionStateService } from "./session-state.js";
 import type { UserService } from "./users.js";
 
@@ -81,7 +81,7 @@ export function buildBackgroundCommandContinuationPayload(options: {
    */
   allowProviderResolvedModel?: boolean;
 }): BackgroundCommandContinuationPayload {
-  const recorded = resolveThreadSelectionDefaults({
+  const recorded = resolveChatSelection({
     userId: options.userId,
     sessionId: options.sessionId,
     userService: options.userService,

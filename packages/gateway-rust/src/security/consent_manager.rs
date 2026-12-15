@@ -81,6 +81,8 @@ pub struct ConsentRequest {
     pub status: ConsentStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_approve_forever: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub individual_approval: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +539,7 @@ fn pending_identities(state: &State) -> Result<Vec<PendingIdentity>, &'static st
 }
 pub(crate) struct Pending {
     individual_only: bool,
+    approval_key: Option<String>,
     approval_user_id: Option<String>,
     request: SharedRequest,
     send: Option<watch::Sender<Answer>>,
@@ -864,7 +867,7 @@ impl ConsentManager {
     /// Register immediately, before observers run, like the JS Promise executor.
     /// `Err` means the request could not be constructed (invalid expiry).
     pub fn request_consent(&self, input: RequestConsent) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, false, None)
+        self.enqueue_consent(input, false, None, None)
     }
 
     /// Register a request eligible for permanent per-user approval when backed by a store.
@@ -873,7 +876,7 @@ impl ConsentManager {
         input: RequestConsent,
         approval_user_id: Option<String>,
     ) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, false, approval_user_id)
+        self.enqueue_consent(input, false, approval_user_id, None)
     }
 
     /// Set the approval scope before publishing the request to any observer.
@@ -881,7 +884,16 @@ impl ConsentManager {
         &self,
         input: RequestConsent,
     ) -> Result<ConsentHandle, String> {
-        self.enqueue_consent(input, true, None)
+        self.enqueue_consent(input, true, None, None)
+    }
+
+    pub(crate) fn request_outgoing_consent(
+        &self,
+        input: RequestConsent,
+        user_id: String,
+        key: String,
+    ) -> Result<ConsentHandle, String> {
+        self.enqueue_consent(input, true, Some(user_id), Some(key))
     }
 
     fn enqueue_consent(
@@ -889,6 +901,7 @@ impl ConsentManager {
         input: RequestConsent,
         individual_only: bool,
         approval_user_id: Option<String>,
+        approval_key: Option<String>,
     ) -> Result<ConsentHandle, String> {
         let timeout = input
             .timeout_ms
@@ -898,7 +911,7 @@ impl ConsentManager {
         if !expires.is_finite() || expires.abs() > 8_640_000_000_000_000.0 {
             return Err("Invalid time value".into());
         }
-        let approval_user_id = if !individual_only && self.inner.options.store.is_some() {
+        let approval_user_id = if self.inner.options.store.is_some() {
             approval_user_id.filter(|u| !u.is_empty())
         } else {
             None
@@ -917,6 +930,7 @@ impl ConsentManager {
             expires_at: iso(expires as i64)?,
             status: ConsentStatus::Pending,
             can_approve_forever,
+            individual_approval: individual_only.then_some(true),
         })));
         let id = request.snapshot().id;
         let (send, answer) = watch::channel(Answer::Waiting);
@@ -949,6 +963,7 @@ impl ConsentManager {
             .abort_handle();
             state.pending.insert(Pending {
                 individual_only,
+                approval_key,
                 approval_user_id,
                 request: request.clone(),
                 send: Some(send),
@@ -1131,10 +1146,16 @@ impl ConsentManager {
         if Instant::now() >= entry.deadline {
             return None;
         }
-        let eligible = !entry.individual_only
+        let eligible = (!entry.individual_only || entry.approval_key.is_some())
             && self.inner.options.store.is_some()
             && entry.approval_user_id.as_deref() == Some(user_id);
-        Some((eligible, entry.request.snapshot().tool_name))
+        Some((
+            eligible,
+            entry
+                .approval_key
+                .clone()
+                .unwrap_or_else(|| entry.request.snapshot().tool_name),
+        ))
     }
     pub fn list_tool_approvals(&self, user_id: &str) -> Result<Vec<ToolApproval>, String> {
         match &self.inner.options.store {
@@ -2311,6 +2332,36 @@ mod clock_failure_tests {
                 )
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn outgoing_forever_saves_only_the_scoped_key() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE consent_session_approvals(session_id,approve_all);
+            CREATE TABLE consent_log(id,action_id,tool_name,decision,decided_at,decided_via);
+            CREATE TABLE consent_tool_approvals(user_id,tool_name,approved_at,PRIMARY KEY(user_id,tool_name));").unwrap();
+        let manager = ConsentManager::new(ConsentManagerOptions {
+            store: Some(Arc::new(SqliteConsentStore {
+                db: Arc::new(Mutex::new(db)),
+            })),
+            ..Default::default()
+        });
+        let key = "outgoing:tool:digest";
+        let handle = manager
+            .request_outgoing_consent(cancellation_request(), "owner".into(), key.into())
+            .unwrap();
+        assert!(manager.batch_candidates("session").is_empty());
+        assert!(matches!(
+            manager.approve_forever(&handle.id, "other", None).unwrap(),
+            ApproveForeverOutcome::Unavailable
+        ));
+        assert!(matches!(
+            manager.approve_forever(&handle.id, "owner", None).unwrap(),
+            ApproveForeverOutcome::Approved
+        ));
+        assert!(manager.has_tool_approval("owner", key));
+        assert!(!manager.has_tool_approval("owner", "tool"));
+        assert!(!manager.has_tool_approval("other", key));
     }
 
     #[tokio::test]

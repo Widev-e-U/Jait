@@ -1,5 +1,6 @@
 //! Bounded decision requests, tenant-isolated caching and ranking.
 //! Provider endpoints come from operator configuration; callers supply authorized candidates.
+mod screenshot;
 use crate::{
     contracts::bounded_json::{JsonGraph, JsonNode},
     text::{js_trim, js_whitespace},
@@ -545,6 +546,17 @@ impl SystemOne {
         questions: &Value,
         signal: Option<&Cancellation>,
     ) -> Result<Value, DecisionError> {
+        self.evaluate_with_screenshot(keys, state, questions, signal, None)
+            .await
+    }
+    pub(crate) async fn evaluate_with_screenshot(
+        &self,
+        keys: Option<&HashMap<String, String>>,
+        state: &str,
+        questions: &Value,
+        signal: Option<&Cancellation>,
+        image: Option<Vec<u8>>,
+    ) -> Result<Value, DecisionError> {
         let endpoint =
             resolve_system_one(keys).ok_or_else(|| DecisionError::new("not_configured"))?;
         self.evaluate_inner(
@@ -553,6 +565,7 @@ impl SystemOne {
             questions_from_value(questions)
                 .map_err(|e| DecisionError::new("invalid_input").with_detail(e))?,
             signal,
+            image,
         )
         .await
     }
@@ -562,6 +575,7 @@ impl SystemOne {
         state: &[u16],
         questions: Vec<Question>,
         signal: Option<&Cancellation>,
+        image: Option<Vec<u8>>,
     ) -> Result<Value, DecisionError> {
         validate_questions(state, &questions)
             .map_err(|e| DecisionError::new("invalid_input").with_detail(e))?;
@@ -590,9 +604,24 @@ impl SystemOne {
                 DecisionError::new("invalid_input").with_detail("Decision payload is too large.")
             );
         }
+        let typed = endpoint.base_url.is_none();
+        let image = match image {
+            Some(bytes) => Some(
+                tokio::task::spawn_blocking(move || screenshot::prepare(bytes, typed))
+                    .await
+                    .map_err(|_| DecisionError::new("invalid_input"))??,
+            ),
+            None => None,
+        };
+        if signal.is_some_and(Cancellation::is_aborted) {
+            return Err(DecisionError::new("cancelled"));
+        }
         let mut hash = Sha256::new();
         hash.update(&tenant);
         hash.update(&typed_body);
+        if let Some(bytes) = &image {
+            hash.update(bytes);
+        }
         let digest = hex::encode(hash.finalize());
         if let Some((_, _, value)) = self
             .store
@@ -604,7 +633,10 @@ impl SystemOne {
         {
             return Ok(value.clone());
         }
-        let request = request(&endpoint, state, &questions, typed_body);
+        let mut request = request(&endpoint, state, &questions, typed_body);
+        if let Some(bytes) = image {
+            screenshot::attach(&mut request, &bytes, typed)?;
+        }
         let pending = self.transport.send(request);
         let result:Result<Value,DecisionError>=async {
             let response=tokio::select! {
@@ -710,7 +742,7 @@ impl SystemOne {
         let state: Vec<_> = query.encode_utf16().take(8000).collect();
         let endpoint = resolve_system_one(keys).expect("enabled endpoint");
         let Ok(result) = self
-            .evaluate_inner(endpoint, &state, questions, signal)
+            .evaluate_inner(endpoint, &state, questions, signal, None)
             .await
         else {
             return Ok(candidates.to_vec());
@@ -839,6 +871,36 @@ mod tests {
         assert!(!request.headers.contains_key("Authorization"));
         assert_eq!(request.url, "http://localhost/v1/chat/completions");
         assert!(validate_questions(&vec![120; 24_001], &questions).is_err());
+    }
+    #[tokio::test]
+    async fn cache_distinguishes_page_images_and_text_only_observations() {
+        let peer = Arc::new(Peer {
+            calls: AtomicUsize::new(0),
+            fail: Mutex::new(false),
+        });
+        let engine = SystemOne::new(peer.clone());
+        let keys = keys();
+        for color in [0, 0, 180] {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(280, 280, image::Rgb([color, 3, 200]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            engine
+                .evaluate_with_screenshot(
+                    Some(&keys),
+                    "state",
+                    &questions(),
+                    None,
+                    Some(png.into_inner()),
+                )
+                .await
+                .unwrap();
+        }
+        engine
+            .evaluate(Some(&keys), "state", &questions(), None)
+            .await
+            .unwrap();
+        assert_eq!(peer.calls.load(Ordering::SeqCst), 3);
     }
     #[tokio::test(start_paused = true)]
     async fn cache_ttl_and_tenant_key_isolation_preserve_verified_results() {

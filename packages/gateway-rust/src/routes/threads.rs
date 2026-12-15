@@ -543,7 +543,7 @@ fn select_owned_thread(
     }))
 }
 
-fn select_persona_agent(
+pub(crate) fn select_persona_agent(
     conn: &Connection,
     id: &str,
     user_id: &str,
@@ -597,7 +597,10 @@ fn update_thread(
 }
 
 /// `ThreadService.getRunStartedAt`.
-fn run_started_at(conn: &Connection, thread_id: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn run_started_at(
+    conn: &Connection,
+    thread_id: &str,
+) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT created_at FROM agent_thread_activities \
          WHERE thread_id = ?1 AND kind = 'message' \
@@ -626,6 +629,41 @@ pub(crate) fn can_notify_thread_finish(
         params![id, owner],
         |row| row.get(0),
     )
+}
+
+pub(crate) fn set_notification_agent(notification: &mut Value, agent: &Value) {
+    if let Some(id) = agent["id"].as_str() {
+        let id = id
+            .split(|c: char| c.is_ascii_control())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !id.trim().is_empty() {
+            notification["agentId"] = json!(id.trim());
+        }
+    }
+    for (field, key) in [
+        ("name", "agentName"),
+        ("role", "agentRole"),
+        ("avatar", "agentAvatar"),
+    ] {
+        let Some(label) = agent[field].as_str() else {
+            continue;
+        };
+        let label = label.replace(|c: char| c.is_ascii_control(), " ");
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !label.is_empty() {
+            let label = if label.encode_utf16().count() > 64 {
+                format!(
+                    "{}…",
+                    String::from_utf16_lossy(&label.encode_utf16().take(63).collect::<Vec<_>>())
+                )
+            } else {
+                label
+            };
+            notification[key] = json!(label);
+        }
+    }
 }
 
 pub(crate) fn record_thread_finish(
@@ -668,42 +706,9 @@ pub(crate) fn record_thread_finish(
     if let Some(persona) = thread["personaAgentId"].as_str()
         && let Some(agent) = select_persona_agent(conn, persona, owner)?
     {
-        if let Some(id) = agent["id"].as_str() {
-            let id = id
-                .split(|c: char| c.is_ascii_control())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !id.trim().is_empty() {
-                notification["agentId"] = json!(id.trim());
-            }
-        }
-        for (field, key) in [
-            ("name", "agentName"),
-            ("role", "agentRole"),
-            ("avatar", "agentAvatar"),
-        ] {
-            let Some(label) = agent[field].as_str() else {
-                continue;
-            };
-            let label = label.replace(|c: char| c.is_ascii_control(), " ");
-            let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !label.is_empty() {
-                let label = if label.encode_utf16().count() > 64 {
-                    format!(
-                        "{}…",
-                        String::from_utf16_lossy(
-                            &label.encode_utf16().take(63).collect::<Vec<_>>()
-                        )
-                    )
-                } else {
-                    label
-                };
-                notification[key] = json!(label);
-                if field == "name" {
-                    notification["title"] = json!(format!("{label} · {reason}"));
-                }
-            }
+        set_notification_agent(&mut notification, &agent);
+        if let Some(label) = notification["agentName"].as_str() {
+            notification["title"] = json!(format!("{label} · {reason}"));
         }
     }
     Ok(crate::services::notification_delivery::publish(
@@ -1632,6 +1637,14 @@ async fn stop_thread(
             return Ok(None);
         }
         crate::services::thread_recovery::mark_interrupted(&tx, &lookup, &now_iso())?;
+        // A stopped team thread cannot publish a late answer. Its normal finish
+        // write is fenced by this same status change, so release the claim here.
+        tx.execute(
+            "UPDATE team_room_deliveries SET status='cancelled', error='Thread stopped.'
+             WHERE session_id=?1 AND status='running' AND room_id IN
+               (SELECT id FROM team_rooms WHERE user_id=?2)",
+            rusqlite::params![lookup, owner_lookup],
+        )?;
         let payload = thread_status_event(&tx, &lookup, "interrupted", None)?;
         tx.commit()?;
         Ok(Some(payload))

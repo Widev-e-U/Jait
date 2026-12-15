@@ -30,8 +30,21 @@ use tokio::{sync::mpsc, time::Instant};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TurnEvent {
+    /// A validated, owner-bound history checkpoint. It can never enter the
+    /// persisted event log through a request or a serialized turn event.
+    #[serde(skip)]
+    HistoryCheckpoint {
+        content: String,
+    },
     User {
         content: String,
+    },
+    /// Ephemeral model input. The durable user entry stores a label and the
+    /// original data lives in the associated user display segments.
+    #[serde(skip)]
+    UploadedUser {
+        content: String,
+        parts: Value,
     },
     /// `chat.ts:4558-4562`: an internal continuation enters provider history as a user message,
     /// while the chat shows only the optional one-line notice. The notification text never becomes
@@ -62,7 +75,9 @@ impl TurnEvent {
     /// assistant thinking is replayed as reasoning_content.
     pub fn to_message(&self) -> Value {
         match self {
+            Self::HistoryCheckpoint { content } => json!({"role":"system","content":content}),
             Self::User { content } => json!({"role":"user","content":content}),
+            Self::UploadedUser { parts, .. } => json!({"role":"user","content":parts}),
             Self::SyntheticUser { content, .. } => json!({"role":"user","content":content}),
             Self::Steering { content, .. } => json!({"role":"user","content":content}),
             Self::Assistant {
@@ -721,6 +736,10 @@ impl TurnCoordinator<'_> {
         {
             return Err(TurnError::HistoryLimit);
         }
+        let event = match event {
+            TurnEvent::UploadedUser { content, .. } => TurnEvent::User { content },
+            other => other,
+        };
         // A timed-out write may still commit; the session manager must retain its lease.
         tokio::time::timeout_at(deadline, self.persistence.append(event))
             .await

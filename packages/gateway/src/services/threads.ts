@@ -207,7 +207,6 @@ export class ThreadService {
         providerId: params.providerId,
         model: params.model ?? null,
         reasoningEffort: params.reasoningEffort ?? null,
-        runtimeMode: params.runtimeMode ?? "full-access",
         kind: params.kind ?? "delivery",
         skillIds: serializeSkillIds(params.skillIds) ?? null,
         workingDirectory: params.workingDirectory ?? null,
@@ -223,7 +222,7 @@ export class ThreadService {
 
   createSelfCheck(params: CreateThreadParams & { allowedTools?: string[] }): ThreadRow {
     return this.db.transaction(tx => {
-      const thread = this.create({ ...params, runtimeMode: "supervised" });
+      const thread = this.create(params);
       const tools = teamProfileToolScope(params.allowedTools);
       tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: JSON.stringify(tools ?? true), updatedAt: thread.createdAt }).run();
       return thread;
@@ -393,7 +392,6 @@ export class ThreadService {
     if (params.providerId !== undefined) updates.providerId = params.providerId;
     if (params.model !== undefined) updates.model = params.model;
     if (params.reasoningEffort !== undefined) updates.reasoningEffort = params.reasoningEffort;
-    if (params.runtimeMode !== undefined) updates.runtimeMode = params.runtimeMode;
     if (params.kind !== undefined) updates.kind = params.kind;
     if (params.skillIds !== undefined) updates.skillIds = serializeSkillIds(params.skillIds) ?? null;
     if (params.workingDirectory !== undefined) updates.workingDirectory = params.workingDirectory;

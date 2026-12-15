@@ -21,12 +21,20 @@ pub use cdp::{PreviewBrowserProbe, PreviewCdpTarget};
 mod isolated;
 #[cfg(unix)]
 pub use isolated::{
-    IsolatedPreviewBrowser, PreviewPageMetrics, PreviewPipeControl, PreviewRfbAccess,
+    IsolatedPreviewBrowser, PreviewInteraction, PreviewPageMetrics, PreviewPipeControl,
+    PreviewRfbAccess,
 };
 
 const ATTEMPT_LABEL: &str = "dev.jait.preview-attempt";
 const PUBLISHED_PORTS: [u16; 3] = [6080, 5900, 9223];
 const INSPECT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"attempt":{{json (index .Config.Labels "dev.jait.preview-attempt")}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}"#;
+
+/// Shared identity and lower time bound for a single preview sharing interval.
+#[cfg(unix)]
+pub struct PreviewNetworkGrant {
+    pub started_at: std::time::SystemTime,
+    pub revoked: crate::execution::process_runner::ProcessCancellation,
+}
 
 /// The composed runtime must bind this capability to the authenticated session,
 /// a local Docker host and an admitted launch. Each check must use current
@@ -36,6 +44,12 @@ pub trait PreviewBrowserAuthority: Send + Sync + 'static {
 
     fn authorize_capture(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(error("Preview capture is unavailable")) })
+    }
+
+    /// Event capture for the agent is opt-in and belongs to a single sharing interval.
+    #[cfg(unix)]
+    fn network_grant(&self) -> Option<Arc<PreviewNetworkGrant>> {
+        None
     }
 
     fn probe(

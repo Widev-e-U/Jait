@@ -276,13 +276,13 @@ async fn account_validation_login_refresh_and_auth_denials_match_actual_server()
 async fn settings_patch_filtering_nullable_fields_and_user_isolation_match_actual_server() {
     scenario("",false,None,json!([
         {"method":"GET","path":"/api/auth/settings","user":"owner"},
-        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"theme":"dark","api_keys":{"a":" keep ","b":3},"disabled_tools":["terminal",3,"terminal"],"stt_provider":"gpt","chat_streaming_action":"queue","chat_provider":" fixture ","jait_backend":"ollama","recent_models":["a",3,"b"],"selected_model":" model ","reasoning_effort":"high","project_picker_path":" /資料 ","project_picker_node_id":" node "}},
+        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"theme":"dark","default_agent_sandbox":true,"model_favorites":[{"provider":"p","modelId":"m"}],"model_recents":[{"provider":"p","modelId":"m","at":123}],"api_keys":{"a":" keep ","b":3},"disabled_tools":["terminal",3,"terminal"],"stt_provider":"gpt","chat_streaming_action":"queue","chat_provider":" fixture ","jait_backend":"ollama","recent_models":["a",3,"b"],"selected_model":" model ","reasoning_effort":"high","project_picker_path":" /資料 ","project_picker_node_id":" node "}},
         {"method":"GET","path":"/api/auth/settings","user":"other"},
-        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"theme":"bad","stt_provider":"bad","chat_streaming_action":"bad","jait_backend":"bad","selected_model":null,"reasoning_effort":"invalid","project_picker_path":" ","project_picker_node_id":null,"recent_models":[]}},
+        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"theme":"bad","default_agent_sandbox":"false","stt_provider":"bad","chat_streaming_action":"bad","jait_backend":"bad","selected_model":null,"reasoning_effort":"invalid","project_picker_path":" ","project_picker_node_id":null,"recent_models":[]}},
         {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"api_keys":[" one ",3," three "]}},
         {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"navigation_order":["chat","",3,"chat","資料","x".repeat(64),"x".repeat(65),"😀".repeat(32),"😀".repeat(33),null]}},
         {"method":"GET","path":"/api/auth/settings","user":"owner"},
-        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"navigation_order":"chat","theme":"light"}},
+        {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"navigation_order":"chat","theme":"light","default_agent_sandbox":false}},
         {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"navigation_order":(0..60).map(|i|format!("page-{}",i%55)).collect::<Vec<_>>()}},
         {"method":"PATCH","path":"/api/auth/settings","user":"owner","body":{"navigation_order":[]}},
         {"method":"GET","path":"/api/auth/settings","user":"other"},

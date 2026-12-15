@@ -172,8 +172,8 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
     </span>
   )
 
-  return <div data-desktop-no-drag role="group" aria-label="Services and search" className="ui-workspace-header flex min-w-0 items-center gap-1.5 px-2 py-1">
-    <div role="search" className="ui-inset-surface flex h-9 min-w-0 grow items-center gap-1.5 rounded-lg border px-2 focus-within:ring-2 focus-within:ring-ring [@media(pointer:coarse)]:h-11">
+  return <div data-desktop-no-drag role="group" aria-label="Services and search" className="ui-panel-toolbar min-w-0">
+    <div role="search" className="ui-inset-surface flex h-8 min-w-0 grow items-center gap-1.5 rounded-lg border px-2 focus-within:ring-2 focus-within:ring-ring [@media(pointer:coarse)]:h-11">
       <Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
       <Input
         ref={inputRef}
@@ -182,13 +182,13 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
         value={search}
         onChange={event => onSearch(event.target.value)}
         onKeyDown={event => { if (event.key === 'Escape') onSearch('') }}
-        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 leading-normal shadow-none focus-visible:ring-0 [@media(pointer:coarse)]:text-base"
+        className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-compact-label leading-normal shadow-none focus-visible:ring-0 [@media(pointer:coarse)]:text-base"
       />
       {active && <button type="button" aria-label="Clear search" onMouseDown={event => event.preventDefault()} onClick={() => { onSearch(''); inputRef.current?.focus() }} className="-mr-1 grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted [@media(pointer:coarse)]:-mr-2 [@media(pointer:coarse)]:size-11"><X className="size-icon-sm" /></button>}
     </div>
-    <div role="group" aria-label="Provider settings" className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 overflow-x-auto px-1 py-1">
+    <div role="group" aria-label="Provider settings" className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 overflow-x-auto px-1">
       {items.map(({ name, rooms, unread, state }) => {
-        const trigger = <Button type="button" variant="ghost" size="icon" aria-label={`${name}: ${STATE_LABEL[state]}`} className="relative shrink-0">
+        const trigger = <Button type="button" variant="ghost" size="panel-icon" aria-label={`${name}: ${STATE_LABEL[state]}`} className="relative shrink-0">
           <ServiceIcon service={name} className="size-icon-md" />
           {badge(unread)}
         </Button>
@@ -201,7 +201,7 @@ export function MessengerHeaderBar({ onOptions, search, onSearch }: {
       })}
     </div>
     <TooltipHint content="Connections">
-      <Button type="button" variant="ghost" size="icon" onClick={onOptions} aria-label="Connections" className="shrink-0 text-muted-foreground">
+      <Button type="button" variant="ghost" size="panel-icon" onClick={onOptions} aria-label="Connections" className="shrink-0 text-muted-foreground">
         <Settings2 />
       </Button>
     </TooltipHint>

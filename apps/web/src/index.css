@@ -551,7 +551,17 @@
   }
 
   .ui-workspace-header {
-    @apply min-h-11 shrink-0 border-b bg-background;
+    @apply min-h-11 shrink-0 content-center border-b bg-background;
+  }
+
+  .ui-panel-toolbar {
+    @apply flex min-h-[45px] min-w-0 shrink-0 content-center items-center gap-1 border-b border-border/60 bg-background px-1.5;
+  }
+
+  @media (pointer: fine) {
+    .ui-panel-toolbar {
+      @apply min-h-[35px];
+    }
   }
 
   .ui-workspace-heading {

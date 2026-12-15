@@ -133,3 +133,10 @@ fn parse_js_radix_literal(text: &str) -> Option<f64> {
     }
     Some((mantissa as f64) * 2_f64.powi(exponent))
 }
+
+/// JS `s.slice(0, max)` measured in UTF-16 code units. Where JS would keep a lone
+/// surrogate, Rust `String` cannot, so it becomes U+FFFD.
+pub(crate) fn utf16_truncate(s: &str, max: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().take(max).collect();
+    String::from_utf16_lossy(&units)
+}

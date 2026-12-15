@@ -1,6 +1,6 @@
 import { LoadingState } from '@/components/ui/loading-state'
 import { LazyContent } from '@/components/app-shell/lazy-content'
-import { ExternalLink, Maximize2, Minimize2 } from 'lucide-react'
+import { ExternalLink, Maximize2, Minimize2, Plus, SquareTerminal } from 'lucide-react'
 import { type RefObject } from 'react'
 
 import { ErrorBoundary } from '@/components/error-boundary'
@@ -15,21 +15,17 @@ interface DeveloperWorkspacePanesProps {
   activeProjectId: string | null
   activeProjectFileId: string | null
   activeProjectRoot: string | null
-  activeSessionId: string | null
   activeTerminalId: string | null
   architectureRequest: unknown
   changedPaths: string[]
   chatCollapsed: boolean
   chatProvider: ProviderId
   cliModel: string | null
-  devPreviewTarget: string | null
   fsWatcherPayload: unknown
   fsWatcherVersion: number
   isMobile: boolean
   mobileTreeTab: 'files' | 'git'
-  previewProjectRoot: string | null
   projectFiles: unknown[]
-  projectPreviewRequest: unknown
   projectRef: RefObject<any>
   projectRestoreRef: RefObject<any>
   projectStateReady: boolean
@@ -58,10 +54,8 @@ interface DeveloperWorkspacePanesProps {
   onDetachTerminal: (terminalId: string) => void
   onFileDrop: (files: FileList | File[]) => void
   onKillTerminal: (terminalId: string) => void
-  onPreviewOpenChange: (state: { open: boolean; target: string | null }) => void
   onReferenceFile: (file: any) => void
   onReferenceFileSelection: (file: any, selection: string, startLine: number, endLine: number) => void
-  onReferencePreviewElement: (element: any) => void
   onReferenceTerminalSelection: (terminalId: string, selection: string, projectRoot?: string | null, startLine?: number, endLine?: number) => void
   onSetChatCollapsed: (collapsed: boolean) => void
   onSetMobileTreeTab: (tab: 'files' | 'git') => void
@@ -85,21 +79,17 @@ export function DeveloperWorkspacePanes({
   activeProjectId,
   activeProjectFileId,
   activeProjectRoot,
-  activeSessionId,
   activeTerminalId,
   architectureRequest,
   changedPaths,
   chatCollapsed,
   chatProvider,
   cliModel,
-  devPreviewTarget,
   fsWatcherPayload,
   fsWatcherVersion,
   isMobile,
   mobileTreeTab,
-  previewProjectRoot,
   projectFiles,
-  projectPreviewRequest,
   projectRef,
   projectRestoreRef,
   projectStateReady,
@@ -128,10 +118,8 @@ export function DeveloperWorkspacePanes({
   onDetachTerminal,
   onFileDrop,
   onKillTerminal,
-  onPreviewOpenChange,
   onReferenceFile,
   onReferenceFileSelection,
-  onReferencePreviewElement,
   onReferenceTerminalSelection,
   onSetChatCollapsed,
   onSetMobileTreeTab,
@@ -182,7 +170,6 @@ export function DeveloperWorkspacePanes({
         onFileDrop={onFileDrop}
         onReferenceFile={onReferenceFile}
         onReferenceSelection={onReferenceFileSelection}
-        onReferencePreviewElement={onReferencePreviewElement}
         onAvailableFilesChange={onAvailableFilesChange}
         showTree={showProjectTree}
         showEditor={showProjectEditor}
@@ -197,13 +184,7 @@ export function DeveloperWorkspacePanes({
         isMobile={mobile || undefined}
         savedTabsState={projectTabsState as any}
         stateReady={projectStateReady}
-        previewRequest={projectPreviewRequest as any}
         onTabsStateChange={onTabsStateChange}
-        onPreviewOpenChange={onPreviewOpenChange}
-        previewSessionId={activeSessionId}
-        previewToken={token}
-        previewProjectRoot={previewProjectRoot}
-        previewInitialTarget={devPreviewTarget}
         architectureRequest={architectureRequest as any}
         onArchitectureOpenChange={onArchitectureOpenChange}
         onApplyDiff={onApplyDiff as any}
@@ -226,16 +207,19 @@ export function DeveloperWorkspacePanes({
       <TerminalView
         ref={terminalViewRef}
         terminalId={activeTerminalId}
-        className="flex-1 min-h-0"
+        className="min-h-0 flex-1 bg-background px-2.5 py-2"
         token={token}
         projectRoot={activeProjectRoot ?? undefined}
         onReferenceSelection={onReferenceTerminalSelection}
       />
     </ErrorBoundary>
   ) : (
-    <div className="flex items-center justify-center flex-1 text-sm text-muted-foreground">
-      <Button variant="ghost" onClick={() => onCreateTerminal()}>
-        New terminal
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto px-4 py-2 text-center">
+      <SquareTerminal className="size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <p className="text-sm font-medium">No terminal open</p>
+      <Button type="button" variant="outline" size="panel" onClick={() => onCreateTerminal()}>
+        <Plus aria-hidden="true" />
+        Start terminal
       </Button>
     </div>
   )
@@ -279,7 +263,7 @@ export function DeveloperWorkspacePanes({
                   {showDesktopProject && (
                     <Button
                       variant="ghost"
-                      size="icon"
+                      size="panel-icon"
                       onClick={() => {
                         if (terminalFullscreen) {
                           onSetTerminalFullscreen(false)
@@ -297,7 +281,7 @@ export function DeveloperWorkspacePanes({
                   )}
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size="panel-icon"
                     onClick={() => { if (activeTerminalId) onDetachTerminal(activeTerminalId) }}
                     disabled={!activeTerminalId}
                     className="text-muted-foreground"

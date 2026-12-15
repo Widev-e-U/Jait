@@ -11,7 +11,7 @@ use jait_gateway::{
         auth::AuthState,
         jobs::{JaitModelCatalogue, JobRoutes},
     },
-    scheduler::service::{SchedulerOptions, SchedulerService},
+    scheduler::service::{SchedulerOptions, SchedulerService, job_approval_revision},
     security::http_auth::{self, AuthUser},
     services::jait_models::{JaitModelsConfig, ModelFetchFuture, ModelFetchers, ProviderModelInfo},
 };
@@ -193,7 +193,8 @@ async fn compare(mut call: Value) {
         } else {
             Some(registry)
         },
-        provider_models: Arc::new(move |id| {
+        provider_models: Arc::new(move |provider| {
+            let id = provider.id().to_owned();
             let p = providers.iter().find(|p| p["id"] == id).unwrap().clone();
             if p["noModels"] != true {
                 captured_catalogue_calls.lock().unwrap().push(id)
@@ -309,12 +310,37 @@ async fn compare(mut call: Value) {
             .get("content-type")
             .map(|v| v.to_str().unwrap().to_owned());
         let raw = response.text().await.unwrap();
-        let body: Value = serde_json::from_str(&raw).unwrap_or(json!(raw));
+        let mut body: Value = serde_json::from_str(&raw).unwrap_or(json!(raw));
         if let Some(alias) = s["alias"].as_str()
             && let Some(id) = body["id"].as_str()
         {
             assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 7);
             aliases.insert(id.into(), alias.into());
+        }
+        // Check the real digest before replacing the generated UUID with the
+        // same alias used in nativejobhttp.ts. All other fields stay in scope.
+        let rows = if body["items"].is_array() {
+            body["items"].as_array_mut().unwrap().as_mut_slice()
+        } else {
+            std::slice::from_mut(&mut body)
+        };
+        for row in rows {
+            if row.get("execution_review").is_none() {
+                continue;
+            }
+            let mut job = scheduler
+                .get(row["id"].as_str().unwrap().to_owned(), None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                row["execution_review"]["revision"],
+                job_approval_revision(&job)
+            );
+            if let Some(alias) = aliases.get(&job.id) {
+                job.id.clone_from(alias);
+            }
+            row["execution_review"]["revision"] = json!(job_approval_revision(&job));
         }
         observe(&body, &mut aliases);
         results.push(json!({"status":status,"body":body,"contentType":content_type}));

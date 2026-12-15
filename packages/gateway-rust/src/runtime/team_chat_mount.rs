@@ -3,8 +3,9 @@
 //! Rooms, messages and deliveries live in `team_rooms`, `team_room_messages` and
 //! `team_room_deliveries` as the same JSON blobs the Node gateway writes. Agent personas come from
 //! `persona_agents`; delivery fan-out creates idle `agent_threads` rows owned by the caller. The
-//! Node delivery dispatcher (which starts those threads) is part of the execution runtime and is
-//! not mounted here, so a posted message is recorded and routed but no agent turn runs yet.
+//! delivery worker admits those threads through the same provider and consent path as chat.
+#[path = "team_chat_tool.rs"]
+mod tool;
 use crate::routes::auth::{self, AuthState, response};
 use crate::routes::team_chat::{self as handlers, AuthUser as TeamUser};
 use crate::services::json_state::SessionStateService;
@@ -21,10 +22,36 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
+pub(crate) use tool::notify::definition as notify_definition;
+pub(crate) use tool::{Scope as TeamScope, TeamTools, direct::DirectRelay};
 
 #[derive(Clone)]
 pub struct TeamChatRoutes {
     pub auth: AuthState,
+    pub(crate) wake: Option<std::sync::Arc<tokio::sync::Notify>>,
+}
+
+/// A pending thread restart owns its next turn. Settle the interrupted delivery
+/// before the worker can consume the pending flag, so it cannot be dispatched twice.
+pub(super) fn recover_deliveries(db: &mut Connection) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    tx.execute(
+        "UPDATE team_room_deliveries AS d SET status = 'delivered', error = NULL
+         WHERE d.status = 'running' AND EXISTS (
+            SELECT 1 FROM agent_threads t
+            JOIN team_rooms r ON r.id = d.room_id AND r.user_id = t.user_id
+            LEFT JOIN thread_recovery q ON q.thread_id = t.id
+            WHERE t.id = d.session_id AND (t.status = 'running'
+              OR (t.status = 'interrupted' AND q.pending = 1)))",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE team_room_deliveries SET status = 'interrupted',
+         error = 'Gateway restarted. Review the work chat before retrying.'
+         WHERE status = 'running'",
+        [],
+    )?;
+    tx.commit()
 }
 
 impl TeamChatRoutes {
@@ -38,7 +65,29 @@ impl TeamChatRoutes {
     }
 }
 
-struct SqlStore<'a>(&'a Connection);
+// The shared service has infallible writer traits. Return the first SQLite
+// failure to the enclosing transaction instead of acknowledging a partial post.
+#[derive(Default)]
+struct WriteErrors(std::cell::Cell<Option<rusqlite::Error>>);
+
+impl WriteErrors {
+    fn record(&self, result: rusqlite::Result<usize>) {
+        if let Err(error) = result {
+            let prior = self.0.take();
+            self.0.set(Some(prior.unwrap_or(error)));
+        }
+    }
+
+    fn one(&self, result: rusqlite::Result<usize>) {
+        self.record(match result {
+            Ok(1) => Ok(1),
+            Ok(count) => Err(rusqlite::Error::StatementChangedRows(count)),
+            Err(error) => Err(error),
+        });
+    }
+}
+
+struct SqlStore<'a>(&'a Connection, &'a WriteErrors);
 
 impl SqlStore<'_> {
     fn load_deliveries(&self, room_id: &str, message_ids: Option<&str>) -> Vec<TeamDelivery> {
@@ -75,7 +124,7 @@ fn decode<T: serde::de::DeserializeOwned>(data: String) -> Option<T> {
 
 impl TeamChatStore for SqlStore<'_> {
     fn insert_room(&mut self, user_id: &str, room: &TeamRoom) {
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "INSERT INTO team_rooms (id, user_id, root_agent_id, data) VALUES (?1,?2,?3,?4)",
             params![
                 room.id,
@@ -83,31 +132,29 @@ impl TeamChatStore for SqlStore<'_> {
                 room.root_agent_id,
                 serde_json::to_string(room).unwrap_or_default()
             ],
-        );
+        ));
     }
     fn update_room(&mut self, room: &TeamRoom) {
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "UPDATE team_rooms SET root_agent_id=?2, data=?3 WHERE id=?1",
             params![
                 room.id,
                 room.root_agent_id,
                 serde_json::to_string(room).unwrap_or_default()
             ],
-        );
+        ));
     }
     fn delete_room(&mut self, room_id: &str) {
-        if let Ok(tx) = self.0.unchecked_transaction() {
-            let _ = tx.execute(
-                "DELETE FROM team_room_deliveries WHERE room_id=?1",
-                params![room_id],
-            );
-            let _ = tx.execute(
-                "DELETE FROM team_room_messages WHERE room_id=?1",
-                params![room_id],
-            );
-            let _ = tx.execute("DELETE FROM team_rooms WHERE id=?1", params![room_id]);
-            let _ = tx.commit();
+        for sql in [
+            "DELETE FROM team_room_deliveries WHERE room_id=?1",
+            "DELETE FROM team_room_messages WHERE room_id=?1",
+        ] {
+            self.1.record(self.0.execute(sql, params![room_id]));
         }
+        self.1.one(
+            self.0
+                .execute("DELETE FROM team_rooms WHERE id=?1", params![room_id]),
+        );
     }
     fn rooms_for_user(&self, user_id: &str) -> Vec<TeamRoom> {
         let Ok(mut statement) = self
@@ -157,7 +204,7 @@ impl TeamChatStore for SqlStore<'_> {
             .and_then(decode)
     }
     fn insert_message(&mut self, room_id: &str, client_key: &str, message: &TeamRoomMessage) {
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES (?1,?2,?3,?4)",
             params![
                 message.id,
@@ -165,7 +212,7 @@ impl TeamChatStore for SqlStore<'_> {
                 client_key,
                 serde_json::to_string(message).unwrap_or_default()
             ],
-        );
+        ));
     }
     fn message_by_client_key(&self, room_id: &str, client_key: &str) -> Option<TeamRoomMessage> {
         self.0
@@ -212,7 +259,7 @@ impl TeamChatStore for SqlStore<'_> {
             .unwrap_or_default()
     }
     fn insert_delivery(&mut self, delivery: &TeamDelivery) {
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "INSERT OR REPLACE INTO team_room_deliveries (id, room_id, message_id, agent_id, session_id, status, error) \
              VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![
@@ -224,7 +271,7 @@ impl TeamChatStore for SqlStore<'_> {
                 delivery.status,
                 delivery.error
             ],
-        );
+        ));
     }
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery> {
         self.load_deliveries(room_id, None)
@@ -238,7 +285,7 @@ impl TeamChatStore for SqlStore<'_> {
         self.0
             .query_row(
                 "SELECT id, room_id, message_id, agent_id, session_id, status, error \
-                 FROM team_room_deliveries WHERE session_id=?1 ORDER BY rowid DESC LIMIT 1",
+                 FROM team_room_deliveries WHERE session_id=?1 ORDER BY (status='running') DESC, rowid DESC LIMIT 1",
                 params![session_id],
                 |row| {
                     Ok(TeamDelivery {
@@ -260,9 +307,38 @@ impl TeamChatStore for SqlStore<'_> {
     }
 }
 
-struct SqlDirectory<'a>(&'a Connection);
+struct SqlDirectory<'a>(&'a Connection, &'a WriteErrors);
+
+impl SqlDirectory<'_> {
+    fn profile_field(&self, user: &str, agent: &str, field: &str) -> Option<String> {
+        let raw: String = self
+            .0
+            .query_row(
+                "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
+                params![agent, user],
+                |r| r.get(0),
+            )
+            .ok()?;
+        let profile: Value = serde_json::from_str(&raw).ok()?;
+        profile.get(field)?.as_str().map(str::to_owned)
+    }
+}
 
 impl AgentDirectory for SqlDirectory<'_> {
+    fn persona_text(&self, user: &str, agent: &str) -> Option<String> {
+        self.profile_field(user, agent, "persona")
+    }
+
+    fn agent_chat_session(&self, user: &str, agent: &str) -> Option<String> {
+        let id = self.profile_field(user, agent, "chatSessionId")?;
+        SessionService::new(self.0)
+            .get(&id, Some(user))
+            .ok()??
+            .status
+            .filter(|status| status == "active")
+            .map(|_| id)
+    }
+
     fn list_persona_agents(&self, user_id: &str) -> Vec<PersonaAgentProfile> {
         let Ok(mut statement) = self
             .0
@@ -336,7 +412,7 @@ impl ThreadWriter for SqlDirectory<'_> {
             .skill_ids
             .as_ref()
             .and_then(|ids| serde_json::to_string(ids).ok());
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "INSERT INTO agent_threads (id, user_id, persona_agent_id, title, provider_id, model, \
              runtime_mode, kind, skill_ids, working_directory, status, created_at, updated_at) \
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'idle',?11,?11)",
@@ -353,17 +429,17 @@ impl ThreadWriter for SqlDirectory<'_> {
                 thread.working_directory,
                 now
             ],
-        );
+        ));
         ThreadRef {
             id,
             status: "idle".into(),
         }
     }
     fn mark_error(&mut self, thread_id: &str, message: &str) {
-        let _ = self.0.execute(
+        self.1.one(self.0.execute(
             "UPDATE agent_threads SET status='error', error=?2, updated_at=?3 WHERE id=?1",
             params![thread_id, message, chrono_now()],
-        );
+        ));
     }
 }
 
@@ -401,6 +477,17 @@ fn profile_chat(
     agent_id: &str,
 ) -> rusqlite::Result<Option<SessionRecord>> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let session = profile_chat_in_transaction(&tx, user_id, agent_id, None)?;
+    tx.commit()?;
+    Ok(session)
+}
+
+fn profile_chat_in_transaction(
+    tx: &Connection,
+    user_id: &str,
+    agent_id: &str,
+    source: Option<&SessionRecord>,
+) -> rusqlite::Result<Option<SessionRecord>> {
     let data: Option<String> = tx
         .query_row(
             "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
@@ -416,7 +503,7 @@ fn profile_chat(
         return Ok(None);
     };
 
-    let sessions = SessionService::new(&tx);
+    let sessions = SessionService::new(tx);
     if let Some(session_id) = profile["chatSessionId"].as_str()
         && let Some(session) = sessions.get(session_id, Some(user_id))?
         && session.status.as_deref() == Some("active")
@@ -426,6 +513,8 @@ fn profile_chat(
 
     let session = sessions.create(CreateSession {
         user_id: Some(user_id.to_owned()),
+        project_id: source.and_then(|s| s.project_id.clone()),
+        project_path: source.and_then(|s| s.project_path.clone()),
         name: Some(format!(
             "Chat with {}",
             profile["name"].as_str().expect("validated profile name")
@@ -435,13 +524,19 @@ fn profile_chat(
                 .into_iter()
                 .collect(),
         ),
-        ..CreateSession::default()
     })?;
-    SessionStateService::new(&tx).set(
+    SessionStateService::new(tx).set(
         &session.id,
-        &[("chat.providerRuntimeMode".into(), json!("full-access"))]
-            .into_iter()
-            .collect(),
+        &[(
+            "chat.providerRuntimeMode".into(),
+            json!(if source.is_some() {
+                "supervised"
+            } else {
+                "full-access"
+            }),
+        )]
+        .into_iter()
+        .collect(),
     )?;
 
     let mut legacy_threads: Vec<_> = profile["legacyChatThreadIds"]
@@ -466,7 +561,6 @@ fn profile_chat(
         "UPDATE persona_agents SET data=?3, updated_at=?4 WHERE id=?1 AND user_id=?2",
         params![agent_id, user_id, profile.to_string(), now],
     )?;
-    tx.commit()?;
     Ok(Some(session))
 }
 
@@ -493,17 +587,34 @@ async fn open_profile_chat(
     }
 }
 
+/// Keep the dispatcher's membership and context checks on the same connection
+/// and in the same transaction as the queue claim.
+pub(crate) fn with_service<T>(
+    db: &Connection,
+    f: impl FnOnce(&mut TeamChatService<'_>) -> T,
+) -> rusqlite::Result<T> {
+    let errors = WriteErrors::default();
+    let mut store = SqlStore(db, &errors);
+    let sessions = SqlSessions(db);
+    let directory = SqlDirectory(db, &errors);
+    let mut writer = SqlDirectory(db, &errors);
+    let value = f(&mut TeamChatService::new(
+        &mut store,
+        &sessions,
+        &directory,
+        &mut writer,
+    ));
+    errors.0.take().map_or(Ok(value), Err)
+}
+
 pub(crate) fn profile_for_session(
     db: &Connection,
     user: &str,
     session: &str,
 ) -> Option<PersonaAgentProfile> {
-    let mut store = SqlStore(db);
-    let sessions = SqlSessions(db);
-    let directory = SqlDirectory(db);
-    let mut writer = SqlDirectory(db);
-    TeamChatService::new(&mut store, &sessions, &directory, &mut writer)
-        .profile_for_session(user, session)
+    with_service(db, |service| service.profile_for_session(user, session))
+        .ok()
+        .flatten()
 }
 
 async fn serve(
@@ -529,12 +640,12 @@ async fn serve(
     let out = state
         .auth
         .with_database(move |db| {
-            let mut store = SqlStore(db);
-            let sessions = SqlSessions(db);
-            let directory = SqlDirectory(db);
-            let mut writer = SqlDirectory(db);
-            let mut service = TeamChatService::new(&mut store, &sessions, &directory, &mut writer);
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(run(&mut service, &user, body))
+            let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)?;
+            let out = with_service(&tx, |service| run(service, &user, body))?;
+            if (200..300).contains(&out.status) {
+                tx.commit()?;
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(out)
         })
         .await;
     match out {
@@ -608,8 +719,15 @@ async fn post_message(
     Path(id): Path<String>,
     request: Request,
 ) -> Response {
-    serve(state, request, move |service, user, body| {
+    let wake = state.wake.clone();
+    let result = serve(state, request, move |service, user, body| {
         handlers::post_message(service, user, &id, &body)
     })
-    .await
+    .await;
+    if result.status().is_success()
+        && let Some(wake) = wake
+    {
+        wake.notify_one();
+    }
+    result
 }

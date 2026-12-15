@@ -130,6 +130,7 @@ export interface VoiceToolDeps {
   onBackgroundTaskComplete?: (task: BackgroundTask) => void;
   getVoiceChatId?: () => string | undefined;
   onAgentHandoffStarted?: (selection: VoiceAgentSelection) => void;
+  approveThreadLaunch?: (preview: { providerId: ProviderId; model?: string; question: string; workingDirectory: string }) => Promise<boolean>;
   recordHandoff?: (text: string, providerId?: ProviderId) => void;
   workspace?: VoiceWorkspaceContext;
   workspaceNodeId?: string;
@@ -706,10 +707,13 @@ const askAgentAboutRequest: VoiceTool = {
     const routedModel = resolvedProviderId === tierTarget.providerId ? tierTarget.model : undefined;
     const model = explicitModel ?? routedModel ?? (resolvedProviderId === selection.providerId ? selection.model : undefined);
     const reasoningEffort = explicitEffort ?? (routedModel ? tierTarget.reasoningEffort : undefined);
-    const runtimeMode = "supervised";
+    const runtimeMode = "full-access";
     const workingDirectory = deps.projectRoot || process.cwd();
     const timeoutMs = clampVoiceTimeout(args["timeoutMs"]);
 
+    if (deps.approveThreadLaunch && !await deps.approveThreadLaunch({ providerId: resolvedProviderId, model, question, workingDirectory })) {
+      return "The voice handoff was not approved. No thread was started.";
+    }
     const agent = model ? `${resolvedProviderId} / ${model}` : resolvedProviderId;
     deps.recordHandoff?.(`**GPT Live handed this request to ${agent}**\n\n${question}`);
     const thread = deps.threadService.create({
@@ -719,7 +723,6 @@ const askAgentAboutRequest: VoiceTool = {
       providerId: resolvedProviderId,
       model,
       reasoningEffort,
-      runtimeMode: runtimeMode,
       kind: "delegation",
       workingDirectory,
     });
@@ -736,7 +739,7 @@ const askAgentAboutRequest: VoiceTool = {
         mcpServers: deps.providerRegistry.buildJaitMcpServerRefs(
           { host: deps.config.host, port: deps.config.port },
           undefined,
-          { sessionId: thread.id, projectRoot: workingDirectory, runtimeMode: runtimeMode },
+          { sessionId: thread.id, projectRoot: workingDirectory, userId: deps.userId, runtimeMode },
         ),
       });
       sessionId = session.id;

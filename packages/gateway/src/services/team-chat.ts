@@ -205,7 +205,7 @@ export class TeamChatService {
       ? this.sessions.getById(profile.chatSessionId, userId) : undefined;
     if (existing && existing.status === "active") return existing;
 
-    const session = this.sessions.create({
+    const session = this.sessions.createChat({
       userId, name: `Chat with ${profile.name}`,
       runtimeMode: "full-access",
       metadata: { chatPersonaAgentId: profile.id },
@@ -570,8 +570,8 @@ export class TeamChatService {
     if (handoffAuthority && input.targetSessionId) {
       const target = this.threadById(userId, input.targetSessionId);
       const targetAgent = this.agent(recipients[0]!, userId);
-      if (!target || (handoffAuthority.runtimeMode === "supervised" && target.runtimeMode !== "supervised")) {
-        throw new Error("This handoff requires a compatible supervised work thread. Start a new handoff or have the user send directly to the target.");
+      if (!target || handoffAuthority.runtimeMode === "supervised") {
+        throw new Error("A supervised chat must authorize a new assignment before starting work.");
       }
       if ((handoffAuthority.allowedTools || targetAgent?.allowedTools.length) && target.providerId !== "jait") {
         throw new Error("The target provider cannot enforce this handoff's tool limits. Choose a Jait work thread.");
@@ -606,7 +606,6 @@ export class TeamChatService {
           title: agent.name + " · " + message.content.slice(0, 65),
           workingDirectory: room.projectPath ?? (handoffAuthority ? boundProject ?? input.sourceProjectRoot : undefined)
             ?? this.workspaceForAgent?.(userId, agent),
-          runtimeMode: handoffAuthority?.runtimeMode === "supervised" ? "supervised" : "full-access",
           kind: "delivery", skillIds: agent.usesAllSkills ? null : agent.skillIds,
         });
         if (agent.paused && !resolvedTargetId) this.profiles.markError(thread.id, "Agent is paused.");
@@ -627,7 +626,7 @@ export class TeamChatService {
     const thread = this.threadById(userId, source);
     return {
       runtimeMode: earlier?.runtimeMode !== "supervised"
-          && (supplied?.runtimeMode ?? thread?.runtimeMode) === "full-access" ? "full-access" : "supervised",
+          && (supplied?.runtimeMode ?? (thread ? "full-access" : undefined)) === "full-access" ? "full-access" : "supervised",
       allowedTools: intersectTeamTools(intersectTeamTools(earlier?.allowedTools ?? null, supplied?.allowedTools ?? null),
         teamProfileToolScope(profile?.allowedTools)),
       consentSessionId: earlier?.consentSessionId ?? supplied?.consentSessionId ?? source,
@@ -1003,7 +1002,7 @@ export class TeamChatService {
       // thread was supervised under a different model or provider account.
       && (!sourceAuthority?.selfCheck || (thread.providerId === agent.providerId && thread.model === (agent.model ?? null)))
       && !this.abandonedByStop(thread.id)
-      && (sourceAuthority?.runtimeMode !== "supervised" || thread.runtimeMode === "supervised")
+      && sourceAuthority?.runtimeMode !== "supervised"
       && (!(agent.allowedTools.length || sourceAuthority?.allowedTools) || thread.providerId === "jait"),
     );
     const candidates: ThreadRow[] = [];
@@ -1135,7 +1134,7 @@ export class TeamChatService {
       !(work.status === "failed" && thread.status === "completed")) return;
     const sender: TeamSender = { kind: "agent", id: coordinator.id, name: coordinator.name, avatar: coordinator.avatar, sourceSessionId: thread.id };
     const authority = this.postAuthority(userId, { sender });
-    if ((authority?.runtimeMode === "supervised" && thread.runtimeMode !== "supervised") ||
+    if (authority?.runtimeMode === "supervised" ||
       ((authority?.allowedTools || coordinator.allowedTools.length) && thread.providerId !== "jait")) return;
 
     const revision = goal.revision ?? 1;

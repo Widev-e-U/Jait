@@ -1,10 +1,8 @@
 //! Native port of the HTTP surface in `packages/gateway/src/routes/team-chat.ts`.
 //!
-//! The TypeScript handler registers the team-room Fastify routes plus a
-//! per-delivery dispatcher. The dispatcher drives the model turn (`/api/threads/:id/start`
-//! injection, worktree preparation, halt assertions) and therefore belongs to
-//! the execution runtime, not to the transport layer; it is intentionally not
-//! ported here. The deterministic request handlers implement:
+//! The transport layer validates requests and renders room responses. The
+//! mounted worker in `routes/team_execution.rs` handles project worktrees,
+//! halt checks and admission to the normal chat runtime. The handlers cover
 //! status codes, response bodies, zod-style request validation and the two
 //! distinct error renderings the TS code uses (`String(error)` on room
 //! creation, which yields an `Error: ` prefix, versus `error.message` on

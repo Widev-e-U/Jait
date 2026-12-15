@@ -211,7 +211,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           await jobsApi.updateJob(task.jobId, {
             name: `${saved.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(saved, task.prompt, agentsRef.current)}`,
             provider: saved.providerId, model: saved.model ?? null,
-            payload: { personaAgentId: saved.id, skillIds: skillIdsFor(saved), runtimeMode: 'full-access' },
+            payload: { personaAgentId: saved.id, skillIds: skillIdsFor(saved) },
           })
         }
       } catch (error) { throw new Error('Agent saved, but scheduled tasks could not be updated: ' + (error instanceof Error ? error.message : 'Try again')) }
@@ -241,7 +241,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
         await jobsApi.updateJob(task.jobId, {
           name: `${agent.name}: ${task.name}`, prompt: `Task: ${task.name}\n\n${agentTaskPrompt(agent, task.prompt, agentsRef.current)}`,
           provider: agent.providerId, model: agent.model ?? null,
-          payload: { personaAgentId: agent.id, skillIds: skillIdsFor(agent), runtimeMode: 'full-access' },
+          payload: { personaAgentId: agent.id, skillIds: skillIdsFor(agent) },
         })
       }
     }).catch((error) => { toast.error(error instanceof Error ? error.message : 'Could not update scheduled tasks') })
@@ -358,13 +358,13 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   }
 
   return <section className={`${chatFullscreen && selected && tab === 'chat' ? 'fixed inset-x-0 bottom-0 top-[var(--app-content-top,0px)] z-50' : 'relative min-h-0 flex-1'} flex min-w-0 flex-col overflow-hidden bg-background`}>
-    <header className="ui-workspace-header flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1">
-      <h1 className="ui-workspace-heading flex items-center gap-2"><UsersRound className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
+    <header className="ui-workspace-header flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5">
+      <h1 className="ui-workspace-heading flex items-center gap-2"><UsersRound aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />Agents</h1>
       <span className="hidden text-xs text-muted-foreground sm:inline">{agents.length} {agents.length === 1 ? 'agent' : 'agents'}</span>
-      <div className="ml-auto flex items-center gap-1">
-        <Button size="sm" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph') }}>Graph</Button>
-        <Button size="sm" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list') }}>List</Button>
-        <Button size="sm" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus aria-hidden="true" />New agent</Button>
+      <div className="ml-auto flex flex-wrap items-center gap-1">
+        <Button size="panel" variant={organizationView === 'graph' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'graph'} onClick={() => { setOrganizationView('graph') }}>Graph</Button>
+        <Button size="panel" variant={organizationView === 'list' ? 'selected' : 'ghost'} aria-pressed={organizationView === 'list'} onClick={() => { setOrganizationView('list') }}>List</Button>
+        <Button size="panel" onClick={() => { setCreating({ ...newPersonaAgentDraft(), skillIds: availableSkills.map((skill) => skill.id), usesAllSkills: true }) }}><Plus aria-hidden="true" />New agent</Button>
       </div>
     </header>
     <div className="relative flex min-h-0 flex-1">
@@ -409,8 +409,8 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
             <aside role="note" aria-label="Agent approvals" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
               <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               <div>
-                <p className="font-medium">Agents run without asking for approval</p>
-                <p>This agent can use its available tools and run scheduled tasks without checking with you first.</p>
+                <p className="font-medium">Agents work independently</p>
+                <p>Agents can read, work on projects and run scheduled tasks on their own. Jait asks before actions such as sending email or publishing changes. Scripts and provider tools can still reach the network directly.</p>
               </div>
             </aside>
             <label className="block text-sm font-medium">Name<Input value={creating.name} onChange={(event) => change({ name: event.target.value })} placeholder="Research assistant" className="mt-1 w-full" /></label>

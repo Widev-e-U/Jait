@@ -15,7 +15,8 @@ pub use lifecycle::*;
 mod preview;
 #[cfg(unix)]
 pub use preview::{
-    IsolatedPreviewBrowser, PreviewPageMetrics, PreviewPipeControl, PreviewRfbAccess,
+    IsolatedPreviewBrowser, PreviewInteraction, PreviewNetworkGrant, PreviewPageMetrics,
+    PreviewPipeControl, PreviewRfbAccess,
 };
 pub use preview::{
     OwnedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher, PreviewBrowserProbe,

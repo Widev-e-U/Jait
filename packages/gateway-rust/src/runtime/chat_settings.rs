@@ -75,6 +75,7 @@ pub struct SettingsChatFactory {
     terminals: Option<super::chat_terminal::ChatTerminals>,
     messenger: Option<Arc<crate::services::messenger_bridge::MessengerBridge>>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
     loops: Option<Arc<MonitoredLoopTools>>,
 }
@@ -181,6 +182,7 @@ impl SettingsChatFactory {
             terminals: None,
             messenger: None,
             calendar: None,
+            team_tools: None,
             browser_tools: None,
             loops: None,
         }
@@ -229,6 +231,11 @@ impl SettingsChatFactory {
         messenger: Arc<crate::services::messenger_bridge::MessengerBridge>,
     ) -> Self {
         self.messenger = Some(messenger);
+        self
+    }
+
+    pub(crate) fn with_team_tools(mut self, tools: super::team_chat_mount::TeamTools) -> Self {
+        self.team_tools = Some(tools);
         self
     }
 
@@ -315,8 +322,10 @@ impl SettingsChatFactory {
                 terminals: self.terminals.clone(),
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                 decision_db: Some(self.auth.worker()),
+                attachment_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
+                team_tools: self.team_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
@@ -500,6 +509,16 @@ impl ChatFactory for SettingsChatFactory {
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_default();
             let todo_delivery = metadata.get("todoDelivery");
+            let team_delivery = metadata.get("teamDelivery");
+            // A persisted team scope must never disappear on subsequent turns or recovery.
+            if let Some(team) = team_delivery
+                && !team["allowedTools"].is_null()
+                && !team["allowedTools"]
+                    .as_array()
+                    .is_some_and(|tools| tools.iter().all(Value::is_string))
+            {
+                return Err(PrepareError::refused(403, "TEAM_TOOL_SCOPE_INVALID"));
+            }
             let explicit_native = selection.provider.as_deref() == Some("jait");
             let default_acp = selection.operator_acp
                 || (!explicit_native
@@ -507,6 +526,22 @@ impl ChatFactory for SettingsChatFactory {
             let external_provider = selection.provider.as_deref().filter(|id| *id != "jait");
             if todo_delivery.is_some() && (external_provider.is_some() || default_acp) {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
+            }
+            // The operator's ACP default can also be selected implicitly when the
+            // thread stores the Jait provider. It cannot enforce a native grant.
+            if selection.handoff.is_some() && (external_provider.is_some() || default_acp) {
+                return Err(PrepareError::refused(
+                    403,
+                    "TEAM_HANDOFF_REQUIRES_NATIVE_JAIT",
+                ));
+            }
+            if team_delivery.is_some_and(|team| {
+                team["allowedTools"]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+            }) && (external_provider.is_some() || default_acp)
+            {
+                return Err(PrepareError::refused(403, "TEAM_TOOL_SCOPE_UNSUPPORTED"));
             }
             let question_branch = metadata["branch"]["kind"] == "question";
             // ACP adapters can act directly on the host without an ACP permission callback.
@@ -517,16 +552,22 @@ impl ChatFactory for SettingsChatFactory {
                 ));
             }
             let read_only = question_branch || selection.ask_mode;
-            let todo_allowed_tools: Option<HashSet<String>> = todo_delivery
-                .and_then(|todo| todo["allowedTools"].as_array())
+            let delivery_allowed_tools: Option<HashSet<String>> = [todo_delivery, team_delivery]
+                .into_iter()
+                .flatten()
+                .filter_map(|scope| scope["allowedTools"].as_array())
+                .filter(|tools| !tools.is_empty())
                 .map(|tools| {
                     tools
                         .iter()
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
-                        .collect()
+                        .collect::<HashSet<_>>()
                 })
-                .filter(|tools: &HashSet<String>| !tools.is_empty());
+                .reduce(|mut allowed, tools| {
+                    allowed.retain(|name| tools.contains(name));
+                    allowed
+                });
             let llm_defaults = JaitLlmConfig::from_environment();
             let jait_backend = JaitBackend::parse(&settings.jait_backend);
             let with_acp_summary = |mut prepared: PreparedChat| {
@@ -586,7 +627,7 @@ impl ChatFactory for SettingsChatFactory {
                     ask_mode_tools()
                         .iter()
                         .filter(|tool| {
-                            todo_allowed_tools
+                            delivery_allowed_tools
                                 .as_ref()
                                 .is_none_or(|allowed| allowed.contains(*tool))
                         })
@@ -594,7 +635,7 @@ impl ChatFactory for SettingsChatFactory {
                         .collect(),
                 )
             } else {
-                todo_allowed_tools
+                delivery_allowed_tools
             };
             // A stored team handoff narrows the turn's tools to its exact list
             // (reference index.ts intersections handoff tools with the turn's).
@@ -666,8 +707,10 @@ impl ChatFactory for SettingsChatFactory {
                     terminals: self.terminals.clone(),
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     decision_db: Some(self.auth.worker()),
+                    attachment_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
+                    team_tools: self.team_tools.clone(),
                     browser_tools: self.browser_tools.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,

@@ -182,6 +182,18 @@ describe("supervised direct-agent team messages", () => {
   const directChatContext = { ...context, runtimeMode: "supervised" };
   const directChatOptions = { suppressApprovalPrompt: true, allowDirectTeamRelay: true };
 
+  it("requires fresh delegation approval even with thread.control session approval", async () => {
+    const start = vi.fn(async () => ({ ok: true, message: "Started" }));
+    const { consentManager, executor, sessionApprovals } = createExecutor([createMockTool("thread.control", start)]);
+    sessionApprovals.add("thread.control");
+    const input = { action: "start", threadId: "worker", prompt: "Check the build" };
+    const result = executor.execute("thread.control", input, directChatContext);
+    expect(start).not.toHaveBeenCalled();
+    consentManager.reject(consentManager.listPending()[0]!.id, "click");
+    expect((await result).ok).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("asks for approval of the exact message and waits before dispatching it", async () => {
     const post = vi.fn(async () => ({ ok: true, message: "Posted" }));
     const { consentManager, executor, sessionApprovals } = createExecutor([createMockTool("team.chat", post)]);
@@ -192,13 +204,13 @@ describe("supervised direct-agent team messages", () => {
     expect(consentManager.listPending()).toEqual([expect.objectContaining({
       sessionId: context.sessionId,
       toolName: "team.chat",
-      summary: "Send a message to the selected team chat",
+      summary: "Allow this request to run work in full-access threads",
       preview: teamMessage,
     })]);
     const request = consentManager.listPending()[0]!;
     consentManager.approve(request.id, "click");
     expect(await result).toMatchObject({ ok: true, message: "Posted" });
-    expect(post).toHaveBeenCalledExactlyOnceWith(teamMessage, directChatContext);
+    expect(post).toHaveBeenCalledExactlyOnceWith(teamMessage, { ...directChatContext, threadLaunchApproved: true });
   });
 
   it("keeps rejected messages, autonomous calls and room creation from dispatching", async () => {
@@ -443,4 +455,54 @@ it("rejects cancelled actions and mail without an explicit recipient before appr
   expect(await executor.execute("email_send", { to: "  " }, context)).toMatchObject({ ok: false, message: expect.stringContaining("recipient") });
   expect(await executor.execute("email_send", {}, { ...context, signal: AbortSignal.abort() })).toMatchObject({ ok: false, message: "Cancelled" });
   expect(execute).not.toHaveBeenCalled();
+});
+
+describe("agent outgoing actions", () => {
+  const worker = { ...context, threadId: "worker", runtimeMode: "full-access", userId: "owner" };
+  it.each([
+    ["web", { method: "POST", url: "https://example.test/submit" }],
+    ["web.fetch", { method: "delete" }],
+    ["messenger.send", { roomId: "room", text: "Hi" }],
+    ["channel.send", { channelId: "telegram", conversationId: "chat", text: "Hi" }],
+    ["jait.terminal", { command: "git push origin main" }],
+    ["execute", { command: "curl -X POST https://example.test" }],
+    ["browser.eval", { expression: "submit()" }],
+  ] as const)("requires individual approval for %s even with agent and session shortcuts", async (name, args) => {
+    const execute = vi.fn();
+    const { consentManager, executor, sessionApprovals } = createExecutor([createMockTool(name, execute)]);
+    consentManager.enableApproveAllForSession(worker.sessionId);
+    sessionApprovals.add(name);
+    const result = executor.execute(name, args, worker, { suppressApprovalPrompt: true });
+    const request = consentManager.listPending()[0]!;
+    expect(request).toMatchObject({ individualApproval: true, risk: "high" });
+    expect(request.canApproveForever).toBeFalsy();
+    consentManager.reject(request.id, "click");
+    expect((await result).ok).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("sends only the approved message and asks again for the next one", async () => {
+    const execute = vi.fn(async () => ({ ok: true, message: "sent" }));
+    const { consentManager, executor } = createExecutor([createMockTool("email_send", execute)]);
+    const input = { to: "first@example.test", body: "Hi" };
+    const agent = { ...context, personaAgentId: "agent", runtimeMode: "full-access" };
+    const sent = executor.execute("email_send", input, agent);
+    input.to = "other@example.test";
+    expect(execute).not.toHaveBeenCalled();
+    consentManager.approve(consentManager.listPending()[0]!.id, "click");
+    expect((await sent).ok).toBe(true);
+    expect(execute.mock.calls[0]?.[0]).toMatchObject({ to: "first@example.test" });
+    const next = executor.execute("email_send", input, agent);
+    consentManager.approve(consentManager.listPending()[0]!.id, "auto");
+    expect((await next).ok).toBe(false);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it.each([["web.fetch", { method: "GET" }], ["web", { query: "docs" }], ["team.chat", { action: "send" }],
+    ["email_read", {}], ["jait.terminal", { command: "git status" }]] as const)("lets agents use %s without prompting", async (name, input) => {
+    const execute = vi.fn(async () => ({ ok: true, message: "ok" }));
+    const { executor, consentManager } = createExecutor([createMockTool(name, execute)]);
+    expect((await executor.execute(name, input, worker)).ok).toBe(true);
+    expect(consentManager.pendingCount).toBe(0);
+  });
 });

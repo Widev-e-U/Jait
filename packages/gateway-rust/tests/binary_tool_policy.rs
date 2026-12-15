@@ -669,8 +669,58 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
     assert_eq!(
         names,
         [
+            #[cfg(unix)]
+            "browser.check",
+            #[cfg(unix)]
+            "browser.click",
+            #[cfg(unix)]
+            "browser.extract",
+            #[cfg(unix)]
+            "browser.handoff",
+            #[cfg(unix)]
+            "browser.inspect",
+            #[cfg(unix)]
+            "browser.navigate",
+            #[cfg(unix)]
+            "browser.network",
+            #[cfg(unix)]
+            "browser.observe",
+            #[cfg(unix)]
+            "browser.open",
+            "browser.profiles",
+            #[cfg(target_os = "linux")]
+            "browser.record",
+            #[cfg(target_os = "linux")]
+            "browser.screenshot",
+            #[cfg(unix)]
+            "browser.scroll",
+            #[cfg(unix)]
+            "browser.select",
+            #[cfg(unix)]
+            "browser.snapshot",
+            #[cfg(unix)]
+            "browser.task",
+            #[cfg(unix)]
+            "browser.type",
+            #[cfg(unix)]
+            "browser.wait",
+            #[cfg(unix)]
+            "browser.workflow.cancel",
+            #[cfg(unix)]
+            "browser.workflow.get",
+            #[cfg(unix)]
+            "browser.workflow.list",
+            #[cfg(unix)]
+            "browser.workflow.run",
+            #[cfg(unix)]
+            "browser.workflow.runs",
+            #[cfg(unix)]
+            "browser.workflow.save",
             "calendar_events",
             "calendar_list",
+            "chat.attachment.list",
+            "chat.attachment.read",
+            "chat.attachment.save",
             "decision.evaluate",
             "file.batch",
             "file.list",
@@ -688,10 +738,13 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.search",
             "messenger.status",
             "skills.propose",
+            "team.chat",
+            #[cfg(unix)]
             "terminal.execution",
             "terminal.run",
             "tools.list",
-            "tools.search"
+            "tools.search",
+            "user.notify"
         ],
         "{catalogue}"
     );
@@ -1715,7 +1768,12 @@ sys.stdin.readline()
         }
     };
     settle().send().await.unwrap().error_for_status().unwrap();
-    assert_eq!(settle().send().await.unwrap().status(), 404);
+    let repeated = settle().send().await.unwrap();
+    assert_eq!(repeated.status(), 409);
+    assert_eq!(
+        repeated.json::<Value>().await.unwrap(),
+        json!({"error":"Question request already resolved"})
+    );
     if scenario == AcpQuestion::Moved {
         let session_id = session["id"].as_str().unwrap();
         let rejection =

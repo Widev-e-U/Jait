@@ -523,6 +523,11 @@ async fn acp_retry_can_follow_session_metadata_and_fences_output_consent_and_can
     };
 
     let fixture = root().join("tests/contract/fixtures/acp-retry.mjs");
+    // The transport clears its environment. CI installs Node outside the system search path.
+    let env = BTreeMap::from([(
+        "PATH".into(),
+        std::env::var("PATH").expect("Node search path"),
+    )]);
     for (scenario, expected_prompts) in [
         ("metadata", 2),
         ("content", 1),
@@ -547,7 +552,7 @@ async fn acp_retry_can_follow_session_metadata_and_fences_output_consent_and_can
         };
         let cancellation = ProcessCancellation::default();
         let (transport, updates, _) =
-            AcpTransport::spawn(&config, work.to_str().unwrap(), &BTreeMap::new()).unwrap();
+            AcpTransport::spawn(&config, work.to_str().unwrap(), &env).unwrap();
         let (owner, mut events) = AcpSessionOwner::start_cancellable(
             transport,
             updates,

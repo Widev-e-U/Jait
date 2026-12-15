@@ -14,7 +14,19 @@ pub async fn evaluate(
     signal: Option<&Cancellation>,
     engine: &SystemOne,
 ) -> Value {
-    match execute(input, keys, signal, engine).await {
+    evaluate_with_screenshot(input, keys, signal, engine, None).await
+}
+
+/// The host can attach bytes captured through the shared-browser permission
+/// path. User and model JSON cannot set this argument.
+pub(crate) async fn evaluate_with_screenshot(
+    input: &Value,
+    keys: Option<&HashMap<String, String>>,
+    signal: Option<&Cancellation>,
+    engine: &SystemOne,
+    image: Option<Vec<u8>>,
+) -> Value {
+    match execute(input, keys, signal, engine, image).await {
         Ok(value) => value,
         Err(error) => {
             // The TS tool prefers an aborted signal over the concrete error code and keeps
@@ -50,6 +62,7 @@ async fn execute(
     keys: Option<&HashMap<String, String>>,
     signal: Option<&Cancellation>,
     engine: &SystemOne,
+    image: Option<Vec<u8>>,
 ) -> Result<Value, DecisionError> {
     // JavaScript property access on null throws before Array.isArray runs.
     if input.is_null() {
@@ -129,7 +142,7 @@ async fn execute(
         None => return Err("invalid state".into()),
     };
     let data = engine
-        .evaluate(keys, state, &Value::Object(questions), signal)
+        .evaluate_with_screenshot(keys, state, &Value::Object(questions), signal, image)
         .await?;
     let message = crate::contracts::bounded_json::JsonGraph::from_value(&data["answers"])
         .stringify()

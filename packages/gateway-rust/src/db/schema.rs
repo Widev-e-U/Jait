@@ -1,6 +1,6 @@
 //! Native port of `packages/gateway/src/db/schema.ts`.
 //!
-//! The TypeScript original is a pure declaration module: it builds 58 drizzle-orm
+//! The TypeScript original is a pure declaration module: it builds 60 drizzle-orm
 //! `SQLiteTable` objects through the `sqliteTable(...)` builder chain
 //! (`text`/`integer`/`real` columns with `.primaryKey()`, `.notNull()`, `.unique()`,
 //! `.default(...)`, `.references(..., { onDelete: "cascade" })` and doc comments, plus the
@@ -482,6 +482,7 @@ pub static USER_SETTINGS: Table = Table {
         Column::text("disabledTools", "disabled_tools").doc("JSON object"),
         Column::text("sttProvider", "stt_provider").not_null().default_text("whisper").doc("JSON string[] of disabled tool names"),
         Column::text("defaultChatRuntimeMode", "default_chat_runtime_mode").not_null().default_text("supervised"),
+        Column::integer("defaultAgentSandbox", "default_agent_sandbox").not_null().default_integer(0),
         Column::text("chatStreamingAction", "chat_streaming_action").not_null().default_text("steer").doc("'whisper' | 'wyoming' | 'gpt' | 'elevenlabs'"),
         Column::text("chatProvider", "chat_provider").not_null().default_text("jait").doc("'steer' | 'queue' | 'thread'"),
         Column::text("jaitBackend", "jait_backend").not_null().default_text("openai"),
@@ -650,6 +651,20 @@ pub static CONSENT_SESSION_APPROVALS: Table = Table {
             .doc("1 = enabled"),
     ],
     extra: &[],
+};
+
+/// `export const consentToolApprovals` — SQL table `consent_tool_approvals`.
+pub static CONSENT_TOOL_APPROVALS: Table = Table {
+    var: "consentToolApprovals",
+    name: "consent_tool_approvals",
+    columns: &[
+        Column::text("userId", "user_id")
+            .not_null()
+            .references_cascade("users", "id"),
+        Column::text("toolName", "tool_name").not_null(),
+        Column::text("approvedAt", "approved_at").not_null(),
+    ],
+    extra: &[TableIndex::primary_key(&["userId", "toolName"])],
 };
 
 /// `export const memories` — SQL table `memories`.
@@ -901,6 +916,31 @@ pub static MESSAGE_CONTEXT_METADATA: Table = Table {
             .default_boolean(false),
     ],
     extra: &[],
+};
+
+/// `export const chatHistoryCheckpoints` — SQL table `chat_history_checkpoints`.
+pub static CHAT_HISTORY_CHECKPOINTS: Table = Table {
+    var: "chatHistoryCheckpoints",
+    name: "chat_history_checkpoints",
+    columns: &[
+        Column::text("sessionId", "session_id")
+            .primary_key()
+            .references_cascade("sessions", "id"),
+        Column::text("userId", "user_id")
+            .not_null()
+            .references_cascade("users", "id"),
+        Column::text("firstRetainedId", "first_retained_id")
+            .not_null()
+            .references_cascade("messages", "id"),
+        Column::text("sourcePromptId", "source_prompt_id")
+            .not_null()
+            .references_cascade("messages", "id"),
+        Column::text("summary", "summary").not_null(),
+    ],
+    extra: &[
+        TableIndex::index("idx_checkpoint_retained", &["firstRetainedId"]),
+        TableIndex::index("idx_checkpoint_source", &["sourcePromptId"]),
+    ],
 };
 
 /// `export const sessionState` — SQL table `session_state`.
@@ -1754,6 +1794,7 @@ pub static TABLES: &[&Table] = &[
     &TRUST_LEVELS,
     &CONSENT_LOG,
     &CONSENT_SESSION_APPROVALS,
+    &CONSENT_TOOL_APPROVALS,
     &MEMORIES,
     &USER_SECRETS,
     &EMAIL_ACCOUNTS,
@@ -1764,6 +1805,7 @@ pub static TABLES: &[&Table] = &[
     &SUB_AGENT_HISTORY,
     &SESSION_EVENTS,
     &MESSAGE_CONTEXT_METADATA,
+    &CHAT_HISTORY_CHECKPOINTS,
     &SESSION_STATE,
     &PROJECT_STATE,
     &ARCHITECTURE_DIAGRAMS,
@@ -1844,7 +1886,7 @@ pub struct TableRelationalConfig {
 /// Two branches of the TS function cannot fire for `schema.ts` and are therefore not modeled:
 ///
 /// * the `Object.keys(schema).length === 1 && "default" in schema` namespace unwrapping —
-///   the module has 58 exports and no `default` export;
+///   the module has 60 exports and no `default` export;
 /// * `relations` — every entry is `{}` because the module declares no `relations(...)`
 ///   call, so the field carries no information and is omitted instead of being faked;
 /// * `schema` — `Table.Symbol.Schema` is `undefined` for SQLite tables, so drizzle does not
@@ -1921,15 +1963,15 @@ mod tests {
     #[test]
     fn tables_are_declared_in_source_order() {
         let names: Vec<&str> = TABLES.iter().map(|table| table.name).collect();
-        assert_eq!(names.len(), 58);
-        // `grep -n "sqliteTable(" packages/gateway/src/db/schema.ts` → 58 declarations in this
+        assert_eq!(names.len(), 60);
+        // `grep -n "sqliteTable(" packages/gateway/src/db/schema.ts` → 60 declarations in this
         // exact order; the Rust table list mirrors the TypeScript declaration order verbatim.
         let vars_in_order: Vec<&str> = TABLES.iter().map(|table| table.var).collect();
         assert_eq!(
             vars_in_order.join(","),
             "projects,projectMembers,sessions,users,authPasskeys,authOidcIdentities,userSettings,providerAccounts,\
-providerUsage,assistantProfiles,auditLog,trustLevels,consentLog,consentSessionApprovals,memories,userSecrets,\
-emailAccounts,calendarAccounts,deviceCalendarSnapshots,reminders,messages,subAgentHistory,sessionEvents,messageContextMetadata,\
+providerUsage,assistantProfiles,auditLog,trustLevels,consentLog,consentSessionApprovals,consentToolApprovals,memories,userSecrets,\
+emailAccounts,calendarAccounts,deviceCalendarSnapshots,reminders,messages,subAgentHistory,sessionEvents,messageContextMetadata,chatHistoryCheckpoints,\
 sessionState,projectState,architectureDiagrams,codeGraphIndexes,personaAgents,agentThreads,threadRecovery,agentThreadActivities,\
 automationRepositories,automationPlans,orchestrationRuns,orchestrationTaskRuns,orchestrationAttempts,automationRepoProposals,networkHosts,nodes,\
 nodePermissions,scheduledJobs,scheduledJobRuns,mobilePushRegistrations,browserSessions,browserInterventions,plugins,nodeCredentials,\
@@ -1940,23 +1982,23 @@ browserWorkflows,browserWorkflowRuns"
         let mut vars: Vec<&str> = TABLES.iter().map(|table| table.var).collect();
         vars.sort_unstable();
         vars.dedup();
-        assert_eq!(vars.len(), 58);
+        assert_eq!(vars.len(), 60);
         let mut sql_names: Vec<&str> = names.clone();
         sql_names.sort_unstable();
         sql_names.dedup();
-        assert_eq!(sql_names.len(), 58);
+        assert_eq!(sql_names.len(), 60);
     }
 
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
-        assert_eq!(columns.len(), 511);
+        assert_eq!(columns.len(), 520);
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
-        assert_eq!(extra.len(), 82);
+        assert_eq!(extra.len(), 85);
         let kind_count = |kind: IndexKind| extra.iter().filter(|entry| entry.kind == kind).count();
-        assert_eq!(kind_count(IndexKind::Index), 64);
+        assert_eq!(kind_count(IndexKind::Index), 66);
         assert_eq!(kind_count(IndexKind::UniqueIndex), 13);
-        assert_eq!(kind_count(IndexKind::PrimaryKey), 5);
+        assert_eq!(kind_count(IndexKind::PrimaryKey), 6);
         // no table repeats its own index name
         for table in TABLES {
             let mut names: Vec<&str> = table.indexes().map(|entry| entry.name).collect();
@@ -1971,7 +2013,7 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_modifiers_match_source() {
         let columns = all_columns();
-        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 327);
+        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 336);
         assert_eq!(columns.iter().filter(|(_, c)| c.unique).count(), 2);
         assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 95);
         assert_eq!(
@@ -2084,7 +2126,7 @@ browserWorkflows,browserWorkflowRuns"
                     .map(|reference| (table.var, column.key, reference))
             })
             .collect();
-        assert_eq!(references.len(), 3);
+        assert_eq!(references.len(), 8);
         let (var, key, reference) = references
             .iter()
             .copied()
@@ -2148,6 +2190,7 @@ browserWorkflows,browserWorkflowRuns"
             vec![
                 ("projectMembers", vec!["projectId", "userId"]),
                 ("authOidcIdentities", vec!["issuer", "subject"]),
+                ("consentToolApprovals", vec!["userId", "toolName"]),
                 ("sessionEvents", vec!["sessionId", "logId"]),
                 ("orchestrationTaskRuns", vec!["runId", "taskId"]),
                 ("nodePermissions", vec!["nodeId", "capability"]),
@@ -2207,7 +2250,7 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn namespace_order_is_ascii_sorted() {
         let ordered = namespace_order();
-        assert_eq!(ordered.len(), 58);
+        assert_eq!(ordered.len(), 60);
         let vars: Vec<&str> = ordered.iter().map(|table| table.var).collect();
         assert_eq!(vars.first().copied(), Some("accountInvitations"));
         assert_eq!(vars.last().copied(), Some("users"));
@@ -2224,8 +2267,8 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn relational_config_matches_drizzle_extraction() {
         let config = relational_config();
-        assert_eq!(config.tables.len(), 58);
-        assert_eq!(config.table_names_map.len(), 58);
+        assert_eq!(config.tables.len(), 60);
+        assert_eq!(config.table_names_map.len(), 60);
 
         for table in TABLES {
             let entry = config.table(table.var).expect("config for export");

@@ -619,7 +619,7 @@ const composedServices = new Map([
   ['previewBrowserUrlRefresh', 'runtime/preview_mount.rs'],
   ['cliSessionIdleReaper', 'runtime/application.rs'],
   ['chatLoopRecovery', 'runtime/application.rs'],
-  ['teamChatRecovery', 'runtime/application.rs'],
+  ['teamChatRecovery', 'runtime/team_chat_mount.rs'],
   ['orchestratorWorktreeSweep', 'runtime/application.rs'],
   ['orchestratorLeaseHeartbeat', 'runtime/application.rs'],
   ['orchestratorStandby', 'runtime/application.rs'],

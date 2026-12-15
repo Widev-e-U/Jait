@@ -21,7 +21,7 @@ import { personaAgentProfileSchema, providerTypeFromId } from "@jait/shared";
  *   POST   /api/threads/:id/approve  — approve a tool call
  */
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import { parseThreadActivityCursor, type ThreadService, type ThreadActivity } from "../services/threads.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -149,7 +149,6 @@ interface QueuedThreadMessage {
   displaySegments?: unknown[];
   attachments?: string[];
   providerId?: ProviderId;
-  runtimeMode?: "full-access" | "supervised";
   model?: string | null;
   reasoningEffort?: string | null;
   queuedAt?: number;
@@ -217,9 +216,6 @@ function parseQueuedThreadMessagesState(raw: unknown): QueuedThreadMessagesState
           ? record["attachments"].filter((attachment): attachment is string => typeof attachment === "string")
           : undefined,
         providerId: typeof record["providerId"] === "string" && record["providerId"] ? record["providerId"] : undefined,
-        runtimeMode: record["runtimeMode"] === "supervised" || record["runtimeMode"] === "full-access"
-          ? record["runtimeMode"]
-          : undefined,
         // Absent stays absent (keep the thread's stored selection); only
         // an explicit null becomes the provider-default marker.
         model: typeof record["model"] === "string" ? record["model"] : "model" in record ? null : undefined,
@@ -345,7 +341,11 @@ export function registerThreadRoutes(
 
   // Track active onEvent unsubscribe functions per thread so we can clean up
   const threadUnsubs = new Map<string, () => void>();
-  const supervisedSessions = new Map<string, string>();
+  const threadSessions = new Map<string, string>();
+  // Previously delegated supervised work has no grant to run with full access.
+  const rejectLegacyHandoff = (reply: FastifyReply) => reply.status(403).send({
+    error: "Start a new assignment to authorize this legacy chat handoff.",
+  });
   const drainingQueuedThreadSessions = new Set<string>();
   const threadResumeUnsubs = new Map<string, () => void>();
   const pendingInterventionMessages = new Map<string, string[]>();
@@ -393,7 +393,6 @@ export function registerThreadRoutes(
           providerId: thread.providerId as ThreadInfo["providerId"],
           model: thread.model,
           reasoningEffort: thread.reasoningEffort,
-          runtimeMode: thread.runtimeMode as ThreadInfo["runtimeMode"],
           kind: thread.kind as ThreadInfo["kind"],
           workingDirectory: thread.workingDirectory,
           branch: thread.branch,
@@ -643,7 +642,6 @@ export function registerThreadRoutes(
             ...(selected.message.providerId ? { providerId: selected.message.providerId } : {}),
             ...(selected.message.model !== undefined ? { model: selected.message.model } : {}),
             ...(selected.message.reasoningEffort !== undefined ? { reasoningEffort: selected.message.reasoningEffort } : {}),
-            ...(selected.message.runtimeMode ? { runtimeMode: selected.message.runtimeMode } : {}),
           };
 
           response = await app.inject({
@@ -1172,13 +1170,6 @@ export function registerThreadRoutes(
       reasoningEffort: body["reasoningEffort"] === null
         ? null
         : normalizeReasoningEffort(body["reasoningEffort"]) ?? defaults.reasoningEffort ?? null,
-      runtimeMode:
-        typeof body["personaAgentId"] === "string" ? "full-access"
-          : body["runtimeMode"] === "supervised"
-          ? "supervised"
-          : body["runtimeMode"] === "full-access"
-            ? "full-access"
-            : defaults.runtimeMode ?? "full-access",
       kind: body["kind"] === "delegation" ? "delegation" : "delivery",
       skillIds: parseSkillIds(body["skillIds"]),
       workingDirectory: typeof body["workingDirectory"] === "string" ? body["workingDirectory"] : undefined,
@@ -1244,8 +1235,7 @@ export function registerThreadRoutes(
       providerId = resolvedProvider.providerId;
     }
     const handoff = threadService.handoffAuthority(authUser.id, id);
-    if ((handoff?.allowedTools && providerId && providerId !== "jait") ||
-      (handoff?.runtimeMode === "supervised" && body["runtimeMode"] === "full-access")) {
+    if (handoff?.allowedTools && providerId && providerId !== "jait") {
       return reply.status(403).send({ error: "This thread is limited by the team handoff that started it. Start new work to use broader permissions." });
     }
     const thread = threadService.update(id, {
@@ -1254,9 +1244,6 @@ export function registerThreadRoutes(
       providerId,
       model: typeof body["model"] === "string" ? body["model"] : body["model"] === null ? null : undefined,
       reasoningEffort: body["reasoningEffort"] === null ? null : normalizeReasoningEffort(body["reasoningEffort"]),
-      runtimeMode: handoff?.runtimeMode === "supervised" ? "supervised"
-        : (body["personaAgentId"] === undefined ? existing.personaAgentId : body["personaAgentId"]) ? "full-access"
-        : body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access" ? body["runtimeMode"] : undefined,
       kind: body["kind"] === "delegation" ? "delegation" : body["kind"] === "delivery" ? "delivery" : undefined,
       skillIds: parseSkillIds(body["skillIds"]),
       workingDirectory: typeof body["workingDirectory"] === "string" ? body["workingDirectory"] : undefined,
@@ -1299,7 +1286,7 @@ export function registerThreadRoutes(
       // for historical diff viewing against the base branch.
       if (prState === "merged" || prState === "closed") {
         threadService.clearSession(id);
-        supervisedSessions.delete(id);
+        threadSessions.delete(id);
         const unsub = threadUnsubs.get(id);
         if (unsub) { unsub(); threadUnsubs.delete(id); }
         remoteProviders.delete(id);
@@ -1344,7 +1331,7 @@ export function registerThreadRoutes(
     }
 
     threadService.delete(id);
-    supervisedSessions.delete(id);
+    threadSessions.delete(id);
     remoteProviders.delete(id);
     unregisterThreadResume(id);
     broadcastThreadEvent(id, "deleted", {});
@@ -1370,6 +1357,7 @@ export function registerThreadRoutes(
     // would otherwise mark the thread as errored when the injected /start refuses.
     if (refuseWhenHalted(reply, authUser.id, "resume-thread")) return;
     const handoff = threadService.handoffAuthority(authUser.id, id);
+    if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
     const agent = thread.personaAgentId ? threadService.getPersonaAgent(thread.personaAgentId, authUser.id) : undefined;
     if (thread.personaAgentId && !agent) return reply.status(404).send({ error: "Agent profile not found" });
     if (thread.personaAgentId && (resumingAgents.has(thread.personaAgentId)
@@ -1396,11 +1384,6 @@ export function registerThreadRoutes(
     const reasoningEffort = selection.reasoningEffort !== undefined
       ? selection.reasoningEffort
       : providerChanged ? null : thread.reasoningEffort;
-    const runtimeMode: RuntimeMode = handoff?.runtimeMode === "supervised"
-      ? "supervised"
-      : agent
-        ? "full-access"
-        : selection.runtimeMode ?? (thread.runtimeMode !== "full-access" ? "supervised" : "full-access");
     const resumeMessage = typeof body["message"] === "string" && body["message"].trim()
       ? body["message"]
       : "Continue the interrupted task from the saved history and current workspace. Preserve completed work, verify side effects before repeating actions, and finish the remaining steps.";
@@ -1424,7 +1407,7 @@ export function registerThreadRoutes(
       unregisterThreadResume(id);
       threadService.clearRecovery(id);
       threadService.update(id, {
-        providerSessionId: null, providerId, model, reasoningEffort, runtimeMode,
+        providerSessionId: null, providerId, model, reasoningEffort,
       });
       const response = await app.inject({
         method: "POST", url: `/api/threads/${id}/start`,
@@ -1432,7 +1415,7 @@ export function registerThreadRoutes(
         payload: {
           message: resumeMessage,
           displayContent: resumeDisplayContent, titleTask: "",
-          providerId, model, reasoningEffort, runtimeMode,
+          providerId, model, reasoningEffort,
         },
       });
       if (response.statusCode >= 400) {
@@ -1474,17 +1457,11 @@ export function registerThreadRoutes(
     }
     const providerId = (selection.providerId ?? thread.providerId) as ProviderId;
     const handoff = threadService.handoffAuthority(authUser.id, id);
+    if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
     if (handoff?.allowedTools && providerId !== "jait") {
       return reply.status(403).send({ error: "The provider cannot enforce this team handoff's tool limits." });
     }
-    // Persona threads always run full-access and a supervised team handoff
-    // always stays supervised, whatever the turn requested; otherwise a
-    // requested runtime mode wins over the thread's stored one.
-    const runtimeMode: RuntimeMode = handoff?.runtimeMode === "supervised"
-      ? "supervised"
-      : thread.personaAgentId
-        ? "full-access"
-        : selection.runtimeMode ?? (thread.runtimeMode !== "full-access" ? "supervised" : "full-access");
+    const runtimeMode: RuntimeMode = "full-access";
     // Resolve working directory — the stored path may come from a
     // different device/OS (e.g. Windows path on a Linux gateway).
     let workingDirectory = thread.workingDirectory ?? process.cwd();
@@ -1528,8 +1505,8 @@ export function registerThreadRoutes(
       return reply.status(mustRunRemotely ? 503 : 400).send({ error });
     }
 
-    if (handoff && !provider.info.modes.includes(runtimeMode)) {
-      return reply.status(403).send({ error: "The provider does not support the runtime mode required by this team handoff." });
+    if (!provider.info.modes.includes(runtimeMode)) {
+      return reply.status(403).send({ error: "Threads require a provider with full access support." });
     }
 
     // Fall back to cwd only for local providers with non-existent paths
@@ -1619,7 +1596,7 @@ export function registerThreadRoutes(
       if (staleUnsub) { staleUnsub(); threadUnsubs.delete(id); }
       remoteProviders.delete(id);
       unregisterThreadResume(id);
-      supervisedSessions.delete(id);
+      threadSessions.delete(id);
       const switched = threadService.update(id, {
         providerId,
         model: nextModel,
@@ -1702,12 +1679,11 @@ export function registerThreadRoutes(
         return reply.status(409).send({ error: "Thread recovery cancelled" });
       }
 
-      if (handoff?.runtimeMode === "supervised" && session.runtimeMode !== "supervised") {
+      if (session.runtimeMode !== runtimeMode) {
         await provider.stopSession(session.id);
-        return reply.status(403).send({ error: "The provider did not start in the required supervised mode." });
+        return reply.status(403).send({ error: "The provider did not start in full access mode." });
       }
-      if (session.runtimeMode === "supervised") supervisedSessions.set(id, session.id);
-      else supervisedSessions.delete(id);
+      threadSessions.set(id, session.id);
 
       // Clean up any previous listener for this thread (e.g. stop → start cycle)
       const prevUnsub = threadUnsubs.get(id);
@@ -1765,7 +1741,6 @@ export function registerThreadRoutes(
         }
       });
 
-      if (thread.runtimeMode !== runtimeMode) threadService.update(id, { runtimeMode });
       threadService.markRunning(id, session.id);
       if (executionNode) {
         threadService.update(id, {
@@ -2148,6 +2123,7 @@ export function registerThreadRoutes(
     const selection = parseSessionTurnSelection(body);
     const selectionChanged = sessionTurnSelectionDiffers(thread, selection);
     const handoff = threadService.handoffAuthority(authUser.id, id);
+    if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
     const provider = resolveThreadStopProvider(thread, authUser.id);
     // Providers with in-memory sessions (jait, ACP) lose them when the gateway
     // process dies, while the DB still points at the dead session id.
@@ -2155,12 +2131,9 @@ export function registerThreadRoutes(
     const recordedSessionId = thread.providerSessionId;
     const staleNativeSession = recordedSessionId != null
       && provider && "hasSession" in provider && provider.hasSession?.(recordedSessionId) === false;
-    // A previous gateway's session cannot be trusted for a supervised handoff.
-    // Only a confirmed dead session can skip the live-session check: it goes
-    // straight to /start, which verifies the replacement's mode before sending.
+    // A private check may only reuse a provider session verified by this gateway.
     if ((handoff?.allowedTools && (selection.providerId ?? thread.providerId) !== "jait") ||
-      (handoff?.runtimeMode === "supervised" && (thread.runtimeMode !== "supervised" ||
-        (recordedSessionId && !staleNativeSession && supervisedSessions.get(id) !== recordedSessionId)))) {
+      (handoff?.selfCheck && recordedSessionId && !staleNativeSession && threadSessions.get(id) !== recordedSessionId)) {
       return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
     }
     if (!thread.providerSessionId || staleNativeSession || (selectionChanged && thread.status !== "running")) {
@@ -2252,9 +2225,9 @@ export function registerThreadRoutes(
     const thread = getOwnedThread(id, authUser.id);
     if (!assertOwnership(reply, thread, authUser.id, "Thread not found")) return;
     const handoff = threadService.handoffAuthority(authUser.id, id);
+    if (handoff?.runtimeMode === "supervised") return rejectLegacyHandoff(reply);
     if ((handoff?.allowedTools && thread.providerId !== "jait") ||
-      (handoff?.runtimeMode === "supervised" && (thread.runtimeMode !== "supervised" ||
-        (thread.providerSessionId && supervisedSessions.get(id) !== thread.providerSessionId)))) {
+      (handoff?.selfCheck && thread.providerSessionId && threadSessions.get(id) !== thread.providerSessionId)) {
       return reply.status(403).send({ error: "The active thread cannot enforce this team handoff's permissions." });
     }
     if (!thread.providerSessionId || thread.status !== "running") {
@@ -2318,7 +2291,7 @@ export function registerThreadRoutes(
     }
 
     threadService.markInterrupted(id);
-    supervisedSessions.delete(id);
+    threadSessions.delete(id);
     deps.cancelQueuedTeamDeliveries?.(id, "Thread was stopped before this delivery started.");
     unregisterThreadResume(id);
     broadcastThreadStatus(id, "interrupted");

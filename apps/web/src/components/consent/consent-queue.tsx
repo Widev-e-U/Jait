@@ -1,4 +1,4 @@
-import { ActionCard, FOREVER_APPROVAL_HELP, useConsentQueue, type ConsentChoice, type ConsentRequestInfo } from './action-card'
+import { ActionCard, foreverApprovalHelp, useConsentQueue, type ConsentChoice, type ConsentRequestInfo } from './action-card'
 import { ShieldAlert, ChevronRight, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { TooltipHint } from '@/components/ui/tooltip'
@@ -54,6 +54,7 @@ export interface ConsentQueueProps {
   reviewRequest?: { id: string }
   /** If true, shows compact action cards instead of full cards */
   compact?: boolean
+  thread?: boolean
   /** If provided, only show consent requests for this session */
   sessionId?: string | null
   /** Called after the pending requests were approved */
@@ -75,7 +76,7 @@ function ConnectedConsentQueue(props: ConsentQueueProps) {
   return <ConsentQueueContent {...props} controller={controller} />
 }
 
-function ConsentQueueContent({ className = '', compact = false, sessionId, onApproveAll, merged, onVisibleChange, controller, reviewRequest }: ConsentQueueProps & { controller: ReturnType<typeof useConsentQueue> }) {
+function ConsentQueueContent({ thread, className = '', compact = false, sessionId, onApproveAll, merged, onVisibleChange, controller, reviewRequest }: ConsentQueueProps & { controller: ReturnType<typeof useConsentQueue> }) {
   const { queue, approve, reject, approvePendingForRequest } = controller
   const [approvingAll, setApprovingAll] = useState(false)
   const [selectedId, setSelectedId] = useState<string>()
@@ -90,8 +91,9 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
 
   const first = visibleQueue.find((request) => request.id === selectedId) ?? visibleQueue[0]
 
+  const allowBulk = sessionId && !thread && !visibleQueue.some(request => request.individualApproval)
   const handleApproveAllInSession = async () => {
-    if (!sessionId || !first || approvingAll || decision) return
+    if (!allowBulk || !sessionId || !first || approvingAll || decision) return
     setApprovingAll(true)
     setFailedRequestId(undefined)
     const ok = await approvePendingForRequest(first.id, { switchToFullAccess: true })
@@ -155,7 +157,7 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
             )}
           </div>
           <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center justify-end gap-1.5">
-            {sessionId && (
+            {allowBulk && (
               <TooltipHint content="Approve pending requests and switch this chat to Full access">
                 <button
                   type="button"
@@ -177,7 +179,7 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
               {decision === 'approve' ? 'Approving…' : 'Approve once'}
             </button>
             {first.canApproveForever && (
-              <TooltipHint content={FOREVER_APPROVAL_HELP}>
+              <TooltipHint content={foreverApprovalHelp(first)}>
                 <button type="button" disabled={busy} onClick={() => handleDecision('approve-forever')}
                   className={`${actionClass} border border-border bg-background text-foreground hover:bg-muted`}>
                   {decision === 'approve-forever' ? 'Saving…' : 'Approve forever'}
@@ -186,6 +188,14 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
             )}
           </div>
         </div>
+        {first.individualApproval && first.canApproveForever && (
+          <p className="mt-1.5 text-xs text-muted-foreground">“Approve forever” covers this exact action in this session. Revoke it in Settings → Tools.</p>
+        )}
+        {first.individualApproval && !showCommand && (
+          <pre className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-2 text-xs [overflow-wrap:anywhere]">
+            {JSON.stringify(first.preview, null, 2)}
+          </pre>
+        )}
         {teamMessage && (
           <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-foreground [overflow-wrap:anywhere]">
             {teamMessage}
@@ -206,7 +216,7 @@ function ConsentQueueContent({ className = '', compact = false, sessionId, onApp
             {visibleQueue.length} pending {visibleQueue.length === 1 ? 'request' : 'requests'}
           </span>
         </div>
-        {sessionId && visibleQueue.length > 0 && (
+        {allowBulk && visibleQueue.length > 0 && (
           <button
             onClick={handleApproveAllInSession}
             disabled={approvingAll}

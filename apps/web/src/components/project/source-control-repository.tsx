@@ -141,10 +141,10 @@ export function SourceControlRepository({
   }
 
   return (
-    <div className="min-w-0 shrink-0 px-3 py-1 text-sm">
+    <div className="min-w-0 shrink-0 px-1.5 pt-1.5 text-sm">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={branchTrigger} variant="ghost" className="h-11 max-w-full gap-1.5 px-2 sm:[@media(pointer:fine)]:h-8" aria-label={`Select branch (${currentBranch ?? 'Detached HEAD'})`}>
+          <Button ref={branchTrigger} variant="ghost" size="panel" className="max-w-full" aria-label={`Select branch (${currentBranch ?? 'Detached HEAD'})`}>
             <GitBranch aria-hidden="true" className="size-icon-md shrink-0" />
             <span className="truncate">{currentBranch ?? 'Detached HEAD'}</span>
             <ChevronDown aria-hidden="true" className="size-icon-xs shrink-0" />

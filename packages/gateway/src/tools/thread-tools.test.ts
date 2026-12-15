@@ -1569,13 +1569,13 @@ describe("thread.control tool", () => {
 
       expect(result.ok).toBe(true);
       const data = result.data as {
-        thread: { providerId: string; model: string | null; runtimeMode: string };
+        thread: { providerId: string; model: string | null };
       };
       // The live caller context said codex / gpt-5-codex; it is ignored.
       expect(data.thread.providerId).toBe("jait");
       expect(data.thread.model).toBe("deepseek-v4.1-flash:cloud");
       // Runtime mode is still resolved from context (unchanged behavior).
-      expect(data.thread.runtimeMode).toBe("supervised");
+      expect(data.thread).not.toHaveProperty("runtimeMode");
     } finally {
       sqlite.close();
     }
@@ -1633,13 +1633,13 @@ describe("thread.control tool", () => {
 
       expect(result.ok).toBe(true);
       const data = result.data as {
-        thread: { providerId: string; model: string | null; runtimeMode: string };
+        thread: { providerId: string; model: string | null };
       };
       // User settings said codex and the session said codex/gpt-5-codex: ignored.
       expect(data.thread.providerId).toBe("jait");
       expect(data.thread.model).toBe("deepseek-v4.1-flash:cloud");
       // Runtime mode still comes from session state (unchanged behavior).
-      expect(data.thread.runtimeMode).toBe("supervised");
+      expect(data.thread).not.toHaveProperty("runtimeMode");
     } finally {
       sqlite.close();
     }
@@ -1916,14 +1916,14 @@ describe("thread.control tool", () => {
 
       expect(result.ok).toBe(true);
       const data = result.data as {
-        threads: Array<{ providerId: string; model: string | null; runtimeMode: string }>;
+        threads: Array<{ providerId: string; model: string | null }>;
       };
       expect(data.threads).toHaveLength(2);
       expect(data.threads.every((thread) => thread.providerId === "codex")).toBe(true);
       // The caller context said "gpt-5-codex"; the explicit "gpt-5-mini" wins.
       expect(data.threads.every((thread) => thread.model === "gpt-5-mini")).toBe(true);
       // Runtime mode still follows the caller context (unchanged behavior).
-      expect(data.threads.every((thread) => thread.runtimeMode === "supervised")).toBe(true);
+      expect(data.threads.every((thread) => !("runtimeMode" in thread))).toBe(true);
     } finally {
       sqlite.close();
     }

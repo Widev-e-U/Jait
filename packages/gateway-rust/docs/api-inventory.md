@@ -17,12 +17,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsInbound": 48,
   "wsOutboundCandidates": 107,
   "wsWithoutDirectionalRustReference": 0,
-  "clientPathCandidates": 292,
+  "clientPathCandidates": 286,
   "clientOnlyRoutes": 4,
-  "rustOnlyRoutes": 27,
-  "clientRequestCalls": 462,
-  "clientNonLiteralRequestCalls": 119,
-  "clientReviewedRequestSites": 88,
+  "rustOnlyRoutes": 28,
+  "clientRequestCalls": 451,
+  "clientNonLiteralRequestCalls": 120,
+  "clientReviewedRequestSites": 89,
   "backgroundServices": 39,
   "backgroundServicesMissing": 0,
   "httpRustStatus": {
@@ -268,7 +268,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | GET | `/api/store/skills/:slug` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
 | GET | `/api/surfaces` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | GET | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
-| GET | `/api/team-rooms/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
+| GET | `/api/team-rooms/:id` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/team-chat.ts |
 | GET | `/api/terminals` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | GET | `/api/terminals/:id` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
 | GET | `/api/terminals/shells` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
@@ -321,8 +321,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | PATCH | `/api/skills/:id` | native-tested | native-tested | `tests/binary_skills_discovery.rs::skill_toggle_updates_the_discovered_registry_through_the_binary` | routes/skills.ts |
 | PATCH | `/api/threads/:id` | native-tested | native-tested | `tests/binary_thread_routes.rs::thread_routes_through_the_binary` | routes/threads.ts |
 | PATCH | `/api/voice/state/:sessionId` | native-tested | native-tested | `tests/binary_voice_routes.rs::voice_routes_through_the_binary` | routes/voice.ts |
-| POST | `/api/agent-control/halt` | native-tested | native-tested | `tests/binary_session_routes.rs::agent_control_halt_stops_running_work_through_the_binary` | routes/agent-control.ts |
-| POST | `/api/agent-control/resume` | native-tested | native-tested | `tests/binary_misc_routes.rs::agent_control_halt_and_resume_are_owner_scoped` | routes/agent-control.ts |
+| POST | `/api/agent-control/halt` | native-tested | native-tested | `tests/binary_session_routes.rs::agent_control_halt_stops_running_work_through_the_binary`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/agent-control.ts |
+| POST | `/api/agent-control/resume` | native-tested | native-tested | `tests/binary_misc_routes.rs::agent_control_halt_and_resume_are_owner_scoped`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/agent-control.ts |
 | POST | `/api/agents/:agentId/github-app/installation` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` | routes/agent-github-apps.ts |
 | POST | `/api/agents/:agentId/github-app/manual` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` | routes/agent-github-apps.ts |
 | POST | `/api/agents/:agentId/github-app/setup` | native-tested | native-tested | `tests/binary_agent_github_apps.rs::agent_github_app_routes_and_intake_work_through_the_binary` | routes/agent-github-apps.ts |
@@ -540,8 +540,8 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/sessions/:id/viewed` | native-tested | native-tested | `tests/binary_session_routes.rs::session_sub_routes_are_owned_through_the_binary` | routes/sessions.ts |
 | POST | `/api/skills/:id/install-tool` | native-tested | native-tested | `tests/binary_skills_discovery.rs::skill_tool_install_executes_npm_and_refreshes_bin_cache_through_the_binary` | routes/skills.ts |
 | POST | `/api/store/skills/:slug/install` | native-tested | native-tested | `tests/binary_store_routes.rs::store_routes_work_natively_through_the_binary` | routes/store.ts |
-| POST | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
-| POST | `/api/team-rooms/:id/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages` | routes/team-chat.ts |
+| POST | `/api/team-rooms` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/team-chat.ts |
+| POST | `/api/team-rooms/:id/messages` | native-tested | native-tested | `tests/binary_misc_routes.rs::team_rooms_enforce_thread_ownership_and_persist_messages`, `tests/binary_thread_routes.rs::team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree` | routes/team-chat.ts |
 | POST | `/api/terminals` | native-tested | native-tested | `tests/binary_terminal.rs::explicit_gateway_terminal_is_local_and_remote_ids_are_denied` | routes/terminals.ts |
 | POST | `/api/terminals/:id/execute` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
 | POST | `/api/terminals/:id/resize` | native-tested | native-tested | `tests/binary_terminals_routes.rs::terminal_routes_through_the_binary` | routes/terminals.ts |
@@ -555,7 +555,7 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 | POST | `/api/threads/:id/start` | native-tested | native-tested | `tests/binary_thread_routes.rs::halt_interrupts_running_acp_thread_through_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/steer` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_steer_replaces_a_turn_waiting_for_consent_through_the_binary` | routes/threads.ts |
 | POST | `/api/threads/:id/stop` | native-tested | native-tested | `tests/binary_thread_turns.rs::thread_stop_and_interrupt_match_the_node_contract_through_the_binary` | routes/threads.ts |
-| POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings` | routes/terminals.ts |
+| POST | `/api/tools/execute` | native-tested | native-tested | `tests/binary_tool_policy.rs::direct_execution_tracks_live_disabled_tool_settings`, `tests/binary_thread_routes.rs::team_chat_tool_requires_consent_and_records_only_private_authority` | routes/terminals.ts |
 | POST | `/api/trust/levels/:actionType/reset` | native-tested | native-tested | `tests/binary_move_trust.rs::session_move_trust_and_project_search_through_the_binary` | routes/trust.ts |
 | POST | `/api/update/apply` | native-tested | native-tested | `tests/binary_coverage_100_batch1.rs::gateway_update_apply_stages_validates_and_hands_off_to_systemd_through_the_binary` | routes/update.ts |
 | POST | `/api/update/nodes/:nodeId/apply` | native-tested | native-tested | `tests/binary_ws_messages.rs::node_update_apply_checks_authority_and_correlates_replies_through_the_binary` | routes/update.ts |
@@ -592,22 +592,22 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `primaryLink` (service) — native-tested; Rust keyword hint present; Node: index.ts:188 primaryLink.start, index.ts:1847 primaryLink.start; Rust: main.rs; tests: tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration
 - `emailInboxRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:243 emailService.startInboxRefresh, services/email/service.ts:75 setInterval; Rust: runtime/application.rs; tests: tests/binary_email_refresh.rs::email_inbox_refresh_warms_owner_cache_through_the_binary
 - `projectWatcher` (service) — native-tested; Rust keyword hint present; Node: index.ts:406 projectWatcher.watch; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary
-- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1109 scheduler.start, scheduler/service.ts:305 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
+- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1108 scheduler.start, scheduler/service.ts:305 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:477 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `chatUsageRefresh` (service) — native-tested; Rust keyword hint present; Node: server.ts:324 startChatUsageRefresh, services/chat-usage-refresh.ts:95 setInterval, services/chat-usage-refresh.ts:86 while (!signal?.aborted && batch.immediate()); Rust: runtime/application.rs; tests: tests/binary_chat_session_routes.rs::chat_usage_reports_owner_history_from_retained_context_flow
 - `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:552 personaSelfCheck?.start, services/persona-self-check.ts:102 setInterval; Rust: runtime/application.rs; tests: tests/binary_profiles_and_services.rs::persona_self_check_persists_one_supervised_thread_through_the_binary
 - `teamsCalendarAuthorization` (service) — native-tested; Rust keyword hint present; Node: server.ts:334 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs; tests: tests/binary_profiles_and_services.rs::teams_calendar_denial_through_the_binary
-- `teamChatRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/team-chat.ts:273 service.recover; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `teamChatRecovery` (service) — native-tested; Rust keyword hint present; Node: routes/team-chat.ts:270 service.recover; Rust: runtime/team_chat_mount.rs; tests: tests/binary_thread_routes.rs::gateway_restart_recovers_team_deliveries_before_accepting_requests
 - `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3196 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1110 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1109 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1798 ws.start, ws.ts:312 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
 - `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1819 scheduleDatabaseRetention, services/database-retention-scheduler.ts:13 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
 - `diskJanitor` (service) — native-tested; Rust keyword hint present; Node: index.ts:1821 diskJanitor.start, services/disk-janitor.ts:291 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1825 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:194 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1835 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
-- `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1423 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1380 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1422 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1379 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1816 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
 - `previewBrowserUrlRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:362 setInterval; Rust: runtime/preview_mount.rs; tests: tests/binary_session_routes.rs::managed_preview_live_view_works_through_the_binary
 - `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1852 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -627,7 +627,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1826 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `teamsWebhookListener` (service) — native-tested; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
 - `whatsappConnection` (service) — native-tested; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
-- `threadRestartRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: routes/threads.ts:290 threadService.queueRestartRecovery; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
+- `threadRestartRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: routes/threads.ts:286 threadService.queueRestartRecovery; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
 
 ## Reviewed timers and loops (not services)
 
@@ -637,17 +637,17 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|Connection.scheduleTypingExpiry` — services/messenger-service.ts:854 setTimeout — clears ephemeral typing indicators as they expire while a connection is active
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:578 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4966 setInterval, routes/chat.ts:7240 setInterval, routes/chat.ts:7354 setInterval, routes/chat.ts:7362 setInterval, routes/chat.ts:7450 setInterval, routes/chat.ts:7484 setInterval, routes/chat.ts:7562 setInterval, routes/chat.ts:7578 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:4968 setInterval, routes/chat.ts:7242 setInterval, routes/chat.ts:7356 setInterval, routes/chat.ts:7364 setInterval, routes/chat.ts:7452 setInterval, routes/chat.ts:7486 setInterval, routes/chat.ts:7564 setInterval, routes/chat.ts:7580 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:561 setInterval, routes/mcp-server.ts:686 setInterval — keepalive on one MCP connection
 - `routes/floorplan.ts|registerFloorplanRoutes` — routes/floorplan.ts:354 setInterval — keep-alive pings for one floorplan SSE response, cleared when the request closes
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
 - `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1030 setInterval — poll inside one terminal tool execution
 - `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:363 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5850 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
-- `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:93 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20), routes/team-chat.ts:115 while (!service.isClosed()) — team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service
-- `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:482 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5852 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:90 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20), routes/team-chat.ts:112 while (!service.isClosed()) — team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service
+- `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:473 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:164 for (;;) — startup bind retry, bounded by maxWaitMs
-- `routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages` — routes/threads.ts:561 while (true) — drains one session queue until it is empty
+- `routes/threads.ts|registerThreadRoutes.drainQueuedThreadMessages` — routes/threads.ts:560 while (true) — drains one session queue until it is empty
 - `services/email/connection.ts|discoverMailSettings` — services/email/connection.ts:68 while (true) — reads one HTTP response body
 - `services/email/outlook.ts|OutlookClient.downloadAttachment` — services/email/outlook.ts:399 for (;;) — reads one attachment response body with a size limit and cancellation
 - `services/git-forge.ts|GitHubForge.prFileDiffsViaApi` — services/git-forge.ts:366 while (true) — pages through one pull request request
@@ -722,9 +722,7 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/consent/policy` — GET /api/consent/:id, GET /api/consent/policy — apps/web/src/components/consent/action-card.tsx
 - `/api/consent/tool-approvals` — DELETE /api/consent/tool-approvals, GET /api/consent/:id, GET /api/consent/tool-approvals, POST /api/consent/tool-approvals — apps/web/src/components/settings/ToolApprovalsSettings.tsx
 - `/api/dev-file` — reviewed URL prefix — apps/web/src/lib/version-watchdog.ts
-- `/api/dev-file/{}` — GET /api/dev-file/:encodedPath — apps/web/src/components/chat/dev-preview-panel.tsx
 - `/api/dev-proxy` — reviewed URL prefix — apps/web/src/lib/chat-image-url.ts, apps/web/src/lib/version-watchdog.ts
-- `/api/dev-proxy/{}` — ALL /api/dev-proxy/:port — apps/web/src/components/chat/dev-preview-panel.tsx
 - `/api/email/accounts` — GET /api/email/accounts, POST /api/email/accounts — apps/web/src/lib/email-api.ts
 - `/api/email/accounts/{}` — DELETE /api/email/accounts/:id, PATCH /api/email/accounts/:id — apps/web/src/lib/email-api.ts
 - `/api/email/config` — GET /api/email/config — apps/web/src/lib/email-api.ts
@@ -804,13 +802,9 @@ Lexical `/api/` references from web, desktop, CLI and API-client source may incl
 - `/api/preview/devtools` — POST /api/preview/devtools — apps/web/src/components/remote/browser-tools-panel.tsx
 - `/api/preview/devtools/{}` — DELETE /api/preview/devtools/:grantId — apps/web/src/components/remote/browser-tools-panel.tsx
 - `/api/preview/history` — POST /api/preview/history — apps/web/src/components/remote/browser-address-bar.tsx
-- `/api/preview/inspect/{}` — GET /api/preview/inspect/:sessionId — apps/web/src/components/project/project-panel.tsx
-- `/api/preview/restart` — POST /api/preview/restart — apps/web/src/components/chat/chat-browser-view.tsx, apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
-- `/api/preview/screenshot/{}` — GET /api/preview/screenshot/:sessionId — apps/web/src/components/chat/dev-preview-panel.tsx
-- `/api/preview/session/{}` — GET /api/preview/session/:sessionId — apps/web/src/components/chat/chat-browser-view.tsx, apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx, apps/web/src/components/remote/browser-address-bar.tsx
-- `/api/preview/share` — POST /api/preview/share — apps/web/src/components/chat/chat-browser-view.tsx, apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
-- `/api/preview/start` — POST /api/preview/start — apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
-- `/api/preview/stop` — POST /api/preview/stop — apps/web/src/components/chat/dev-preview-panel.tsx, apps/web/src/components/project/project-panel.tsx
+- `/api/preview/restart` — POST /api/preview/restart — apps/web/src/components/chat/chat-browser-view.tsx
+- `/api/preview/session/{}` — GET /api/preview/session/:sessionId — apps/web/src/components/chat/chat-browser-view.tsx, apps/web/src/components/remote/browser-address-bar.tsx
+- `/api/preview/share` — POST /api/preview/share — apps/web/src/components/chat/chat-browser-view.tsx
 - `/api/project/{}` — GET /api/project/backup, GET /api/project/download, GET /api/project/info, GET /api/project/list, GET /api/project/read, GET /api/project/search, GET /api/project/stat, POST /api/project/apply-diff, POST /api/project/create-directory, POST /api/project/create-file, POST /api/project/delete, POST /api/project/move, POST /api/project/open, POST /api/project/rename, POST /api/project/reveal, POST /api/project/undo, POST /api/project/undo-all, POST /api/project/write — apps/web/src/components/project/project-panel.tsx
 - `/api/project/apply-diff` — POST /api/project/apply-diff — apps/web/src/hooks/useChat.ts, apps/web/src/hooks/useProjectFileActions.ts
 - `/api/project/backup` — GET /api/project/backup — apps/web/src/components/project/project-panel.tsx, apps/web/src/hooks/useProjectFileActions.ts
@@ -1021,6 +1015,7 @@ Each request call (fetch, apiFetch, request, this.request, getJson) whose path i
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.browserNotificationImage` (1) — fetch(getApiUrl() + '/api/messenger/notification-image'): a literal /api path, concatenated rather than templated, so POST /api/messenger/notification-image is read from this file
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.connect` (1) — request() empty suffix: the /api/messenger root
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.disconnect` (1) — request() empty suffix: the /api/messenger root
+- `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.react` (1) — request() posts reaction toggles to '/command' under /api/messenger
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshRemote` (1) — request() query suffix under /api/messenger
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.refreshSearch` (1) — request() suffix '/search?query=' under /api/messenger
 - `apps/web/src/lib/messenger/gateway-store.ts|GatewayMessengerStore.remove` (1) — request() suffix '/command' under /api/messenger

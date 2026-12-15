@@ -1,16 +1,16 @@
 //! Stored team handoff permissions used by thread admission and settings.
 use rusqlite::{Connection, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum RuntimeMode {
     Supervised,
     FullAccess,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ThreadHandoff {
     runtime_mode: RuntimeMode,
@@ -25,6 +25,52 @@ pub(crate) enum StoredRuntimeMode {
 }
 
 impl ThreadHandoff {
+    /// A relay inherits the original consent session and can only narrow its scope.
+    pub(crate) fn relay(
+        full_access: bool,
+        allowed_tools: Option<Vec<String>>,
+        source: &str,
+        prior: Option<Self>,
+    ) -> Self {
+        let mut grant = Self {
+            runtime_mode: if full_access {
+                RuntimeMode::FullAccess
+            } else {
+                RuntimeMode::Supervised
+            },
+            allowed_tools,
+            consent_session_id: source.to_owned(),
+        };
+        if let Some(earlier) = prior {
+            grant
+                .consent_session_id
+                .clone_from(&earlier.consent_session_id);
+            grant.restrict_with(earlier);
+        }
+        grant
+    }
+
+    /// Keep authorization off the public message type. Never rewrite a grant on retry.
+    pub(crate) fn store(
+        &self,
+        db: &Connection,
+        owner: &str,
+        room: &str,
+        message: &str,
+    ) -> rusqlite::Result<()> {
+        let data = serde_json::to_string(self).map_err(invalid_message)?;
+        let written = db.execute(
+            "UPDATE team_room_messages SET data=json_set(data,'$.handoffAuthority',json(?3))
+             WHERE id=?1 AND room_id=?2 AND json_type(data,'$.handoffAuthority') IS NULL
+             AND EXISTS (SELECT 1 FROM team_rooms r WHERE r.id=?2 AND r.user_id=?4)",
+            params![message, room, data, owner],
+        )?;
+        if written != 1 {
+            return Err(rusqlite::Error::StatementChangedRows(written));
+        }
+        Ok(())
+    }
+
     pub(crate) fn requires_supervision(&self) -> bool {
         matches!(self.runtime_mode, RuntimeMode::Supervised)
     }

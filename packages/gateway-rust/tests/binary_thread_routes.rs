@@ -83,6 +83,65 @@ impl Drop for Gateway {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
+#[test]
+fn gateway_restart_recovers_team_deliveries_before_accepting_requests() {
+    let mut gateway = Gateway::start();
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let path = gateway.directory.join("gateway.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "INSERT INTO team_rooms VALUES ('room', 'owner', 'agent', '{}');
+         INSERT INTO team_room_messages VALUES ('message', 'room', 'key', '{}');
+         INSERT INTO agent_threads (id, user_id, title, provider_id, status, created_at, updated_at) VALUES
+           ('work', 'owner', 'In flight', 'jait', 'running', '2026-01-01', '2026-01-01'),
+           ('manual', 'owner', 'Manual', 'jait', 'interrupted', '2026-01-01', '2026-01-01'),
+           ('foreign', 'other', 'Private', 'jait', 'running', '2026-01-01', '2026-01-01');
+         INSERT INTO team_room_deliveries VALUES
+           ('auto', 'room', 'message', 'agent', 'work', 'running', 'stale'),
+           ('lost', 'room', 'message', 'agent', 'gone', 'running', NULL),
+           ('manual', 'room', 'message', 'agent', 'manual', 'running', NULL),
+           ('foreign', 'room', 'message', 'agent', 'foreign', 'running', NULL),
+           ('stopped', 'room', 'message', 'agent', 'work', 'cancelled', 'Stopped'),
+           ('next', 'room', 'message', 'agent', 'work', 'queued', NULL);",
+    ).unwrap();
+    drop(db);
+    // Check once at readiness and again after a second restart. Never requeue
+    // a delivery whose thread recovery is already responsible for the turn.
+    for boot in 0..2 {
+        if boot == 1 {
+            gateway.child.kill().unwrap();
+            gateway.child.wait().unwrap();
+        }
+        (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let read = |id: &str| -> (String, Option<String>) {
+            db.query_row(
+                "SELECT status, error FROM team_room_deliveries WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(read("auto"), ("delivered".into(), None));
+        for id in ["manual", "lost", "foreign"] {
+            assert_eq!(
+                read(id),
+                (
+                    "interrupted".into(),
+                    Some("Gateway restarted. Review the work chat before retrying.".into())
+                ),
+                "{id}"
+            );
+        }
+        assert_eq!(read("next"), ("queued".into(), None));
+        assert_eq!(
+            read("stopped"),
+            ("cancelled".into(), Some("Stopped".into()))
+        );
+    }
+}
+
 #[tokio::test]
 async fn gateway_restart_reconciles_interrupted_thread_runtime() {
     let mut gateway = Gateway::start();
@@ -1376,4 +1435,1101 @@ async fn thread_transcript_pages_and_owner_tool_details_through_the_binary() {
         assert_eq!(response.status(), 404);
         assert_eq!(response.json::<Value>().await.unwrap()["error"], message);
     }
+}
+
+#[tokio::test]
+async fn team_room_delivery_waits_for_resume_and_runs_once_in_its_own_worktree() {
+    // The operator adapter only speaks to this fixture, with no external provider or credentials.
+    let gateway = Gateway::start_with_acp(Some(
+        r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"method":"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"team-fixture"}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> "$HOME/team-prompts"
+      pwd > "$HOME/team-worktree"
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"team-fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The fixture checked the project."}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *) if [ -n "$id" ]; then printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; fi ;;
+  esac
+done"#,
+    ));
+    let root = gateway.directory.join("demo");
+    std::fs::create_dir(&root).unwrap();
+    for args in [
+        vec!["init", "-q", "--initial-branch=main"],
+        vec!["commit", "--allow-empty", "-qm", "fixture"],
+    ] {
+        assert!(
+            Command::new("git")
+                .current_dir(&root)
+                .args([
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "commit.gpgSign=false"
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let owner: Value = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(token).json(&body);
+    client
+        .patch(url("auth/settings"))
+        .bearer_auth(token)
+        .json(&json!({"api_keys":{"JAIT_CHAT_PROVIDER":"acp"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client.put(url("persona-agents/worker")).bearer_auth(token).json(&json!({
+        "name":"Keeper","persona":"Review the assigned project","avatar":"Nova","providerId":"jait",
+        "paused":false,"requiresApproval":false,"skillIds":[],"repositoryIds":[],"allowedTools":[],
+        "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":[]
+    })).send().await.unwrap().error_for_status().unwrap();
+    let project: Value = post(
+        "projects",
+        json!({"title":"Delivery test","rootPath":root,"nodeId":"gateway"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let session: Value = post(
+        "sessions",
+        json!({"projectId":project["id"],"projectPath":root}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let room: Value = post(
+        "team-rooms",
+        json!({"agentId":"worker","sourceSessionId":session["id"]}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let endpoint = format!("team-rooms/{}", room["room"]["id"].as_str().unwrap());
+    let room_state = || async {
+        client
+            .get(url(&endpoint))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    post("agent-control/halt", json!({"reason":"test"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let request = json!({"content":"Review the project fixture.","kind":"assignment","recipientIds":["worker"],"clientKey":"only-once"});
+    let send = || post(&format!("{endpoint}/messages"), request.clone()).send();
+    // Fail the last write, after the room message and thread were inserted.
+    // The failed request must be retryable with the original client key.
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_delivery BEFORE INSERT ON team_room_deliveries BEGIN SELECT RAISE(FAIL,'fixture'); END;").unwrap();
+    assert_eq!(send().await.unwrap().status(), 500);
+    for table in [
+        "team_room_messages",
+        "agent_threads",
+        "team_room_deliveries",
+    ] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{table}"
+        );
+    }
+    db.execute_batch("DROP TRIGGER reject_delivery").unwrap();
+    drop(db);
+    for _ in 0..2 {
+        send().await.unwrap().error_for_status().unwrap();
+    }
+    let pending = room_state().await;
+    assert_eq!(pending["deliveries"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["deliveries"][0]["status"], "queued");
+    let prompts = gateway.directory.join("team-prompts");
+    assert!(!prompts.exists());
+    assert_eq!(
+        std::fs::read_dir(root.join(".git/refs/heads"))
+            .unwrap()
+            .count(),
+        1
+    );
+    post("agent-control/resume", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let data = room_state().await;
+            if !matches!(
+                data["deliveries"][0]["status"].as_str(),
+                Some("queued" | "running")
+            ) {
+                break data;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("resumed delivery should settle");
+    assert_eq!(done["deliveries"][0]["status"], "completed", "{done}");
+    let thread = &done["deliveries"][0]["threadId"];
+    let messages = done["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1]["kind"], "result");
+    assert_eq!(messages[1]["parentMessageId"], messages[0]["id"]);
+    assert_eq!(&messages[1]["sender"]["sourceSessionId"], thread);
+    assert_eq!(messages[1]["content"], "The fixture checked the project.");
+    let prompt = std::fs::read_to_string(prompts).unwrap();
+    assert_eq!(prompt.lines().count(), 1);
+    assert!(prompt.contains("Review the project fixture.") && prompt.contains("Keeper"));
+    assert!(prompt.contains("Review the assigned project"));
+    let cwd = std::fs::read_to_string(gateway.directory.join("team-worktree")).unwrap();
+    let cwd = Path::new(cwd.trim_end());
+    assert_ne!(cwd, root);
+    assert_eq!(cwd.parent(), Some(gateway.directory.as_path()));
+    assert!(cwd.join(".git").is_file());
+}
+
+async fn team_tools_fixture(gateway: &Gateway, tools: Value) -> (reqwest::Client, String, Value) {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let owner: Value = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = owner["access_token"].as_str().unwrap();
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(token).json(&body);
+    let get = |path: &str| client.get(url(path)).bearer_auth(token);
+    let registry: Value = get("tools")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        registry["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "team.chat")
+    );
+    client.put(url("persona-agents/worker")).bearer_auth(token).json(&json!({
+        "name":"Keeper","persona":"Review the assigned project","avatar":"Nova","providerId":"jait",
+        "paused":false,"requiresApproval":false,"skillIds":[],"repositoryIds":[],"allowedTools":tools,
+        "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":[]
+    })).send().await.unwrap().error_for_status().unwrap();
+    let project: Value = post(
+        "projects",
+        json!({"title":"Tool test","rootPath":gateway.directory,"nodeId":"gateway"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let session: Value = post(
+        "sessions",
+        json!({"projectId":project["id"],"projectPath":gateway.directory}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    (client, token.to_owned(), session)
+}
+
+#[tokio::test]
+async fn team_chat_tool_requires_consent_and_records_only_private_authority() {
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let token = token.as_str();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(token).json(&body);
+    let get = |path: &str| client.get(url(path)).bearer_auth(token);
+    let room: Value = post(
+        "team-rooms",
+        json!({"agentId":"worker","sourceSessionId":session["id"]}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let room_id = room["room"]["id"].as_str().unwrap();
+    let endpoint = format!("team-rooms/{room_id}");
+    for decision in ["reject", "approve"] {
+        let pending=post("tools/execute",json!({"tool":"team.chat","sessionId":session["id"],"input":{
+            "action":"send","roomId":room_id,"content":"Private fixture note.","recipientIds":[],"clientKey":"note-1"
+        }})).send();
+        let answer = async {
+            let request = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let value: Value = get("consent/pending")
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    let requests = value["requests"].as_array().unwrap();
+                    if !requests.is_empty() {
+                        assert_eq!(requests.len(), 1);
+                        break requests[0].clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            })
+            .await
+            .expect("expected an approval request for the team tool");
+            assert_eq!(request["toolName"], "team.chat");
+            assert_eq!(request["sessionId"], session["id"]);
+            let before: Value = get(&endpoint)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(before["messages"], json!([]));
+            post(
+                &format!("consent/{}/{decision}", request["id"].as_str().unwrap()),
+                json!({}),
+            )
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        };
+        let (response, ()) = tokio::join!(pending, answer);
+        let result: Value = response
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], decision == "approve", "{result}");
+        if decision == "approve" {
+            assert_eq!(
+                result["data"]["message"]["sender"]["sourceSessionId"],
+                session["id"]
+            );
+            assert_eq!(
+                result["data"]["destinationLinks"][0]["href"],
+                format!("/?panel=team-chats&teamRoom={room_id}")
+            );
+            assert_eq!(result["data"]["deliveries"], json!([]));
+            assert!(!result.to_string().contains("handoffAuthority"));
+        }
+    }
+    let room: Value = get(&endpoint)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(room["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(room["messages"][0]["content"], "Private fixture note.");
+    assert!(!room.to_string().contains("handoffAuthority"));
+    let db = rusqlite::Connection::open_with_flags(
+        gateway.directory.join("gateway.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let stored: String = db
+        .query_row(
+            "SELECT data FROM team_room_messages WHERE room_id=?1",
+            [room_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(
+        stored["handoffAuthority"]["consentSessionId"],
+        session["id"]
+    );
+    assert_eq!(stored["handoffAuthority"]["runtimeMode"], "supervised");
+}
+
+async fn recorded_model() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (captured, requests) = tokio::sync::mpsc::unbounded_channel();
+    let endpoint = axum::Router::new().route("/v1/chat/completions",axum::routing::post(move |axum::Json(body):axum::Json<Value>| {
+        let captured=captured.clone();
+        async move {
+            // A completed chat also requests a non-streaming phone summary.
+            // Answer it independently so a duplicate chat turn still fails the test.
+            if body["stream"]==false && body["messages"][0]["content"].as_str().is_some_and(|s|s.starts_with("You write a one-line phone notification")) {
+                assert!(body.get("tools").is_none());
+                return ([("content-type","application/json")],json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]}).to_string());
+            }
+            let _=captured.send(body);
+            let delta=json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
+            ([("content-type","text/event-stream")],format!("data: {delta}\n\ndata: [DONE]\n\n"))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+    (base, requests, model)
+}
+
+#[tokio::test]
+async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat() {
+    let (base, mut requests, model) = recorded_model().await;
+    let mut gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings",gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let path = gateway.directory.join("gateway.sqlite");
+    let history = |mode: &str| {
+        Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+            .env_clear()
+            .env("HOME", &gateway.directory)
+            .env("JAIT_RUST_DB", &path)
+            .arg(mode)
+            .output()
+            .unwrap()
+    };
+    // A runtime currently owns this database. Both operations must refuse.
+    for mode in ["--check-node-history", "--import-node-history"] {
+        assert!(!history(mode).status.success());
+    }
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at)
+            VALUES('old-human',?1,'user','First request','2024-01-01T00:00:00Z'),
+            ('old-card',?1,'assistant','Previous answer','2024-01-01T00:00:01Z'),
+            ('old-notice',?1,'system','Display only notice','2024-01-01T00:00:02Z')",
+            [id],
+        )
+        .unwrap();
+        db.execute("UPDATE messages SET tool_calls=? WHERE id='old-card'",
+            [json!([{"tool":"file.read","callId":"prior-call","args":{"path":"missing.txt"},"ok":true,"output":"historical tool response"}]).to_string()]).unwrap();
+    }
+    let report = |mode: &str| {
+        let result = history(mode);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(!stdout.contains("First request"));
+        serde_json::from_str::<Value>(&stdout).unwrap()
+    };
+    let check = report("--check-node-history");
+    assert_eq!(check["messages"], 3);
+    assert_eq!(check["applied"], false);
+    assert_eq!(report("--import-node-history")["sessions"], 1);
+    assert_eq!(report("--import-node-history")["alreadyNative"], 1);
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+    let response = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"sessionId":id,"content":"Continue this chat."}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(response.contains("Direct answer"), "{response}");
+    let captured = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let sent = captured["messages"].to_string();
+    for text in [
+        "First request",
+        "Previous answer",
+        "historical tool response",
+        "Continue this chat.",
+    ] {
+        assert!(sent.contains(text), "missing {text}");
+    }
+    assert!(!sent.contains("Display only notice"));
+    assert!(requests.try_recv().is_err());
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE session_id=?1 AND id IN ('old-human','old-card','old-notice')",[id],|r|r.get::<_,i64>(0)).unwrap(),3);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE session_id=?1 AND content='Direct answer'",
+            [id],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    model.abort();
+}
+
+#[tokio::test]
+async fn agent_outgoing_approval_tracks_the_stored_agent_and_never_batches() {
+    let gateway = Gateway::start();
+    let (client, token, _) = team_tools_fixture(&gateway, json!([])).await;
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(&token).json(&body);
+    let target = post("persona-agents/worker/chat", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session = target["sessionId"].as_str().unwrap();
+    // A literal argument exercises the publication classifier without any
+    // remote command, even if a future regression bypasses consent.
+    let command = "printf '%s' 'git push fixture'";
+    let pending = post(
+        "tools/execute",
+        json!({"sessionId":session,"tool":"terminal.run","input":{"command":command}}),
+    )
+    .send();
+    let reject = async {
+        let prompt = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let queue = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(first) = queue["requests"].get(0) {
+                    break first.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .expect("agent publications require individual review");
+        assert_eq!(prompt["sessionId"], session);
+        assert_eq!(prompt["toolName"], "terminal.run");
+        assert_eq!(prompt["individualApproval"], true, "{prompt}");
+        assert_eq!(prompt["risk"], "high");
+        assert_eq!(prompt["preview"]["command"], command);
+        assert_ne!(prompt["canApproveForever"], true);
+        post(
+            &format!("consent/{}/reject", prompt["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    };
+    let (response, ()) = tokio::join!(pending, reject);
+    let result = response
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["data"]["consentRejected"], true, "{result}");
+}
+
+#[tokio::test]
+async fn mcp_uses_interactive_services_and_rechecks_personal_chat_location() {
+    let gateway = Gateway::start();
+    let (client, token, project_chat) = team_tools_fixture(&gateway, json!([])).await;
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(&token).json(&body);
+    let call = |chat: &Value, name: &str, args: Value| {
+        client.post(format!("{}/mcp",gateway.base)).bearer_auth(&token)
+            .header("x-jait-session-id", chat["id"].as_str().unwrap())
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}))
+    };
+    let result = |rpc: Value| {
+        assert_eq!(rpc["result"]["isError"], false, "{rpc}");
+        serde_json::from_str::<Value>(rpc["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap()
+    };
+    #[cfg(unix)]
+    {
+        let rpc = call(&project_chat, "browser_workflow_list", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let rows = result(rpc);
+        assert_eq!(rows["message"], "Saved browser workflows", "{rows}");
+        assert_eq!(rows["data"], json!([]));
+    }
+    let pending = call(&project_chat, "team_chat", json!({"action":"list"})).send();
+    let authorize = async {
+        let request = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let pending = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(request) = pending["requests"].get(0) {
+                    break request.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .expect("team.chat requires approval through MCP");
+        assert_eq!(request["toolName"], "team.chat");
+        assert_eq!(request["sessionId"], project_chat["id"]);
+        post(
+            &format!("consent/{}/approve", request["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    };
+    let (rpc, ()) = tokio::join!(pending, authorize);
+    let rooms = result(
+        rpc.unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap(),
+    );
+    assert_eq!(rooms["data"]["rooms"], json!([]), "{rooms}");
+
+    let chat = post("sessions", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(chat["projectId"].is_null());
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    for node in [json!("other-device"), json!(false), json!("gateway")] {
+        let metadata = json!({"chat":{"nodeId":node}});
+        assert_eq!(
+            db.execute(
+                "UPDATE sessions SET metadata=?1 WHERE id=?2",
+                rusqlite::params![metadata.to_string(), chat["id"].as_str().unwrap()]
+            )
+            .unwrap(),
+            1
+        );
+        let remote = node != "gateway";
+        let response = post(
+            "tools/execute",
+            json!({"tool":"chat.attachment.list","sessionId":chat["id"],"input":{}}),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), if remote { 503 } else { 200 });
+        let rpc = call(&chat, "chat_attachment_list", json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(rpc["result"]["isError"], remote, "{rpc}");
+        if remote {
+            assert!(
+                rpc.to_string()
+                    .contains("Project execution node is not available"),
+                "{rpc}"
+            );
+            let denied = post(
+                "chat",
+                json!({"sessionId":chat["id"],"content":"must stay remote"}),
+            )
+            .send()
+            .await
+            .unwrap();
+            assert_eq!(denied.status(), 503);
+            assert_eq!(
+                denied.json::<Value>().await.unwrap()["error"],
+                "REMOTE_NODE_UNAVAILABLE"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_session() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let (base, mut requests, model) = recorded_model().await;
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    client.patch(url("auth/settings")).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let bytes = format!("{}🍏 needle", "x".repeat(4096)).into_bytes();
+    let file =
+        json!({"name":"../../report.CSV","mimeType":"text/csv","data":STANDARD.encode(&bytes)});
+    let image =
+        json!({"name":"test.png","mimeType":"image/png","data":"data:image/png;base64,AQID"});
+    let post = |path: &str, v: Value| client.post(url(path)).bearer_auth(&token).json(&v);
+    let response=post("chat",json!({
+        "sessionId":id,"content":"Only describe my upload.","clientMessageId":"user-12345678",
+        "attachments":[file,image],"displaySegments":[
+            {"type":"text","text":"Only describe my upload."},
+            {"type":"attachment","name":file["name"],"mimeType":file["mimeType"],"data":file["data"]}
+        ]
+    })).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+    assert!(response.contains("Direct answer"), "{response}");
+    assert!(!response.contains(file["data"].as_str().unwrap()));
+    let sent = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let parts = sent["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_array()
+        .unwrap();
+    assert_eq!(parts.len(), 3);
+    assert!(
+        parts[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("chat.attachment.read")
+    );
+    assert!(!parts[1]["text"].as_str().unwrap().contains("needle"));
+    assert_eq!(parts[2]["image_url"]["url"], image["data"]);
+    let tool = |session_id: &str, name: &str, input: Value| {
+        post(
+            "tools/execute",
+            json!({"tool":name,"sessionId":session_id,"input":input}),
+        )
+    };
+    let list = tool(id, "chat.attachment.list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(list["ok"], true, "{list}");
+    let files = list["data"]["attachments"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[0],
+        json!({"name":file["name"],"mimeType":"text/csv","messageId":"user-12345678","index":1})
+    );
+    let key = json!({"messageId":"user-12345678","index":1});
+    let mut args = key.clone();
+    args["query"] = json!("needle");
+    let page = tool(id, "chat.attachment.read", args.clone())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(page["data"]["offset"], 4099, "{page}");
+    assert_eq!(page["data"]["content"], "needle");
+    let rpc=client.post(format!("{}/mcp",gateway.base)).bearer_auth(&token).header("x-jait-session-id",id)
+        .json(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"chat_attachment_read","arguments":args}}))
+        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    assert_eq!(rpc["result"]["isError"], false, "{rpc}");
+    assert!(rpc["result"]["content"].to_string().contains("needle"));
+    let other = post(
+        "sessions",
+        json!({"projectId":session["projectId"],"projectPath":gateway.directory}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    let foreign = tool(
+        other["id"].as_str().unwrap(),
+        "chat.attachment.read",
+        key.clone(),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(foreign["ok"], false);
+    assert!(!foreign.to_string().contains("needle"));
+    let pending = tool(id, "chat.attachment.save", key).send();
+    let authorize = async {
+        let prompt = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let requests = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(p) = requests["requests"]
+                    .as_array()
+                    .and_then(|items| items.first())
+                {
+                    break p.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(35)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(prompt["sessionId"], id);
+        assert_eq!(prompt["toolName"], "chat.attachment.save");
+        assert!(
+            !gateway
+                .directory
+                .join(".jait/artifacts/chat-attachments")
+                .exists()
+        );
+        post(
+            &format!("consent/{}/approve", prompt["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    };
+    let (saved, ()) = tokio::join!(pending, authorize);
+    let saved = saved
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved["ok"], true, "{saved}");
+    let path = Path::new(saved["data"]["path"].as_str().unwrap());
+    assert_eq!(
+        path.parent(),
+        Some(
+            gateway
+                .directory
+                .join(".jait/artifacts/chat-attachments")
+                .as_path()
+        )
+    );
+    assert_eq!(path.extension().unwrap(), "CSV");
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(!gateway.directory.join("report.CSV").exists());
+    model.abort();
+}
+
+#[tokio::test]
+async fn team_chat_solo_relay_uses_private_profile_session_and_only_permitted_tools() {
+    let (base, mut requests, model) = recorded_model().await;
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!(["file.read"])).await;
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    client.patch(url("auth/settings")).bearer_auth(&token).json(&json!({"api_keys":{"OPENAI_API_KEY":"test-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"})).send().await.unwrap().error_for_status().unwrap();
+    let db = rusqlite::Connection::open_with_flags(
+        gateway.directory.join("gateway.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let pending=client.post(url("tools/execute")).bearer_auth(&token).json(&json!({"tool":"team.chat","sessionId":session["id"],"input":{"action":"send","agentId":"worker","content":"Read the private note."}})).send();
+    let authorize = async {
+        let request = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let list: Value = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(item) = list["requests"].get(0) {
+                    break item.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(request["toolName"], "team.chat");
+        assert_eq!(request["sessionId"], session["id"]);
+        assert_eq!(db.query_row("SELECT count(*) FROM sessions WHERE json_extract(metadata,'$.chatPersonaAgentId')='worker'",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        client
+            .post(url(&format!(
+                "consent/{}/approve",
+                request["id"].as_str().unwrap()
+            )))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    };
+    let (response, ()) = tokio::join!(pending, authorize);
+    let result: Value = response
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let target = result["data"]["sessionId"].as_str().unwrap();
+    assert_ne!(session["id"], target);
+    assert_eq!(
+        result["data"]["destinationLinks"][0]["href"],
+        format!("/chat?sessionId={target}")
+    );
+    assert!(!result.to_string().contains("consentSessionId"));
+    let sent = tokio::time::timeout(Duration::from_secs(10), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent["model"], "fixture-model");
+    assert!(
+        sent["messages"]
+            .to_string()
+            .contains("Read the private note.")
+    );
+    let names = sent["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["file_read"]);
+    tokio::time::timeout(Duration::from_secs(8),async {
+        while !db.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND role='assistant' AND content LIKE '%Direct answer%')",[target],|row|row.get::<_,bool>(0)).unwrap(){tokio::time::sleep(Duration::from_millis(25)).await;}
+    }).await.expect("direct answer persisted in profile chat");
+    for table in ["team_rooms", "agent_threads", "team_room_deliveries"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    assert!(requests.try_recv().is_err());
+    model.abort();
+}
+
+#[tokio::test]
+async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
+    let gateway = Gateway::start();
+    let (client, token, source) = team_tools_fixture(&gateway, json!([])).await;
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let post = |path: &str, body: Value| client.post(url(path)).bearer_auth(&token).json(&body);
+    let notify = |session: &Value, body: &str| {
+        post(
+            "tools/execute",
+            json!({"sessionId":session,"tool":"user.notify","input":{"message":body,"completion":true}}),
+        )
+    };
+    let read = |r: reqwest::RequestBuilder| async move {
+        r.send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let ordinary = read(notify(&source["id"], "unbound")).await;
+    assert_eq!(ordinary["ok"], false, "{ordinary}");
+    let target = read(post("persona-agents/worker/chat", json!({}))).await;
+    let target = &target["sessionId"];
+    let session = target.as_str().unwrap();
+    let here = read(notify(target, "already here")).await;
+    assert_eq!(here["ok"], true, "{here}");
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.execute("INSERT INTO agent_threads(id,user_id,session_id,persona_agent_id,title,provider_id,status,created_at,updated_at) SELECT 'notify',user_id,id,'worker','Fixture','jait','running','now','now' FROM sessions WHERE id=?1",[source["id"].as_str().unwrap()]).unwrap();
+    db.execute("INSERT INTO agent_thread_activities(id,thread_id,kind,summary,payload,created_at) VALUES('start','notify','message','first',json_object('role','user'),'fixture')",[]).unwrap();
+    let mut stream = client
+        .get(url(&format!("sessions/{session}/events")))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let result = read(notify(&source["id"], "The test report is ready.")).await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["data"]["id"], "thread-complete:notify:fixture");
+    assert_eq!(
+        result["data"]["destinationLinks"][0]["href"],
+        format!("/chat?sessionId={session}")
+    );
+    let reply = tokio::time::timeout(Duration::from_secs(8), async {
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = stream
+                .chunk()
+                .await
+                .unwrap()
+                .expect("reply stream ended early");
+            bytes.extend_from_slice(&chunk);
+            assert!(bytes.len() < 64 * 1024);
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                if let Some(data) = line.strip_prefix("data: ")
+                    && let Ok(value) = serde_json::from_str::<Value>(data)
+                    && value["type"] == "invited_reply"
+                {
+                    return value;
+                }
+            }
+        }
+    })
+    .await
+    .expect("live agent reply");
+    assert_eq!(reply["persona"]["sourceThreadId"], "notify");
+    assert_eq!(reply["content"], "The test report is ready.");
+    let retry = read(notify(&source["id"], "A different retry.")).await;
+    assert_eq!(retry["data"]["id"], result["data"]["id"]);
+    let stored: (i64, String) = db
+        .query_row(
+            "SELECT count(*),max(content) FROM messages WHERE session_id=?1",
+            [session],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(stored, (1, "The test report is ready.".to_owned()));
 }

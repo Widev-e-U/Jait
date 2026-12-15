@@ -183,6 +183,31 @@ fn acquire_database_owner(path: &std::path::Path) -> Result<Arc<DatabaseOwner>, 
     }
 }
 
+/// Explicit, offline conversion of a stopped Node database. Neither mode
+/// starts any gateway, runs migrations, opens providers, or creates a database.
+pub fn node_history(
+    path: &std::path::Path,
+    apply: bool,
+) -> Result<serde_json::Value, ApplicationError> {
+    if !path.is_absolute() || !path.symlink_metadata()?.is_file() {
+        return Err("JAIT_RUST_DB must name an existing absolute database file".into());
+    }
+    let _owner = acquire_database_owner(path)?;
+    #[cfg(any(target_os = "linux", windows))]
+    ensure_node_orchestration_stopped(path)?;
+    let access = if apply {
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let mut db = rusqlite::Connection::open_with_flags(
+        path,
+        access | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
+    super::chat_history_import::run(&mut db, apply)
+}
+
 // The Node gateway uses a separate plan-worker lease. This protects the handoff
 // before Rust migrations and recovery under the database lock. Running both
 // gateways against the same database remains unsupported.
@@ -1059,6 +1084,12 @@ impl Application {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             crate::services::thread_recovery::queue_restart_recovery(&mut database, &now)
                 .map_err(|error| format!("Thread startup recovery failed: {error}"))?;
+            // Run before either the execution worker or new team posts can claim a delivery.
+            super::team_chat_mount::recover_deliveries(&mut database)
+                .map_err(|error| format!("Team chat startup recovery failed: {error}"))?;
+            #[cfg(unix)]
+            super::browser_workflows::recover(&mut database,&now)
+                .map_err(|error|format!("Browser workflow startup recovery failed: {error}"))?;
             crate::services::plan_runs::PlanRunStore(&database)
                 .recover_interrupted(&now)
                 .map_err(|error| format!("Plan run startup recovery failed: {error}"))?;
@@ -1081,7 +1112,8 @@ impl Application {
             crate::services::calendar::native_transport().map_err(ApplicationError::from)?,
         ));
         let profile_store = crate::services::browser_profiles::BrowserProfiles::new(&state_dir);
-        let browser_tools = super::browser_tools::BrowserTools::new(profile_store.clone());
+        let browser_tools =
+            super::browser_tools::BrowserTools::new(profile_store.clone(), auth.worker());
         let calendar_tools = Arc::new(crate::tools::calendar::CalendarTools::new(calendar.clone()));
         auth.auth_origin = config
             .auth_origin
@@ -1367,6 +1399,7 @@ impl Application {
             None,
         );
         // The settings factory needs the opened auth state, so it is built here on request.
+        let team_tools = super::team_chat_mount::TeamTools::new(auth.worker());
         let acp_mcp = super::acp_mcp::Grants::default();
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
@@ -1384,6 +1417,7 @@ impl Application {
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
+                .with_team_tools(team_tools.clone())
                 .with_saved_loops(
                     repository_events.clone(),
                     {
@@ -1462,6 +1496,7 @@ impl Application {
                             state_dir.clone(),
                         ));
                     }
+                    chat.team_wake = team_tools.wake.clone();
                     chat.turn_skills = turn_skills.clone();
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
@@ -1701,6 +1736,13 @@ impl Application {
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
+        let interactive_tools = super::tools_mount::InteractiveTools {
+            messenger: messenger_bridge.clone(),
+            calendar: calendar_tools.clone(),
+            browser_tools: browser_tools.clone(),
+            team_tools: team_tools.clone(),
+            chat_terminals: chat_terminals.clone(),
+        };
         let router = Router::new()
             .route("/health", get(application_health))
             .with_state((auth.clone(), health))
@@ -1712,10 +1754,7 @@ impl Application {
                 consent.clone(),
                 config.project_root.clone(),
                 ws_hub.clone(),
-                messenger_bridge.clone(),
-                calendar_tools.clone(),
-                browser_tools.clone(),
-                chat_terminals.clone(),
+                interactive_tools.clone(),
             ))
             .merge(projects.router())
             .merge(project_collection.router())
@@ -1800,7 +1839,10 @@ impl Application {
                 consent: Some(consent.clone()),
             }.router())
             .merge(meeting_routes.router())
-            .merge(super::team_chat_mount::TeamChatRoutes { auth: auth.clone() }.router())
+            .merge(super::team_chat_mount::TeamChatRoutes {
+                auth: auth.clone(),
+                wake: chat.as_ref().map(|chat| chat.team_wake.clone()),
+            }.router())
             .merge(
                 composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?
                     .router(),
@@ -1897,7 +1939,11 @@ impl Application {
                     Ok(())
                 });
                 let hub = ws_hub.clone();
+                let team_wake = chat.as_ref().map(|chat| chat.team_wake.clone());
                 routes.on_change = Arc::new(move |owner, state| {
+                    if !state.halted && let Some(wake) = &team_wake {
+                        wake.notify_one();
+                    }
                     if let Ok(slot) = hub.lock()
                         && let Some(hub) = slot.as_ref()
                     {
@@ -2014,7 +2060,7 @@ impl Application {
                 managed_preview,
             );
         #[cfg(unix)]
-        browser_tools.attach(&preview_runtime);
+        browser_tools.attach(&preview_runtime, questions.clone());
         #[cfg(not(unix))]
         let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
             auth.clone(),
@@ -2061,9 +2107,7 @@ impl Application {
                     &auth,
                     consent.clone(),
                     config.project_root.clone(),
-                    messenger_bridge.clone(),
-                    calendar_tools.clone(),
-                    chat_terminals.clone(),
+                    interactive_tools,
                     (questions.clone(), acp_mcp.clone()),
                 )
                 .map_err(std::io::Error::other)?,
@@ -2109,13 +2153,8 @@ impl Application {
                     clock: crate::time::default_clock(),
                     providers: Some(provider_registry.clone()),
                     provider_models: {
-                        let registry = provider_registry.clone();
-                        Arc::new(move |id| {
-                            let provider = registry.get(&id);
+                        Arc::new(move |provider| {
                             Box::pin(async move {
-                                let Some(provider) = provider else {
-                                    return Ok(Vec::new());
-                                };
                                 provider
                                     .catalogue_models()
                                     .await?
@@ -2281,7 +2320,11 @@ impl Application {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
-                chat: chat.map(|routes| ChatOwner(Arc::new(routes))),
+                chat: chat.map(|routes| {
+                    let owner = ChatOwner(Arc::new(routes));
+                    team_tools.bind(&owner.0);
+                    owner
+                }),
                 loop_wakeups: settings_chat.then_some(loop_wakeups),
                 terminal_monitor,
                 _database_owner: database_owner,
@@ -2686,8 +2729,7 @@ impl Application {
         let startup_self_check_task = tokio::spawn(async move {
             startup_self_check.sweep().await;
         });
-        // Startup recovery for interrupted team chat handoffs and stale sandbox state.
-        let recovery_auth = self.auth.clone();
+        // Bootstrap external services and remove stale sandbox state.
         let recovery_state_dir = self.state_dir.clone();
         let auto_start_channels = self.channels.clone();
         let boot_plugins = self.plugins.clone();
@@ -2718,17 +2760,6 @@ impl Application {
                     }
                 }
             }
-            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let _ = recovery_auth
-                .with_database(move |db| {
-                    // teamChatRecovery: reconcile interrupted team chat handoff runs.
-                    let _ = db.execute(
-                        "UPDATE team_chat_messages SET status = 'failed', updated_at = ?1 WHERE status = 'running'",
-                        rusqlite::params![&now],
-                    );
-                    Ok(())
-                })
-                .await;
         });
         #[cfg(unix)]
         let mut idle_terminal_reaper = {
@@ -2752,6 +2783,11 @@ impl Application {
         let error_slot = shutdown_error.clone();
         let chat = self.chat;
         let shutdown_chat = chat.as_ref().map(|owner| owner.0.clone());
+        let team_delivery = shutdown_chat.as_ref().map(|worker| {
+            let worker = worker.clone();
+            let stopped = scheduler_stop.clone();
+            tokio::spawn(async move { worker.run_team_deliveries(stopped).await })
+        });
         let session_recovery = shutdown_chat.as_ref().map(|worker| {
             let worker = worker.clone();
             let stopped = scheduler_stop.clone();
@@ -2898,6 +2934,10 @@ impl Application {
             .shutdown(std::time::Duration::from_secs(8))
             .await;
         drop(chat);
+        let team_delivery_result = match team_delivery {
+            Some(task) => task.await,
+            None => Ok(()),
+        };
         let session_recovery_result = match session_recovery {
             Some(task) => task.await,
             None => Ok(()),
@@ -2913,6 +2953,8 @@ impl Application {
         meeting_result
             .map_err(|_| ApplicationError::from("Meeting worker task failed".to_owned()))?;
         plan_result.map_err(|_| ApplicationError::from("Plan worker task failed".to_owned()))?;
+        team_delivery_result
+            .map_err(|_| ApplicationError::from("Team delivery task failed".to_owned()))?;
         session_recovery_result.map_err(|_| {
             ApplicationError::from("Execution session recovery task failed".to_owned())
         })?;

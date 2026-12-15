@@ -111,14 +111,8 @@ fn require_local_session(
         .get(session_id, Some(owner))?
         .filter(|session| session.status.as_deref() == Some("active"))
         .ok_or_else(scope_denied)?;
-    if let Some(metadata) = &session.metadata {
-        let metadata: serde_json::Value = serde_json::from_str(metadata)?;
-        if metadata
-            .pointer("/chat/nodeId")
-            .is_some_and(|node| !node.is_null() && node.as_str() != Some("gateway"))
-        {
-            return Err(scope_denied().into());
-        }
+    if !session.has_local_node() {
+        return Err(scope_denied().into());
     }
     Ok(session)
 }

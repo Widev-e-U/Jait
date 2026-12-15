@@ -275,7 +275,9 @@ impl Stream for SessionEventStream {
                     }
                     return Poll::Ready(None);
                 }
-                Poll::Ready(Some(Ok(Message::Failure { owner, data }))) => {
+                Poll::Ready(Some(Ok(
+                    Message::Failure { owner, data } | Message::InvitedReply { owner, data },
+                ))) => {
                     if owner != self.owner {
                         continue;
                     }
@@ -672,7 +674,7 @@ impl Stream for OwnerStream {
                 Poll::Ready(Some(Ok(message))) => {
                     let (log_id, data) = match message {
                         Message::Durable(frame) => (frame.log_id, frame.data),
-                        Message::Failure { .. } => continue,
+                        Message::Failure { .. } | Message::InvitedReply { .. } => continue,
                     };
                     if log_id <= self.last {
                         continue;

@@ -417,7 +417,6 @@ async fn web_options_are_explicitly_rejected_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     for (option, value) in [
         ("personaAgentId", json!("agent")),
-        ("attachments", json!([])),
         ("_queuedDrain", json!(true)),
         ("_queuedMessageId", json!("queue")),
         ("_recoveryAttempts", json!(1)),
@@ -1125,8 +1124,37 @@ async fn queued_turn_resumes_after_device_change_finishes() {
     fixture.routes.close();
     fixture.finish().await;
 }
+#[test]
+fn queued_upload_identity_includes_the_original_bytes_and_supports_empty_prompts() {
+    let a = json!({"name":"x.txt","mimeType":"text/plain","data":"YQ=="});
+    let b = json!({"name":"x.txt","mimeType":"text/plain","data":"Yg=="});
+    let entry = json!({"content":"","attachments":[a]});
+    let parsed = queued_request("session", &entry).expect("a file may be the whole message");
+    assert!(chat_queue::same_send(&entry, "", &parsed.uploads));
+    assert!(!chat_queue::same_send(
+        &json!({"content":"","attachments":[b]}),
+        "",
+        &parsed.uploads
+    ));
+    assert!(!chat_queue::same_send(&entry, "", &Default::default()));
+    assert_eq!(
+        serde_json::from_str::<Value>(parsed.display_segments.as_deref().unwrap()).unwrap()[0]["data"],
+        "YQ=="
+    );
+    let empty =
+        parse_chat_request(json!({"sessionId":"session","content":"hello","attachments":[]}))
+            .unwrap();
+    assert!(empty.uploads.is_empty());
+    assert!(
+        parse_chat_request(
+            json!({"sessionId":"session","content":"hi","attachments":[{"name":"bad","data":"!!"}]})
+        )
+        .is_err()
+    );
+}
+
 #[tokio::test]
-async fn queued_upload_remains_intact_and_blocks_later_messages() {
+async fn malformed_queued_upload_remains_intact_and_blocks_later_messages() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     let queue = vec![
         json!({"id": "upload", "content": "describe", "attachments": [{"name": "image.png"}]}),
@@ -1405,7 +1433,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
         .unwrap();
     let first = fixture
         .routes
-        .claim_send("session", Some("q-x"), "same")
+        .claim_send("session", Some("q-x"), "same", &Default::default())
         .await
         .unwrap();
     assert!(
@@ -1413,7 +1441,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     );
     let again = fixture
         .routes
-        .claim_send("session", Some("q-x"), "anything")
+        .claim_send("session", Some("q-x"), "anything", &Default::default())
         .await
         .unwrap();
     assert!(matches!(again, Claim::Consumed));

@@ -15,7 +15,7 @@ use crate::{
         },
         consent_manager::ConsentManager,
     },
-    services::{projects::local_execution_allowed, sessions::SessionService, users::UserService},
+    services::{sessions::SessionService, users::UserService},
 };
 use axum::{
     Router,
@@ -32,22 +32,41 @@ struct ToolsState {
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
-    messenger: Arc<MessengerBridge>,
-    calendar: Arc<crate::tools::calendar::CalendarTools>,
-    browser_tools: super::browser_tools::BrowserTools,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    services: InteractiveTools,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Tools advertised to interactive HTTP and MCP clients use the same services.
+/// Scheduled jobs and scoped ACP calls retain separate authority checks.
+#[derive(Clone)]
+pub(crate) struct InteractiveTools {
+    pub messenger: Arc<MessengerBridge>,
+    pub calendar: Arc<crate::tools::calendar::CalendarTools>,
+    pub browser_tools: super::browser_tools::BrowserTools,
+    pub team_tools: super::team_chat_mount::TeamTools,
+    pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+}
+
+impl InteractiveTools {
+    pub(super) fn options(&self, auth: &AuthState) -> chat_tools::ProjectToolOptions<'static> {
+        chat_tools::ProjectToolOptions {
+            decision_db: Some(auth.worker()),
+            attachment_db: Some(auth.worker()),
+            messenger: Some(self.messenger.clone()),
+            calendar: Some(self.calendar.clone()),
+            browser_tools: Some(self.browser_tools.clone()),
+            team_tools: Some(self.team_tools.clone()),
+            terminals: self.chat_terminals.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 pub(crate) fn tools_routes(
     auth: &AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
-    messenger: Arc<MessengerBridge>,
-    calendar: Arc<crate::tools::calendar::CalendarTools>,
-    browser_tools: super::browser_tools::BrowserTools,
-    chat_terminals: Option<super::chat_terminal::ChatTerminals>,
+    services: InteractiveTools,
 ) -> Router {
     Router::new()
         .route("/api/tools", get(list_tools))
@@ -57,10 +76,7 @@ pub(crate) fn tools_routes(
             consent,
             project_root,
             ws_hub,
-            messenger,
-            calendar,
-            browser_tools,
-            chat_terminals,
+            services,
         })
 }
 
@@ -365,7 +381,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             let Some(session) = session else {
                 return Ok(None);
             };
-            let local = local_execution_allowed(db, &owner, session.project_id.as_deref())?;
+            let local = session.allows_local_execution(db, &owner)?;
             Ok(Some((session, local)))
         })
         .await
@@ -404,12 +420,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         chat_tools::ProjectToolOptions {
             disabled_tools,
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
-            decision_db: Some(state.auth.worker()),
-            messenger: Some(state.messenger.clone()),
-            calendar: Some(state.calendar.clone()),
-            browser_tools: Some(state.browser_tools.clone()),
-            terminals: state.chat_terminals.clone(),
-            ..Default::default()
+            ..state.services.options(&state.auth)
         },
     ) {
         Ok(pair) => pair,

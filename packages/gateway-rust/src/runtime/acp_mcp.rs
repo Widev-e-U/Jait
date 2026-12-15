@@ -15,6 +15,17 @@ pub(crate) fn admits_tool(tool: &str, terminal: bool) -> bool {
     tool == "user.ask" || (terminal && tool == "terminal.run")
 }
 
+pub(crate) fn session_tool(tool: &str, terminal: bool, attachments: bool) -> bool {
+    admits_tool(tool, terminal)
+        || (attachments
+            && matches!(
+                tool,
+                super::chat_attachments::LIST
+                    | super::chat_attachments::READ
+                    | super::chat_attachments::SAVE
+            ))
+}
+
 fn terminal_allowed(enabled: bool, branch: bool, scope: &QuestionResume) -> bool {
     enabled
         && !branch
@@ -62,6 +73,7 @@ pub(crate) struct Grant {
     pub session: String,
     pub scope: QuestionResume,
     pub terminal: bool,
+    pub attachments: bool,
     pub revoked: ProcessCancellation,
 }
 
@@ -98,6 +110,9 @@ impl Grants {
             Grant {
                 owner,
                 session,
+                attachments: !question_branch
+                    && !scope.selection.ask_mode
+                    && scope.selection.handoff.is_none(),
                 terminal: terminal_allowed(
                     std::env::var("JAIT_ACP_TERMINAL").as_deref() == Ok("1"),
                     question_branch,
@@ -143,6 +158,49 @@ impl Drop for Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acp_attachment_grants_do_not_expose_other_interactive_tools() {
+        let grants = Grants::default();
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        for (branch, ask, allowed) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut scope = QuestionResume {
+                project_id: Some("local".into()),
+                project_root: "/project".into(),
+                selection: Default::default(),
+            };
+            scope.selection.ask_mode = ask;
+            let lease = grants
+                .issue("owner".into(), "current".into(), scope, branch)
+                .unwrap();
+            let token = lease.token.clone();
+            let grant = grants.lookup(&token).unwrap();
+            assert_eq!(grant.attachments, allowed);
+            for name in [
+                "chat.attachment.list",
+                "chat.attachment.read",
+                "chat.attachment.save",
+            ] {
+                assert_eq!(session_tool(name, false, grant.attachments), allowed);
+            }
+            for name in [
+                "team.chat",
+                "browser.workflow.list",
+                "user.notify",
+                "terminal.run",
+                "chat.attachment.delete",
+            ] {
+                assert!(!session_tool(name, false, grant.attachments));
+            }
+            drop(lease);
+            assert!(grant.revoked.is_cancelled());
+            assert!(grants.lookup(&token).is_none());
+        }
+    }
 
     #[test]
     fn acp_terminal_needs_operator_project_and_write_turn() {

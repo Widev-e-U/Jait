@@ -67,12 +67,12 @@ export function TeamChatsPanel({ isMobile, children, onClose }: { isMobile: bool
   return <section aria-label="Team chats" className={`flex min-h-0 min-w-0 flex-1 ${isMobile ? 'flex-col' : ''}`}>
     <aside data-desktop-side-panel aria-label="Team chats panel" className={`flex min-h-0 shrink-0 flex-col bg-background ${isMobile ? 'max-h-[34%] w-full border-b border-border/60' : 'w-80 border-r border-border/60'}`}>
       <SidePanelHeader actions={
-        <Button variant="ghost" size="icon" aria-label="New team chat" onClick={openCreate}>
+        <Button variant="ghost" size="panel-icon" aria-label="New team chat" onClick={openCreate}>
           <Plus aria-hidden="true" />
         </Button>
       }>
         <div className="flex min-w-0 items-center gap-1">
-          {onClose && <Button variant="ghost" size="icon" aria-label="Back to chat" onClick={onClose}><ArrowLeft aria-hidden="true" /></Button>}
+          {onClose && <Button variant="ghost" size="panel-icon" aria-label="Back to chat" onClick={onClose}><ArrowLeft aria-hidden="true" /></Button>}
           <h1 className="truncate">Team chats</h1>
         </div>
       </SidePanelHeader>

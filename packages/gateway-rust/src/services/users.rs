@@ -40,6 +40,8 @@ pub struct UserSettings {
     pub disabled_tools: Vec<String>,
     pub stt_provider: String,
     pub default_chat_runtime_mode: String,
+    #[serde(default)]
+    pub default_agent_sandbox: bool,
     pub chat_streaming_action: String,
     pub chat_provider: String,
     pub jait_backend: String,
@@ -52,9 +54,11 @@ pub struct UserSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_order: Option<Vec<String>>,
     /// Models starred in the picker; shared by every device of the user.
-    pub model_favorites: Vec<ModelPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_favorites: Option<Vec<ModelPin>>,
     /// Recently picked models, newest first, shared by every device of the user.
-    pub model_recents: Vec<ModelRecent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_recents: Option<Vec<ModelRecent>>,
     pub updated_at: String,
 }
 
@@ -99,6 +103,7 @@ pub struct UserSettingsPatch {
     pub disabled_tools: Option<Vec<String>>,
     pub stt_provider: Option<String>,
     pub default_chat_runtime_mode: Option<String>,
+    pub default_agent_sandbox: Option<bool>,
     pub chat_streaming_action: Option<String>,
     pub chat_provider: Option<String>,
     pub jait_backend: Option<String>,
@@ -546,7 +551,7 @@ impl<'a> UserService<'a> {
         )? > 0)
     }
     pub fn get_settings(&self, user_id: &str) -> rusqlite::Result<UserSettings> {
-        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode,model_favorites,model_recents FROM user_settings WHERE user_id=?",[user_id],|r|{
+        let row=self.db.query_row("SELECT theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,selected_model,reasoning_effort,project_picker_path,project_picker_node_id,updated_at,navigation_order,default_chat_runtime_mode,model_favorites,model_recents,default_agent_sandbox FROM user_settings WHERE user_id=?",[user_id],|r|{
             let stt:String=r.get(3)?;
             let action:String=r.get(4)?;
             let runtime_mode:String=r.get(14)?;
@@ -554,11 +559,12 @@ impl<'a> UserService<'a> {
             Ok(UserSettings{user_id:user_id.into(),theme:fallback(r.get(0)?,"system"),api_keys:api_keys(r.get(1)?),
                 disabled_tools:strings(r.get(2)?),stt_provider:if ["gpt","elevenlabs","wyoming"].contains(&stt.as_str()){stt}else{"whisper".into()},
                 default_chat_runtime_mode:if runtime_mode == "full-access" {runtime_mode} else {"supervised".into()},
+                default_agent_sandbox:r.get(17)?,
                 chat_streaming_action:if ["steer","queue","thread"].contains(&action.as_str()){action}else{"steer".into()},
                 chat_provider:fallback(r.get(5)?,"jait"),jait_backend:fallback(r.get(6)?,"openai"),recent_models:strings(r.get(7)?),
                 selected_model:r.get(8)?,reasoning_effort:reasoning.filter(|s|["minimal","low","medium","high"].contains(&s.as_str())),
                 project_picker_path:r.get(10)?,project_picker_node_id:r.get(11)?,navigation_order:Some(strings(r.get(13)?)),
-                model_favorites:model_favorites(r.get(15)?),model_recents:model_recents(r.get(16)?),updated_at:r.get(12)?})
+                model_favorites:Some(model_favorites(r.get(15)?)),model_recents:Some(model_recents(r.get(16)?)),updated_at:r.get(12)?})
         }).optional()?;
         if let Some(row) = row {
             return Ok(row);
@@ -566,7 +572,10 @@ impl<'a> UserService<'a> {
         let now = self.now()?;
         self.db.execute("INSERT INTO user_settings(user_id,theme,api_keys,disabled_tools,stt_provider,chat_streaming_action,chat_provider,jait_backend,recent_models,updated_at) VALUES(?,'system','{}','[]','whisper','steer','jait','openai','[]',?)",params![user_id,now])?;
         let mut inserted = self.get_settings(user_id)?;
+        // The first read returns the reference service's inline defaults, without picker lists.
         inserted.navigation_order = None;
+        inserted.model_favorites = None;
+        inserted.model_recents = None;
         Ok(inserted)
     }
     pub fn update_settings(
@@ -584,12 +593,11 @@ impl<'a> UserService<'a> {
             disabled_tools,
             stt_provider,
             default_chat_runtime_mode,
+            default_agent_sandbox,
             chat_streaming_action,
             chat_provider,
             jait_backend,
-            recent_models,
-            model_favorites,
-            model_recents
+            recent_models
         );
         macro_rules! nullable {
             ($($field:ident),*)=>{$(if let Patch::Set(v)=patch.$field {s.$field=v;})*};
@@ -600,12 +608,17 @@ impl<'a> UserService<'a> {
             project_picker_path,
             project_picker_node_id
         );
+        let model_favorites = patch
+            .model_favorites
+            .or(s.model_favorites)
+            .unwrap_or_default();
+        let model_recents = patch.model_recents.or(s.model_recents).unwrap_or_default();
         let navigation_order = patch
             .navigation_order
-            .or(s.navigation_order.take())
+            .or(s.navigation_order)
             .unwrap_or_default();
-        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,model_favorites=?,model_recents=?,updated_at=? WHERE user_id=?",
-            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),serde_json::to_string(&s.model_favorites).expect("JSON model pins"),serde_json::to_string(&s.model_recents).expect("JSON model recents"),self.now()?,user_id])?;
+        self.db.execute("UPDATE user_settings SET theme=?,api_keys=?,disabled_tools=?,stt_provider=?,default_chat_runtime_mode=?,default_agent_sandbox=?,chat_streaming_action=?,chat_provider=?,jait_backend=?,recent_models=?,selected_model=?,reasoning_effort=?,project_picker_path=?,project_picker_node_id=?,navigation_order=?,model_favorites=?,model_recents=?,updated_at=? WHERE user_id=?",
+            params![s.theme,serde_json::to_string(&s.api_keys).expect("JSON string map"),serde_json::to_string(&s.disabled_tools).expect("JSON strings"),s.stt_provider,s.default_chat_runtime_mode,s.default_agent_sandbox,s.chat_streaming_action,s.chat_provider,s.jait_backend,serde_json::to_string(&s.recent_models).expect("JSON strings"),s.selected_model,s.reasoning_effort,s.project_picker_path,s.project_picker_node_id,serde_json::to_string(&navigation_order).expect("JSON strings"),serde_json::to_string(&model_favorites).expect("JSON model pins"),serde_json::to_string(&model_recents).expect("JSON model recents"),self.now()?,user_id])?;
         self.get_settings(user_id)
     }
     pub fn get_last_selection(

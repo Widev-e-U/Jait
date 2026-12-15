@@ -556,7 +556,6 @@ export const agentThreads = sqliteTable(
     providerId: text("provider_id").notNull(), // "jait" | "codex" | "claude-code"
     model: text("model"),
     reasoningEffort: text("reasoning_effort"), // Provider-specific effort ("high", "xhigh", …)
-    runtimeMode: text("runtime_mode").notNull().default("supervised"), // "full-access" | "supervised"
     kind: text("kind").notNull().default("delivery"), // delivery | delegation
     skillIds: text("skill_ids"), // JSON string[] override; null => use global enabled skills
     workingDirectory: text("working_directory"),

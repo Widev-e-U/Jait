@@ -43,6 +43,11 @@ pub(crate) fn has_attachments(entry: &Value) -> bool {
         .get("attachments")
         .and_then(Value::as_array)
         .is_some_and(|items| !items.is_empty())
+        || entry["displaySegments"].as_array().is_some_and(|rows| {
+            rows.iter().any(|r| {
+                matches!(r["type"].as_str(), Some("attachment" | "image")) && r["data"].is_string()
+            })
+        })
 }
 
 pub(crate) fn id_of(entry: &Value) -> Option<&str> {
@@ -50,6 +55,22 @@ pub(crate) fn id_of(entry: &Value) -> Option<&str> {
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
+}
+
+/// Rejoining a send also requires the same originals, in the same order.
+pub(crate) fn same_send(
+    entry: &Value,
+    content: &str,
+    uploads: &crate::runtime::chat_attachments::Uploads,
+) -> bool {
+    if uploads.is_empty() {
+        return same_text(entry, content);
+    }
+    entry["personaAgentId"].as_str().is_none()
+        && entry["content"]
+            .as_str()
+            .is_some_and(|text| js_trim(text) == js_trim(content))
+        && crate::runtime::chat_attachments::Uploads::parse(entry).as_ref() == Some(uploads)
 }
 
 /// A plain send matches trimmed text only when the entry has no uploads or persona.

@@ -224,7 +224,6 @@ export function AgentDetailsPanel({
       providerId: agent.providerId,
       model: agent.model ?? undefined,
       skillIds,
-      runtimeMode: 'full-access',
       workingDirectory: repo?.localPath,
     })
     await agentsApi.startThread(thread.id, { message: agentTaskPrompt(agent, prompt, agents), displayContent: prompt })
@@ -256,7 +255,7 @@ export function AgentDetailsPanel({
         prompt: `Task: ${next.name}\n\n${agentTaskPrompt(nextAgent, next.prompt, agents)}`,
         provider: agent.providerId,
         model: agent.model ?? undefined,
-        payload: { personaAgentId: agent.id, skillIds, runtimeMode: 'full-access' },
+        payload: { personaAgentId: agent.id, skillIds },
       }
       if (next.cron) {
         const job = previous?.jobId ? await jobsApi.updateJob(previous.jobId, jobData) : await jobsApi.createJob({ ...jobData, enabled: !agent.paused })

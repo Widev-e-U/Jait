@@ -111,6 +111,7 @@ async fn continue_chat(
         selection: question.resume.selection.clone(),
         client_message_id: None,
         display_segments: None,
+        uploads: Default::default(),
         queued_message_id: None,
         system_notification: Some(notification),
         system_notice: Some(notice.to_owned()),

@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback, useState, useSyncExternalStore, type Re
 import { getApiUrl } from '@/lib/gateway-url'
 import { getTerminalSnapshotVersion, subscribeTerminalSnapshot, loadTerminalSnapshot, upsertTerminalSnapshot, removeTerminalFromSnapshot } from '@/lib/terminal-snapshot'
 import { buildTerminalDragPayload, JAIT_TERMINAL_REF_MIME } from '@/lib/jait-dnd'
-import { ChevronDown, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, SquareTerminal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
@@ -422,7 +422,14 @@ function TerminalStateDot({ terminal }: { terminal: TerminalInfo }) {
 }
 
 function MobileTerminalPicker({ terminals, activeTerminalId, onSelect, onKill }: Pick<TerminalTabsProps, 'terminals' | 'activeTerminalId' | 'onSelect' | 'onKill'>) {
-  if (!terminals.length) return <span className="min-w-0 flex-1 basis-24 truncate text-sm font-medium">Terminal</span>
+  if (!terminals.length) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
+        <SquareTerminal className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="ui-workspace-heading truncate">Terminal</span>
+      </div>
+    )
+  }
 
   const active = terminals.find((terminal) => terminal.id === activeTerminalId)
   const waiting = isTerminalBackgroundWaiting(active)
@@ -431,16 +438,18 @@ function MobileTerminalPicker({ terminals, activeTerminalId, onSelect, onKill }:
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="outline"
-          className="h-auto min-h-11 min-w-0 flex-1 basis-24 justify-between px-2.5 py-1 text-start shadow-none sm:h-auto"
+          variant="selected"
+          size="panel"
+          className="h-auto min-h-11 min-w-0 flex-1 basis-24 justify-between py-1 text-start [@media(pointer:fine)]:h-auto [@media(pointer:fine)]:min-h-8"
         >
-          <span className="min-w-0">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span className="sr-only">Switch terminal. </span>
-            <span className="flex items-center gap-1.5">
-              {active && <TerminalStateDot terminal={active} />}
-              <span className="truncate">{active ? terminalLabel(active.id) : 'Terminals'}</span>
+            <SquareTerminal className="text-muted-foreground" aria-hidden="true" />
+            {active && <TerminalStateDot terminal={active} />}
+            <span className="min-w-0">
+              <span className="block truncate">{active ? terminalLabel(active.id) : 'Terminals'}</span>
+              {waiting && <span className="block text-xs text-amber-700 dark:text-amber-400">Waiting</span>}
             </span>
-            {waiting && <span className="block text-xs text-amber-700 dark:text-amber-400">Waiting</span>}
           </span>
           <ChevronDown className="text-muted-foreground" aria-hidden="true" />
         </Button>
@@ -495,11 +504,17 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
   }
 
   return (
-    <div className={`flex min-w-0 shrink-0 items-center border-b bg-background ${isMobile ? 'flex-wrap gap-2 px-[min(1rem,5vw)] py-1' : 'gap-1 px-2'}`}>
+    <div className="ui-panel-toolbar flex-wrap gap-y-1 px-2">
+      {!isMobile && (
+        <div className="flex shrink-0 items-center gap-2 border-r border-border/60 px-2">
+          <SquareTerminal className="size-icon-md text-muted-foreground" aria-hidden="true" />
+          <span className="ui-workspace-heading">Terminal</span>
+        </div>
+      )}
       {isMobile ? (
         <MobileTerminalPicker terminals={terminals} activeTerminalId={activeTerminalId} onSelect={onSelect} onKill={onKill} />
       ) : (
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
+        <div role="tablist" aria-label="Terminals" className="flex min-w-0 flex-1 basis-12 items-center gap-1 overflow-x-auto px-0.5 scrollbar-none">
           {terminals.map((t) => (
             <div
               key={t.id}
@@ -549,32 +564,36 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
                 e.preventDefault()
                 onSelect(t.id)
               }}
-              className={`flex shrink-0 items-center gap-1.5 h-8 ps-2.5 pe-1 text-xs rounded-sm border cursor-pointer ${
+              className={`group flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-md ps-2 text-compact-label focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:fine)]:h-8 ${
                 activeTerminalId === t.id
-                  ? 'bg-background text-foreground border-border shadow-sm'
-                  : 'text-muted-foreground border-transparent hover:text-foreground hover:bg-background/50 hover:border-border'
+                  ? 'bg-primary/15 font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
               }`}
             >
               <TerminalStateDot terminal={t} />
-              <span className="truncate max-w-[100px]">{terminalLabel(t.id)}</span>
+              <span className="max-w-[100px] truncate tabular-nums">{terminalLabel(t.id)}</span>
               {isTerminalBackgroundWaiting(t) && (
                 <TooltipHint content="Background command is being watched">
-                  <span className="rounded bg-amber-500/15 px-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                  <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
                     Waiting
                   </span>
                 </TooltipHint>
               )}
-              <button
+              <Button
+                variant="ghost"
+                size="panel-icon"
                 onClick={(e) => {
                   e.stopPropagation()
                   onKill(t.id)
                 }}
                 type="button"
-                className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:text-destructive"
+                className={`shrink-0 text-muted-foreground hover:text-destructive [&_svg]:size-icon-xs [@media(pointer:fine)]:w-6 ${
+                  activeTerminalId === t.id ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                }`}
                 aria-label="Close terminal"
               >
-                <X className="size-icon-sm" aria-hidden="true" />
-              </button>
+                <X aria-hidden="true" />
+              </Button>
             </div>
           ))}
         </div>
@@ -622,14 +641,14 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <div className="ms-auto flex shrink-0 items-center">
-        <Button ref={newTerminalButton} variant="ghost" size="icon" className="text-muted-foreground" onClick={() => onCreate()} aria-label="New terminal">
+      <div className="ms-auto flex shrink-0 items-center gap-0.5 border-l border-border/60 ps-1">
+        <Button ref={newTerminalButton} variant="ghost" size="panel-icon" className="text-muted-foreground" onClick={() => onCreate()} aria-label="New terminal">
           <Plus aria-hidden="true" />
         </Button>
         {availableShells && availableShells.length > 1 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Select shell type">
+              <Button variant="ghost" size="panel-icon" className="text-muted-foreground" aria-label="Select shell type">
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
@@ -644,7 +663,7 @@ export function TerminalTabs({ terminals, activeTerminalId, onSelect, onCreate, 
         )}
         {toolbarActions}
         {onClosePanel && (
-          <Button variant="ghost" size="icon" className="text-muted-foreground" onClick={onClosePanel} aria-label="Close terminal panel">
+          <Button variant="ghost" size="panel-icon" className="text-muted-foreground" onClick={onClosePanel} aria-label="Close terminal panel">
             <X aria-hidden="true" />
           </Button>
         )}

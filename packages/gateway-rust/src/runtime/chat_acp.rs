@@ -142,6 +142,48 @@ fn failure(error: impl ToString) -> StreamFailure {
     StreamFailure::Other(error.to_string())
 }
 
+/// Only the current turn carries complete images. Historical text and file
+/// labels are replayed from the durable transcript.
+fn request_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "text")
+        .filter_map(|part| part["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn prompt_blocks(body: &Value, text: String) -> Value {
+    let mut blocks = Vec::new();
+    if !text.is_empty() {
+        blocks.push(json!({"type":"text","text":text}));
+    }
+    if let Some(parts) = body["messages"]
+        .as_array()
+        .and_then(|items| items.last())
+        .and_then(|m| m["content"].as_array())
+    {
+        for part in parts.iter().filter(|part| part["type"] == "image_url") {
+            let Some((mime, data)) = part["image_url"]["url"]
+                .as_str()
+                .and_then(|url| url.strip_prefix("data:"))
+                .and_then(|encoded| encoded.split_once(";base64,"))
+            else {
+                continue;
+            };
+            if mime.starts_with("image/") && !data.is_empty() {
+                blocks.push(json!({"type":"image","mimeType":mime,"data":data}));
+            }
+        }
+    }
+    Value::Array(blocks)
+}
+
 fn transcript(body: &Value) -> String {
     let messages = body["messages"]
         .as_array()
@@ -171,7 +213,7 @@ fn transcript(body: &Value) -> String {
     if !text.is_empty() {
         text.push_str("Current request:\n");
     }
-    text.push_str(last["content"].as_str().unwrap_or_default());
+    text.push_str(&request_text(&last["content"]));
     text
 }
 
@@ -243,7 +285,7 @@ fn question_prompt(body: &Value) -> String {
         text.push('\n');
     }
     text.push_str("User request:\n");
-    text.push_str(request["content"].as_str().unwrap_or_default());
+    text.push_str(&request_text(&request["content"]));
     text
 }
 
@@ -409,7 +451,7 @@ impl TurnProvider for AcpModel {
                 self.session_id.clone(),
                 acp_session,
                 turn_id,
-                json!([{"type": "text", "text": text}]),
+                prompt_blocks(&body, text),
                 AcpTurnOptions {
                     cancellation: cancellation.clone(),
                     steering,
@@ -718,6 +760,30 @@ mod tests {
         );
         // A model alone is still sent: the agent, not the gateway, decides whether it accepts it.
         assert_eq!(option_requests(Some("a"), None, &created).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn uploads_reach_acp_as_text_and_separate_image_blocks() {
+        let body = json!({"messages":[
+            {"role":"user","content":"earlier"},
+            {"role":"user","content":[
+                {"type":"text","text":"read this"},
+                {"type":"text","text":"[File: name.txt]\nhello"},
+                {"type":"image_url","image_url":{"url":"data:image/png;base64,AQID"}},
+                {"type":"image_url","image_url":{"url":"https://example.invalid/ignore"}}
+            ]}
+        ]});
+        for ask in [true, false] {
+            let text = prompt_text(&body, None, ask);
+            assert!(text.contains("read this\n\n[File: name.txt]\nhello"));
+            assert!(!text.contains("AQID"));
+            let blocks = prompt_blocks(&body, text);
+            assert_eq!(blocks.as_array().unwrap().len(), 2);
+            assert_eq!(
+                blocks[1],
+                json!({"type":"image","mimeType":"image/png","data":"AQID"})
+            );
+        }
     }
 
     #[test]

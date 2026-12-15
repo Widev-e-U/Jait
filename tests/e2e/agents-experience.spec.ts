@@ -53,13 +53,13 @@ async function createAgent(page: Page) {
   return response.request().postDataJSON() as { id: string; skillIds: string[]; usesAllSkills?: boolean }
 }
 
-test('new agent form warns that agents run without approval', async ({ page, request }) => {
+test('new agent form explains outgoing approvals', async ({ page, request }) => {
   await page.setViewportSize({ width: 1200, height: 900 })
   await openAgents(page, request)
   await page.getByRole('button', { name: 'New agent' }).click()
   const warning = page.getByRole('note', { name: 'Agent approvals' })
-  await expect(warning).toContainText('Agents run without asking for approval')
-  await expect(warning).toContainText('run scheduled tasks without checking with you first')
+  await expect(warning).toContainText('Agents work independently')
+  await expect(warning).toContainText('Jait asks before actions such as sending email')
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Research assistant')
   await page.getByRole('textbox', { name: 'Role', exact: true }).fill('Research lead')
   await page.getByRole('textbox', { name: 'Role and responsibilities' }).fill('Prepare a short daily briefing with the latest project updates.')
@@ -138,7 +138,7 @@ test('direct chat reflects the approval required by the saved agent', async ({ p
     localStorage.setItem('jait-gateway-url', api)
     localStorage.setItem('showSessionsSidebar', 'true')
   }, { token, api: API_URL })
-  const created = await request.post(`${API_URL}/api/sessions`, { headers, data: { name: 'Chat with Researcher', runtimeMode: 'full-access' } })
+  const created = await request.post(`${API_URL}/api/sessions`, { headers, data: { name: 'Chat with Researcher', chat: { runtimeMode: 'full-access' } } })
   expect(created.ok()).toBeTruthy()
   const { id } = await created.json()
   const agent = {

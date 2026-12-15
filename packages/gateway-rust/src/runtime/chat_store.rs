@@ -2,7 +2,7 @@
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
 use super::chat_events::{EventBus, client_stream_frame};
-use super::chat_projection::{has_fork_messages, require_native_history};
+use super::chat_projection::{has_briefings, has_fork_messages, require_native_history};
 use super::chat_turn::{TurnEvent, TurnPersistence};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
@@ -40,6 +40,11 @@ fn history_usage(db: &Connection, session: &str, has_fork: bool) -> Result<(usiz
         params![session, EVENT_TYPE],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    if has_briefings(db)? {
+        let (n,size):(i64,i64)=db.query_row("SELECT count(*),coalesce(sum(length(CAST(m.content AS BLOB))),0) FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1",[session],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        count = count.saturating_add(n);
+        bytes = bytes.saturating_add(size);
+    }
     if has_fork {
         let (fork_count, fork_bytes): (i64, i64) = db.query_row(
             &format!("SELECT count(*),COALESCE(sum(length(CAST(m.content AS BLOB)) +
@@ -381,6 +386,7 @@ impl SqliteTurnStore {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
             let mut events = Vec::with_capacity(count);
+            super::chat_history_import::load(&tx, &owner, &session, &mut events)?;
             if has_fork {
                 let mut statement = tx.prepare(&format!(
                     "SELECT m.role,m.content,CASE WHEN m.role='assistant' THEN m.thinking END
@@ -402,6 +408,14 @@ impl SqliteTurnStore {
                 }
             }
             {
+                let mut briefings=std::collections::VecDeque::new();
+                if has_briefings(&tx)? {
+                    let mut statement=tx.prepare("SELECT b.after_log,m.content FROM rust_chat_briefings b JOIN messages m ON m.session_id=b.session_id AND m.id=b.message_id WHERE b.session_id=?1 AND m.role='assistant' ORDER BY b.after_log,b.rowid")?;
+                    for row in statement.query_map([&session],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? {
+                        let (log,content)=row?;
+                        briefings.push_back((log,TurnEvent::Assistant{content,thinking:String::new(),tool_calls:Vec::new()}));
+                    }
+                }
                 // ACP calls live in the stream log, while gateway-executed calls already
                 // have model records. Replay only the bounded tail of provider tool frames.
                 let mut statement = tx.prepare(
@@ -439,6 +453,11 @@ impl SqliteTurnStore {
                     let event = serde_json::from_value(value["event"].clone())?;
                     if matches!(event, TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }) {
                         provider.finish_turn(&mut events);
+                        let log=row.get::<_,i64>(0)?;
+                        while briefings.front().is_some_and(|(after,_)|*after<log){
+                            let (_,event)=briefings.pop_front().expect("front checked");
+                            events.push(event);
+                        }
                         has_request = true;
                     }
                     if !matches!(event, TurnEvent::SyntheticUser { .. }) {
@@ -446,6 +465,7 @@ impl SqliteTurnStore {
                     }
                 }
                 provider.finish_turn(&mut events);
+                events.extend(briefings.into_iter().map(|(_,event)|event));
             }
             tx.commit()?;
             Ok(events)
@@ -1842,6 +1862,42 @@ mod tests {
         }).await.unwrap();
         assert!(bytes <= MAX_STREAM_BYTES);
         auth.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn profile_briefing_replays_at_a_turn_boundary_and_does_not_authorize_foreign_history() {
+        let auth = open(&artifact_database());
+        let turn = store(&auth);
+        let user = |s: &str| TurnEvent::User {
+            content: s.to_owned(),
+        };
+        let answer = |s: &str| TurnEvent::Assistant {
+            content: s.to_owned(),
+            thinking: String::new(),
+            tool_calls: Vec::new(),
+        };
+        turn.append(user("question")).await.unwrap();
+        auth.with_database(|db|{
+            db.execute("INSERT INTO messages(id,session_id,role,content,created_at) VALUES('thread-briefing:1','session','assistant','briefing','2026-10-22T00:00:00Z')",[])?;
+            crate::runtime::chat_projection::register_briefing(db,"session","thread-briefing:1")?;
+            Ok(())
+        }).await.unwrap();
+        turn.append(answer("reply")).await.unwrap();
+        turn.append(user("next")).await.unwrap();
+        assert_eq!(
+            turn.load().await.unwrap(),
+            vec![
+                user("question"),
+                answer("reply"),
+                answer("briefing"),
+                user("next")
+            ]
+        );
+        auth.with_database(|db|{
+            db.execute("INSERT INTO messages(id,session_id,role,content,created_at) VALUES('thread-briefing:forged','session','assistant','unregistered','2026-10-22T00:00:00Z')",[])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(turn.load().await.is_err());
     }
 
     #[tokio::test]

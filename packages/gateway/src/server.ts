@@ -635,9 +635,6 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
             payload: { key: "chat.providerRuntimeMode", value: "full-access" },
           });
           syncActiveCliRuntimeMode(sessionId, "full-access");
-        } else if (deps.threadService?.getById(sessionId)?.userId === userId) {
-          deps.threadService.update(sessionId, { runtimeMode: "full-access" });
-          syncActiveCliRuntimeMode(sessionId, "full-access");
         }
       },
     });

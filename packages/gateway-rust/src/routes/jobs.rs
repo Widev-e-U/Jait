@@ -1,7 +1,7 @@
 //! Protected jobs HTTP adapter backed by the native durable scheduler.
 use super::auth::{self, AuthState, response};
 use crate::{
-    providers::registry::ProviderRegistry,
+    providers::registry::{ProviderAdapter, ProviderRegistry},
     scheduler::{
         cron::is_valid_cron_expression,
         service::{CreateJob, ScheduledJobRecord, SchedulerService},
@@ -18,12 +18,15 @@ use axum::{
     response::Response,
     routing::get,
 };
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join_all};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::Arc};
 
-pub type ProviderModels =
-    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Vec<ProviderModelInfo>, String>> + Send + Sync>;
+pub type ProviderModels = Arc<
+    dyn Fn(Arc<dyn ProviderAdapter>) -> BoxFuture<'static, Result<Vec<ProviderModelInfo>, String>>
+        + Send
+        + Sync,
+>;
 pub type UserApiKeys = Arc<
     dyn Fn(String) -> BoxFuture<'static, Result<HashMap<String, String>, String>> + Send + Sync,
 >;
@@ -70,36 +73,87 @@ impl JobRoutes {
             .route("/api/jobs/{id}/runs/{runId}", get(handle))
             .with_state(self)
     }
+    async fn job_models(
+        &self,
+        owner: &str,
+        provider: Arc<dyn ProviderAdapter>,
+    ) -> Result<Vec<ProviderModelInfo>, String> {
+        let fallback = (self.provider_models)(provider).await?;
+        let Some(catalogue) = &self.jait_models else {
+            return Ok(fallback);
+        };
+        let keys = (catalogue.user_api_keys)(owner.into()).await?;
+        Ok(jait_models::list_jait_models(
+            &ListJaitModelsOptions {
+                config: &catalogue.config,
+                api_keys: Some(&keys),
+                fallback_models: &fallback,
+                include_cloud: Some(true),
+                refresh_ollama: None,
+            },
+            catalogue.fetchers.as_ref(),
+        )
+        .await)
+    }
+
     async fn available_providers(&self, owner: &str) -> Value {
         let mut result = Map::new();
         if let Some(registry) = &self.providers {
-            for provider in registry.list() {
+            // The picker is a summary. Cold CLI model probes have a much longer
+            // timeout than the UI request. Give them one shared budget, keep the
+            // in-process Jait catalogue independent, and drop stalled probes.
+            let slots = tokio::sync::Semaphore::new(4);
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+            let probes = registry
+                .list()
+                .into_iter()
+                .filter(|provider| {
+                    registry
+                        .get_for_user(provider.id(), owner)
+                        .is_some_and(|visible| Arc::ptr_eq(&visible, provider))
+                })
+                .map(|provider| {
+                    let pool = &slots;
+                    async move {
+                        let id = provider.id();
+                        let load = async {
+                            if id != "jait" {
+                                let Ok(_permit) = pool.acquire().await else {
+                                    return Vec::new();
+                                };
+                                if tokio::time::Instant::now() >= deadline
+                                    || !registry
+                                        .get_for_user(id, owner)
+                                        .is_some_and(|visible| Arc::ptr_eq(&visible, &provider))
+                                {
+                                    return Vec::new();
+                                }
+                                return (self.provider_models)(provider.clone())
+                                    .await
+                                    .unwrap_or_default();
+                            }
+                            self.job_models(owner, provider.clone())
+                                .await
+                                .unwrap_or_default()
+                        };
+                        let models = if id == "jait" {
+                            load.await
+                        } else {
+                            tokio::time::timeout_at(deadline, load)
+                                .await
+                                .unwrap_or_default()
+                        };
+                        (provider, models)
+                    }
+                });
+            for (provider, models) in join_all(probes).await {
                 let id = provider.id();
-                if !registry.is_visible_to(id, owner) {
+                if !registry
+                    .get_for_user(id, owner)
+                    .is_some_and(|visible| Arc::ptr_eq(&visible, &provider))
+                {
                     continue;
                 }
-                let models = async {
-                    let fallback = (self.provider_models)(id.into()).await?;
-                    if id == "jait"
-                        && let Some(catalogue) = &self.jait_models
-                    {
-                        let keys = (catalogue.user_api_keys)(owner.into()).await?;
-                        return Ok(jait_models::list_jait_models(
-                            &ListJaitModelsOptions {
-                                config: &catalogue.config,
-                                api_keys: Some(&keys),
-                                fallback_models: &fallback,
-                                include_cloud: Some(true),
-                                refresh_ollama: None,
-                            },
-                            catalogue.fetchers.as_ref(),
-                        )
-                        .await);
-                    }
-                    Ok::<_, String>(fallback)
-                }
-                .await
-                .unwrap_or_default();
                 let name = provider.info().get("name").cloned();
                 let mut item =
                     json!({"models":models.into_iter().map(|m|m.id).collect::<Vec<_>>()});

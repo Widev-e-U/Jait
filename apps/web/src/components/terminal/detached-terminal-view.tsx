@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { SquareTerminal, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { TerminalView } from './lazy-terminal-view'
 import { useConfiguredTheme } from '@/hooks/use-configured-theme'
 
@@ -66,20 +67,20 @@ export function DetachedTerminalView({ detachedId }: { detachedId: string }) {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b px-3">
-        <span className="truncate text-xs text-muted-foreground">{payload.label}</span>
-        <button
-          onClick={handleClose}
-          className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="Close"
-        >
-          <X className="h-4 w-4" />
-        </button>
+    <div className="flex h-dvh flex-col bg-background text-foreground">
+      <div className="ui-panel-toolbar justify-between">
+        <div className="flex min-w-0 items-center gap-2 ps-2">
+          <SquareTerminal className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="ui-workspace-heading truncate">{payload.label}</span>
+        </div>
+        <Button type="button" variant="ghost" size="panel-icon" onClick={handleClose}
+          className="shrink-0 text-muted-foreground" aria-label="Close terminal window">
+          <X aria-hidden="true" />
+        </Button>
       </div>
       <TerminalView
         terminalId={payload.terminalId}
-        className="flex-1"
+        className="min-h-0 flex-1 px-2.5 py-2"
         token={payload.token}
         projectRoot={payload.projectRoot}
       />

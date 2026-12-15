@@ -31,7 +31,7 @@ export function createPersonaAgentTool(deps: {
 }): ToolDefinition<ProfileInput> {
   return {
     name: "agent.profiles", displayName: "Manage Jait agents", page: "agents",
-    description: "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents use their available tools and run scheduled tasks without asking for approval. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
+    description: "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
     tier: "standard", category: "agent", source: "builtin", risk: "medium", defaultConsentLevel: "once",
     discovery: { aliases: ["Agents page", "team", "Scrum", "organization", "persistent agents", "manager", "reports to"],
       examples: ["Set up a Scrum team", "Create a developer who reports to my lead", "Pause my agent"] },
@@ -74,7 +74,7 @@ export function createPersonaAgentTool(deps: {
       try {
         const agent = service.savePersonaAgent(userId, parsed.data);
         const message = input.action === "create"
-          ? `Agent created: ${agent.name}. Saved agents use their available tools and run scheduled tasks without asking for approval.`
+          ? `Agent created: ${agent.name}. Saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly.`
           : `Agent updated: ${agent.name}`;
         return { ok: true, message, changeFields: Object.keys(input.profile), data: withJaitDestination({ agent }, "agents.profile", { agentId: id }, "View agent profile") };
       } catch (error) {

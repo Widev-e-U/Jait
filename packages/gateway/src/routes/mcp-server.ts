@@ -19,7 +19,7 @@ import { verifyAuthToken, extractBearerToken } from "../security/http-auth.js";
 import type { SessionService } from "../services/sessions.js";
 import type { SessionStateService } from "../services/session-state.js";
 import type { UserService } from "../services/users.js";
-import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { resolveChatSelection } from "../services/thread-defaults.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "../tools/registry.js";
 import { encodeMcpToolName, listToolsForMcp, resolveMcpTool, type McpToolSet } from "../tools/mcp-tool-names.js";
 import type { McpSessionActivity } from "../providers/tool-surface.js";
@@ -310,7 +310,7 @@ async function resolveMcpIdentityContext(
   const signed = owned && !resolved.sessionIdInferred && verifyMcpSettingsAccess(
     request.headers[MCP_SETTINGS_ACCESS_HEADER], config.jwtSecret, userId, sessionId, projectRoot, signedMode,
   );
-  const storedMode = thread?.runtimeMode ?? resolveThreadSelectionDefaults({ sessionId, sessionState }).runtimeMode;
+  const storedMode = thread ? undefined : resolveChatSelection({ sessionId, sessionState }).runtimeMode;
   return {
     settingsAccess: owned && (!!user || signed),
     settingsFullAccess: signed && runtimeMode === "full-access" && storedMode !== "supervised",
@@ -339,7 +339,7 @@ function inferExecutionBackedToolContext(
   const ownedThread = thread?.userId === userId ? thread : undefined;
   const projectRoot = overrides.projectRoot ?? ownedThread?.workingDirectory ?? session?.projectPath ?? undefined;
 
-  const defaults = resolveThreadSelectionDefaults({
+  const defaults = resolveChatSelection({
     userId,
     sessionId: overrides.sessionId,
     userService,
@@ -353,10 +353,10 @@ function inferExecutionBackedToolContext(
     projectRoot,
     providerId: overrides.providerId ?? ownedThread?.providerId ?? defaults.providerId,
     model: overrides.model ?? ownedThread?.model ?? defaults.model,
-    // Prefer the session or thread's live persisted runtimeMode over the URL
+    // Prefer the chat's live persisted runtimeMode over the URL
     // query parameter baked when a long-lived CLI subprocess started, so
     // switching between Supervised and Full access takes effect immediately.
-    runtimeMode: ownedThread?.runtimeMode ?? defaults.runtimeMode ?? overrides.runtimeMode,
+    runtimeMode: ownedThread ? undefined : defaults.runtimeMode ?? overrides.runtimeMode,
   };
 }
 

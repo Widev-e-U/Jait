@@ -42,14 +42,12 @@ describe('todo thread helpers', () => {
     expect(buildTodoThreadRequest({
       repo,
       providerId: 'codex',
-      runtimeMode: 'supervised',
       model: 'gpt-5.4',
       workingDirectory: '/worktrees/jait-todo',
       branch: 'jait/abc12345',
     })).toEqual({
       title: '[Jait] Generating title\u2026',
       providerId: 'codex',
-      runtimeMode: 'supervised',
       model: 'gpt-5.4',
       kind: 'delivery',
       workingDirectory: '/worktrees/jait-todo',

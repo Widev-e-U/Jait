@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger , TooltipHint } from '@/components/ui/tooltip'
-import { agentsApi, type AutomationRepo, type JaitTodo, type ProviderId, type RuntimeMode } from '@/lib/agents-api'
+import { agentsApi, type AutomationRepo, type JaitTodo, type ProviderId } from '@/lib/agents-api'
 import { gitApi } from '@/lib/git-api'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
@@ -82,7 +82,6 @@ interface TodoVoiceInputOptions {
 interface TodoPageProps {
   provider?: ProviderId
   model?: string | null
-  runtimeMode?: RuntimeMode
   onVoiceInput?: (options?: TodoVoiceInputOptions) => void
   voiceRecording?: boolean
   voiceTranscribing?: boolean
@@ -875,7 +874,6 @@ function TodoBoard({ todos, agentsById, loadingAgents, runningTodoIds, onMove, o
 export function TodoPage({
   provider = 'jait',
   model = null,
-  runtimeMode = 'supervised',
   onVoiceInput,
   voiceRecording = false,
   voiceTranscribing = false,
@@ -1292,7 +1290,6 @@ export function TodoPage({
       const thread = await agentsApi.createThread(buildTodoThreadRequest({
         repo: selectedRepo,
         providerId: provider,
-        runtimeMode,
         model,
         workingDirectory: worktreePath ?? selectedRepo.localPath,
         branch: branchName,
@@ -1452,16 +1449,16 @@ export function TodoPage({
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-4 px-3 py-4 sm:px-4 sm:py-6">
-      <div className="ui-workspace-header flex flex-col gap-3 pb-2 sm:flex-row sm:items-center sm:justify-between">
+      <header className="ui-workspace-header flex flex-wrap items-center justify-between gap-2 py-1.5">
         <div className="min-w-0">
           <h1 className="ui-workspace-heading flex items-center gap-2">
-            <ListChecks aria-hidden="true" className="size-icon-md shrink-0" />
+            <ListChecks aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
             Todo
           </h1>
         </div>
-        <div className="flex flex-row items-center gap-2">
+        <div className="flex min-w-0 flex-auto items-center justify-end gap-1.5">
           <Select value={repoId || undefined} onValueChange={handleRepoChange} disabled={repos.length === 0}>
-            <SelectTrigger aria-label="Repository" className="min-w-0 flex-1 sm:w-56 sm:flex-initial [@media(pointer:coarse)]:h-11">
+            <SelectTrigger aria-label="Repository" className="h-8 min-w-0 max-w-56 flex-1 [@media(pointer:coarse)]:h-11">
               <SelectValue placeholder="Select repository" />
             </SelectTrigger>
             <SelectContent>
@@ -1475,27 +1472,29 @@ export function TodoPage({
           <TooltipHint content="Refresh">
           <Button
             variant="outline"
+            size="panel"
             onClick={() => {
               if (showWorkAgents) setWorkAgentRefresh((value) => value + 1)
               void loadTodos(repoId)
             }}
             disabled={isLoading || !repoId}
             aria-label="Refresh"
-            className="size-9 shrink-0 p-0 sm:w-auto sm:px-3 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            className="w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11"
           >
-            <RefreshCw className={cn('h-4 w-4 sm:mr-2', isLoading && 'animate-spin')} />
+            <RefreshCw className={cn('size-icon-md', isLoading && 'animate-spin')} />
             <span className="hidden sm:inline">Refresh</span>
           </Button>
           </TooltipHint>
           <TooltipHint content="History">
           <Button
             variant="outline"
+            size="panel"
             onClick={() => setIsHistoryOpen(true)}
             disabled={completionEvents.length === 0}
             aria-label="History"
-            className="relative size-9 shrink-0 p-0 sm:w-auto sm:px-3 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            className="relative w-8 shrink-0 p-0 sm:w-auto sm:px-2 [@media(pointer:coarse)]:min-w-11"
           >
-            <History className="h-4 w-4 sm:mr-2" />
+            <History className="size-icon-md" />
             <span className="hidden sm:inline">History</span>
             {completionEvents.length > 0 && (
               <Badge variant="secondary" className="ml-1 hidden px-1.5 sm:inline-flex">{completionEvents.length}</Badge>
@@ -1508,7 +1507,7 @@ export function TodoPage({
           </Button>
           </TooltipHint>
         </div>
-      </div>
+      </header>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1"><ListChecks className="h-3.5 w-3.5 text-primary/70" />{todos.length} total</span>

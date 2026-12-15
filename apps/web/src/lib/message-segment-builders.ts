@@ -1,6 +1,5 @@
 import type { ReferencedFile } from '@/components/chat'
 import type { ChatAttachment } from '@/hooks/useChat'
-import type { PreviewInspectInteractiveElement } from '@/components/project/project-preview-inspect-panel'
 import type { UserMessageSegment, UserTerminalReference } from '@/lib/user-message-segments'
 
 export function mergeAttachmentsIntoSegments(
@@ -66,18 +65,4 @@ export function buildTerminalSelectionReferenceSegments(
       selectedText: selection.trim(),
     },
   ]
-}
-
-export function buildPreviewElementReferenceSegments(
-  element: PreviewInspectInteractiveElement,
-): UserMessageSegment[] {
-  const label = element.name?.trim() || element.text?.trim() || element.placeholder?.trim() || 'unnamed element'
-  const kind = element.role ?? element.tagName ?? 'element'
-  const details = [
-    `Selected preview element: ${kind} "${label}"`,
-    element.selector ? `Selector: ${element.selector}` : null,
-    element.placeholder ? `Placeholder: ${element.placeholder}` : null,
-    element.value ? `Value: ${element.value}` : null,
-  ].filter(Boolean).join('\n')
-  return [{ type: 'text', text: `${details}\n` }]
 }

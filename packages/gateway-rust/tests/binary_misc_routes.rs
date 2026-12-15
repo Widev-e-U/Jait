@@ -261,22 +261,24 @@ async fn misc_routes_are_owned_through_the_binary() {
     )
     .await;
     assert_eq!(st, 400);
-    let (st, _) = call(
+    let (st, body) = call(
         M::POST,
         "/api/user-questions/requests/nope/submit".into(),
         o_(&owner),
         Some(json!({"answers":{}})),
     )
     .await;
-    assert_eq!(st, 404);
-    let (st, _) = call(
+    assert_eq!(st, 409);
+    assert_eq!(body, json!({"error":"Question request already resolved"}));
+    let (st, body) = call(
         M::POST,
         "/api/user-questions/requests/nope/cancel".into(),
         o_(&owner),
         Some(json!({})),
     )
     .await;
-    assert_eq!(st, 404);
+    assert_eq!(st, 409);
+    assert_eq!(body, json!({"error":"Question request already resolved"}));
     let r = client
         .get(url("/api/user-questions/requests"))
         .send()

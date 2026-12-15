@@ -22,7 +22,7 @@ import { MeetingNotes } from './MeetingNotes'
 type ReminderStatusFilter = 'active' | 'archived' | 'all'
 
 const MEMORY_PAGE_SIZE = 20
-const sectionTabClassName = 'min-h-11 px-2 text-compact-label hover:bg-muted/40 data-[state=active]:bg-primary/15 data-[state=active]:shadow-none sm:[@media(pointer:fine)]:min-h-8'
+const sectionTabClassName = 'min-h-11 shrink-0 text-compact-label [@media(pointer:fine)]:min-h-8'
 
 function parseTags(value: string | string[] | null | undefined): string[] {
   if (Array.isArray(value)) return value
@@ -271,13 +271,13 @@ export function MemoryPage() {
             </div>
             {tab !== 'biometric' && (
               <TooltipHint content="Refresh section">
-                <Button variant="ghost" size="icon" onClick={refreshSection} disabled={refreshing} aria-label="Refresh section">
+                <Button variant="ghost" size="panel-icon" onClick={refreshSection} disabled={refreshing} aria-label="Refresh section">
                   <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin')} />
                 </Button>
               </TooltipHint>
             )}
           </div>
-          <TabsList aria-label="Memory sections" className="flex h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0">
+          <TabsList aria-label="Memory sections" className="settings-tab-strip flex h-auto w-full flex-wrap justify-start [@media(pointer:fine)]:flex-nowrap [@media(pointer:fine)]:overflow-x-auto">
             <TabsTrigger className={sectionTabClassName} value="memories">Memories</TabsTrigger>
             {user && <TabsTrigger className={sectionTabClassName} value="meetings">Meetings</TabsTrigger>}
             <TabsTrigger className={sectionTabClassName} value="projects">Projects & chats</TabsTrigger>

@@ -242,6 +242,10 @@ describe("live workspace routing", () => {
         expect.objectContaining({ id: "claude-account", recentReplies: 2 }), expect.objectContaining({ id: "codex", recentReplies: 1 }),
       ]);
       const question = "Check the gateway node";
+      expect(await executeVoiceTool("ask_agent_about_request", { question }, {
+        ...deps, approveThreadLaunch: async () => false,
+      })).toContain("not approved");
+      expect(recordHandoff).not.toHaveBeenCalled();
       await executeVoiceTool("ask_agent_about_request", { question }, deps);
       expect(recordHandoff).toHaveBeenLastCalledWith(expect.stringContaining("claude-account"), "claude-account");
       await executeVoiceTool("ask_agent_about_request", { question, provider: "codex" }, deps);

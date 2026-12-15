@@ -350,6 +350,7 @@ test('Messenger switches message, reaction and picker emoji artwork with the con
   const mixed = page.getByText('Ready for 2.7? 😁 1️⃣', { exact: true })
   const standalone = page.getByText('👍🏽', { exact: true })
   const reaction = page.locator('[data-reaction-emoji]')
+  const emojiGlyph = '.messenger-emoji-glyph'
   const checkConversation = async (family: RegExp) => {
     for (const element of [mixed, standalone, reaction, composer]) {
       await expect(element).toHaveCSS('font-family', family)
@@ -381,17 +382,17 @@ test('Messenger switches message, reaction and picker emoji artwork with the con
   await expect(moreReactions).toBeInViewport({ ratio: 1 })
   await moreReactions.click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('button', { name: 'React with 👍' }).locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
-  await expect(dialog.getByRole('button', { name: 'grinsendes Gesicht', exact: true }).locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await expect(dialog.getByRole('button', { name: 'React with 👍' }).locator(emojiGlyph)).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await expect(dialog.getByRole('button', { name: 'grinsendes Gesicht', exact: true }).locator(emojiGlyph)).toHaveCSS('font-family', /Jait Fluent Emoji/)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await openPicker.click()
   await expect(page.getByRole('button', { name: 'Insert 😡' })).toBeVisible()
-  await expect(quickThumb.locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await expect(quickThumb.locator(emojiGlyph)).toHaveCSS('font-family', /Jait Fluent Emoji/)
   const search = page.getByRole('textbox', { name: 'Search emoji' })
   await search.fill('grinning face')
   const grinning = page.getByRole('button', { name: 'grinsendes Gesicht', exact: true })
-  await expect(grinning.locator('span')).toHaveCSS('font-family', /Jait Fluent Emoji/)
+  await expect(grinning.locator(emojiGlyph)).toHaveCSS('font-family', /Jait Fluent Emoji/)
   if (await page.evaluate(() => CSS.supports('font-tech(color-COLRv1)'))) {
     const loaded = await page.evaluate(async () => (await document.fonts.load('20px "Jait Fluent Emoji"', '😀')).length)
     expect(loaded).toBeGreaterThan(0)
@@ -416,9 +417,9 @@ test('Messenger switches message, reaction and picker emoji artwork with the con
     await checkConversation(new RegExp(family))
     await openPicker.click()
     await expect(page.getByRole('button', { name: 'Insert 🙏' })).toBeVisible()
-    await expect(quickThumb.locator('span')).toHaveCSS('font-family', new RegExp(family))
+    await expect(quickThumb.locator(emojiGlyph)).toHaveCSS('font-family', new RegExp(family))
     await search.fill('grinning face')
-    await expect(grinning.locator('span')).toHaveCSS('font-family', new RegExp(family))
+    await expect(grinning.locator(emojiGlyph)).toHaveCSS('font-family', new RegExp(family))
     if (service === 'Discord' && await page.evaluate(() => CSS.supports('font-tech(color-COLRv1)'))) {
       const loaded = await page.evaluate(async () => (await document.fonts.load('20px "Jait Twemoji"', '😀')).length)
       expect(loaded).toBeGreaterThan(0)

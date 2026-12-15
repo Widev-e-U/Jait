@@ -55,8 +55,8 @@ const TRANSIENT_CONNECTION_MESSAGE = 'Connection interrupted. Attempting to reco
  * repairs itself within one retry — surfacing it immediately was pure noise.
  */
 const RECONNECT_ATTEMPTS_BEFORE_BANNER = 3
-/** Bounded retries for the one-shot snapshot fetch that seeds the subscription. */
-const SNAPSHOT_RETRY_DELAYS_MS = [400, 1_200, 3_000]
+/** Bounded backoff for chat admission and snapshot reads during gateway restarts. */
+const CHAT_RETRY_DELAYS_MS = [400, 1_200, 3_000, 5_000, 8_000, 12_000]
 
 // How long after a local send the turn-start event is allowed to arrive. In
 // practice the gateway starts the turn immediately; the tolerance only exists
@@ -79,9 +79,11 @@ export function getVisibleChangedFiles(changedFiles: ChangedFile[], isSwitchingS
 function isTransientConnectionError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
   if (error.name === 'AbortError') return false
+  if (error.name === 'TimeoutError') return true
   const message = error.message.toLowerCase()
   return (
     message.includes('network error') ||
+    message.includes('networkerror') ||
     message.includes('failed to fetch') ||
     message.includes('fetch failed') ||
     message.includes('load failed') ||
@@ -856,10 +858,11 @@ export function useChat(
     setMessageQueue(messageQueueRef.current)
   }, [])
 
+  const cancelledSendRef = useRef(0)
   // Marks a turn this client initiated (direct send or client-side queue
   // drain): its optimistic user bubble is already on screen, so the turn-start
   // handler must not append a second one when the gateway confirms the turn.
-  const localPendingSendRef = useRef<{ content: string; at: number } | null>(null)
+  const localPendingSendRef = useRef<{ content: string; at: number; confirmed: boolean } | null>(null)
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null)
 
@@ -1148,9 +1151,12 @@ export function useChat(
 
     const handleEvent = (data: Record<string, unknown>) => {
       if (!isCurrent()) return
-      // Liveness-only frame. It carries no `id:`, so it never advances the
-      // resume position and nothing here depends on it.
-      if (data.type === 'heartbeat') return
+      if (data.type === 'heartbeat') {
+        // A restart can leave an open stream with no final event to replay.
+        // Read the saved answer before retiring the busy state.
+        if (data.streaming === false && wakeStateRef.current.isLoading) resumeSessionStreamRef.current?.()
+        return
+      }
       // The gateway tags events it replayed from the durable log (switching
       // back to this chat, or reconnecting after a drop). Those are the tail of
       // an already-finished turn: turn-end side effects must not run for them.
@@ -1201,6 +1207,7 @@ export function useChat(
             return false
           }
           if (startedContent === null || safeTrim(pending.content) !== startedContent) return false
+          pending.confirmed = true
           localPendingSendRef.current = null
           return true
         })()
@@ -1588,7 +1595,7 @@ export function useChat(
         try {
           const res = await fetch(
             `${API_URL}/api/sessions/${sessionId}/messages?limit=${STREAM_SNAPSHOT_LIMIT}`,
-            { headers: historyHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
+            { headers: historyHeaders(authToken), credentials: 'include', signal: AbortSignal.any([requestAbort.signal, AbortSignal.timeout(30_000)]) },
           )
           if (!res.ok || !isCurrent()) return
           const data = await res.json() as SnapshotResponse
@@ -1637,7 +1644,7 @@ export function useChat(
 
     const subscribe = (fromSeq: string | null) => {
       if (!isCurrent()) return
-      let hasOpened = false
+      let needsSnapshot = false
       subscriptionRef.current = openSessionEventSubscription({
         url: `${API_URL}/api/sessions/${sessionId}/events`,
         headers: authHeaders(authToken),
@@ -1651,10 +1658,12 @@ export function useChat(
           // (e.g. a queued prompt the server drained). Replays never synthesize
           // the user bubble, so such a prompt simply vanished until the chat
           // was reopened. Re-seed from an authoritative snapshot instead.
-          if (hasOpened) resumeSessionStreamRef.current?.()
-          hasOpened = true
+          if (needsSnapshot) resumeSessionStreamRef.current?.()
         },
         onReconnect: (attempt) => {
+          // Even the first connection can fail after a streaming snapshot.
+          // A restarted gateway may have no terminal event left to replay.
+          needsSnapshot = true
           // A drop that repairs itself within a retry or two loses nothing —
           // the replay fills the gap — so only a sustained outage is worth
           // telling the user about.
@@ -1710,7 +1719,7 @@ export function useChat(
         try {
           const res = await fetch(
             `${API_URL}/api/sessions/${sessionId}/messages?limit=${STREAM_SNAPSHOT_LIMIT}`,
-            { headers: historyHeaders(authToken), credentials: 'include', signal: requestAbort.signal },
+            { headers: historyHeaders(authToken), credentials: 'include', signal: AbortSignal.any([requestAbort.signal, AbortSignal.timeout(30_000)]) },
           )
           if (!isCurrent()) return
           if (res.status === 401) {
@@ -1734,7 +1743,7 @@ export function useChat(
         } catch (error) {
           if (!isCurrent()) return
           void applyCachedFallback()
-          const delay = SNAPSHOT_RETRY_DELAYS_MS[attempt]
+          const delay = CHAT_RETRY_DELAYS_MS[attempt]
           if (delay === undefined) {
             setState(prev => ({
               ...prev,
@@ -1890,10 +1899,16 @@ export function useChat(
     // review state survives across follow-up prompts until the user decides.
     setTodoList([])
 
+    const cancellation = cancelledSendRef.current
     if (!requestSessionId && options.createSession) {
-      requestSessionId = await options.createSession(createdSessionId => {
-        if (prevSessionIdRef.current === null) draftSessionIdRef.current = createdSessionId
-      })
+      try {
+        requestSessionId = await options.createSession(createdSessionId => {
+          if (prevSessionIdRef.current === null) draftSessionIdRef.current = createdSessionId
+        })
+      } catch {
+        requestSessionId = null
+      }
+      if (cancellation !== cancelledSendRef.current) return 'retry'
     }
     if (!requestSessionId) {
       const errorMessage = 'Failed to create chat session'
@@ -1903,7 +1918,7 @@ export function useChat(
         messages: prev.messages.map(message =>
           message.id === assistantId
             ? { ...message, content: errorMessage, segments: [{ type: 'error' as const, content: errorMessage }] }
-            : message
+            : message.id === userMessage.id ? { ...message, sendState: undefined } : message
         ),
       }))
       return 'retry'
@@ -1942,7 +1957,7 @@ export function useChat(
     // The subscription can receive the start before POST headers arrive.
     // Publish the marker before sending so that fast turns do not duplicate
     // the optimistic user message. Clear only our own marker on rejection.
-    const pendingSend = { content, at: Date.now() }
+    const pendingSend = { content, at: Date.now(), confirmed: false }
     localPendingSendRef.current = pendingSend
     const clearPendingSend = () => {
       if (localPendingSendRef.current === pendingSend) localPendingSendRef.current = null
@@ -1970,12 +1985,42 @@ export function useChat(
       // The gateway emits its own `request` event at turn start (with prompt +
       // provider metadata), so the trajectory/debug log gets a single source.
 
-      const response = await fetch(`${API_URL}/api/chat`, {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify(requestBody),
-      })
+      // Preserve the exact ID and payload across a restart. A lost response
+      // can mean either that nothing arrived or that the turn already ran.
+      const body = JSON.stringify(requestBody)
+      let response: Response
+      for (let attempt = 0; ; attempt++) {
+        const delay = CHAT_RETRY_DELAYS_MS[attempt]
+        try {
+          response = await fetch(`${API_URL}/api/chat`, {
+            method: 'POST', headers, credentials: 'include', body,
+            signal: AbortSignal.timeout(30_000),
+          })
+          if (attempt > 0 && response.status === 409) {
+            const conflict = await response.json().catch(() => null)
+            if (conflict?.error === 'MESSAGE_ID_ALREADY_EXISTS') {
+              clearPendingSend()
+              releasePlaceholder()
+              if (prevSessionIdRef.current === requestSessionId) resumeSessionStream()
+              return 'sent'
+            }
+          }
+          if (delay === undefined || ![502, 503, 504].includes(response.status)) break
+          void response.body?.cancel().catch(() => {})
+        } catch (error) {
+          if (delay === undefined || !isTransientConnectionError(error)) throw error
+        }
+        await new Promise(resolve => setTimeout(resolve, delay))
+        if (cancellation !== cancelledSendRef.current || (prevSessionIdRef.current !== requestSessionId
+          && !(prevSessionIdRef.current === undefined && preserveMessagesOnNextResumeRef.current))) {
+          clearPendingSend()
+          releasePlaceholder()
+          return 'retry'
+        }
+        // A live request event already confirmed delivery during backoff.
+        if (pendingSend.confirmed) return 'sent'
+        pendingSend.at = Date.now()
+      }
 
       if (response.status === 401) {
         const data = await response.json().catch(() => ({})) as { detail?: string }
@@ -1991,7 +2036,7 @@ export function useChat(
               options.queued
                 ? m.id !== assistantId && m.id !== userMessage.id
                 : !(owned && m.id === assistantId)
-            ),
+            ).map(m => m.id === userMessage.id ? { ...m, sendState: undefined } : m),
           }))
           if (data.detail === 'login_required') notifyLoginRequired?.()
           return 'retry'
@@ -2051,9 +2096,10 @@ export function useChat(
       return 'sent'
     } catch (error) {
       clearPendingSend()
+      if (pendingSend.confirmed) return 'sent'
       const transientConnectionError = isTransientConnectionError(error)
       const errorMessage = transientConnectionError
-        ? TRANSIENT_CONNECTION_MESSAGE
+        ? 'Could not confirm delivery. Check the chat before resending.'
         : error instanceof Error ? error.message : 'An error occurred'
       // A POST that never reached the gateway produced no turn, so no `error`
       // event is coming over the subscription to render this failure — the
@@ -2061,21 +2107,19 @@ export function useChat(
       // turn *did* start, and its own terminal event owns the outcome.
       const owned = releasePlaceholder()
       setState(prev => {
+        const messages = prev.messages.map(m =>
+          m.id === userMessage.id && m.sendState === 'sending' ? { ...m, sendState: undefined } : m
+        )
         if (!owned) {
           return {
             ...prev,
             isLoading: false,
             error: errorMessage,
-            // This bubble will never reach "sent" — clear the pending marker so
-            // a failed send does not spin forever next to the error banner.
-            messages: prev.messages.map(m =>
-              m.id === userMessage.id && m.sendState ? { ...m, sendState: undefined } : m
-            ),
+            messages,
           }
         }
-        // A transient failure keeps no partial turn worth marking up, and a
-        // queued-drain send owns neither bubble.
-        const dropPair = transientConnectionError || options.queued === true
+        // Keep the failure beside an unmatched prompt across snapshot refreshes.
+        const dropPair = options.queued === true
         return {
           ...prev,
           isLoading: false,
@@ -2083,12 +2127,8 @@ export function useChat(
           // banner would say the same thing twice.
           error: dropPair ? errorMessage : null,
           messages: dropPair
-            ? prev.messages.filter(m =>
-                options.queued
-                  ? m.id !== assistantId && m.id !== userMessage.id
-                  : m.id !== assistantId
-              )
-            : prev.messages.map(m =>
+            ? messages.filter(m => m.id !== assistantId && m.id !== userMessage.id)
+            : messages.map(m =>
                 m.id === assistantId
                   ? {
                       ...m,
@@ -2317,7 +2357,7 @@ export function useChat(
     const watchdog = setInterval(() => {
       if (document.hidden) return
       const health = subscriptionRef.current?.getHealth()
-      if (health?.state === 'open' && Date.now() - health.lastActivityAt > WAKE_TRANSPORT_STALE_MS) {
+      if (health && health.state !== 'closed' && Date.now() - health.lastActivityAt > WAKE_TRANSPORT_STALE_MS) {
         resumeSessionStream()
       }
     }, TRANSPORT_WATCHDOG_INTERVAL_MS)
@@ -2446,6 +2486,7 @@ export function useChat(
   }, [changedFiles, updateAndBroadcastFiles])
 
   const cancelRequest = useCallback(() => {
+    cancelledSendRef.current += 1
     requestVersionRef.current += 1
     // Tell the gateway to abort the turn. This is now the *only* thing a stop
     // does to the transport: the session subscription stays open, so the
@@ -2466,6 +2507,7 @@ export function useChat(
       ...prev,
       isLoading: false,
       messages: prev.messages.map(m => {
+        if (m.sendState === 'sending') return { ...m, sendState: undefined }
         if (!m.toolCalls?.some(tc => tc.status === 'running')) return m
         return {
           ...m,

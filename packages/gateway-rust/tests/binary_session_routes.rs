@@ -1684,6 +1684,96 @@ server.listen(port, "127.0.0.1", () => {
         .unwrap();
         assert_eq!(found["data"]["target"]["found"], true, "{found}");
         assert_eq!(found["data"]["interactiveElements"][1]["name"], "Cancel");
+        let opened: Value = agent_read("browser.open", json!({"selector":"#save-draft"}))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            opened["data"]["target"], found["data"]["target"],
+            "{opened}"
+        );
+        let approved = |name: &'static str, input: Value| {
+            let request = agent_read(name, input);
+            let consent =
+                approve_consent(client.clone(), gateway.base.clone(), owner.clone(), name);
+            async move {
+                let (response, ()) = tokio::join!(request, consent);
+                response
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap()
+            }
+        };
+        let scrolled = approved("browser.scroll", json!({"x":0,"y":125})).await;
+        assert_eq!(
+            scrolled["data"]["actionResult"],
+            json!({"x":0,"y":125}),
+            "{scrolled}"
+        );
+        assert_eq!(scrolled["data"]["scrollPosition"]["y"], 125);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shot = approved(
+                "browser.screenshot",
+                json!({"browserId": data["browserId"]}),
+            )
+            .await;
+            assert_eq!(shot["ok"], true, "{shot}");
+            let saved = &shot["data"]["result"];
+            assert_eq!(saved["path"], saved["capturePath"]);
+            let file = PathBuf::from(saved["path"].as_str().unwrap());
+            assert_eq!(file.parent().unwrap(), project_path.join(".jait/shots"));
+            assert_eq!(std::fs::read(&file).unwrap(), png);
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert!(!shot.to_string().contains("iVBOR"));
+            let custom = "captures/preview.png";
+            let result = approved("browser.screenshot", json!({"path":custom})).await;
+            assert_eq!(
+                result["data"]["result"]["path"],
+                json!(project_path.join(custom)),
+                "{result}"
+            );
+            let alias = project_path.join("alias");
+            std::os::unix::fs::symlink(&gateway.directory, &alias).unwrap();
+            for path in [custom, "../escape.png", "alias/escape.png"] {
+                let denied = approved("browser.screenshot", json!({"path":path})).await;
+                assert_eq!(denied["ok"], false, "{denied}");
+            }
+            assert!(!gateway.directory.join("escape.png").exists());
+            assert_eq!(std::fs::read(project_path.join(custom)).unwrap(), png);
+            // Re-sharing while an approved screenshot is in progress must not
+            // release pixels captured under the revoked grant to the filesystem.
+            let marker = gateway.directory.join("screenshot-requested");
+            std::fs::remove_file(&marker).unwrap();
+            let hold = gateway.directory.join("hold-screenshot");
+            std::fs::write(&hold, "").unwrap();
+            let request = approved("browser.screenshot", json!({"path":"revoked.png"}));
+            tokio::pin!(request);
+            tokio::select! {
+                reply = &mut request => panic!("screenshot returned before capture: {reply:?}"),
+                () = async {
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        while !marker.exists() {tokio::time::sleep(Duration::from_millis(10)).await;}
+                    }).await.expect("agent screenshot began");
+                } => {}
+            }
+            for enabled in [false, true] {
+                share(enabled).await.unwrap().error_for_status().unwrap();
+            }
+            std::fs::remove_file(&hold).unwrap();
+            let result = request.await;
+            assert_eq!(result["ok"], false, "{result}");
+            assert!(!project_path.join("revoked.png").exists());
+        }
         for input in [
             json!({"selector":"#save-draft", "timeoutMs":3000}),
             json!({"durationMs":10}),
@@ -1720,6 +1810,12 @@ server.listen(port, "127.0.0.1", () => {
             assert!(!denied.to_string().contains("Manage drafts"));
         }
         secret_safe("true");
+        #[cfg(target_os = "linux")]
+        {
+            let denied = approved("browser.screenshot", json!({"path":"private.png"})).await;
+            assert_eq!(denied["ok"], false, "{denied}");
+            assert!(!project_path.join("private.png").exists());
+        }
         let denied: Value = agent_read("browser.inspect", json!({}))
             .await
             .unwrap()
@@ -1780,26 +1876,10 @@ server.listen(port, "127.0.0.1", () => {
         // A tool approval cannot replace sharing, privacy or origin checks.
         let agent_target = format!("{startup_url}#agent");
         let agent_navigate = |url: &str| {
-            let request = agent_read(
+            approved(
                 "browser.navigate",
                 json!({"url": url, "browserId": data["browserId"]}),
-            );
-            let consent = approve_consent(
-                client.clone(),
-                gateway.base.clone(),
-                owner.clone(),
-                "browser.navigate",
-            );
-            async move {
-                let (response, ()) = tokio::join!(request, consent);
-                response
-                    .unwrap()
-                    .error_for_status()
-                    .unwrap()
-                    .json::<Value>()
-                    .await
-                    .unwrap()
-            }
+            )
         };
         let denied = agent_navigate(&agent_target).await;
         assert_eq!(denied["ok"], false, "{denied}");
@@ -1817,6 +1897,14 @@ server.listen(port, "127.0.0.1", () => {
         assert_eq!(result["data"]["documentUrl"], agent_target);
         assert_eq!(result["data"]["browserId"], data["browserId"]);
         assert!(marker.exists());
+        let open_target = format!("{startup_url}#open");
+        let opened = approved(
+            "browser.open",
+            json!({"url":open_target,"selector":"#save-draft"}),
+        )
+        .await;
+        assert_eq!(opened["data"]["documentUrl"], open_target, "{opened}");
+        assert_eq!(opened["data"]["target"]["found"], true);
         share(false).await.unwrap().error_for_status().unwrap();
 
         let anchored = format!("{startup_url}#anchor");

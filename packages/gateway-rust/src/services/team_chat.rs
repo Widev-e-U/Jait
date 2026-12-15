@@ -1,15 +1,10 @@
 //! Native port of `packages/gateway/src/services/team-chat.ts`.
 //!
-//! Scope: the deterministic, dispatch-free half of the TypeScript service —
-//! hierarchy resolution (`teamRoot`), work-context decoding (`readTeamWork`),
-//! recipient ranking (`rankTeamRecipients`), room lifecycle
-//! (`createRoom`/`ensureRoom`/`list`/`get`/`owner`/`members`/`roomMembers`) and
-//! the synchronous message pipeline (`post` → `persistMessage`, including
-//! idempotency, recipient validation, handoff depth, delivery fan-out and
-//! thread materialisation). The asynchronous agent-execution half of the TS
-//! class (`pump`, `recover`, configured decision routing, completion
-//! checks) is deliberately not ported — it requires the LLM dispatch runtime
-//! and is reported as a gap in the migration ledger.
+//! This service resolves hierarchy, ranks recipients, manages rooms and persists
+//! messages, handoff provenance, delivery rows and their threads. The mounted
+//! runtime recovers pending work in `runtime/team_chat_mount.rs` and admits local
+//! project deliveries in `routes/team_execution.rs`. Manager routing and review
+//! remain partial.
 //!
 //! Error strings, response shapes and ordering replicate the TS exactly; the
 //! vectors in `tests/contract/tests/native_team_chat_parity.rs` were produced by
@@ -1732,7 +1727,7 @@ impl<'a> TeamChatService<'a> {
         self.persist_message(user_id, room_id, input, None)
     }
 
-    fn persist_message(
+    pub(crate) fn persist_message(
         &mut self,
         user_id: &str,
         room_id: &str,

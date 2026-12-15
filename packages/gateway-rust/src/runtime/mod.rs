@@ -23,10 +23,14 @@ pub mod tools_mount;
 
 mod acp_mcp;
 mod browser_tools;
+#[cfg(unix)]
+mod browser_workflows;
 pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;
+pub(crate) mod chat_attachments;
 pub(crate) mod chat_completion;
+mod chat_history_import;
 #[cfg(target_os = "linux")]
 pub(crate) mod chat_loop_gate;
 #[cfg(target_os = "linux")]
@@ -48,6 +52,8 @@ pub mod preview_docker;
 #[cfg(unix)]
 pub mod preview_managed;
 pub mod preview_mount;
+#[cfg(unix)]
+mod preview_network;
 #[cfg(unix)]
 pub mod preview_origin_relay;
 pub mod primary_link;

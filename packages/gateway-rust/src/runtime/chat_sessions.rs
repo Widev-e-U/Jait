@@ -148,6 +148,7 @@ impl SessionTurnManager {
             events,
             deadline,
             system_context: None,
+            upload_event: None,
         })
     }
 
@@ -170,6 +171,7 @@ impl SessionTurnManager {
             events,
             deadline,
             system_context,
+            upload_event,
         } = prepared;
         let (owner, session) = store.store.identity();
         if owner != request.context.user_id
@@ -185,9 +187,9 @@ impl SessionTurnManager {
                 content: request.user_content,
                 notice: notice.filter(|notice| !notice.trim().is_empty()),
             },
-            None => TurnEvent::User {
+            None => upload_event.unwrap_or(TurnEvent::User {
                 content: request.user_content,
-            },
+            }),
         };
         let result = async {
             request.config.timeout = deadline
@@ -255,6 +257,7 @@ pub(crate) struct PreparedSessionTurn {
     events: Vec<TurnEvent>,
     deadline: Instant,
     system_context: Option<(serde_json::Value, SkillCard)>,
+    pub(crate) upload_event: Option<TurnEvent>,
 }
 
 impl PreparedSessionTurn {
@@ -297,12 +300,13 @@ impl PreparedSessionTurn {
                     .map(|(message, _)| message.clone()),
             )
             .collect();
-        history.push(
-            TurnEvent::User {
+        history.push(match &self.upload_event {
+            Some(user) => user.to_message(),
+            None => TurnEvent::User {
                 content: content.to_owned(),
             }
             .to_message(),
-        );
+        });
         validate_turn_history(&history, max_history_bytes).map(|_| ())
     }
 }

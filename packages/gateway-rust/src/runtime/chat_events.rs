@@ -102,6 +102,7 @@ pub(crate) struct Frame {
 pub(crate) enum Message {
     Durable(Frame),
     Failure { owner: String, data: String },
+    InvitedReply { owner: String, data: String },
 }
 
 struct State {
@@ -197,6 +198,19 @@ impl EventBus {
         // send; the event is already durable, so this is not a turn failure.
         let _ = sender.send(Message::Durable(Frame { log_id, data }));
         Ok(())
+    }
+
+    /// The profile message is already durable in messages. Live delivery has no
+    /// stream cursor and no retained failure or replay state.
+    pub(crate) fn publish_invited_reply(&self, session: &str, owner: &str, data: String) {
+        if let Ok(state) = self.state.lock()
+            && let Some(sender) = state.sessions.get(session)
+        {
+            let _ = sender.send(Message::InvitedReply {
+                owner: owner.to_owned(),
+                data,
+            });
+        }
     }
 
     /// Best-effort only: retained in memory for five minutes, with bounded

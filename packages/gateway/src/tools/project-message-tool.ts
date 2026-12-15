@@ -160,11 +160,6 @@ export function createProjectMessageTool(deps: ProjectMessageToolDeps): ToolDefi
           type: "string",
           description: "Model override for a newly created chat. Only used when a new chat is created.",
         },
-        runtimeMode: {
-          type: "string",
-          enum: ["full-access", "supervised"],
-          description: "Runtime mode for a newly created chat. Only used when a new chat is created.",
-        },
       },
       required: ["message"],
     },
@@ -329,10 +324,6 @@ export function createProjectMessageTool(deps: ProjectMessageToolDeps): ToolDefi
         });
       }
 
-      const runtimeMode = body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access"
-        ? (body["runtimeMode"] as "supervised" | "full-access")
-        : undefined;
-
       const threadContext: ToolContext = {
         ...context,
         sessionId: session.id,
@@ -348,7 +339,6 @@ export function createProjectMessageTool(deps: ProjectMessageToolDeps): ToolDefi
           workingDirectory: project.rootPath ?? undefined,
           providerId: readString(body, "providerId"),
           model: readString(body, "model"),
-          runtimeMode,
           start: true,
         },
         threadContext,

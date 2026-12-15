@@ -173,21 +173,28 @@ fn terminal_event_waits_for_inflight_ack_without_duplicate_followup() {
 #[test]
 fn hidden_completion_guidance_is_delivered_without_entering_chat_history() {
     let secret = "private completion evidence";
-    let result = scenario(
-        json!({"meta":{"steering":{"supported":true}}}),
-        json!([{"message":secret,"hidden":true}]),
-        1,
-    );
-    assert_done(&result);
-    assert_eq!(result["responses"][0]["status"], "steered");
-    assert_eq!(rows(&result, "prompt").len(), 1);
-    assert_eq!(
-        rows(&result, "steer")[0]["params"]["prompt"][0]["text"],
-        format!("[STEERING] {secret}")
-    );
-    assert!(steering_events(&result).is_empty());
-    assert!(!result["events"].to_string().contains(secret));
-    assert!(!result["history"].to_string().contains(secret));
+    // Background notifications have no user steering marker on either wire path.
+    // The visible guidance tests above still require the marker.
+    for (fixture, steers) in [
+        (json!({"meta":{"steering":{"supported":true}}}), 1),
+        (json!({}), 0),
+    ] {
+        let result = scenario(fixture, json!([{"message":secret,"hidden":true}]), steers);
+        assert_done(&result);
+        assert_eq!(result["responses"][0]["status"], "steered");
+        let prompts = rows(&result, "prompt");
+        let delivered = rows(&result, "steer");
+        assert_eq!(delivered.len(), steers);
+        assert_eq!(prompts.len(), 2 - steers);
+        if steers == 1 {
+            assert_eq!(delivered[0]["params"]["prompt"][0]["text"], secret);
+        } else {
+            assert_eq!(prompts[1]["text"], secret);
+        }
+        assert!(steering_events(&result).is_empty());
+        assert!(!result["events"].to_string().contains(secret));
+        assert!(!result["history"].to_string().contains(secret));
+    }
 }
 
 #[test]

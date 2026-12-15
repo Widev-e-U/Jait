@@ -11,7 +11,7 @@ import { ChatLoopService, chatLoopInstructions } from "../services/chat-loops.js
 import { terminalCheckRunner } from "../services/loop-checks.js";
 import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
-import { resolveThreadSelectionDefaults } from "../services/thread-defaults.js";
+import { resolveChatSelection } from "../services/thread-defaults.js";
 import { createLoopTools, LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { getChatUsageHistory } from "../services/chat-usage-history.js";
 import { buildExternalProviderRecoveryContext, loadExternalProviderRecoveryHistory } from "../services/external-provider-recovery.js";
@@ -3572,7 +3572,7 @@ export function registerChatRoutes(
         // never fall back to an account default or a model remembered under a
         // different provider. If the user has not chosen, stop and ask instead
         // of running the turn on something they did not pick.
-        const selection = resolveThreadSelectionDefaults({
+        const selection = resolveChatSelection({
           sessionId,
           sessionState: sessionStateService,
         });
@@ -4113,7 +4113,7 @@ export function registerChatRoutes(
       return reply.send({ status: "skipped", reason: "provider-unavailable" });
     }
 
-    const savedMode = resolveThreadSelectionDefaults({ sessionId, sessionState: sessionStateService }).runtimeMode;
+    const savedMode = resolveChatSelection({ sessionId, sessionState: sessionStateService }).runtimeMode;
     const requestedMode = parseRuntimeMode(body["runtimeMode"], savedMode);
     if (cliProvider.info.modes.length && !cliProvider.info.modes.includes(requestedMode)) {
       return reply.send({ status: "skipped", reason: "unsupported-runtime-mode" });
@@ -4214,6 +4214,9 @@ export function registerChatRoutes(
   app.post("/api/chat", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
+    if (executionSessions.isClosed) {
+      return reply.status(503).send({ error: "Gateway is shutting down" });
+    }
     const body = request.body as Record<string, unknown>;
     const content =
       typeof body["content"] === "string"
@@ -4257,7 +4260,7 @@ export function registerChatRoutes(
       requestProvider = "jait";
     }
     const savedRuntimeMode = sessionService?.getById(sessionId, authUser.id)
-      ? resolveThreadSelectionDefaults({ sessionId, sessionState: sessionStateService }).runtimeMode
+      ? resolveChatSelection({ sessionId, sessionState: sessionStateService }).runtimeMode
       : undefined;
     const explicitBodyRuntimeMode: RuntimeMode | undefined =
       body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access"
@@ -4380,8 +4383,9 @@ export function registerChatRoutes(
 
     // Queue identity belongs to the gateway, including explicit client sends.
     // Check before the busy-session branch so a retry cannot create a new id.
-    if (!isQueuedDrainRequest && queuedMessageId && getConsumedQueueIds(sessionId).has(queuedMessageId)) {
-      return reply.status(202).send({ ok: true, skipped: "queue-already-consumed", queuedMessageId });
+    const deliveryId = queuedMessageId ?? clientMessageId;
+    if (!isQueuedDrainRequest && deliveryId && getConsumedQueueIds(sessionId).has(deliveryId)) {
+      return reply.status(202).send({ ok: true, skipped: "queue-already-consumed", queuedMessageId: deliveryId });
     }
 
     if (systemNotification && activeStreams.has(sessionId)) {
@@ -4410,7 +4414,7 @@ export function registerChatRoutes(
         queuedMessage = existing;
       } else {
         queuedMessage = {
-          id: queuedMessageId ?? `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          id: deliveryId ?? `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           content,
           queuedAt: Date.now(),
           mode: chatMode,
@@ -4477,7 +4481,7 @@ export function registerChatRoutes(
       // default provider, a model remembered for a different provider, or a
       // backend default — is forbidden here, so the lookups below never touch
       // user settings.
-      const recordedSelection = resolveThreadSelectionDefaults({
+      const recordedSelection = resolveChatSelection({
         sessionId,
         sessionState: sessionStateService,
       });
@@ -4578,13 +4582,6 @@ export function registerChatRoutes(
       previewService?.setSharedWithAgent(sessionId, true);
     }
 
-    // Set SSE headers (include CORS — reply.raw bypasses @fastify/cors)
-    const reqOrigin = request.headers.origin ?? "*";
-    writeSseHead(reply, {
-      "Access-Control-Allow-Origin": String(reqOrigin),
-      "Access-Control-Allow-Credentials": "true",
-    });
-
     // Build model endpoint for prompt resolution
     const modelEndpoint: ModelEndpoint = {
       model: llmRuntime.openaiModel,
@@ -4663,9 +4660,6 @@ export function registerChatRoutes(
     // The in-memory activeStreams set disappears on process death. Persist a
     // compact marker before recording the turn so startup can distinguish an
     // interrupted run from a normally completed chat and resume it.
-    if (executionSessions.isClosed) {
-      return reply.status(503).send({ error: "Gateway is shutting down" });
-    }
     if (recovering && (isChatTurnActive(sessionId)
       || typeof body["_recoveryTurnId"] !== "string" || !chatTurns?.isCurrent(sessionId, body["_recoveryTurnId"]))) {
       return reply.status(409).send({ error: "Chat recovery superseded" });
@@ -4730,6 +4724,14 @@ export function registerChatRoutes(
       // Update the sidebar as soon as the prompt is recorded.
       if (ws && !systemNotification) publishChatActivity(sessionId, authUser.id);
     } catch { /* session may not exist */ }
+
+    // Only acknowledge the send after admission and persistence, before provider work.
+    // Set SSE headers (include CORS — reply.raw bypasses @fastify/cors)
+    const reqOrigin = request.headers.origin ?? "*";
+    writeSseHead(reply, {
+      "Access-Control-Allow-Origin": String(reqOrigin),
+      "Access-Control-Allow-Credentials": "true",
+    });
 
     const streamAbort = new AbortController();
     sessionAbortControllers.set(sessionId, streamAbort);

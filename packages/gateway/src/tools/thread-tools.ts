@@ -94,7 +94,6 @@ interface ThreadControlInput {
   providerId?: string;
   model?: string;
   reasoningEffort?: string | null;
-  runtimeMode?: "full-access" | "supervised";
   kind?: "delivery" | "delegation";
   workingDirectory?: string;
   personaAgentId?: string;
@@ -127,7 +126,6 @@ interface ThreadCreateSpec {
   title: string;
   providerId?: string;
   model?: string;
-  runtimeMode?: "full-access" | "supervised";
   kind?: "delivery" | "delegation";
   workingDirectory?: string;
   branch?: string;
@@ -306,9 +304,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     const defaults = recordedSessionSelection(context);
     return {
       reasoningEffort: defaults.reasoningEffort,
-      runtimeMode:
-        (context.runtimeMode === "full-access" || context.runtimeMode === "supervised" ? context.runtimeMode : undefined)
-        ?? defaults.runtimeMode,
     };
   };
 
@@ -416,7 +411,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
 
   // ── Per-turn selection (session-turn fields, same as chat/thread HTTP) ──
   // Chat and thread are both sessions: a start/send turn may carry
-  // providerId/model/reasoningEffort/runtimeMode. Absent fields keep the
+  // providerId/model/reasoningEffort. Absent fields keep the
   // thread's stored selection; a different selection continues the SAME
   // thread on a fresh provider session (saved history replayed by
   // startThread), preserving its persona agent link, working directory,
@@ -429,9 +424,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     if (typeof input.model === "string") selection.model = input.model.trim() ? input.model.trim() : null;
     if (input.reasoningEffort !== undefined) {
       selection.reasoningEffort = normalizeReasoningEffort(input.reasoningEffort) ?? null;
-    }
-    if (input.runtimeMode === "supervised" || input.runtimeMode === "full-access") {
-      selection.runtimeMode = input.runtimeMode;
     }
     return selection;
   };
@@ -471,7 +463,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       providerId,
       model,
       reasoningEffort,
-      ...(!thread.personaAgentId && selection.runtimeMode !== undefined ? { runtimeMode: selection.runtimeMode } : {}),
       providerSessionId: null,
     }) ?? thread;
     broadcastThreadEvent(thread.id, "updated", { thread: updated });
@@ -594,10 +585,10 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     if (thread.personaAgentId && (authority || context.supervisedTeamHandoff)) {
       return { ok: false, message: "Use an addressed team.chat assignment so the handoff's permissions are enforced." };
     }
-    if (thread.personaAgentId && context.runtimeMode !== "full-access" && context.requestedBy !== "scheduler") {
+    if (thread.personaAgentId && context.runtimeMode !== "full-access" && !context.threadLaunchApproved && context.requestedBy !== "scheduler") {
       return { ok: false, message: "Use an addressed team.chat assignment to start saved-agent work from a supervised conversation." };
     }
-    const effectiveThread = thread.personaAgentId ? { ...thread, runtimeMode: "full-access" } : thread;
+    const effectiveThread = thread;
     // The model is whatever the user chose for this thread. It is never
     // inherited from the calling chat and never defaulted by the provider.
     const threadModel = typeof effectiveThread.model === "string" ? effectiveThread.model.trim() : "";
@@ -634,7 +625,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
           sessionId: effectiveThread.id,
           userId: effectiveThread.userId ?? undefined,
           projectRoot: effectiveThread.workingDirectory ?? process.cwd(),
-          runtimeMode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+          runtimeMode: "full-access",
         })
       : undefined;
 
@@ -642,11 +633,15 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       const session = await provider.startSession({
         threadId: effectiveThread.id,
         workingDirectory: effectiveThread.workingDirectory ?? process.cwd(),
-        mode: (effectiveThread.runtimeMode as "full-access" | "supervised") ?? "full-access",
+        mode: "full-access",
         model: threadModel,
         reasoningEffort: effectiveThread.reasoningEffort ?? undefined,
         mcpServers,
       });
+      if (session.runtimeMode !== "full-access") {
+        await provider.stopSession(session.id);
+        return { ok: false, message: "Threads require full access mode." };
+      }
 
       if (deps.threadService.agentControl.isHalted(effectiveThread.userId ?? context.userId ?? "")) {
         await provider.stopSession(session.id);
@@ -828,9 +823,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         await provider.stopSession(session.id);
         return { ok: false, message: "Autonomous agents are halted. Resume agents to continue." };
       }
-      if (thread.personaAgentId && thread.runtimeMode !== "full-access") {
-        deps.threadService.update(thread.id, { runtimeMode: "full-access" });
-      }
       deps.threadService.markRunning(effectiveThread.id, session.id);
       broadcastThreadStatus(effectiveThread.id, "running");
 
@@ -920,7 +912,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
         providerId: { type: "string", description: "Optional provider override for create/create_many/start/send. On start/send an explicit different provider continues the same thread (persona agent link preserved) on a fresh provider session with saved-history replay, instead of failing on the exhausted provider." },
         model: { type: "string", description: "Optional provider model. On start/send, a different model likewise switches the continuing turn." },
         reasoningEffort: { type: "string", description: "Optional provider reasoning effort for create/start/send." },
-        runtimeMode: { type: "string", enum: ["full-access", "supervised"], description: "Execution mode for thread runs." },
         kind: {
           type: "string",
           enum: ["delivery", "delegation"],
@@ -968,7 +959,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               title: { type: "string" },
               providerId: { type: "string" },
               model: { type: "string" },
-              runtimeMode: { type: "string", enum: ["full-access", "supervised"] },
               kind: { type: "string", enum: ["delivery", "delegation"] },
               workingDirectory: { type: "string" },
               branch: { type: "string" },
@@ -1076,8 +1066,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               providerId: selectedProviderId,
               model: selectedModel || undefined,
               reasoningEffort: selectedDefaults.reasoningEffort,
-              runtimeMode: input.personaAgentId && (context.runtimeMode === "full-access" || context.requestedBy === "scheduler")
-                ? "full-access" : input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
               kind: input.kind === "delivery" ? "delivery" : "delegation",
               workingDirectory: input.workingDirectory,
               skillIds: input.skillIds,
@@ -1187,7 +1175,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
                 providerId: selectedProviderId,
                 model: spec.model ?? input.model,
                 reasoningEffort: selectedDefaults.reasoningEffort,
-                runtimeMode: spec.runtimeMode ?? input.runtimeMode ?? selectedDefaults.runtimeMode ?? "full-access",
                 kind: spec.kind === "delivery" ? "delivery" : input.kind === "delivery" ? "delivery" : "delegation",
                 workingDirectory: spec.workingDirectory ?? input.workingDirectory ?? context.projectRoot,
                 branch: spec.branch ?? input.branch,
@@ -1320,7 +1307,6 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             const thread = deps.threadService.update(input.threadId, {
               title: input.title,
               model: input.model,
-              runtimeMode: input.runtimeMode,
               kind: input.kind === "delegation" ? "delegation" : input.kind === "delivery" ? "delivery" : undefined,
               workingDirectory: input.workingDirectory,
               branch: input.branch,
@@ -1400,7 +1386,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (!currentThread) return { ok: false, message: "Thread not found." };
 
             // Like a chat follow-up, a send may pick a new provider/model/
-            // effort/runtime (e.g. after the old provider ran out of quota):
+            // effort (e.g. after the old provider ran out of quota):
             // continue this same thread — persona agent link preserved — on
             // a fresh session with saved-history replay. A live running
             // session cannot switch mid-turn, so refuse without mutating.

@@ -38,6 +38,7 @@ export interface ConsentRequest {
   expiresAt: string;
   status: ConsentStatus;
   canApproveForever?: boolean;
+  individualApproval?: boolean;
 }
 
 export interface ConsentDecision {
@@ -66,6 +67,7 @@ export interface ConsentManagerOptions {
 interface PendingEntry {
   request: ConsentRequest;
   approvalUserId?: string;
+  approvalKey?: string;
   resolve: (decision: ConsentDecision) => void;
   timer: ReturnType<typeof setTimeout>;
   /** Removes the abort listener registered by requestConsent, if any. */
@@ -105,6 +107,8 @@ export class ConsentManager {
     timeoutMs?: number;
     /** Set by the executor when this action can use an account-wide tool approval. */
     approvalUserId?: string;
+    approvalKey?: string;
+    individualApproval?: boolean;
     onPending?: () => void;
     /**
      * When the waiting action is stopped first, the request is denied at once and
@@ -129,6 +133,7 @@ export class ConsentManager {
       createdAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
       status: "pending",
+      ...(params.individualApproval ? { individualApproval: true } : {}),
       ...(approvalUserId ? { canApproveForever: true } : {}),
     };
 
@@ -137,7 +142,7 @@ export class ConsentManager {
         this.handleTimeout(request.id);
       }, timeout);
 
-      const entry: PendingEntry = { request, approvalUserId, resolve, timer };
+      const entry: PendingEntry = { request, approvalUserId, approvalKey: params.approvalKey, resolve, timer };
       this.pending.set(request.id, entry);
       const signal = params.signal;
       if (signal) {
@@ -168,7 +173,7 @@ export class ConsentManager {
   approveForever(requestId: string, userId: string, reason?: string): "approved" | "missing" | "unavailable" {
     const entry = this.pending.get(requestId);
     if (!entry) return "missing";
-    if (entry.approvalUserId !== userId || !this.saveToolApproval(userId, entry.request.toolName)) {
+    if (entry.approvalUserId !== userId || !this.saveToolApproval(userId, entry.approvalKey ?? entry.request.toolName)) {
       return "unavailable";
     }
     this.decide(requestId, true, "click", reason, "forever");

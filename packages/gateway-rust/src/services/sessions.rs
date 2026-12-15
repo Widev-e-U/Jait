@@ -90,6 +90,36 @@ pub struct SessionRecord {
     pub status: Option<String>,
     pub metadata: Option<String>,
 }
+impl SessionRecord {
+    /// A personal chat chooses its own node. Neither a stale local path nor
+    /// conflicting legacy metadata may turn a remote chat into local access.
+    pub(crate) fn has_local_node(&self) -> bool {
+        let Some(raw) = &self.metadata else {
+            return true;
+        };
+        let Ok(Value::Object(metadata)) = serde_json::from_str::<Value>(raw) else {
+            return false;
+        };
+        let gateway = |id: &Value| id.is_null() || id.as_str() == Some("gateway");
+        if !metadata.get("nodeId").is_none_or(gateway) {
+            return false;
+        }
+        match metadata.get("chat") {
+            None | Some(Value::Null) => true,
+            Some(Value::Object(chat)) => chat.get("nodeId").is_none_or(gateway),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn allows_local_execution(
+        &self,
+        db: &Connection,
+        owner: &str,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.has_local_node()
+            && super::projects::local_execution_allowed(db, owner, self.project_id.as_deref())?)
+    }
+}
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CreateSession {

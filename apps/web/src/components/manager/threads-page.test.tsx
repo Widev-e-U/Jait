@@ -42,15 +42,15 @@ function render(selectedThread: Record<string, unknown> | null, messages: unknow
 
 describe('thread composer execution selection', () => {
   it.each(['running', 'idle', 'completed', 'interrupted'])('shows the selected %s thread rather than the project default', (status) => {
-    const html = render({ id: 'codex-thread', status, providerId: 'codex-account', model: 'gpt-6', reasoningEffort: 'high', runtimeMode: 'supervised' })
+    const html = render({ id: 'codex-thread', status, providerId: 'codex-account', model: 'gpt-6', reasoningEffort: 'high' })
     expect(html).toContain('data-provider="codex-account"')
     expect(html).toContain('data-model="gpt-6"')
     expect(html).toContain('data-effort="high"')
-    expect(html).toContain('data-runtime="supervised"')
+    expect(html).not.toContain('data-runtime=')
   })
 
   it('locks the selection only while the thread is running', () => {
-    const base = { id: 'codex-thread', providerId: 'codex-account', model: 'gpt-6', reasoningEffort: 'high', runtimeMode: 'supervised' }
+    const base = { id: 'codex-thread', providerId: 'codex-account', model: 'gpt-6', reasoningEffort: 'high' }
     expect(render({ ...base, status: 'running' })).toContain('data-locked="true"')
     for (const status of ['idle', 'completed', 'error', 'blocked', 'interrupted']) {
       expect(render({ ...base, status })).toContain('data-locked="false"')
@@ -59,25 +59,25 @@ describe('thread composer execution selection', () => {
 
   it('shows a stopped thread picked override instead of its stored selection', () => {
     const html = render(
-      { id: 'codex-thread', status: 'error', providerId: 'codex', model: 'old-model', reasoningEffort: 'low', runtimeMode: 'full-access' },
+      { id: 'codex-thread', status: 'error', providerId: 'codex', model: 'old-model', reasoningEffort: 'low' },
       [],
-      { providerId: 'claude-code', model: 'new-model', reasoningEffort: 'high', runtimeMode: 'supervised' },
+      { providerId: 'claude-code', model: 'new-model', reasoningEffort: 'high' },
     )
     expect(html).toContain('data-provider="claude-code"')
     expect(html).toContain('data-model="new-model"')
     expect(html).toContain('data-effort="high"')
-    expect(html).toContain('data-runtime="supervised"')
+    expect(html).not.toContain('data-runtime=')
     expect(html).toContain('data-locked="false"')
   })
 
-  it('locks only the runtime selector for a persona thread', () => {
-    const html = render({ id: 'agent-thread', status: 'error', personaAgentId: 'agent-1', providerId: 'codex', model: null, reasoningEffort: null, runtimeMode: 'full-access' })
+  it('omits the runtime selector for a persona thread', () => {
+    const html = render({ id: 'agent-thread', status: 'error', personaAgentId: 'agent-1', providerId: 'codex', model: null, reasoningEffort: null })
     expect(html).toContain('data-locked="false"')
-    expect(html).toContain('data-runtime-locked="true"')
+    expect(html).not.toContain('data-runtime=')
   })
 
   it('keeps null thread model/effort instead of borrowing defaults', () => {
-    const html = render({ id: 'thread', status: 'running', providerId: 'claude-code', model: null, reasoningEffort: null, runtimeMode: 'full-access' })
+    const html = render({ id: 'thread', status: 'running', providerId: 'claude-code', model: null, reasoningEffort: null })
     expect(html).toContain('data-model=""')
     expect(html).toContain('data-effort=""')
   })

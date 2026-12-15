@@ -22,9 +22,19 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        let offline = json!({"id":"offline-fixture","name":"Offline", "command":directory.join("missing-adapter")});
+        #[cfg(unix)]
+        let adapters = json!([offline,{
+            "id":"stalled-fixture","name":"Stalled","command":"/bin/sh",
+            "args":["-c",r#"echo started > "$1" && exec /bin/sleep 30"#,"probe",directory.join("probe-started")],
+        }]);
+        #[cfg(not(unix))]
+        let adapters = json!([offline]);
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
+            // Exercise a failed local adapter without ever starting an installed CLI.
+            .env("JAIT_ACP_PROVIDERS", adapters.to_string())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
@@ -217,14 +227,60 @@ async fn jobs_routes_through_the_binary() {
     // Runs, providers.
     let (st, b) = call(M::GET, format!("/api/jobs/{id}/runs"), owner.clone(), None).await;
     assert!(st == 200 && b["items"].is_array(), "{b}");
-    let (st, b) = call(
-        M::GET,
-        "/api/jobs/providers/available".into(),
-        owner.clone(),
-        None,
+    let catalogue = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(|| async {
+            axum::Json(serde_json::json!({"data": [{"id": "fixture-job-model"}]}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let catalogue_base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, catalogue).await.unwrap() });
+
+    let saved = client
+        .patch(url("/api/auth/settings"))
+        .bearer_auth(&owner)
+        .json(&serde_json::json!({"api_keys": {
+            "OPENAI_API_KEY": "fixture-key",
+            "OPENAI_BASE_URL": format!("{catalogue_base}/v1"),
+            "OLLAMA_URL": catalogue_base,
+            "OMNIROUTE_BASE_URL": catalogue_base,
+        }}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), 200);
+    let (st, b) = tokio::time::timeout(
+        Duration::from_secs(10),
+        call(
+            M::GET,
+            "/api/jobs/providers/available".into(),
+            owner.clone(),
+            None,
+        ),
     )
-    .await;
+    .await
+    .expect("a stalled CLI must not hold up the jobs picker");
+    #[cfg(unix)]
+    {
+        assert!(gateway.directory.join("probe-started").is_file());
+        assert_eq!(
+            b["providers"]["stalled-fixture"]["models"],
+            json!([]),
+            "{b}"
+        );
+    }
     assert!(st == 200 && b["providers"].is_object(), "{b}");
+    assert_eq!(
+        b["providers"]["jait"]["models"],
+        json!(["fixture-job-model"]),
+        "{b}"
+    );
+    assert_eq!(
+        b["providers"]["offline-fixture"]["models"],
+        json!([]),
+        "{b}"
+    );
 
     // Manual trigger runs a native tool through the consent executor and records the run.
     let (st, tool_job) = call(

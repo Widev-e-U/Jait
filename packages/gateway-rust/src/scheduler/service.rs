@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 
+pub(crate) const SKILL_REVIEW_TOOL: &str = "skills.review";
 pub const MINUTE_MS: i64 = 60_000;
 pub const ONE_SHOT_RETENTION_MS: i64 = 86_400_000;
 pub const PURGE_INTERVAL_MS: i64 = 3_600_000;
@@ -703,7 +704,11 @@ impl SchedulerService {
             .with_repository(move |r| r.begin(&id, user.as_deref(), run_ms, &trigger))
             .await?;
         let mut execution = normalize_scheduled_execution(&run.job);
-        execution["jobId"] = json!(run.job.id);
+        // Only the native skills reviewer needs the trusted job identity to
+        // deduplicate proposals. Ordinary tool payloads follow the Node contract.
+        if execution["toolName"] == SKILL_REVIEW_TOOL {
+            execution["jobId"] = json!(run.job.id);
+        }
         if run.owner_approved {
             execution["ownerApproved"] = json!(true);
         }
@@ -976,6 +981,39 @@ mod tests {
         }))
         .unwrap();
         assert!(!request.approve_execution);
+    }
+
+    #[tokio::test]
+    async fn only_scheduled_skill_reviews_receive_the_server_job_identity() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let captured = seen.clone();
+        let (service, worker) = owned_service(Arc::new(move |execution| {
+            captured.lock().unwrap().push(execution);
+            Box::pin(async { Ok(json!({"ok":true,"message":"review"})) })
+        }));
+        for tool in ["file.read", SKILL_REVIEW_TOOL] {
+            let mut request = job("test", false);
+            request.tool_name = tool.into();
+            request.input = Some(json!({"jobId":"untrusted"}));
+            let stored = service.create(request).await.unwrap();
+            service
+                .trigger(
+                    stored.id.clone(),
+                    stored.user_id,
+                    1_777_000_000_000,
+                    "manual".into(),
+                )
+                .await
+                .unwrap();
+            let execution = seen.lock().unwrap().pop().unwrap();
+            assert_eq!(execution["input"]["jobId"], "untrusted");
+            if tool == SKILL_REVIEW_TOOL {
+                assert_eq!(execution["jobId"], stored.id)
+            } else {
+                assert!(execution.get("jobId").is_none())
+            }
+        }
+        worker.shutdown().await.unwrap();
     }
 
     #[tokio::test]

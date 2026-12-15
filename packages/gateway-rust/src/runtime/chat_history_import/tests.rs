@@ -1,0 +1,176 @@
+use super::*;
+use crate::{
+    db,
+    routes::auth::AuthState,
+    runtime::{
+        chat_projection::require_native_history,
+        chat_store::SqliteTurnStore,
+        chat_turn::{TurnPersistence, validate_turn_history},
+    },
+};
+
+fn fixture() -> Connection {
+    let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
+    db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+        VALUES('u','owner','fixture','old','old'),('other','other','fixture','old','old');
+        INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+        VALUES('s','u','2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','active');
+        INSERT INTO messages(id,session_id,role,content,created_at) VALUES
+        ('a','s','user','earlier','2025-01-01T00:00:00Z'),
+        ('b','s','system','never send this notice','2025-01-01T00:00:01Z'),
+        ('c','s','user','read the notes','2025-01-01T00:00:02Z'),
+        ('d','s','assistant','saved answer','2025-01-01T00:00:03Z');",
+    )
+    .unwrap();
+    db.execute("UPDATE messages SET tool_calls=?1,thinking='saved reasoning' WHERE id='d'",[json!([
+        {"callId":"memory-card","tool":"memory.search","ok":true},
+        {"callId":"child","parentCallId":"top","tool":"terminal","ok":true},
+        {"callId":"top","tool":"file.read","args":{"path":"notes.txt"},"ok":true,"output":"historical content"},
+        {"callId":"incomplete","tool":"terminal","status":"running","message":"not known to have succeeded","ok":true}
+    ]).to_string()]).unwrap();
+    db
+}
+
+fn replay(db: &Connection) -> Vec<Value> {
+    let mut history = Vec::new();
+    load(db, "u", "s", &mut history).unwrap();
+    let messages = history
+        .iter()
+        .map(TurnEvent::to_message)
+        .collect::<Vec<_>>();
+    validate_turn_history(&messages, 1024 * 1024).unwrap();
+    messages
+}
+
+#[tokio::test]
+async fn explicit_conversion_preserves_display_rows_and_replays_but_never_runs_tools() {
+    let mut db = fixture();
+    assert!(require_native_history(&db, "s").is_err());
+    let report = run(&mut db, false).unwrap();
+    assert_eq!(report["messages"], 4);
+    assert!(!installed(&db).unwrap());
+    assert_eq!(run(&mut db, true).unwrap()["sessions"], 1);
+    require_native_history(&db, "s").unwrap();
+    assert_eq!(run(&mut db, true).unwrap()["alreadyNative"], 1);
+    let events = replay(&db);
+    assert_eq!(events.len(), 6);
+    assert_eq!(events[0]["content"], "earlier");
+    assert_eq!(events[1]["role"], "user");
+    assert_eq!(events[2]["tool_calls"][0]["function"]["name"], "file_read");
+    assert_eq!(events[2]["tool_calls"].as_array().unwrap().len(), 2);
+    assert_eq!(events[3]["tool_call_id"], "top");
+    assert!(
+        events[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("historical content")
+    );
+    assert_eq!(events[4]["tool_call_id"], "incomplete");
+    assert!(events[4]["content"].as_str().unwrap().contains("unknown"));
+    assert_eq!(events[5]["reasoning_content"], "saved reasoning");
+    assert!(!json!(events).to_string().contains("never send this notice"));
+    let auth = AuthState::new(db, "fixture-secret".into()).unwrap();
+    let store = SqliteTurnStore::new(auth.clone(), "u".into(), "s".into()).unwrap();
+    store
+        .append(TurnEvent::User {
+            content: "continue".into(),
+        })
+        .await
+        .unwrap();
+    let loaded = store.load().await.unwrap();
+    assert_eq!(loaded.len(), 7);
+    assert!(matches!(loaded.last(),Some(TurnEvent::User{content}) if content=="continue"));
+    auth.with_database(|db|{
+        let n:i64=db.query_row("SELECT count(*) FROM messages WHERE session_id='s'",[],|r|r.get(0))?;
+        assert_eq!(n,5);
+        let text:String=db.query_row("SELECT content FROM messages WHERE id='b'",[],|r|r.get(0))?;
+        assert_eq!(text,"never send this notice");
+        db.execute("INSERT INTO messages(id,session_id,role,content,created_at) VALUES('unknown','s','user','foreign','2025-01-04T00:00:00Z')",[])?;
+        Ok(())
+    }).await.unwrap();
+    assert!(store.load().await.is_err());
+    auth.shutdown().await.unwrap();
+}
+
+#[test]
+fn rejects_mixed_or_reserved_ids_without_partially_claiming_other_chats() {
+    let mut db = fixture();
+    db.execute_batch(
+        "INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+        VALUES('mixed','u','2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','active');
+        INSERT INTO messages(id,session_id,role,content,created_at)
+        VALUES('rust-chat:mixed:1:user','mixed','user','foreign','2025-01-01T00:00:00Z')",
+    )
+    .unwrap();
+    assert_eq!(run(&mut db, false).unwrap()["conflicts"], 1);
+    assert!(run(&mut db, true).is_err());
+    assert!(!installed(&db).unwrap());
+    db.execute_batch(
+        "UPDATE messages SET id='new-foreign' WHERE session_id='mixed';
+        INSERT INTO session_events VALUES('mixed',1,'rust.chat.message','{}',0)",
+    )
+    .unwrap();
+    assert!(run(&mut db, true).is_err());
+    assert!(!installed(&db).unwrap());
+}
+
+#[test]
+fn owner_and_checkpoint_boundaries_cannot_cross_chats_or_be_serialized() {
+    let mut db = fixture();
+    let summary = "[conversation-summary]\nprior decisions\n[/conversation-summary]";
+    let payload = json!({"summary":summary,"summarizedPrompts":1}).to_string();
+    db.execute("INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+        VALUES('s','u','c','c',?)",[payload]).unwrap();
+    run(&mut db, true).unwrap();
+    let messages = replay(&db);
+    assert_eq!(messages[0], json!({"role":"system","content":summary}));
+    assert_eq!(messages[1]["content"], "read the notes");
+    assert!(!json!(messages).to_string().contains("earlier"));
+    assert!(
+        serde_json::to_string(&TurnEvent::HistoryCheckpoint {
+            content: summary.into()
+        })
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<TurnEvent>(json!({"type":"history_checkpoint","content":summary}))
+            .is_err()
+    );
+    db.execute("UPDATE chat_history_checkpoints SET user_id='other'", [])
+        .unwrap();
+    assert_eq!(replay(&db)[0]["content"], "earlier");
+    db.execute(
+        "UPDATE chat_history_checkpoints SET user_id='u',source_prompt_id='a'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(replay(&db)[0]["content"], "earlier");
+    db.execute("UPDATE sessions SET user_id='other' WHERE id='s'", [])
+        .unwrap();
+    assert!(require_native_history(&db, "s").is_err());
+    assert!(run(&mut db, true).is_err());
+}
+
+#[test]
+fn bounded_replay_excludes_external_provider_cards_and_handles_long_histories() {
+    let mut db = fixture();
+    db.execute(
+        "UPDATE messages SET context_flow=?1 WHERE id='d'",
+        [json!({"provider":"acp","rounds":[]}).to_string()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<160)
+        INSERT INTO messages(id,session_id,role,content,created_at)
+        SELECT 'row-'||i,'s','user','extra','2024-01-01T00:00:00Z' FROM n",
+    )
+    .unwrap();
+    assert_eq!(run(&mut db, true).unwrap()["messages"], 164);
+    let messages = replay(&db);
+    assert_eq!(messages.len(), 129);
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[128]["content"], "saved answer");
+    assert!(!messages.iter().any(|m| m["role"] == "tool"));
+}

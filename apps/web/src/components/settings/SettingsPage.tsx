@@ -1710,7 +1710,7 @@ const providerAccountsCard = (
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)} className="flex min-h-full flex-1 flex-col">
         <header className="ui-workspace-header">
           <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="ui-workspace-heading">Settings</h1>
               <p className="ui-meta min-w-0 [overflow-wrap:anywhere]">
                 Signed in as <span className="font-medium text-foreground">{username}</span>

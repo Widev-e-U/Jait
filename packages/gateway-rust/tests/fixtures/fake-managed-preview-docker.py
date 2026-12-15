@@ -209,7 +209,7 @@ elif command == 'start':
                 if current_url == location + 'fixture?startup=1#agent':
                     Path.cwd().parent.joinpath('agent-navigation').touch(exist_ok=False)
                 else:
-                    assert current_url == location + 'fixture?startup=1#anchor'
+                    assert current_url in (location + 'fixture?startup=1#open', location + 'fixture?startup=1#anchor')
                 controlled = True
                 history_index = 6
                 result = {'frameId': 'main-frame'}
@@ -229,7 +229,7 @@ elif command == 'start':
             params = request['params']
             assert params['executionContextId'] == 73 and params['returnByValue']
             assert params['functionDeclaration'].startswith('// A fixed CDP function')
-            expected_url, selector = (argument['value'] for argument in params['arguments'])
+            expected_url, selector, operation = (argument['value'] for argument in params['arguments'])
             assert expected_url == current_url
             assert selector is None or selector not in params['functionDeclaration']
             fixture_root = Path.cwd().parent
@@ -246,6 +246,11 @@ elif command == 'start':
                     'scrollPosition': {'x': 0, 'y': 10, 'height': 720}, 'documentTimeOrigin': 12345,
                     'visualContent': {'canvas': False, 'iframe': True},
                     'obstruction': {'hasModal': False, 'dialogCount': 0, 'notes': [], 'topLayer': []}}
+            if operation is not None:
+                assert operation['kind'] == 'scroll' and selector is None
+                assert operation == {'kind':'scroll', 'x':0, 'y':125}
+                page['scrollPosition']['y'] = 125
+                page['interactionApplied'] = True
             target = None if selector is None else (
                 {**button, 'found': True, 'visible': selector == '#save-draft', 'obscured': False}
                 if selector in ('#save-draft', '#hidden')

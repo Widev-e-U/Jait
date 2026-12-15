@@ -74,7 +74,7 @@ type Ctx = RegistryContext<RegistryAuthority>;
 
 /// Applies the reference path policy (escape, null-byte and denied-name checks) and returns the
 /// path relative to the project root. `ScopedFileRoot` then anchors that path in the kernel.
-fn relative(root: &Path, requested: &str) -> Result<PathBuf, HostError> {
+pub(super) fn relative(root: &Path, requested: &str) -> Result<PathBuf, HostError> {
     let guard = PathGuard::new(root, &[], false)
         .map_err(|e| HostError::Error(format!("Cannot resolve project root: {e}")))?;
     let target = guard
@@ -462,12 +462,15 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         project_tool_batch::definition(),
         project_skill_proposals::definition(),
         decision::metadata().clone(),
+        super::team_chat_mount::notify_definition(),
+        crate::tools::team_chat::metadata().clone(),
     ]
     .into_iter()
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(super::browser_tools::definitions())
+    .chain(super::chat_attachments::definitions())
     .collect())
 }
 
@@ -478,9 +481,56 @@ pub(crate) fn enforce_session_authority(
     auth: crate::routes::auth::AuthState,
     default_root: std::path::PathBuf,
 ) {
-    Arc::get_mut(executor)
-        .expect("new executor must be uniquely owned")
-        .set_effect_authority(session_effect_authority(auth, default_root));
+    enforce_project_authority(executor, auth, default_root, None);
+}
+
+pub(crate) fn enforce_project_authority(
+    executor: &mut Arc<ConsentAwareExecutor>,
+    auth: crate::routes::auth::AuthState,
+    default_root: std::path::PathBuf,
+    pinned_project: Option<String>,
+) {
+    let executor = Arc::get_mut(executor).expect("new executor must be uniquely owned");
+    executor.set_effect_authority(project_session_authority(
+        auth.clone(),
+        default_root,
+        pinned_project,
+    ));
+    executor.set_agent_scope(Arc::new(move |ctx| {
+        let auth = auth.clone();
+        let owner = ctx.user_id.clone();
+        let id = ctx.session_id.clone();
+        Box::pin(async move {
+            auth.with_database(move |db| {
+                let session = crate::services::sessions::SessionService::new(db)
+                    .get(&id, Some(&owner))?
+                    .filter(|s| s.status.as_deref() == Some("active"));
+                // Missing authority cannot opt an outgoing action out of review.
+                // The independent effect check also rejects it before dispatch.
+                let Some(session) = session else {
+                    return Ok(true);
+                };
+                if let Some(raw) = session.metadata.as_deref() {
+                    let Ok(metadata) = serde_json::from_str::<Value>(raw) else {
+                        return Ok(true);
+                    };
+                    if !metadata["chatPersonaAgentId"].is_null() || !metadata["teamWork"].is_null()
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE user_id=?1 AND session_id=?2)
+                        OR EXISTS(SELECT 1 FROM persona_agents WHERE user_id=?1
+                            AND json_extract(data, '$.chatSessionId')=?2)",
+                    rusqlite::params![owner, id],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .map_err(|_| "Could not verify agent execution scope".to_owned())
+        })
+    }));
 }
 
 pub(crate) fn session_effect_authority(
@@ -521,11 +571,7 @@ pub(crate) fn project_session_authority(
                     {
                         return Ok(false);
                     }
-                    Ok(crate::services::projects::local_execution_allowed(
-                        db,
-                        &owner,
-                        session.project_id.as_deref(),
-                    )?)
+                    Ok(session.allows_local_execution(db, &owner)?)
                 })
                 .await
                 .map_err(|_| "Could not verify project execution authority".to_string())?;
@@ -583,8 +629,10 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub terminals: Option<super::chat_terminal::ChatTerminals>,
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
+    pub attachment_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
+    pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
@@ -593,10 +641,11 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub supervised_team_handoff: bool,
 }
 
-async fn run_decision(
+pub(super) async fn run_decision(
     database: crate::db::worker::DatabaseWorker,
     owner: String,
     input: Value,
+    screenshot: Option<Vec<u8>>,
 ) -> Value {
     static ENGINE: std::sync::OnceLock<Option<SystemOne>> = std::sync::OnceLock::new();
     let Some(engine) = ENGINE.get_or_init(|| {
@@ -613,7 +662,7 @@ async fn run_decision(
         return decision::failure("unavailable", None);
     };
     let keys = keys.into_iter().collect();
-    decision::evaluate(&input, Some(&keys), None, engine).await
+    decision::evaluate_with_screenshot(&input, Some(&keys), None, engine, screenshot).await
 }
 
 /// Default tool permissions for the gateway's native project tools, preserving display order.
@@ -629,6 +678,18 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
         description: description.into(),
     };
     let mut permissions = vec![
+        permission(
+            "user.notify",
+            ConsentLevel::None,
+            Risk::Low,
+            "Post an owner-only update in the saved agent's direct chat",
+        ),
+        permission(
+            "team.chat",
+            ConsentLevel::Once,
+            Risk::Medium,
+            "Read or update a persistent team room and send work to saved agents",
+        ),
         permission(
             "browser.profiles",
             ConsentLevel::None,
@@ -728,6 +789,58 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
     ];
     #[cfg(unix)]
     permissions.extend([
+        permission("browser.extract",ConsentLevel::Always,Risk::High,"Send visible page text to the configured model to extract typed data"),
+        permission("browser.observe",ConsentLevel::Always,Risk::High,"Send visible page text and control labels to the configured model for suggestions"),
+        permission(
+            "browser.task",
+            ConsentLevel::Always,
+            Risk::High,
+            "Send shared page observations to the configured System One model and request each selected browser action",
+        ),
+        permission(
+            "browser.handoff",
+            ConsentLevel::None,
+            Risk::Low,
+            "Return the shared browser to its owner and wait for an explicit answer",
+        ),
+        permission(
+            "browser.check",
+            ConsentLevel::None,
+            Risk::Low,
+            "Check for an expected element or text in the shared preview",
+        ),
+        permission(
+            "browser.open",
+            ConsentLevel::None,
+            Risk::Low,
+            "Inspect the shared preview (navigating also requires browser.navigate)",
+        ),
+        #[cfg(target_os = "linux")]
+        permission(
+            "browser.record",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Record the shared browser and save a new clip in this project",
+        ),
+        #[cfg(target_os = "linux")]
+        permission(
+            "browser.screenshot",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Capture the shared preview and save a new PNG inside the active project",
+        ),
+        permission(
+            "browser.click",
+            ConsentLevel::Dangerous,
+            Risk::High,
+            "Review and click an exact control in the shared preview",
+        ),
+        permission(
+            "browser.network",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Read or clear the shared preview's network log, including permitted JSON bodies",
+        ),
         permission(
             "browser.navigate",
             ConsentLevel::Always,
@@ -739,6 +852,24 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             ConsentLevel::None,
             Risk::Low,
             "Read the shared preview",
+        ),
+        permission(
+            "browser.scroll",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Scroll the shared preview",
+        ),
+        permission(
+            "browser.type",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Fill one field in the shared preview",
+        ),
+        permission(
+            "browser.select",
+            ConsentLevel::Always,
+            Risk::Medium,
+            "Choose an option in the shared preview",
         ),
         permission(
             "browser.wait",
@@ -753,6 +884,44 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             "Inspect the shared preview",
         ),
     ]);
+    #[cfg(unix)]
+    permissions.extend(
+        super::browser_workflows::definitions()
+            .iter()
+            .filter_map(|definition| {
+                let name = definition["name"].as_str()?;
+                let (level, risk) = match name {
+                    "browser.workflow.list" | "browser.workflow.get" | "browser.workflow.runs" => {
+                        (ConsentLevel::None, Risk::Low)
+                    }
+                    _ => (ConsentLevel::Always, Risk::Medium),
+                };
+                Some(permission(
+                    name,
+                    level,
+                    risk,
+                    definition["description"].as_str()?,
+                ))
+            }),
+    );
+    permissions.extend(
+        super::chat_attachments::definitions()
+            .iter()
+            .map(|definition| {
+                let name = definition["name"].as_str().expect("attachment tool name");
+                let (level, risk) = if name == super::chat_attachments::SAVE {
+                    (ConsentLevel::Once, Risk::Medium)
+                } else {
+                    (ConsentLevel::None, Risk::Low)
+                };
+                permission(
+                    name,
+                    level,
+                    risk,
+                    definition["description"].as_str().unwrap_or_default(),
+                )
+            }),
+    );
     permissions.extend(calendar_definitions().iter().filter_map(|definition| {
         let name = definition["name"].as_str()?;
         Some(permission(
@@ -818,6 +987,20 @@ fn build_permissions(messenger_definitions: Vec<Value>) -> HashMap<String, ToolP
     permission_map(messenger_definitions)
 }
 
+// Production descriptors are fixed for the lifetime of the binary. Use
+// registry metadata rather than a caller-supplied tool name or source flag.
+fn external_tool_names() -> Result<HashSet<String>, String> {
+    static EXTERNAL: std::sync::LazyLock<Result<HashSet<String>, String>> =
+        std::sync::LazyLock::new(|| {
+            Ok(project_tool_definitions()?
+                .iter()
+                .filter(|d| crate::tools::registry::external(d))
+                .filter_map(|d| d["name"].as_str().map(str::to_owned))
+                .collect())
+        });
+    EXTERNAL.clone()
+}
+
 /// The project tools, with `terminal.run` in the session's terminal when `terminals` is set.
 pub(crate) fn project_tools_with_terminals(
     user_id: &str,
@@ -832,9 +1015,11 @@ pub(crate) fn project_tools_with_terminals(
         terminals,
         proposal_db,
         decision_db,
+        attachment_db,
         messenger,
         calendar,
         browser_tools,
+        team_tools,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
@@ -881,6 +1066,25 @@ pub(crate) fn project_tools_with_terminals(
     if decision_db.is_some() {
         turn_tools.push(turn_tool(decision::metadata(), "decision.evaluate"));
     }
+    if attachment_db.is_some() {
+        turn_tools.extend(
+            super::chat_attachments::definitions()
+                .iter()
+                .map(|tool| turn_tool(tool, "")),
+        );
+    }
+    if team_tools.is_some() {
+        turn_tools.push(turn_tool(crate::tools::team_chat::metadata(), "team.chat"));
+        turn_tools.push(turn_tool(
+            &super::team_chat_mount::notify_definition(),
+            "user.notify",
+        ));
+    }
+    let team_scope = super::team_chat_mount::TeamScope {
+        allowed: allowed_tools.cloned(),
+        consent_session: consent_session_id.clone(),
+        supervised: supervised_team_handoff,
+    };
     if browser_tools.is_some() {
         turn_tools.extend(
             super::browser_tools::definitions()
@@ -934,6 +1138,14 @@ pub(crate) fn project_tools_with_terminals(
     let catalog_disabled = disabled_tools.clone();
     let messenger_registry_definitions = messenger_definitions.clone();
     let terminal_definition_for_registry = terminal_definition.clone();
+    #[cfg(unix)]
+    let click_reviewer = browser_tools
+        .as_ref()
+        .map(super::browser_tools::BrowserTools::click_reviewer);
+    #[cfg(unix)]
+    let browser_operation = browser_tools
+        .as_ref()
+        .map(super::browser_tools::BrowserTools::operation);
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("jait-chat-tools".into())
@@ -1057,7 +1269,7 @@ pub(crate) fn project_tools_with_terminals(
                                 let result = tokio::select! {
                                     biased;
                                     _ = cancellation.wait_cancelled() => decision::failure("cancelled", None),
-                                    result = run_decision(database, owner, input) => result,
+                                    result = run_decision(database, owner, input,None) => result,
                                 };
                                 Ok(RegistryResult {
                                     ok: result["ok"].clone(),
@@ -1088,6 +1300,40 @@ pub(crate) fn project_tools_with_terminals(
                                     ),
                                     data: result.get("data").cloned(),
                                 })
+                            })
+                        }),
+                    );
+                }
+                if let Some(db)=attachment_db {
+                    for entry in super::chat_attachments::definitions(){
+                        let db=db.clone();
+                        registry.register(entry,Rc::new(move |definition,input,ctx| {
+                            let db=db.clone();
+                            let name=definition["name"].as_str().unwrap_or_default().to_owned();
+                            let value=input.value();
+                            Box::pin(async move {
+                                let result=super::chat_attachments::execute(&db,&name,value,ctx.capabilities.execution()).await;
+                                Ok(rendered_result(result))
+                            })
+                        }));
+                    }
+                }
+                if let Some(team_tools) = team_tools {
+                    let notifications=team_tools.clone();
+                    registry.register(super::team_chat_mount::notify_definition(),Rc::new(move |_,input,ctx|{
+                        let notifications=notifications.clone();
+                        let input=input.value();
+                        Box::pin(async move {Ok(rendered_result(notifications.notify(input,ctx.capabilities.execution()).await))})
+                    }));
+                    registry.register(
+                        crate::tools::team_chat::metadata().clone(),
+                        Rc::new(move |_, input, ctx| {
+                            let tools = team_tools.clone();
+                            let scope = team_scope.clone();
+                            let input = input.value();
+                            Box::pin(async move {
+                                let result = tools.execute(input, ctx.capabilities.execution(), scope).await;
+                                Ok(rendered_result(result))
                             })
                         }),
                     );
@@ -1248,10 +1494,15 @@ pub(crate) fn project_tools_with_terminals(
         Arc::new(NoTrust),
         delegate,
     )
+    .with_external_tools(external_tool_names()?)
     .with_disabled_tools(disabled_tools)
     .with_allowed_tools(allowed_tools.cloned())
     .with_consent_session(consent_session_id.clone())
     .with_supervised_team_handoff(supervised_team_handoff);
+    #[cfg(unix)]
+    let executor = executor
+        .with_click_reviewer(click_reviewer)
+        .with_browser_operation(browser_operation);
     Ok((turn_tools, Arc::new(executor)))
 }
 

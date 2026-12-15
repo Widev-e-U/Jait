@@ -3,10 +3,8 @@ import { toast } from 'sonner'
 
 import type { ReferencedFile, PromptInputHandle } from '@/components/chat'
 import { saveDetachedTerminal } from '@/components/terminal/detached-terminal-view'
-import type { PreviewInspectInteractiveElement } from '@/components/project/project-preview-inspect-panel'
 import {
   buildFileSelectionReferenceSegments,
-  buildPreviewElementReferenceSegments,
   buildTerminalSelectionReferenceSegments,
 } from '@/lib/message-segment-builders'
 import type { MobileProjectTarget } from '@/lib/mobile-project-controls'
@@ -172,13 +170,6 @@ export function useTerminalInteractionHandlers({
     promptInputRef.current?.focus()
   }, [promptInputRef])
 
-  const handleReferencePreviewElement = useCallback((element: PreviewInspectInteractiveElement) => {
-    if (!element.selector) return
-    promptInputRef.current?.insertSegments(buildPreviewElementReferenceSegments(element))
-    promptInputRef.current?.focus()
-    setCurrentView('chat')
-  }, [promptInputRef, setCurrentView])
-
   const handleToggleTerminal = useCallback(async () => {
     if (showTerminal) {
       closeTerminalPanel()
@@ -229,7 +220,6 @@ export function useTerminalInteractionHandlers({
     handleOpenTerminalFromToolCall,
     handleReferenceFile,
     handleReferenceFileSelection,
-    handleReferencePreviewElement,
     handleReferenceTerminalSelection,
     handleToggleTerminal,
   }

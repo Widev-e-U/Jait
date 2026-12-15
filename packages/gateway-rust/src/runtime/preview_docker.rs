@@ -1,5 +1,6 @@
 //! Gateway-local Docker subprocesses and retained teardown for preview leases.
 use super::command::{CommandSpec, run_command};
+use super::preview_network::{self, History as NetworkHistory};
 use crate::{
     contracts::bounded_json::Utf16Text,
     execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest},
@@ -8,8 +9,8 @@ use crate::{
         sandbox_background_process::RunnerResult,
         sandbox_manager::{
             BrowserImageAuthority, BrowserImageBuild, ContainerRuntime, PreviewBrowserAuthority,
-            PreviewDockerHost, PreviewPageMetrics, PreviewPipeControl, SandboxKind,
-            docker_socket_endpoint, is_full_container_id,
+            PreviewDockerHost, PreviewInteraction, PreviewPageMetrics, PreviewPipeControl,
+            SandboxKind, docker_socket_endpoint, is_full_container_id,
         },
     },
     tools::core_io::HostError,
@@ -446,6 +447,7 @@ struct PreviewEventCapture {
     origin: url::Origin,
     authority: Arc<dyn PreviewBrowserAuthority>,
     requests: VecDeque<(String, PreviewRequest)>,
+    network: NetworkHistory,
     events: VecDeque<Value>,
     next_id: u64,
     contexts: HashSet<u64>,
@@ -527,12 +529,14 @@ impl ConsoleCaptureGuard {
 impl PreviewEventCapture {
     fn detached(&mut self) {
         self.requests.clear();
+        self.network.revoke();
         self.contexts.clear();
         self.runtime_ready = false;
     }
 
     fn clear(&mut self) {
         self.requests.clear();
+        self.network.revoke();
         self.events.clear();
         self.console.arrivals.clear();
         self.console.paused_until = None;
@@ -551,15 +555,12 @@ impl PreviewEventCapture {
             return;
         };
         let index = self.requests.iter().position(|(key, _)| key == id);
-        if method == "Network.loadingFinished" {
-            if let Some(index) = index {
-                self.requests.remove(index);
-            }
-            return;
-        }
         if !matches!(
             method,
-            "Network.requestWillBeSent" | "Network.responseReceived" | "Network.loadingFailed"
+            "Network.requestWillBeSent"
+                | "Network.responseReceived"
+                | "Network.loadingFailed"
+                | "Network.loadingFinished"
         ) {
             return;
         }
@@ -569,9 +570,13 @@ impl PreviewEventCapture {
         if incoming.is_none() && index.is_none() {
             return;
         }
+        let grant = self.authority.network_grant();
         if self.authority.authorize_capture().await.is_err() {
             self.clear();
             return;
+        }
+        if self.network.active(grant) {
+            self.network.observe(method, params, &self.origin);
         }
         match method {
             "Network.requestWillBeSent" => {
@@ -595,6 +600,11 @@ impl PreviewEventCapture {
                     .and_then(|(_, request)| Self::response(request, &params["response"]));
                 if let Some(event) = event {
                     self.push(event);
+                }
+            }
+            "Network.loadingFinished" => {
+                if let Some(index) = index {
+                    self.requests.remove(index);
                 }
             }
             "Network.loadingFailed" => {
@@ -1041,13 +1051,40 @@ impl PreviewCdpPipe {
         &mut self,
         origin: &url::Origin,
         selector: Option<&str>,
+        interaction: Option<&PreviewInteraction>,
         authority: &dyn PreviewBrowserAuthority,
     ) -> Result<Option<Value>, HostError> {
         let session = self.attach_page().await?;
         let inspection = self
-            .inspect_page(origin, selector, authority, &session)
+            .inspect_page(origin, selector, interaction, authority, &session)
             .await?;
         authority.authorize_capture().await?;
+        if let Some(action) = interaction
+            && action.operation["kind"] == "click"
+        {
+            if !inspection.is_some_and(|result| result["clickApplied"] == true)
+                || action.cancelled()
+            {
+                return Ok(None);
+            }
+            // Never replay the action. A same-origin navigation may replace
+            // the loader between dispatch and the first read-only snapshot.
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                if action.cancelled() {
+                    return Ok(None);
+                }
+                authority.authorize_capture().await?;
+                let page = self
+                    .inspect_page(origin, None, None, authority, &session)
+                    .await?;
+                if page.is_some() && !action.cancelled() {
+                    authority.authorize_capture().await?;
+                    return Ok(page);
+                }
+            }
+            return Ok(None);
+        }
         Ok(inspection)
     }
 
@@ -1055,6 +1092,7 @@ impl PreviewCdpPipe {
         &mut self,
         origin: &url::Origin,
         selector: Option<&str>,
+        interaction: Option<&PreviewInteraction>,
         authority: &dyn PreviewBrowserAuthority,
         session: &str,
     ) -> Result<Option<Value>, HostError> {
@@ -1089,19 +1127,27 @@ impl PreviewCdpPipe {
             return Ok(None);
         };
         authority.authorize_capture().await?;
+        if interaction.is_some_and(PreviewInteraction::cancelled) {
+            return Ok(None);
+        }
         let mut response = self
             .request(browser_command(
                 Some(session),
                 runtime::CallFunctionOn {
                     function_declaration: include_str!("preview_inspect.js"),
                     execution_context_id: Some(context),
-                    arguments: Some(&[json!(expected_url), json!(selector)].map(|value| {
-                        runtime::CallArgument {
+                    arguments: Some(
+                        &[
+                            json!(expected_url),
+                            json!(selector),
+                            json!(interaction.map(|i| &i.operation)),
+                        ]
+                        .map(|value| runtime::CallArgument {
                             value: Some(value),
                             unserializable_value: None,
                             object_id: None,
-                        }
-                    })),
+                        }),
+                    ),
                     return_by_value: Some(true),
                     object_id: None,
                     await_promise: None,
@@ -1111,13 +1157,21 @@ impl PreviewCdpPipe {
             ))
             .await?;
         authority.authorize_capture().await?;
-        let after = self.main_frame(session).await?;
         let inspection = response["result"]["value"].take();
+        if let Some(action) = interaction
+            && action.operation["kind"] == "click"
+        {
+            return Ok((!action.cancelled() && inspection["clickApplied"] == true)
+                .then(|| json!({"clickApplied":true})));
+        }
+        let after = self.main_frame(session).await?;
         if before["id"] != after["id"]
             || before["loaderId"] != after["loaderId"]
             || before["url"] != after["url"]
             || before["urlFragment"] != after["urlFragment"]
             || inspection["page"]["url"].as_str() != Some(&expected_url)
+            || (interaction.is_some() && inspection["page"]["interactionApplied"] != true)
+            || interaction.is_some_and(PreviewInteraction::cancelled)
         {
             return Ok(None);
         }
@@ -1148,6 +1202,107 @@ impl PreviewCdpPipe {
             (Some(page), None) => Ok(page),
             _ => Ok(Value::Null),
         }
+    }
+
+    async fn network_entries(
+        &mut self,
+        origin: &url::Origin,
+        request: &PreviewInteraction,
+        authority: &dyn PreviewBrowserAuthority,
+    ) -> Result<Option<Value>, HostError> {
+        let Some(query) = preview_network::Query::parse(&request.operation) else {
+            return Ok(None);
+        };
+        if request.cancelled() || authority.authorize_capture().await.is_err() {
+            return Ok(None);
+        }
+        // A metrics round trip drains any earlier network events on this pipe.
+        let Some(url) = self
+            .read_page_metrics()
+            .await?
+            .and_then(|page| preview_network::local_url(&page.url, origin))
+        else {
+            return Ok(None);
+        };
+        let Some(io) = self.io.as_mut() else {
+            return Ok(None);
+        };
+        let Some(capture) = io.capture.as_mut() else {
+            return Ok(None);
+        };
+        let Some(page) = io.page.as_ref() else {
+            return Ok(None);
+        };
+        let session = page.session_id.clone();
+        if capture.origin != *origin
+            || request.cancelled()
+            || !capture.network.active(authority.network_grant())
+        {
+            return Ok(None);
+        }
+        let (mut output, bodies) = capture.network.select(&query, url);
+        let mut size = output.to_string().len();
+        let started = tokio::time::Instant::now();
+        for index in bodies.into_iter().rev().take(50) {
+            if size >= preview_network::MAX_RESULT || started.elapsed() > Duration::from_secs(3) {
+                break;
+            }
+            if request.cancelled()
+                || authority.authorize_capture().await.is_err()
+                || request.cancelled()
+            {
+                return Ok(None);
+            }
+            // Only ids from completed, same-origin JSON responses are used. No
+            // caller-provided request id is accepted and this never replays HTTP.
+            let entry = &mut output["entries"][index];
+            if !self.permits_response_body(&session, entry) {
+                continue;
+            }
+            let Some(request_id) = entry["requestId"].as_str() else {
+                continue;
+            };
+            let command =
+                browser_command(Some(&session), cdp::network::GetResponseBody { request_id });
+            let response = self
+                .request_bounded(command, SCREENSHOT_FRAME_LIMIT, |_| {})
+                .await?;
+            if request.cancelled() {
+                return Ok(None);
+            }
+            if !self.permits_response_body(&session, entry) {
+                continue;
+            }
+            let Some(text) = response["body"]
+                .as_str()
+                .filter(|_| response["base64Encoded"] == false)
+            else {
+                continue;
+            };
+            let body = preview_network::json_body(text, query.body_limit());
+            size += body.to_string().len();
+            if size <= preview_network::MAX_RESULT {
+                entry["responseBody"] = body;
+            }
+        }
+        if request.cancelled() || authority.authorize_capture().await.is_err() {
+            return Ok(None);
+        }
+        Ok(Some(output))
+    }
+
+    // Reading a body can drain redirects, detach events and grant changes.
+    // Revalidate the exact entry both before the request and after its reply.
+    fn permits_response_body(&self, session: &str, entry: &Value) -> bool {
+        self.io.as_ref().is_some_and(|io| {
+            io.page
+                .as_ref()
+                .is_some_and(|page| page.session_id == session)
+                && io
+                    .capture
+                    .as_ref()
+                    .is_some_and(|c| c.network.permits_body(entry))
+        })
     }
 
     async fn read_page_metrics(&mut self) -> Result<Option<PreviewPageMetrics>, HostError> {
@@ -1307,6 +1462,16 @@ impl PreviewCdpIo {
             if is_cdp_event(&message) {
                 on_event(message);
                 continue;
+            }
+            // Chromium can evict a response between logging its URL and a
+            // subsequent read. This command-specific miss leaves the pipe in sync.
+            if request["method"] == <cdp::network::GetResponseBody<'_> as cdp::Command>::METHOD
+                && message["id"].as_u64() == Some(id)
+                && message["sessionId"] == request["sessionId"]
+                && message["error"]["code"] == -32000
+                && message.get("result").is_none()
+            {
+                return Ok(Value::Null);
             }
             if message["id"].as_u64() == Some(id)
                 && message["sessionId"] == request["sessionId"]
@@ -1713,9 +1878,16 @@ impl PreviewPipeControl for PreviewCdpPipe {
         &'a mut self,
         origin: &'a url::Origin,
         selector: Option<&'a str>,
+        interaction: Option<&'a PreviewInteraction>,
         authority: &'a dyn PreviewBrowserAuthority,
     ) -> BoxFuture<'a, Result<Option<Value>, HostError>> {
-        Box::pin(PreviewCdpPipe::inspect(self, origin, selector, authority))
+        Box::pin(PreviewCdpPipe::inspect(
+            self,
+            origin,
+            selector,
+            interaction,
+            authority,
+        ))
     }
 
     fn configure_event_capture(
@@ -1728,6 +1900,7 @@ impl PreviewPipeControl for PreviewCdpPipe {
                 origin,
                 authority,
                 requests: VecDeque::new(),
+                network: NetworkHistory::default(),
                 events: VecDeque::new(),
                 next_id: 0,
                 contexts: HashSet::new(),
@@ -1735,6 +1908,15 @@ impl PreviewPipeControl for PreviewCdpPipe {
                 console: ConsoleCaptureGuard::default(),
             });
         }
+    }
+
+    fn network<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+        request: &'a PreviewInteraction,
+        authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<Option<Value>, HostError>> {
+        Box::pin(self.network_entries(origin, request, authority))
     }
 
     fn browser_events(&mut self) -> BoxFuture<'_, Vec<Value>> {

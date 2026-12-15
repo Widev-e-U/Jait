@@ -14,7 +14,6 @@ export function getProjectUiRestoreKey(projectId: string, ui: ProjectUIState) {
     tabs: ui.tabs,
     layout: ui.layout,
     terminal: ui.terminal,
-    preview: ui.preview,
   })
 }
 
@@ -52,9 +51,4 @@ export function mergeProjectLayout(
     terminalHeight: next.terminalHeight ?? existing?.terminalHeight,
     terminalColumnWidth: next.terminalColumnWidth ?? existing?.terminalColumnWidth,
   }
-}
-
-export function getPersistablePreviewTarget(target?: string | null): string | null {
-  const trimmed = target?.trim() || ''
-  return trimmed && trimmed !== '__preview__' ? trimmed : null
 }

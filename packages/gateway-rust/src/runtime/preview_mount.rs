@@ -89,11 +89,16 @@ pub(super) use unix_impl::{
 #[cfg(unix)]
 mod unix_impl {
     use super::super::browser_tools::PageAction;
+    #[cfg(target_os = "linux")]
+    use super::super::browser_tools::{PendingScreenshot, RecordedFrame};
     use super::super::{
         blocking::BlockingLane,
         preview_authority::{LocalPreviewScope, LocalPreviewSessionAuthority},
         preview_docker::LocalPreviewDockerHost,
         preview_managed::{ManagedPageChange, ManagedPreviewLease, ManagedPreviewMetrics},
+    };
+    use crate::tools::browser_handoff::{
+        self as handoff, BrowserPreview, HandoffContext, PendingHandoff, ReturnedControl,
     };
     use crate::{
         execution::process_runner::{ProcessCancellation, ProcessPool},
@@ -111,7 +116,9 @@ mod unix_impl {
         },
         security::{
             consent_manager::ConsentManager,
-            sandbox_manager::{PreviewBrowserLauncher, PreviewPageMetrics, PreviewRfbAccess},
+            sandbox_manager::{
+                PreviewBrowserLauncher, PreviewInteraction, PreviewPageMetrics, PreviewRfbAccess,
+            },
         },
         services::{
             preview::{OwnedPreview, PreviewGeneration, PreviewLogStream, PreviewStatus},
@@ -162,7 +169,14 @@ mod unix_impl {
         registered_port: Option<u16>,
         last_start: StartParams,
         sharing_revoked: ProcessCancellation,
+        control_revision: u64,
         managed_viewer: Option<ManagedViewer>,
+    }
+
+    impl Drop for SessionMeta {
+        fn drop(&mut self) {
+            self.sharing_revoked.cancel();
+        }
     }
 
     struct SampledPage {
@@ -480,6 +494,34 @@ mod unix_impl {
             }
         }
 
+        /// Manual sharing and handoff both rotate the same grant, including
+        /// the network log. A repeated manual refusal also invalidates any
+        /// outstanding request to return control, even without a state change.
+        fn update_sharing(&mut self, session_id: &str, shared: bool, at: &str) -> bool {
+            let changed = self
+                .host
+                .state(session_id)
+                .is_some_and(|s| s.shared_with_agent != shared);
+            if changed {
+                self.host.set_shared(session_id, shared);
+            }
+            if let Some(meta) = self.meta.get_mut(session_id) {
+                meta.control_revision = meta.control_revision.wrapping_add(1);
+                if changed {
+                    meta.sharing_revoked.cancel();
+                    meta.sharing_revoked = ProcessCancellation::default();
+                    if let Some(ManagedViewer::Ready { lease, .. }) = meta.managed_viewer.as_ref() {
+                        lease
+                            .metrics()
+                            .set_network_grant(shared.then(|| meta.sharing_revoked.clone()));
+                    }
+                    meta.last_start.shared_with_agent = shared;
+                    meta.updated_at = at.to_owned();
+                }
+            }
+            changed
+        }
+
         fn session_json(&self, session_id: &str, browser: Option<&BrowserSessionRecord>) -> Value {
             let Some(state) = self.host.state(session_id) else {
                 return browser
@@ -622,6 +664,30 @@ mod unix_impl {
         closed: ProcessCancellation,
         browser_admission: RwLock<()>,
         browsers: Arc<Mutex<HashMap<String, BrowserSessionRecord>>>,
+    }
+
+    impl handoff::PreviewPort for Weak<PreviewRuntime> {
+        fn relinquish<'a>(
+            &'a self,
+            ctx: &'a HandoffContext<'a>,
+        ) -> handoff::BoxFuture<'a, Option<BrowserPreview>> {
+            Box::pin(async move { self.upgrade()?.handoff(ctx, None).await })
+        }
+        fn restore<'a>(
+            &'a self,
+            ctx: &'a HandoffContext<'a>,
+            expected: &'a PendingHandoff,
+        ) -> handoff::BoxFuture<'a, Option<ReturnedControl>> {
+            Box::pin(async move {
+                let browser = self.upgrade()?.handoff(ctx, Some(expected)).await?;
+                Some(ReturnedControl {
+                    session: Some(json!({
+                        "id":ctx.session_id,"sessionId":ctx.session_id,"browserId":browser.browser_id,
+                        "controller":"agent","secretSafe":false,"status":"ready"
+                    })),
+                })
+            })
+        }
     }
 
     impl Drop for PreviewRuntime {
@@ -906,6 +972,86 @@ mod unix_impl {
                 .cloned()
         }
 
+        /// One uninterrupted grant for all the observations and effects of a
+        /// task. Replacing the preview drops its metadata and revokes this token.
+        pub(in crate::runtime) async fn task_grant(
+            &self,
+            ctx: &crate::security::consent_executor::ToolExecutionContext,
+        ) -> Option<ProcessCancellation> {
+            let id = &ctx.session_id;
+            let owner = self.owners.lock().await.get(&ctx.user_id).cloned()?;
+            if !self.capture_allowed(&ctx.user_id, id).await {
+                return None;
+            }
+            let guard = owner.lock().await;
+            let state = guard.host.state(id)?;
+            let meta = guard.meta.get(id)?;
+            let ManagedViewer::Ready { lease, .. } = meta.managed_viewer.as_ref()? else {
+                return None;
+            };
+            (state.shared_with_agent
+                && !self.closed.is_cancelled()
+                && lease.is_open()
+                && Path::new(&meta.project_root) == ctx.project_root
+                && guard.host.ready_origin(id, state.generation)?.is_current())
+            .then(|| meta.sharing_revoked.clone())
+        }
+
+        async fn handoff(
+            &self,
+            ctx: &HandoffContext<'_>,
+            expected: Option<&PendingHandoff>,
+        ) -> Option<BrowserPreview> {
+            let owner_id = ctx.user_id?;
+            let id = ctx.session_id;
+            let owner = self.owners.lock().await.get(owner_id).cloned()?;
+            let mut guard = owner.lock().await;
+            let restoring = expected.is_some();
+            if self.closed.is_cancelled()
+                || ctx.cancel.is_cancelled()
+                || !self.capture_allowed(owner_id, id).await
+            {
+                return None;
+            }
+            let state = guard.host.state(id)?;
+            if state.shared_with_agent == restoring {
+                return None;
+            }
+            let meta = guard.meta.get(id)?;
+            let ManagedViewer::Ready { lease, handle, .. } = meta.managed_viewer.as_ref()? else {
+                return None;
+            };
+            if !lease.is_open()
+                || !guard.host.ready_origin(id, state.generation)?.is_current()
+                || Path::new(&meta.project_root) != ctx.project_root?
+                || self.closed.is_cancelled()
+                || ctx.cancel.is_cancelled()
+            {
+                return None;
+            }
+            let mut browser = BrowserPreview::ready(
+                &format!("preview-{handle}"),
+                &format!("/api/live-view/{handle}/websockify"),
+                &meta.created_at,
+            );
+            browser.control_revision = meta.control_revision;
+            if let Some(entry) = expected
+                && (!entry.matches(&browser)
+                    || entry.user_id.as_deref() != Some(owner_id)
+                    || entry.session_id != id)
+            {
+                return None;
+            }
+            // No await between checking the viewer identity, changing control
+            // and publishing the event. Never expose a cached page or log to a tool.
+            if !guard.update_sharing(id, restoring, &now_iso()) {
+                return None;
+            }
+            browser.control_revision = guard.meta.get(id)?.control_revision;
+            self.broadcast(owner_id, id, guard.session_json(id, None));
+            Some(browser)
+        }
+
         async fn capture_allowed(&self, owner_id: &str, session_id: &str) -> bool {
             LocalPreviewSessionAuthority::new(
                 self.auth.worker(),
@@ -1046,6 +1192,7 @@ mod unix_impl {
                         registered_port: None,
                         last_start: params,
                         sharing_revoked: ProcessCancellation::default(),
+                        control_revision: 0,
                         managed_viewer: self
                             .managed
                             .as_ref()
@@ -1132,6 +1279,16 @@ mod unix_impl {
                                                 .ready_origin(&session_id, generation)
                                                 .is_some() =>
                                     {
+                                        if guard
+                                            .host
+                                            .state(&session_id)
+                                            .is_some_and(|s| s.shared_with_agent)
+                                            && let Some(meta) = guard.meta.get(&session_id)
+                                        {
+                                            lease.metrics().set_network_grant(Some(
+                                                meta.sharing_revoked.clone(),
+                                            ));
+                                        }
                                         let handle =
                                             lease.register_live_view(&runtime.live_view_ports);
                                         runtime.watch_viewer(
@@ -1462,14 +1619,56 @@ mod unix_impl {
             } else {
                 None
             };
-            let mut inspection = loop {
+            enum Sample {
+                Inspection(Value),
+                Network(Value),
+                #[cfg(target_os = "linux")]
+                Screenshot(PendingScreenshot),
+            }
+            let sample = loop {
+                if let PageAction::Network(cancel) = action {
+                    break Sample::Network(
+                        browser
+                            .network(PreviewInteraction {
+                                operation: input.clone(),
+                                revoked: revoked.clone(),
+                                cancel: cancel.clone(),
+                            })
+                            .await?,
+                    );
+                }
+                #[cfg(target_os = "linux")]
+                if let PageAction::Screenshot(ctx) | PageAction::RecordFrame(ctx, _) = action {
+                    break Sample::Screenshot(
+                        PendingScreenshot::capture(&self.scope, &browser, input, ctx).await?,
+                    );
+                }
+                let interaction = match action {
+                    PageAction::Click(operation, cancel, original) => {
+                        if original.is_cancelled() {
+                            return None;
+                        }
+                        Some(PreviewInteraction {
+                            operation: operation.clone(),
+                            revoked: original.clone(),
+                            cancel: cancel.clone(),
+                        })
+                    }
+                    PageAction::ReviewClick(operation, cancel, _)
+                    | PageAction::Interact(operation, cancel) => Some(PreviewInteraction {
+                        operation: operation.clone(),
+                        revoked: revoked.clone(),
+                        cancel: cancel.clone(),
+                    }),
+                    _ => None,
+                };
                 let sample = browser
-                    .inspect(input["selector"].as_str().map(str::to_owned))
+                    .inspect(input["selector"].as_str().map(str::to_owned), interaction)
                     .await?;
                 if !matches!(action, PageAction::WaitForSelector(_))
                     || sample["target"]["visible"] == true
                 {
-                    break sample;
+                    break Sample::Inspection(sample);
                 }
                 drop(publication);
                 delay(150).await?;
@@ -1505,6 +1704,32 @@ mod unix_impl {
             if *current != handle || !lease.is_open() {
                 return None;
             }
+            let mut inspection = match sample {
+                Sample::Inspection(value) => value,
+                Sample::Network(mut data) => {
+                    data["browserId"] = json!(browser_id);
+                    return Some(data);
+                }
+                #[cfg(target_os = "linux")]
+                Sample::Screenshot(capture) => {
+                    drop(guard);
+                    if let PageAction::RecordFrame(_, target) = action {
+                        target
+                            .set(RecordedFrame {
+                                screenshot: capture,
+                                browser_id,
+                                origin,
+                                revoked,
+                                closed: self.closed.clone(),
+                            })
+                            .ok()?;
+                        return Some(Value::Null);
+                    }
+                    return capture
+                        .save(browser_id, origin, revoked, self.closed.clone())
+                        .await;
+                }
+            };
             if let Some(page) = navigated {
                 let sampled_at = now_iso();
                 meta.updated_at = sampled_at.clone();
@@ -1514,6 +1739,13 @@ mod unix_impl {
             let mut page = inspection["page"].take();
             if !page.is_object() {
                 return None;
+            }
+            if let PageAction::ReviewClick(_, cancel, pinned) = action {
+                if cancel.is_cancelled() || !page["clickReview"].is_object() {
+                    return None;
+                }
+                pinned.set(revoked.clone()).ok()?;
+                return Some(json!({"browserId":browser_id,"review":page["clickReview"]}));
             }
             let max = input["maxElements"].as_u64().unwrap_or(10) as usize;
             let elements = page["elements"].take();
@@ -1525,12 +1757,33 @@ mod unix_impl {
                 inspection.get_mut("target").map(Value::take),
                 max,
             );
-            payload["snapshot"] = json!(format_inspection_snapshot(&page));
+            if matches!(action, PageAction::Discovery) {
+                payload["textPreview"] = page["text"].take();
+            } else {
+                payload["snapshot"] = json!(format_inspection_snapshot(&page));
+            }
             payload["documentUrl"] = page["url"].take();
             for key in ["documentTimeOrigin", "scrollPosition", "visualContent"] {
                 payload[key] = page[key].take();
             }
             match action {
+                PageAction::Click(_, cancel, original) => {
+                    if cancel.is_cancelled() || original.is_cancelled() {
+                        return None;
+                    }
+                    payload["actionResult"] = json!({"selector":input["selector"]});
+                }
+                PageAction::Interact(operation, cancel) => {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    payload["actionResult"] = match operation["kind"].as_str()? {
+                        "scroll" => json!({"x":input["x"],"y":input["y"]}),
+                        "select" => json!({"selector":input["selector"],"value":input["value"]}),
+                        "fill" => json!({"selector":input["selector"]}),
+                        _ => return None,
+                    };
+                }
                 PageAction::Delay(ms) => payload["actionResult"] = json!({"durationMs":ms}),
                 PageAction::WaitForSelector(ms) => {
                     payload["actionResult"] = json!({"selector":input["selector"],"timeoutMs":ms})
@@ -1609,7 +1862,7 @@ mod unix_impl {
                 .await
                 .filter(|image| image.len() <= 1024 * 1024);
             let selector = selector.filter(|value| !value.is_empty() && value.len() <= 4096);
-            let inspection = browser.inspect(selector).await;
+            let inspection = browser.inspect(selector, None).await;
             let events = browser.browser_events().await;
             let owner = owner.lock().await;
             let current = owner
@@ -1888,19 +2141,8 @@ mod unix_impl {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
                     let updated_at = now_iso();
-                    let mut changed = guard
-                        .host
-                        .state(&call.session_id)
-                        .is_some_and(|state| state.shared_with_agent != shared_with_agent);
-                    if changed {
-                        guard.host.set_shared(&call.session_id, shared_with_agent);
-                        if let Some(meta) = guard.meta.get_mut(&call.session_id) {
-                            meta.sharing_revoked.cancel();
-                            meta.sharing_revoked = ProcessCancellation::default();
-                            meta.last_start.shared_with_agent = shared_with_agent;
-                            meta.updated_at.clone_from(&updated_at);
-                        }
-                    }
+                    let mut changed =
+                        guard.update_sharing(&call.session_id, shared_with_agent, &updated_at);
                     let browser = {
                         let mut browsers = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                         let browser = browsers

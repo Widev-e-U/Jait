@@ -143,3 +143,26 @@ test('A GPT Live request can approve the Home Assistant tool forever', async ({ 
   await forever.click()
   await expect(approval).toHaveCount(0)
 })
+
+test('agent outgoing approval shows the exact message and can save only that action', async ({ page }) => {
+  const request = {
+    id: 'outgoing', sessionId: 'sample-chat', toolName: 'email_send', individualApproval: true, canApproveForever: true,
+    summary: 'Send email to alex@example.test', risk: 'high', status: 'pending',
+    preview: { to: 'alex@example.test', subject: 'Project update', body: 'The review is ready.' },
+  }
+  await page.route('**/api/consent/pending/sample-chat', route => route.fulfill({ json: { requests: [request] } }))
+  await page.goto('/src/e2e-fixtures/index.html', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(() => import('/src/e2e-fixtures/composer-approval.tsx'))
+  const card = page.getByRole('region', { name: 'Tool approval' })
+  await expect(card).toContainText('The review is ready.')
+  await expect(card.getByRole('button', { name: 'Approve once' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Reject' })).toBeVisible()
+  await expect(card.getByRole('button', { name: /Approve all/ })).toHaveCount(0)
+  await page.route('**/api/consent/outgoing/approve', route => {
+    expect(route.request().postDataJSON()).toEqual({ scope: 'forever' })
+    return route.fulfill({ json: { ok: true } })
+  })
+  await card.screenshot({ path: path.join(shots, 'agent-outgoing-approval.png'), animations: 'disabled' })
+  await card.getByRole('button', { name: 'Approve forever' }).click()
+  await expect(card).toHaveCount(0)
+})

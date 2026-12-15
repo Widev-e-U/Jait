@@ -5,7 +5,6 @@ import {
   Code,
   FolderOpen,
   GitBranch,
-  Globe,
   PanelLeftClose,
   PanelLeftOpen,
   Square,
@@ -39,7 +38,6 @@ interface ChatToolbarProps {
   currentView: AppView
   isMobile: boolean
   mobileProjectControlState: MobileProjectControlState
-  previewOpen: boolean
   showArchitecture: boolean
   showDebugPanel: boolean
   showProject: boolean
@@ -51,7 +49,6 @@ interface ChatToolbarProps {
   onToggleArchitecture: () => void
   onToggleDebugPanel: () => void
   onToggleEditor: () => void
-  onTogglePreview: () => void
   onToggleSidebar: () => void
   onToggleTerminal: () => void
 }
@@ -65,7 +62,6 @@ export function ChatToolbar({
   currentView,
   isMobile,
   mobileProjectControlState,
-  previewOpen,
   showArchitecture,
   showDebugPanel,
   showProject,
@@ -77,7 +73,6 @@ export function ChatToolbar({
   onToggleArchitecture,
   onToggleDebugPanel,
   onToggleEditor,
-  onTogglePreview,
   onToggleSidebar,
   onToggleTerminal,
 }: ChatToolbarProps) {
@@ -233,24 +228,6 @@ export function ChatToolbar({
             )}
           </div>
 
-          {viewMode === 'developer' && showProject && activeProject && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={previewOpen ? 'secondary' : 'ghost'}
-                  size="sm"
-                  className={isMobile ? 'h-9 w-9 shrink-0 rounded-md p-0' : 'h-7 shrink-0 rounded-md px-2 text-xs'}
-                  aria-label={previewOpen ? 'Close preview' : 'Open preview'}
-                  onClick={onTogglePreview}
-                >
-                  <Globe className={`h-3 w-3${isMobile ? '' : ' mr-1'}`} />
-                  {!isMobile && 'Preview'}
-                  {!isMobile && previewOpen && <X className="h-3 w-3 ml-1" />}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{previewOpen ? 'Close preview' : 'Open dev preview'}</TooltipContent>
-            </Tooltip>
-          )}
         </>
       )}
 

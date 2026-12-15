@@ -1,5 +1,106 @@
 # Native Rust gateway
 
+## Running the application during migration
+
+The Rust binary starts in stateless mode by default. To run the application,
+set `JAIT_RUST_APPLICATION=1`, give `JAIT_RUST_DB` and `JAIT_RUST_PROJECT_ROOT`
+absolute paths, and provide a private `JWT_SECRET`. Set `JAIT_WEB_DIR` to the
+absolute path of a built web app to serve it from the same gateway. Use a
+separate database, home directory and unused port for local tests. Keep the
+production gateway running on its existing configuration until cutover.
+
+The default address is `127.0.0.1:8220`. Use `JAIT_RUST_PORT` to change the
+port. A non-loopback `JAIT_RUST_HOST` must be a literal IP address and requires
+the separate opt-in `JAIT_RUST_ALLOW_NON_LOOPBACK=1`. The chat provider,
+managed browser and desktop integrations have additional requirements below.
+
+## Continuing a chat from Node
+
+Use a consistent SQLite backup of a stopped Node gateway for rehearsal. Set
+`JAIT_RUST_DB` to the absolute path of that copy. The following commands run
+offline and exit without starting any provider or listener. Keep the original
+backup for rollback. Use the same binary for the check and the import.
+
+```sh
+jait-gateway --check-node-history
+jait-gateway --import-node-history
+```
+
+The check opens SQLite read-only and reports counts without transcript text.
+Both commands require exclusive gateway ownership. Import registers the message
+IDs under their existing owner and session in `rust_chat_imports`. It preserves
+all original display rows, skips unowned chats and rolls back the entire import
+if a session mixes native and unknown messages. Repeating a successful import
+skips registered sessions. Startup never imports unknown rows automatically.
+
+For the model, Rust restores a valid owner-bound summary and up to 128 recent
+user or assistant rows within a 320 KiB replay budget. It reconstructs at most
+32 paired calls from saved Jait tool cards. Unfinished actions have an unknown
+outcome and are never executed by import. System notices stay in the display.
+The original transcript remains available when the model receives a shorter
+history. New Rust turns still have the native event and context limits below.
+
+## Individual approval for saved agents and threads
+
+A saved agent or thread must obtain separate approval for each message to a
+connected service, browser input or other outgoing action. The executor checks
+the stored session and the registered tool source. `individualApproval` marks
+the request for the client and excludes it from bulk approvals. The gateway
+checks the decision and session authority again before dispatch. Common
+publication commands receive this protection too. Matching command text cannot
+establish that a program is offline. Keep the existing execution isolation.
+
+## Chat uploads and tool access
+
+Ordinary chat turns and queued messages accept inline `attachments` and attachment
+entries in `displaySegments`. The gateway stores the original data on the user
+message. The current model prompt includes images and bounded previews of short
+text files. The message history retains a label so later turns can request the
+original through `chat.attachment.list`, `chat.attachment.read` or
+`chat.attachment.save`. Read supports literal text search, UTF-16 text offsets
+and byte ranges. Save requires consent and creates a private file under
+`.jait/artifacts/chat-attachments/` in the active gateway project. A supplied
+filename never determines the destination directory.
+
+Use the explicit, owned session for MCP calls. The interactive MCP handler now
+shares the chat tool services, including team and browser tools. ACP providers
+receive a separate token for the current turn. Attachment access requires an
+eligible turn with uploads, the same owner and the same project. Ending the
+turn revokes the token. Rust does not grant access from the Node signature
+header alone. A personal chat on another device cannot execute locally.
+
+The default chat request limit is still 64 KiB, including inline Base64 data
+and repeated display segments. Larger web uploads and thread turns need
+further work before cutover.
+
+## Telegram connector
+
+The channel host uses [Frankenstein](https://docs.rs/frankenstein/0.54.0/frankenstein/)
+for Bot API request types and the gateway's existing restricted HTTP transport.
+The polling cursor is scoped to the bot token. Changing credentials invalidates
+outstanding choices. Local transport tests can exercise the wire format without
+contacting Telegram. Live media and delivery remain unverified.
+
+## Checking one Rust run against the API inventory
+
+The [API inventory](docs/api-inventory.md) records which binary tests cover each
+HTTP route, WebSocket message and background service. To measure a completed
+run, use the evidence directory printed by the gateway runner.
+
+```sh
+node packages/gateway-rust/tooling/api-inventory.mjs --check
+node packages/gateway-rust/run.mjs test --no-fail-fast
+node packages/gateway-rust/tooling/inventory-results.mjs .jait/artifacts/gateway-rust/cargo-runs/run-EXAMPLE
+```
+
+Replace `run-EXAMPLE` with the directory for that test run. Each entry counts
+only when all its named tests passed in the corresponding test binaries. The
+report flags skipped tests, filtered tests, failures and unmapped entries. It
+exits unsuccessfully for any gap or failed Cargo run. It reads the current
+inventory, so use the same source revision for both commands. The percentage
+measures mapped test outcomes. Individual feature reviews and the migration
+gates still apply.
+
 ## Provider and browser integration status
 
 The production entrypoint under development uses the [official Rust ACP SDK](https://github.com/agentclientprotocol/rust-sdk)
@@ -20,9 +121,10 @@ paths and the configured agent executable. It omits the gateway's ambient creden
 Missing platform support or a replaced account directory prevents launch. Operator commands
 still run on the host. A paired account uses the owner's connected device and its agent grant.
 
-The API inventory records test mappings. It does not certify the entire application. Full live
-provider turns, private-account launch on a namespace-capable host, the remaining browser actions
-and the final migration gates still need evidence. Keep the Node gateway in production until cutover.
+The API inventory records test mappings. The [live browser run](docs/live-chat-2026-12-15.md)
+covered a short terminal turn through both provider paths. Private-account launch on a
+namespace-capable host, the remaining browser actions and the final migration gates
+still need evidence. Keep the Node gateway in production until cutover.
 
 ## Live browser checks with an operator adapter
 
@@ -61,6 +163,126 @@ captures, including cached browser events in sharing responses.
 covers privacy and revocation during capture. It cannot certify browser engine
 compatibility or container isolation on a deployment host.
 
+The chat tools can read a shared preview with `browser.snapshot`, `browser.inspect`,
+`browser.wait` or `browser.open`. Passing a URL to `browser.open` requires the
+same permission and origin checks as `browser.navigate`. `browser.scroll`,
+`browser.type` and `browser.select` each require approval. Field actions require
+a unique visible control and reject a stale `expected` identity. Fill supports
+ordinary text, search, email, telephone and URL inputs and text areas. Password
+and file inputs are excluded. On Linux, `browser.screenshot` requires approval
+and saves a new PNG inside the session project. It refuses to overwrite a file.
+
+`browser.click` resolves a unique visible CSS match or an exact label. Each
+click requires a fresh interactive decision that shows the action and
+destination. Approval applies to that element in the same document while
+sharing stays enabled. The gateway rechecks the target and captures the
+resulting document without replaying the click. Links also require navigation
+permission. Cross-origin URLs, downloads, reset buttons, indirect label
+activation and forms with enabled named fields are excluded.
+
+On Linux, `browser.record` uses `/usr/bin/ffmpeg` to encode the shared preview.
+`capture` records a three-second GIF. `start` and `stop` bracket an interaction,
+with limits of 20 seconds for GIF and 60 seconds for MP4. MP4 is the default for
+`start`. Up to four recordings can run concurrently. The gateway pipes frames
+to the encoder, discards them when sharing changes, and writes a new private
+file under the project’s `.jait/artifacts/` directory. The opt-in engine check
+also requires FFmpeg to decode and compare frames.
+
+`browser.check` compares the current page with explicit expectations.
+`browser.workflow.save`, `list`, `get`, `run`, `runs` and `cancel` use the
+owner and project of the chat. Runs check the saved revision before starting.
+They ask for the usual permissions on each action and stop on failure or
+cancellation. At most four runs can be active, one per chat. After a restart,
+interrupted runs are recorded and their actions are never replayed. Interactive
+workflows currently exclude scheduled execution.
+
+`browser.observe` suggests workflow steps without executing them. Suggestions
+can only refer to controls in the sampled page. `browser.extract` validates
+requested strings, numbers, booleans and lists of strings. Extracted values
+are returned with the current run and kept out of its saved history. Each
+call needs approval to send visible text to the model. The owner must have a
+configured API key and a selected Jait model. An operator can specify a
+browser model with `BROWSER_STAGEHAND_MODEL` using the `openai/`, `anthropic/`
+or `google/` prefix. The implementation uses Ferridriver and the existing
+model client. It rejects changed observations and suppresses inference while
+sharing is off or the browser is in secret-safe mode.
+
+`browser.handoff` gives the user control of the shared preview. A response
+can restore control only while the same grant remains valid. `browser.task`
+runs bounded browser actions or asks the configured System One model to pick
+from available actions. Resuming requires a single-use token in the same chat.
+Visual decisions require additional approval to send an in-memory screenshot
+to that backend. No provider or model is selected automatically.
+
+`browser.network` requires one-time approval. It records same-origin requests
+that began during the current sharing interval. The result omits URL queries,
+fragments, cookies and authorization headers. Body inspection is limited to
+bounded JSON objects and arrays with sensitive fields redacted. A query can
+omit bodies, request selected headers, filter entries, resume from `nextSeq`
+or clear the log. Unsharing invalidates the log. Arbitrary response bodies,
+other origins and standalone browser sessions remain outside this path.
+See the [managed browser check](docs/managed-preview-2026-12-15.md) for the
+scope of the earlier engine run.
+
+For an opt-in Linux check with a local Docker daemon and the managed Chromium
+image, build the debug binary and run the following from the repository root.
+The script creates a temporary database, project, loopback gateway and fixture.
+It answers only the expected approvals in that private session and stops the
+preview on exit. Set `JAIT_RUST_BINARY` to exercise a different build.
+
+```sh
+node packages/gateway-rust/run.mjs build
+python3 scripts/artifact-retention.py --run rust-preview-engine -- node tests/e2e/scripts/rust-managed-preview-smoke.mjs
+```
+
+## Team room delivery
+
+When the chat runtime is enabled, a worker takes queued messages for local
+project rooms. It rechecks the owner, project, recipient, tool restrictions
+and handoff permissions before starting the normal thread turn. Messages to
+the same thread run in order. `JAIT_TEAM_DELIVERY_CONCURRENCY` bounds the
+number of running deliveries per agent. It defaults to four and accepts
+integers from 1 to 100. Git projects use a separate worktree for each thread.
+
+`team.chat` uses the session owner and linked thread for sender identity. A
+relay stores its original consent destination and tool restrictions in the
+same transaction as the message and delivery rows. Public history excludes
+those private fields. A message addressed to a solo agent uses the agent’s
+private chat in the same project. A busy direct chat refuses the relay to
+avoid losing its tool restrictions in the normal message queue. Supervised
+or tool-limited handoffs require a provider that enforces their permissions.
+
+A saved agent’s thread can use `user.notify` for a short update in its direct
+chat. The gateway commits the message and owner’s notification receipt
+together before broadcasting. An update marked as the final result uses the
+thread run’s completion ID to suppress duplicates. In direct chat the tool
+returns the existing chat link without posting a second message.
+
+The service saves the message, threads and deliveries together. If a database
+write fails, the same client key can be retried. A successful turn can publish
+a short reply in the room. Detailed results stay in the thread. When a goal is
+present, an active manager in the same room can receive one review per worker
+delivery. Failures can request help without retrying the worker. A provider
+failure skips recovery on the same backend. A review cannot expand the source
+thread’s allowed tools or change its consent destination.
+
+At startup, a delivery with a running or recoverable thread is marked
+delivered. Other unfinished running deliveries are marked interrupted for
+review. Queued and cancelled rows retain their state. The remaining work
+includes manager thread reuse, steering active threads, goal follow-ups and
+remote execution.
+
+## Messenger reactions
+
+The Messenger command handler uses [Ruma](https://docs.rs/ruma/) for Matrix
+reaction events and redaction requests. It uses the gateway's existing HTTP
+client and session. A reaction appears after a server acknowledgement or sync.
+Removing a reaction redacts the signed-in user's matching events. Old local
+reaction markers without a server event ID are omitted. An in-flight response
+cannot restore a room after a membership change. This path requires a joined,
+synced, unencrypted room. Encrypted rooms and live bridge behavior still need
+separate integration work and testing.
+
 ## Chat and thread transcript detail
 
 The chat history summary media type and the thread transcript view page through
@@ -95,18 +317,6 @@ and parent pipe. It shares the regular gateway's application, settings and
 WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
 for packaging and lifecycle checks. The native desktop build currently requires Linux.
 
-The chat history summary media type and the thread transcript view page through
-stored activity. The gateway previews large tool responses and serves the full
-stored calls by row ID to the owning account. The existing history response
-still returns full tool bodies for callers that use it.
-
-## Native Linux desktop host
-
-The opt-in desktop build starts the Rust binary with the desktop state
-and parent pipe. It shares the regular gateway's application, settings and
-WebSocket setup. See [desktop gateway hosting](../../docs/desktop-gateway-hosting.md#native-linux-development-build)
-for packaging and lifecycle checks. The native desktop build currently requires Linux.
-
 ## Bodyless GET/HEAD/TRACE parity — 2026-12-13
 
 The web UI API client (`packages/api-client/src/client.ts`) sets
@@ -127,23 +337,20 @@ reports 259 verified of 462 components as of 2026-12-11, and the live source
 inventory has since grown past the recorded 505 rows, so the ledger remains
 stale and must be regenerated from current source before cutover claims.
 
-## Native coverage ledger reconciliation — 2026-12-12
+## What the coverage numbers mean
 
-The working ledger accounts for all 502 paths in the working reference inventory.
-It records 196 previously verified, 168 partial, 31 implemented and awaiting
-verification, and 107 absent. The TypeScript references changed after the
-recorded review for 63 previously verified components. Those rows now record
-the updated reference hash and preserve the earlier evidence with its original
-hash. Each needs review and an independent contract run against the current source.
+The [API inventory](docs/api-inventory.md) counts HTTP routes, WebSocket
+messages and background services. The [source ledger](native-coverage.json)
+tracks the TypeScript files behind those behaviors separately. At the
+2026-12-15 reconciliation, its 515 entries included 182 with earlier independent
+verification, 120 implemented, 113 partial, 96 absent and four unreviewed.
+Those labels describe source reviews. A passing binary test for one route
+cannot confirm every mode, platform or side effect of the underlying service.
 
-The 39 newly mapped components include 37 floorplan assets and scripts, the
-provider retry implementation, and the Unix provider login terminal. The
-floorplan viewer still uses its browser assets and the map generation pipeline
-still launches Node workers. The login terminal still needs a successful OpenCode
-login and Windows verification. The live mapping preflight passes. The committed
-reference inventory lists 430 paths and needs to be updated alongside the ledger.
-See [the API inventory](docs/api-inventory.md) for the HTTP, WebSocket and
-background service checklist.
+The dated sections below record earlier work. Their counts, test snapshots
+and outstanding items reflect the time of each entry. Use the current
+inventory, the full test results and the live mapping preflight for a new
+assessment.
 
 ## Provider retry notices and the login terminal ledger correction — 2026-12-11
 
@@ -526,7 +733,7 @@ OpenAI-compatible turn the style's `<responseStyle>` block follows the system pr
 the transcript, so the agent sees it on every turn. Any other value returns `INVALID_CHAT_REQUEST`, and nothing
 is substituted.
 
-Still refused with `UNSUPPORTED_CHAT_OPTION`: `personaAgentId`, `attachments`, and the internal `_` keys. A
+Still refused with `UNSUPPORTED_CHAT_OPTION`: `personaAgentId` and the internal `_` keys. A
 refused option starts no turn, and the model receives no request. `queuedMessageId` is accepted; see the queue
 section below.
 
@@ -637,9 +844,9 @@ Identity and choices (2026-11-20):
 - A send may carry `queuedMessageId`, the client's id for its queue entry. A send whose id is already consumed answers
   202 `{"ok":true,"skipped":"queue-already-consumed","queuedMessageId":id}` before admission and starts nothing, as Node
   does: Node makes the same check before its busy branch, and returns the same body.
-- A queue entry keeps the choices its send carried: `provider`, `model`, `reasoningEffort`, `responseStyle` and `displaySegments`. The
+- A queue entry keeps the choices its send carried: `provider`, `model`, `reasoningEffort`, `responseStyle`, `attachments` and `displaySegments`. The
   drain replays the entry through the same validation a send gets. An entry whose options this binary cannot honor (for
-  example `runtimeMode: "full-access"`, `personaAgentId` or `attachments`) stays
+  example `runtimeMode: "full-access"` or `personaAgentId`) stays
   queued, as a held entry does, and is not run with other settings.
 - A direct send claims its place only after every check that can refuse it. Its `queuedMessageId` is consumed, and the
   queued entries with the same text and no attachments leave the queue, in one state write. A send refused before that
@@ -739,8 +946,7 @@ Open parity questions, not changed in this batch:
   envelope when the subscriber owns it. The snapshot is omitted if it exceeds the WebSocket size limit. The composed
   binary regression covers empty state, owned and foreign projects, forbidden sessions, direct delivery, and the size
   limit. Active preview replay on subscribe and `queued_thread_messages` wakeup remain open.
-- Web-UI choices (the section at the top of this file covers the ones served). `attachments` and
-  `personaAgentId` are refused with 400 `UNSUPPORTED_CHAT_OPTION`. `runtimeMode: "full-access"` is refused with
+- Web-UI choices (the section at the top of this file covers the ones served). `personaAgentId` is refused with 400 `UNSUPPORTED_CHAT_OPTION`. `runtimeMode: "full-access"` is refused with
   `RUNTIME_MODE_UNSUPPORTED`. The web client sends its
   runtime mode with each message (`apps/web/src/hooks/useChat.ts:1891`) and defaults to full-access
   (`apps/web/src/App.tsx:353`), so a fresh web send fails until the posture decision is made. These are the open blockers
@@ -3020,9 +3226,9 @@ Model-only development chat additionally requires `JAIT_RUST_CHAT=1`, an explici
 The candidate provides consuming POST SSE, bounded persistent turn history and UI
 message projection, cancellation, and a separate owned-session event subscription
 with durable IDs and Last-Event-ID replay. Its configured factory advertises no
-tools. Existing TypeScript history needs an explicit importer before native model
-execution can use it. The main browser protocol/detached-POST lifecycle, full tool
-registry, WebSocket control plane and frontend hosting remain separate work.
+tools. To continue a chat saved by TypeScript, first use the
+[offline import](#continuing-a-chat-from-node). The settings-backed application
+has its own provider and tool composition.
 See `tests/contract/reviews/native-chat-http.md` for the exact limits.
 
 Core slices are checked with targeted Rust contracts:
@@ -3417,17 +3623,14 @@ Unknown fields are rejected.
 Native turn records materialize compatible user/assistant rows in the existing
 `messages` table in the same transaction, preserving tool-result correlation,
 segments and thinking. The native event log remains authoritative for model
-replay. Existing TypeScript-only conversation rows are readable but require an
-explicit importer before Rust may continue their model history. No schema
-migration is introduced. Native and foreign history are never silently mixed.
+replay. TypeScript-only conversations remain readable without conversion.
+Use the [offline import](#continuing-a-chat-from-node) before continuing one.
 Message pages enforce raw and serialized byte limits before returning data.
 
-This is a consuming POST-SSE API, compatible with the API-client streaming path.
-The main browser chat currently cancels its POST response after acceptance and
-listens through a separate subscription. That browser lifecycle, live trajectory
-subscription/replay, rich request selectors, attachments, platform/resource gates
-and production cutover remain separate work. Review:
-`tests/contract/reviews/native-chat-http.md`.
+The application supports both a consuming POST event stream and the web app's
+separate subscription after the initiating POST is closed. See the
+[real provider browser checks](docs/live-chat-2026-12-15.md) and the earlier
+focused contract in `tests/contract/reviews/native-chat-http.md`.
 
 Git status integration: branch-configured remote selection and origin fallback passed the scoped authenticated HTTP fixture. PR lookup and worktree remote fallback remain incomplete; this is focused evidence, not Git component verification. See `.jait/artifacts/gateway-rust/chat-loops/git-status-20261029.md`.
 

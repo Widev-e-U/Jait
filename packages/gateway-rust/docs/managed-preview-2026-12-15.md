@@ -16,6 +16,32 @@ The gateway required fresh approvals for writes, navigation and PNG capture.
 The authenticated screenshot endpoint returned the same bytes saved inside
 the test project.
 
+## Extended workflow and privacy checks
+
+The expanded smoke passed on a later debug build with SHA-256 digest
+`0bab2b0ebedf6fe012cdb3ef5e4c34cd01f2425bc2f901bfb55064822d47360d`.
+The shared Chromium preview required a fresh decision for a click, rejected
+a stale target and stopped when the owner revoked sharing. The network tool
+omitted private headers and URL queries, redacted the test secret in JSON and
+cleared its history. FFmpeg decoded moving images from both GIFs and the MP4.
+This run captured 39, 11 and 4 frames respectively. Each file was owner-only.
+
+The test saved a revisioned workflow, rejected an outdated revision, exercised
+both refusal and approval, cancelled a run and handed the browser to the test
+owner. A stale response could not reclaim control. The workflow resumed after
+an explicit response to its checkpoint. The run log retained progress without
+resolved inputs or extracted values.
+
+A [loopback model fixture](../../../tests/e2e/scripts/rust-browser-task-fixture.mjs)
+received only test data. It checked the request shape, refusal to transmit an
+unapproved image, one-use input resumption, exact option selection, typed
+extraction and redaction of provider errors. A suggested action with an invented
+selector was rejected. Revoking sharing during a response suppressed the result.
+This verifies how the gateway handles model requests and replies. The quality
+of decisions from an external model was outside this check.
+
+## Running the check
+
 Run from the repository root with a local Docker daemon and the managed image.
 Use `JAIT_RUST_BINARY` to select an already built executable.
 

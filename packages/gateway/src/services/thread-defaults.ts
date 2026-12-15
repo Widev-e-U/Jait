@@ -6,7 +6,6 @@ export interface ThreadSelectionDefaults {
   providerId?: ProviderId;
   model?: string;
   reasoningEffort?: string;
-  runtimeMode?: RuntimeMode;
 }
 
 /**
@@ -41,15 +40,24 @@ interface ResolveThreadSelectionDefaultsOptions {
  * A missing value is reported as missing. Callers must stop and let the user
  * choose; they must never guess.
  */
-export function resolveThreadSelectionDefaults(
+export function resolveThreadSelectionDefaults(options: ResolveThreadSelectionDefaultsOptions): ThreadSelectionDefaults {
+  return readSelection(options, false);
+}
+
+export function resolveChatSelection(options: ResolveThreadSelectionDefaultsOptions) {
+  return readSelection(options, true);
+}
+
+function readSelection(
   options: ResolveThreadSelectionDefaultsOptions,
-): ThreadSelectionDefaults {
+  chat: boolean,
+): ThreadSelectionDefaults & { runtimeMode?: RuntimeMode } {
   const sessionId = options.sessionId?.trim();
   if (!sessionId || !options.sessionState) return {};
 
   const state = options.sessionState.get(sessionId, [
     "chat.provider",
-    "chat.providerRuntimeMode",
+    ...(chat ? ["chat.providerRuntimeMode"] : []),
     "chat.cliModels",
     "chat.reasoningEffort",
   ]);
@@ -79,7 +87,7 @@ export function resolveThreadSelectionDefaults(
     // A thread spawned from a chat inherits that chat's effort unless the
     // create request names one explicitly.
     reasoningEffort: normalizeReasoningEffort(state["chat.reasoningEffort"]),
-    runtimeMode,
+    ...(chat ? { runtimeMode } : {}),
   };
 }
 
@@ -87,7 +95,7 @@ export function resolveThreadSelectionDefaults(
  * A per-turn execution selection carried by a session turn request. Chat and
  * thread are both sessions (see docs/map/chat-sessions-threads.md#core-hierarchy),
  * so both turn paths accept exactly these fields: providerId, model,
- * reasoningEffort, runtimeMode. A field that is absent stays absent, meaning
+ * reasoningEffort. A field that is absent stays absent, meaning
  * "keep the session's stored selection"; an explicit null model/effort means
  * "that provider's default".
  */
@@ -95,7 +103,6 @@ export interface SessionTurnSelection {
   providerId?: ProviderId;
   model?: string | null;
   reasoningEffort?: string | null;
-  runtimeMode?: RuntimeMode;
 }
 
 /** Parse the optional per-turn selection fields from a turn request body. */
@@ -112,28 +119,24 @@ export function parseSessionTurnSelection(body: Record<string, unknown>): Sessio
   if ("reasoningEffort" in body) {
     selection.reasoningEffort = normalizeReasoningEffort(body["reasoningEffort"]) ?? null;
   }
-  if (body["runtimeMode"] === "supervised" || body["runtimeMode"] === "full-access") {
-    selection.runtimeMode = body["runtimeMode"];
-  }
   return selection;
 }
 
 /**
  * Whether a turn request asks to run on a different selection than the one
  * the session was started with. A native provider session cannot change
- * provider, model, effort, or runtime mode mid-session, so a difference
+ * provider, model or effort mid-session, so a difference
  * means the turn must restart the underlying provider session (replaying
  * the saved history) instead of reusing it. Bindings on the session itself
  * — persona agent, working directory, origin chat — are not part of the
  * selection and never change here.
  */
 export function sessionTurnSelectionDiffers(
-  stored: { providerId?: string; model?: string | null; reasoningEffort?: string | null; runtimeMode: string },
+  stored: { providerId?: string; model?: string | null; reasoningEffort?: string | null },
   selection: SessionTurnSelection,
 ): boolean {
   if (selection.providerId !== undefined && selection.providerId !== stored.providerId) return true;
   if (selection.model !== undefined && selection.model !== (stored.model ?? null)) return true;
   if (selection.reasoningEffort !== undefined && selection.reasoningEffort !== (stored.reasoningEffort ?? null)) return true;
-  if (selection.runtimeMode !== undefined && selection.runtimeMode !== stored.runtimeMode) return true;
   return false;
 }

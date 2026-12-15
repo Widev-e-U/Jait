@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, GitBranch, Globe, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
+import { Boxes, FolderOpen, GitBranch, PanelsTopLeft, Terminal as TerminalIcon } from 'lucide-react'
 import type { FocusEvent, ReactNode, RefObject } from 'react'
 
 import { SessionSelector, type RecentChat } from '@/components/chat/session-selector'
@@ -39,7 +39,6 @@ interface DeveloperSidebarsProps {
   hasMoreProjects: boolean
   isMobile: boolean
   personalSessions: ProjectSession[]
-  previewOpen: boolean
   projectListLimit: number
   projects: ProjectRecord[]
   projectsLoading: boolean
@@ -81,7 +80,6 @@ interface DeveloperSidebarsProps {
   onShowFewer: () => void
   onShowMore: () => void
   onToggleArchitecture: () => void
-  onTogglePreview: () => void
   onSelectSidebarView: (view: DeveloperSidebarView) => void
   onSidebarWidthChange: (width: number) => void
   onToggleTerminal: () => void
@@ -108,7 +106,6 @@ export function DeveloperSidebars({
   hasMoreProjects,
   isMobile,
   personalSessions,
-  previewOpen,
   projectListLimit,
   projects,
   projectsLoading,
@@ -148,7 +145,6 @@ export function DeveloperSidebars({
   onShowFewer,
   onShowMore,
   onToggleArchitecture,
-  onTogglePreview,
   onSelectSidebarView,
   onSidebarWidthChange,
   onToggleTerminal,
@@ -175,7 +171,6 @@ export function DeveloperSidebars({
             ] : []),
             { id: 'terminal', label: 'Terminal', icon: TerminalIcon, active: showTerminal, onSelect: onToggleTerminal },
             ...((activeProjectId || activeProject) ? [
-              { id: 'preview', label: 'Preview', icon: Globe, active: previewOpen, disabled: authLoading || projectsLoading, onSelect: onTogglePreview },
               { id: 'architecture', label: 'Architecture', icon: Boxes, active: showArchitecture, disabled: authLoading || projectsLoading, onSelect: onToggleArchitecture },
             ] : []),
           ] satisfies ModeSidebarItem[]}

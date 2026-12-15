@@ -54,11 +54,8 @@ export function registerTeamChatRoutes(app: FastifyInstance, config: AppConfig, 
     let thread = service.threadById(user.id, delivery.sessionId);
     if (thread) {
       try {
-        if (authority?.runtimeMode === "supervised" && thread.runtimeMode !== "supervised") {
-          if (message.targetSessionId || thread.providerSessionId) {
-            throw new Error("Execution blocked: This handoff requires a supervised work thread. Start a new handoff or ask the user to send directly to the target.");
-          }
-          thread = threads.update(thread.id, { runtimeMode: "supervised" }) ?? thread;
+        if (authority?.runtimeMode === "supervised") {
+          throw new Error("Execution blocked: Start a new assignment to authorize this legacy chat handoff.");
         }
         if (authority && (authority.allowedTools || agent.allowedTools.length) && thread.providerId !== "jait") {
           throw new Error("Execution blocked: This provider cannot enforce the handoff's tool limits. Choose a Jait work thread.");

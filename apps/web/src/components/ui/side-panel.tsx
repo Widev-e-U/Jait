@@ -4,8 +4,8 @@ import { cn } from '@/lib/utils'
 
 export function SidePanelHeader({ children, actions }: { children?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="ui-workspace-header flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-border/60 px-2 py-1">
-      <div className="ui-workspace-heading flex min-w-0 flex-1 items-center px-1">{children}</div>
+    <div className="ui-panel-toolbar flex-wrap justify-between">
+      <div className="ui-workspace-heading flex min-w-0 flex-1 items-center px-1.5">{children}</div>
       {actions}
     </div>
   )

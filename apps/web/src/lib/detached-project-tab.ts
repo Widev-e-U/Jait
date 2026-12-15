@@ -1,4 +1,4 @@
-export type DetachedProjectTabType = 'file' | 'diff' | 'preview' | 'architecture'
+export type DetachedProjectTabType = 'file' | 'diff' | 'architecture'
 
 export interface DetachedProjectTabPayload {
   id: string
@@ -16,9 +16,6 @@ export interface DetachedProjectTabPayload {
     originalContent?: string | null
     modifiedContent?: string | null
     diffMode?: 'git' | 'review'
-    previewTarget?: string
-    previewSrc?: string | null
-    previewMode?: 'raw' | 'managed' | null
   }
   createdAt: number
 }
@@ -47,7 +44,9 @@ export function loadDetachedProjectTab(id: string): DetachedProjectTabPayload | 
   }
   if (!raw) return null
   try {
-    return JSON.parse(raw) as DetachedProjectTabPayload
+    const payload = JSON.parse(raw) as DetachedProjectTabPayload
+    if (payload?.tab?.type === 'file' || payload?.tab?.type === 'diff' || payload?.tab?.type === 'architecture') return payload
+    return null
   } catch {
     try {
       localStorage.removeItem(storageKey)

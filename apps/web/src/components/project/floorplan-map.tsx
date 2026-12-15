@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ExternalLink, Hammer, Loader2, RefreshCw, ScanSearch } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, ExternalLink, Hammer, Map as MapIcon, MoreHorizontal, RefreshCw, ScanSearch } from 'lucide-react'
 import { API_URL } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
 import { Button } from '@/components/ui/button'
-import { TooltipHint } from '@/components/ui/tooltip'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LoadingState } from '@/components/ui/loading-state'
+import type { ArchitectureViewControls } from './architecture-workspace'
 
 /**
  * A project's floor plan: the whole codebase drawn as a plan you can walk
@@ -36,13 +38,14 @@ interface FloorplanStatus {
 }
 
 interface FloorplanMapProps {
+  controls: ArchitectureViewControls
   projectRoot?: string | null
   theme?: 'dark' | 'light'
 }
 
 type Busy = 'scan' | 'build' | null
 
-export function FloorplanMap({ projectRoot, theme }: FloorplanMapProps) {
+export function FloorplanMap({ controls, projectRoot, theme }: FloorplanMapProps) {
   const [status, setStatus] = useState<FloorplanStatus | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
@@ -129,99 +132,96 @@ export function FloorplanMap({ projectRoot, theme }: FloorplanMapProps) {
     return `${API_URL}/api/floorplan/page?${params.toString()}`
   })()
 
-  const counts = status?.counts
-  const summary = counts
-    ? `${counts.files.toLocaleString()} files · ${counts.subsystems} subsystems · ${counts.modules} modules`
-    : null
+  const busyLabel = busy === 'scan' ? 'Scanning the project…' : 'Building the floor plan…'
+  const canBuild = Boolean(status?.hasArchitecture)
+  const hasMap = Boolean(status?.hasMap && pageUrl)
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/20 px-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 gap-1.5 px-2 text-xs"
-          disabled={!projectRoot || busy !== null}
-          onClick={() => void run('scan')}
-        >
-          {busy === 'scan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
-          Scan
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 gap-1.5 px-2 text-xs"
-          disabled={!projectRoot || busy !== null || !status?.hasArchitecture}
-          onClick={() => void run('build')}
-        >
-          {busy === 'build' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Hammer className="h-3.5 w-3.5" />}
-          {status?.hasMap ? 'Rebuild' : 'Build'}
-        </Button>
-        <TooltipHint content="Reload the map from disk">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 p-0"
-            disabled={!status?.hasMap}
-            onClick={() => setFrameKey((key) => key + 1)}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </Button>
-        </TooltipHint>
-        <div className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-          {busy ? <LoadingState label={busy === 'scan' ? 'Scanning the project…' : 'Building the map…'} variant="inline" className="text-[11px]" />
-            : summary ?? (loading ? <LoadingState label="Loading map…" variant="inline" className="text-[11px]" /> : null)}
-        </div>
-        {status?.hasMap ? (
-          <TooltipHint content="Open the map in a browser tab">
-            <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => window.open(pageUrl, '_blank', 'noopener')}>
-              <ExternalLink className="h-3.5 w-3.5" />
+    <>
+      {controls.actionsContainer && projectRoot && (status || error) && createPortal(
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="panel-icon" variant="ghost" aria-label="Floor plan options" title="Floor plan options">
+              <MoreHorizontal aria-hidden="true" />
             </Button>
-          </TooltipHint>
-        ) : null}
-      </div>
-
-      {error ? (
-        <div className="flex items-start gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" portalContainer={controls.menuContainer}>
+            <DropdownMenuItem disabled={busy !== null} onSelect={() => void run('scan')} className="gap-2">
+              <ScanSearch aria-hidden="true" className="size-icon-md" />
+              {status?.hasScan ? 'Rescan project' : 'Scan project'}
+            </DropdownMenuItem>
+            {canBuild && (
+              <DropdownMenuItem disabled={busy !== null} onSelect={() => void run('build')} className="gap-2">
+                <Hammer aria-hidden="true" className="size-icon-md" />
+                {hasMap ? 'Rebuild floor plan' : 'Build floor plan'}
+              </DropdownMenuItem>
+            )}
+            {hasMap && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setFrameKey((key) => key + 1)} className="gap-2">
+                  <RefreshCw aria-hidden="true" className="size-icon-md" />
+                  Reload floor plan
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => window.open(pageUrl, '_blank', 'noopener')} className="gap-2">
+                  <ExternalLink aria-hidden="true" className="size-icon-md" />
+                  Open floor plan in new tab
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>,
+        controls.actionsContainer,
+      )}
+      {error && (
+        <div role="alert" className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <AlertTriangle aria-hidden="true" className="size-icon-sm shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
-      ) : null}
-
-      <div className="min-h-0 flex-1">
-        {status?.hasMap && pageUrl ? (
+      )}
+      {hasMap ? (
+        <>
+          {busy && <LoadingState label={busyLabel} variant="inline" className="border-b px-3 py-1 text-xs" />}
           <iframe
             key={frameKey}
             src={pageUrl}
             title={`Floor plan for ${projectRoot ?? 'this project'}`}
-            className="h-full w-full border-0"
+            className="min-h-0 w-full flex-1 border-0"
             sandbox="allow-scripts allow-same-origin allow-popups allow-downloads allow-forms"
           />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <div className="text-sm font-medium text-foreground">No floor plan yet</div>
-            <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-              {status?.needsArchitecture
-                ? 'This project is scanned. Ask Jait in chat to plan the map, then press Build.'
-                : status?.hasScan
-                  ? 'Scanned, but the map has not been built yet.'
-                  : 'Scan this project to inventory its files, routes and call paths. Jait then lays them out as a floor plan you can explore.'}
+        </>
+      ) : busy || (loading && !status) ? (
+        <LoadingState label={busy ? busyLabel : 'Loading floor plan…'} className="min-h-0 flex-1" />
+      ) : (
+        <div className="grid min-h-0 flex-1 place-content-center justify-items-center gap-3 overflow-auto px-6 py-4 text-center">
+          <MapIcon aria-hidden="true" className="size-6 text-muted-foreground" />
+          <div className="max-w-xs space-y-1">
+            <div className="text-sm font-medium text-foreground">{!projectRoot ? 'Select a project' : error && !status ? 'Couldn’t load the floor plan' : 'No floor plan yet'}</div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {!projectRoot
+                ? 'Open a project to see its floor plan.'
+                : canBuild
+                  ? 'The architecture is ready to turn into a floor plan.'
+                  : status?.hasScan
+                    ? 'Ask Jait in chat to plan the architecture. You can build the floor plan here once it’s ready.'
+                    : !error && 'Scan the project first to find its files, routes, and call paths.'}
             </p>
-            <div className="flex items-center gap-2">
-              <Button size="sm" className="gap-1.5" disabled={!projectRoot || busy !== null} onClick={() => void run('scan')}>
-                {busy === 'scan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
-                Scan project
-              </Button>
-              {status?.hasArchitecture ? (
-                <Button size="sm" variant="secondary" className="gap-1.5" disabled={busy !== null} onClick={() => void run('build')}>
-                  {busy === 'build' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Hammer className="h-3.5 w-3.5" />}
-                  Build map
-                </Button>
-              ) : null}
-            </div>
           </div>
-        )}
-      </div>
-    </div>
+          {projectRoot && (canBuild ? (
+            <Button size="panel" onClick={() => void run('build')}>
+              <Hammer aria-hidden="true" />
+              Build floor plan
+            </Button>
+          ) : error && !status ? (
+            <Button size="panel" onClick={() => void load()}>Retry</Button>
+          ) : !status?.hasScan ? (
+            <Button size="panel" onClick={() => void run('scan')}>
+              <ScanSearch aria-hidden="true" />
+              Scan project
+            </Button>
+          ) : null)}
+        </div>
+      )}
+    </>
   )
 }

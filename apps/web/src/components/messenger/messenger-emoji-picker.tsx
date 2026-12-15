@@ -10,6 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { filterEmojiRows, type EmojiRow } from '@/lib/messenger/emoji-search'
 import { cn } from '@/lib/utils'
 import { DelegatedTooltip } from '@/components/ui/delegated-tooltip'
+import { CenteredEmoji } from './centered-emoji'
 import './messenger-emoji-picker.css'
 import { LoadingState } from '@/components/ui/loading-state'
 
@@ -82,7 +83,7 @@ export function EmojiPickerPanel({
               className="h-8 w-8 rounded-full text-xl leading-none"
               onClick={() => onSelect(emoji)}
             >
-              <span aria-hidden className="messenger-emoji-glyph">{emoji}</span>
+              <CenteredEmoji emoji={emoji} className="messenger-emoji-glyph" />
             </Button>
           ))}
         </div>

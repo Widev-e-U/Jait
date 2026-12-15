@@ -327,3 +327,39 @@ test('image reactions overlap the bottom-left edge like text messages', async ({
   expect(reaction.x + reaction.width).toBeLessThan(bubble.x + bubble.width / 2)
   expect(Math.abs((reaction.y + reaction.height / 2) - (bubble.y + bubble.height))).toBeLessThan(1)
 })
+
+test('Reactions appear before saving and roll back on failure', async ({ page }) => {
+  await mount(page)
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/messenger/command', async route => {
+    if (route.request().postDataJSON().action !== 'react') return route.fallback()
+    await delayed
+    await route.fulfill({ status: 502, json: { error: 'offline' } })
+  })
+  const message = page.locator('[data-message-id="$one"]')
+  await message.locator('[data-messenger-bubble]').click({ button: 'right' })
+  const toolbar = page.getByRole('toolbar', { name: 'Message reactions' })
+  await toolbar.getByRole('button', { name: 'React with ❤️' }).click()
+  const pill = message.locator('[data-reaction-pills] button')
+  await expect(toolbar).toBeHidden()
+  await expect(pill).toHaveAttribute('aria-pressed', 'true')
+  await expect(pill).toContainText('2')
+  release()
+  await expect(message.getByRole('alert')).toContainText('Could not update your reaction')
+  await expect(pill).toHaveAttribute('aria-pressed', 'false')
+  await expect(pill).toHaveAccessibleName('❤️ reaction by Bob')
+})
+
+test('A newly added emoji stays centered after growing', async ({ page }) => {
+  await mount(page)
+  const message = page.locator('[data-message-id="$two"]')
+  await message.locator('[data-messenger-bubble]').click({ button: 'right' })
+  const choice = page.getByRole('button', { name: 'React with 😂' })
+  await choice.click()
+  await page.mouse.move(0, 0)
+  const pill = message.locator('[data-reaction-pills] button')
+  await expect(pill).toHaveAttribute('aria-pressed', 'true')
+  await pill.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished)).then(() => {}))
+  await expectBadgeInkCentered(pill, 'reaction', 'after-growth')
+})
