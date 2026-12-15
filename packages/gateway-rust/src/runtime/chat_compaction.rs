@@ -81,7 +81,7 @@ pub(super) fn schedule<'a>(
             removed_prompts += 1;
         }
     }
-    let enough_savings = |after| {
+    let enough_savings = move |after| {
         should_commit_compaction(before, after, budget)
             || (before >= window * 0.85 && after < before)
     };

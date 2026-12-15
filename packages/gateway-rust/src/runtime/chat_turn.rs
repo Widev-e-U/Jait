@@ -506,8 +506,8 @@ impl TurnCoordinator<'_> {
                         .await?;
                 }
             }
-            if can_compact
-                && let Some(compaction) = self.provider.compact_history(
+            let checkpoint = if can_compact {
+                let compaction = self.provider.compact_history(
                     CompactionInput {
                         messages: &history,
                         tools: &schemas,
@@ -517,32 +517,36 @@ impl TurnCoordinator<'_> {
                         model: &self.config.model,
                     },
                     &context.cancellation,
-                )
-            {
-                can_compact = false;
-                bounded(
-                    self.persistence.check_authority(),
-                    &context.cancellation,
-                    deadline,
-                )
-                .await?
-                .map_err(TurnError::Persistence)?;
-                if let Some(checkpoint) =
+                );
+                if let Some(compaction) = compaction {
+                    can_compact = false;
+                    bounded(
+                        self.persistence.check_authority(),
+                        &context.cancellation,
+                        deadline,
+                    )
+                    .await?
+                    .map_err(TurnError::Persistence)?;
                     bounded(compaction, &context.cancellation, deadline).await?
-                {
-                    let mut replay = vec![json!({"role":"system", "content":checkpoint.summary})];
-                    replay.extend_from_slice(&history[checkpoint.first_retained..]);
-                    if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
-                        current_prompt = current_prompt - checkpoint.first_retained + 1;
-                        bounded(
-                            self.persistence
-                                .save_history_checkpoint(checkpoint, context.cancellation.clone()),
-                            &context.cancellation,
-                            deadline,
-                        )
-                        .await?;
-                        history = replay;
-                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(checkpoint) = checkpoint {
+                let mut replay = vec![json!({"role":"system", "content":checkpoint.summary})];
+                replay.extend_from_slice(&history[checkpoint.first_retained..]);
+                if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
+                    current_prompt = current_prompt - checkpoint.first_retained + 1;
+                    bounded(
+                        self.persistence
+                            .save_history_checkpoint(checkpoint, context.cancellation.clone()),
+                        &context.cancellation,
+                        deadline,
+                    )
+                    .await?;
+                    history = replay;
                 }
             }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
