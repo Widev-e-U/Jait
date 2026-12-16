@@ -507,6 +507,7 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
             maxRetries: 1, // sub-agents get 1 retry (faster turnaround)
             parallel: true,
             toolRegistry,
+            allowedTools,
             onEvent,
           },
           subExecuteTool,

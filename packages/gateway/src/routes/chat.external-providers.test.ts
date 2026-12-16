@@ -59,8 +59,7 @@ describe("buildCliProviderSystemPrompt", () => {
     expect(prompt).not.toContain("graph TD");
     expect(prompt).not.toContain("## Preambles and progress updates");
     expect(prompt.length).toBeLessThan(12_000);
-    // Direct providers (Codex) expose MCP tools as callable functions, so
-    // no Code Mode section is added.
+    expect(prompt).toContain("tools_execute");
     expect(prompt).not.toContain("<providerToolCalling>");
   });
 

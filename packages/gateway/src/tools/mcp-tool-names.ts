@@ -1,4 +1,5 @@
 import { JAIT_CORE_MCP_SERVER_NAME, type JaitMcpToolReference } from "@jait/shared";
+import { CODE_MODE } from "./code-mode.js";
 import type { ToolDefinition } from "./contracts.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "./registry.js";
 
@@ -11,13 +12,15 @@ export function encodeMcpToolName(name: string): string {
 export function listToolsForMcp(
   toolRegistry: ToolRegistry,
   toolSet: McpToolSet = "all",
+  disabledTools?: Set<string>,
 ): ToolDefinition[] {
-  const tools = toolRegistry.listForMcp();
+  const tools = toolRegistry.listForMcp(disabledTools);
   if (toolSet === "core") {
     return tools.filter((tool) => MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
   }
   if (toolSet === "deferred") {
-    return tools.filter((tool) => !MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
+    // Each server exposes its own sandbox, restricted to that server’s tools.
+    return tools.filter((tool) => tool.name === CODE_MODE || !MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
   }
   return tools;
 }

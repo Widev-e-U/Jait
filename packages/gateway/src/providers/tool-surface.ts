@@ -8,8 +8,7 @@
  *
  * - `direct` — MCP tools appear as ordinary function calls, possibly
  *   namespaced (`mcp__jait_core__jait_terminal` for Claude Code / Codex).
- *   Canonical Jait names in the shared prompt (`jait.terminal`) already map
- *   correctly, so these providers get no extra section.
+ *   Each server also offers tools_execute for scripts within its own scope.
  * - `code-mode` — MCP tools exist only as JavaScript inside an `execute`
  *   sandbox after a `search()` discovery call (OpenCode v2). They cannot be
  *   called by canonical name at all; the model must search, then await the
@@ -91,18 +90,19 @@ function formatCoreCodeModeMapping(): string {
 }
 
 /**
- * Extra first-turn instructions for this provider's tool surface, or "" for
- * providers whose direct tool names already match the canonical prompt.
+ * First-turn instructions for the provider’s tool surface.
  */
 export function formatProviderToolCallingInstructions(
   providerTypeOrId?: string | null,
 ): string {
   const kind = providerToolSurfaceKind(providerTypeOrId);
-  if (kind === "direct") return "";
+  const gatewayCodeMode = "Prefer each server's tools_execute for chaining calls or filtering large results when available.";
+  if (kind === "direct") return gatewayCodeMode;
 
   if (kind === "code-mode") {
     return `<providerToolCalling>
 This provider exposes Jait's MCP tools only inside its \`execute\` Code Mode tool — they are NOT direct function calls, and canonical names like \`jait.terminal\` cannot be called as-is. Never conclude a Jait tool is unavailable before searching:
+- Use the native sandbox directly. Do not nest tools_execute inside it.
 - Discover: inside \`execute\`, call \`search({ query: "<capability>", limit: 20 })\` (for example "terminal", "memory", "preview", "browser", "todo", "catalog") and use the exact returned \`path\` and signature.
 - Call: write JavaScript in \`execute\` that awaits the discovered path with the tool's normal arguments object, for example \`return await tools.jait_core.jait_terminal({ command: "..." })\`.
 - Core Jait tools are on the \`${JAIT_CORE_MCP_SERVER_NAME}\` server (${formatCoreCodeModeMapping()}). Every other Jait tool is on the \`${JAIT_DEFERRED_MCP_SERVER_NAME}\` server as \`tools.${JAIT_DEFERRED_MCP_SERVER_NAME}.<tool>\` with dots replaced by underscores (discover the exact path with \`search\` first).
@@ -112,6 +112,7 @@ This provider exposes Jait's MCP tools only inside its \`execute\` Code Mode too
   }
 
   return `<providerToolCalling>
+${gatewayCodeMode}
 Jait's tools are provided to this provider over MCP; call them exactly as this provider exposes them:
 - If Jait tools appear as direct functions (possibly namespaced, e.g. \`mcp__${JAIT_CORE_MCP_SERVER_NAME}__jait_terminal\`), call them by the name shown. Canonical Jait names in these instructions (like \`jait.terminal\`, \`jait.catalog\`, \`todo\`) refer to those tools.
 - If this provider only exposes MCP tools inside a Code Mode \`execute\` tool (a JavaScript sandbox) after \`search(...)\` discovery, first call \`search({ query: "<capability>", limit: 20 })\` inside \`execute\`, then await the exact returned path. Core tools would be ${formatCoreCodeModeMapping()}; every other Jait tool is \`tools.${JAIT_DEFERRED_MCP_SERVER_NAME}.<tool>\` with dots replaced by underscores.

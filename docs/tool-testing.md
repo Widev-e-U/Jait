@@ -13,9 +13,27 @@ bun run test:tools -t 'browser.click'
 bun run test:tools -t 'agent.spawn'
 ```
 
+## Code Mode
+
+Jait models can call `tools.execute` to chain tool calls and filter results before returning them to the model. MCP clients see `tools_execute` on each server. A script can only use tools from that server. OpenCode uses its native sandbox. Direct calls remain available for interactive work and images.
+
+The gateway runs an async JavaScript body in a fresh QuickJS worker. For example, on a server with `file.list` you can inspect its schema and return selected fields in a single call.
+
+```js
+const matches = await search({ query: "file.list" });
+const list = matches.find(tool => tool.name === "file.list");
+if (!list) return "file.list is unavailable on this server";
+const result = await call(list.name, { path: "." });
+return { ok: result.ok, message: result.message };
+```
+
+Each tool goes through the normal permission checks. The gateway allows 16 searches and calls combined, 16 MiB of JavaScript memory and three seconds of worker time. Time spent waiting for tools and approvals is excluded. Completed actions still take effect if a later call fails.
+
+Run `bun run test packages/gateway/src/tools/code-mode.test.ts` to check isolation, provider scope, cancellation and terminal tracking with simulated tools.
+
 ## Coverage layers
 
-- `tool-contracts.test.ts` enables all optional registrations in `createToolRegistry`. Each of the 142 registered built-ins gets separate discovery, schema consistency, non-object argument rejection, and (where applicable) missing-required-argument checks. Invalid calls must not execute the handler or touch a service. New registrations are included automatically.
+- `tool-contracts.test.ts` enables all optional registrations in `createToolRegistry`. Each registered built-in gets separate discovery, schema consistency, non-object argument rejection, and (where applicable) missing-required-argument checks. Invalid calls must not execute the handler or touch a service. New registrations are included automatically.
 - Behavior suites exercise real handlers with isolated filesystem, scanner, provider, scheduler, account, screen-share and team service fixtures. Existing suites cover files, terminal routing, security tools, preview, profiles, threads, memory, SSH, and other integrations.
 - Browser unit tests cover each of the nine page tools independently, including cancellation, user control, stopped previews, secret-safe capture suppression, failed actions, screenshot copying from an execution node and sandbox startup.
 - Agent execution tests run both `agent` and `agent.spawn` through the real agent loop and tool registry with a deterministic model stream. They check the nested tool transcript and inheritance of the parent's execution node, sandbox, project and user.
