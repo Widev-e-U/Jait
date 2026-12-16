@@ -2526,6 +2526,216 @@ async fn approved_check_only_plan_does_not_require_a_model_through_the_binary() 
 }
 
 #[tokio::test]
+async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binary() {
+    use axum::{Json, Router, routing::post};
+    use reqwest::Method as M;
+    use std::sync::Arc;
+    use tokio::sync::{Notify, mpsc};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let release_first_task = Arc::new(Notify::new());
+    let first_task = release_first_task.clone();
+    let (observed, mut requests) = mpsc::channel::<Value>(4);
+    let provider = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let observed = observed.clone();
+            let first_task = first_task.clone();
+            async move {
+                let task: Value =
+                    serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                observed.send(body).await.unwrap();
+                if task["taskId"] == "prepare" {
+                    first_task.notified().await;
+                }
+                let report = json!({
+                    "taskId":task["taskId"], "attemptId":task["attemptId"], "status":"completed",
+                    "summary":"Completed the approved task", "changedFiles":[], "artifacts":[],
+                });
+                let chunk = json!({"choices":[{"index":0,"delta":{"content":report.to_string()},"finish_reason":"stop"}]});
+                ([ ("content-type", "text/event-stream") ], format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+            }
+        }),
+    );
+    let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let call = |method, path: String, token: &str, body: Option<Value>| {
+        let request = client
+            .request(method, format!("{}{path}", gateway.base))
+            .bearer_auth(token);
+        async move {
+            let request = match body {
+                Some(body) => request.json(&body),
+                None => request,
+            };
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+    let (status, settings) = call(
+        M::PATCH,
+        "/api/auth/settings".into(),
+        &owner,
+        Some(json!({
+            "chat_provider":"jait", "jait_backend":"openai", "selected_model":"fixture-default",
+            "api_keys":{"OPENAI_API_KEY":"fixture-workflow-key", "OPENAI_BASE_URL":endpoint},
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{settings}");
+    let profile = |name, persona, model, paused| {
+        json!({
+            "name":name, "persona":persona, "model":model, "role":"Reviewer", "avatar":"Nova",
+            "providerId":"jait", "paused":paused, "skillIds":[], "repositoryIds":[], "allowedTools":["file.read"],
+            "schedule":{"kind":"adaptive","rules":""}, "notificationChannels":[], "notificationEvents":[],
+        })
+    };
+    for (token, id, name, paused) in [
+        (&other, "foreign-agent", "Private reviewer", false),
+        (&owner, "paused-agent", "Paused reviewer", true),
+        (&owner, "saved-agent", "Evidence reviewer", false),
+    ] {
+        let (status, saved) = call(
+            M::PUT,
+            format!("/api/persona-agents/{id}"),
+            token,
+            Some(profile(
+                name,
+                "Quote the source.",
+                "fixture-saved-model",
+                paused,
+            )),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+    }
+    let (status, repo) = call(
+        M::POST,
+        "/api/repos".into(),
+        &owner,
+        Some(json!({"name":"Plan fixture", "localPath":gateway.directory})),
+    )
+    .await;
+    assert_eq!(status, 200, "{repo}");
+    let plans = format!("/api/repos/{}/plans", repo["repo"]["id"].as_str().unwrap());
+    let create_plan = |tasks: Value| {
+        let pending = call(
+            M::POST,
+            plans.clone(),
+            &owner,
+            Some(json!({"title":"Saved agent", "tasks":tasks})),
+        );
+        async move {
+            let (status, plan) = pending.await;
+            assert_eq!(status, 201, "{plan}");
+            format!("/api/plans/{}/runs", plan["plan"]["id"].as_str().unwrap())
+        }
+    };
+    for (agent, code, message) in [
+        (
+            "missing-agent",
+            "agent_unavailable",
+            "agent missing-agent: not found among your saved agents",
+        ),
+        (
+            "foreign-agent",
+            "agent_unavailable",
+            "agent foreign-agent: not found among your saved agents",
+        ),
+        (
+            "paused-agent",
+            "agent_unavailable",
+            "agent paused-agent: Paused reviewer is paused; resume the agent before running the plan",
+        ),
+        (
+            "!invalid",
+            "invalid_worker",
+            "worker agentId must be a saved agent id from the Agents page",
+        ),
+    ] {
+        let plan = create_plan(json!([{"id":"review","title":"Review","status":"approved",
+            "resources":{}, "worker":{"kind":"agent","agentId":agent}}]))
+        .await;
+        let (status, error) = call(M::POST, plan, &owner, Some(json!({}))).await;
+        assert_eq!(status, 400, "{error}");
+        assert_eq!(
+            error["issues"],
+            json!([{"code":code,"taskId":"review","message":message}])
+        );
+    }
+    let plan = create_plan(json!([
+        {"id":"prepare","title":"Prepare","status":"approved","resources":{}},
+        {"id":"review","title":"Review","status":"approved","resources":{},"tools":[],"dependsOn":["prepare"],
+            "worker":{"kind":"agent","agentId":"saved-agent","name":"Forged reviewer","base":{"kind":"jait","model":"forged-model"}}},
+    ])).await;
+    let (status, started) = call(M::POST, plan, &owner, Some(json!({}))).await;
+    assert_eq!(status, 201, "{started}");
+    let run_id = started["run"]["id"].as_str().unwrap();
+    assert_eq!(
+        started["run"]["tasks"][1]["workerLabel"],
+        "agent:Evidence reviewer"
+    );
+    assert_eq!(started["run"]["tasks"][1]["tools"], json!([]));
+    let first = tokio::time::timeout(Duration::from_secs(8), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["model"], "fixture-default");
+    let (status, saved) = call(
+        M::PUT,
+        "/api/persona-agents/saved-agent".into(),
+        &owner,
+        Some(profile(
+            "Updated reviewer",
+            "An updated persona.",
+            "fixture-updated-model",
+            false,
+        )),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    release_first_task.notify_one();
+    let second = tokio::time::timeout(Duration::from_secs(8), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second["model"], "fixture-saved-model");
+    assert!(second.get("tools").is_none());
+    let instructions = second["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        instructions.contains("You are Evidence reviewer, Reviewer, a saved agent of the owner.")
+    );
+    assert!(instructions.contains("Quote the source."));
+    assert!(instructions.contains("You have no workspace or tools."));
+    let finished = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let (status, view) =
+                call(M::GET, format!("/api/plan-runs/{run_id}"), &owner, None).await;
+            assert_eq!(status, 200, "{view}");
+            if view["run"]["status"] != "running" {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(finished["run"]["status"], "passed", "{finished}");
+    assert_eq!(
+        finished["run"]["tasks"][1]["workerLabel"],
+        "agent:Evidence reviewer"
+    );
+    model.abort();
+}
+
+#[tokio::test]
 async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use reqwest::Method as M;

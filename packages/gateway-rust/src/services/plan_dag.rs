@@ -9,6 +9,14 @@ pub(super) fn valid_task_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
+pub(super) fn valid_saved_agent_id(id: &str) -> bool {
+    id.len() <= 100
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+}
+
 /// Tasks must have unique IDs and refer only to dependencies in the input.
 /// Each step takes the earliest-defined task whose dependencies are satisfied.
 pub(super) fn topological_order<'a>(

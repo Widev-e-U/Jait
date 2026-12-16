@@ -1,5 +1,5 @@
 //! Durable orchestration state and owner-scoped run history.
-use super::plan_dag::{topological_order, valid_task_id};
+use super::plan_dag::{topological_order, valid_saved_agent_id, valid_task_id};
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
     jait_models::JaitBackend,
@@ -167,7 +167,11 @@ fn default_gate_timeout() -> u64 {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
 pub(super) enum TextWorker {
     Jait {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,8 +179,33 @@ pub(super) enum TextWorker {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<JaitBackend>,
     },
+    Agent {
+        agent_id: String,
+        // Admission replaces the requested ID with an owner-validated snapshot.
+        #[serde(flatten)]
+        snapshot: Option<SavedTextAgent>,
+    },
     #[serde(rename = "none")]
     CheckOnly,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SavedTextAgent {
+    pub name: String,
+    pub role: String,
+    pub persona: String,
+    allowed_tools: Vec<String>,
+    pub base: SavedTextAgentBase,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum SavedTextAgentBase {
+    Jait {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 impl Default for TextWorker {
@@ -616,6 +645,22 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             serde_json::from_value(worker.clone())
                 .map_err(|_| invalid("invalid_worker", Some(id), "invalid Jait worker".into()))?
         }
+        Some(worker) if worker["kind"] == "agent" => {
+            let agent_id = worker["agentId"]
+                .as_str()
+                .filter(|id| valid_saved_agent_id(id));
+            let Some(agent_id) = agent_id else {
+                return Err(invalid(
+                    "invalid_worker",
+                    Some(id),
+                    "worker agentId must be a saved agent id from the Agents page".into(),
+                ));
+            };
+            TextWorker::Agent {
+                agent_id: agent_id.into(),
+                snapshot: None,
+            }
+        }
         Some(worker) if worker["kind"] == "none" => TextWorker::CheckOnly,
         Some(_) => return Err(CreateRun::Unsupported),
     };
@@ -791,6 +836,56 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
     Ok((order, parsed))
 }
 
+fn resolve_saved_text_agent(
+    db: &Connection,
+    owner: &str,
+    agent_id: &str,
+) -> rusqlite::Result<Result<SavedTextAgent, String>> {
+    let Some(raw) = crate::routes::threads::select_persona_agent(db, agent_id, owner)? else {
+        return Ok(Err("not found among your saved agents".into()));
+    };
+    let Ok(profile) = crate::tools::persona_agents::parse_profile(&raw) else {
+        return Ok(Err("its saved profile is invalid".into()));
+    };
+    let name = profile["name"].as_str().unwrap_or_default();
+    if profile["paused"] == true {
+        return Ok(Err(format!(
+            "{name} is paused; resume the agent before running the plan"
+        )));
+    }
+    let provider = profile["providerId"].as_str().unwrap_or_default();
+    if provider != "jait" {
+        return Ok(Err(format!(
+            "{name} runs on provider {provider}, which cannot carry workflow tasks"
+        )));
+    }
+    let trimmed_name = crate::text::js_trim(name);
+    let role = crate::text::js_trim(profile["role"].as_str().unwrap_or_default());
+    let model = profile["model"]
+        .as_str()
+        .map(crate::text::js_trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_owned);
+    Ok(Ok(SavedTextAgent {
+        name: if trimmed_name.is_empty() {
+            agent_id
+        } else {
+            trimmed_name
+        }
+        .into(),
+        role: role.into(),
+        persona: profile["persona"].as_str().unwrap_or_default().into(),
+        allowed_tools: profile["allowedTools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        base: SavedTextAgentBase::Jait { model },
+    }))
+}
+
 fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
     let touches = |writes: &[String], other: &TaskClaims| {
         writes.iter().any(|w| {
@@ -932,10 +1027,34 @@ impl PlanRunStore<'_> {
         if !unapproved.is_empty() {
             return Ok(CreateRun::Invalid(unapproved));
         }
-        let (order, parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
+        let (order, mut parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
             Ok(parsed) => parsed,
             Err(result) => return Ok(result),
         };
+        let mut agent_issues = Vec::new();
+        for ((task, _), raw) in parsed_tasks.iter_mut().zip(&plan.tasks) {
+            if let TextWorker::Agent { agent_id, snapshot } = &mut task.worker {
+                if !task.claims.reads.is_empty()
+                    || !task.claims.writes.is_empty()
+                    || raw
+                        .get("tools")
+                        .is_some_and(|tools| tools.as_array().is_none_or(|tools| !tools.is_empty()))
+                {
+                    return Ok(CreateRun::Unsupported);
+                }
+                match resolve_saved_text_agent(&tx, owner, agent_id)? {
+                    Ok(resolved) => *snapshot = Some(resolved),
+                    Err(reason) => agent_issues.push(issue(
+                        "agent_unavailable",
+                        Some(&task.id),
+                        format!("agent {agent_id}: {reason}"),
+                    )),
+                }
+            }
+        }
+        if !agent_issues.is_empty() {
+            return Ok(CreateRun::Invalid(agent_issues));
+        }
         let Some(max_workers) = max_workers else {
             return Ok(CreateRun::Invalid(vec![issue(
                 "invalid_workers",
@@ -952,6 +1071,9 @@ impl PlanRunStore<'_> {
             .map(|(task, priority)| {
                 let mut definition = json!(task);
                 definition["priority"] = json!(priority);
+                if matches!(&task.worker, TextWorker::Agent { .. }) {
+                    definition["tools"] = json!([]);
+                }
                 definition
             })
             .collect();

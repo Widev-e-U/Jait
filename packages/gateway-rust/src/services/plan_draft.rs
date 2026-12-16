@@ -3,7 +3,7 @@ mod gates;
 
 use super::{
     jait_models::JaitBackend,
-    plan_dag::{topological_order, valid_task_id},
+    plan_dag::{topological_order, valid_saved_agent_id, valid_task_id},
     plan_templates::{describe as quote_excerpt, resource_key},
 };
 use crate::text::js_trim;
@@ -391,13 +391,7 @@ fn read_worker(
             if fields
                 .get("agentId")
                 .and_then(Value::as_str)
-                .is_some_and(|id| {
-                    id.len() <= 100
-                        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-                        && id
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
-                }) =>
+                .is_some_and(valid_saved_agent_id) =>
         {
             "agent"
         }

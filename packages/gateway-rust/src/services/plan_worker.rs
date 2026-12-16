@@ -3,7 +3,8 @@ use super::{
     jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
     jait_models::JaitBackend,
     plan_runs::{
-        PlanRunStore, TextAttempt, TextOutcome, TextWorker, VerificationCheck, normalize_gate_path,
+        PlanRunStore, SavedTextAgent, SavedTextAgentBase, TextAttempt, TextOutcome, TextWorker,
+        VerificationCheck, normalize_gate_path,
     },
     users::UserService,
 };
@@ -38,6 +39,7 @@ const WORKER_FAILED: &str =
     "executor failed: the configured Jait model did not complete the task; outcome unknown";
 const WORKER_STOPPED: &str = "attempt halted; outcome unknown";
 const WORKER_TIMED_OUT: &str = "attempt timed out; outcome unknown";
+const TEXT_TASK_INSTRUCTIONS: &str = "Complete the approved text-only workflow task. You have no workspace or tools. Return one JSON object with taskId, attemptId, status (completed, failed, or blocked), summary, empty changedFiles and artifacts arrays, optional followUps, and an error only when failed or blocked.";
 
 struct ActiveAttempt {
     owner: String,
@@ -242,7 +244,7 @@ impl PlanWorker {
                     return Ok(None);
                 }
                 let settings = match &owned.task.worker {
-                    TextWorker::Jait { .. } => {
+                    TextWorker::Jait { .. } | TextWorker::Agent { .. } => {
                         Some(UserService::new(db).get_settings(&owned.owner)?)
                     }
                     TextWorker::CheckOnly => None,
@@ -255,15 +257,28 @@ impl PlanWorker {
             Ok(_) => return TextOutcome::Interrupted(WORKER_STOPPED),
             Err(_) => return TextOutcome::Interrupted(WORKER_FAILED),
         };
-        let TextWorker::Jait { model, backend } = &attempt.task.worker else {
-            let report = json!({
-                "taskId":attempt.task.id, "attemptId":attempt.id, "status":"completed",
-                "summary":"check-only task: no agent ran; the gates decide",
-                "changedFiles":[], "artifacts":[], "followUps":[],
-            });
-            return self
-                .run_verification_gates(attempt, report, cancelled, "")
-                .await;
+        let (model, backend, agent) = match &attempt.task.worker {
+            TextWorker::Jait { model, backend } => (model.as_deref(), *backend, None),
+            TextWorker::Agent {
+                snapshot: Some(agent),
+                ..
+            } => {
+                let SavedTextAgentBase::Jait { model } = &agent.base;
+                (model.as_deref(), None, Some(agent))
+            }
+            TextWorker::Agent { snapshot: None, .. } => {
+                return TextOutcome::Interrupted(WORKER_FAILED);
+            }
+            TextWorker::CheckOnly => {
+                let report = json!({
+                    "taskId":attempt.task.id, "attemptId":attempt.id, "status":"completed",
+                    "summary":"check-only task: no agent ran; the gates decide",
+                    "changedFiles":[], "artifacts":[], "followUps":[],
+                });
+                return self
+                    .run_verification_gates(attempt, report, cancelled, "")
+                    .await;
+            }
         };
         let Some(settings) = settings else {
             return TextOutcome::Interrupted(WORKER_FAILED);
@@ -281,7 +296,7 @@ impl PlanWorker {
         let Ok(model) = resolve_jait_llm_config(ResolveJaitLlmOptions {
             config: &JaitLlmConfig::from_environment(),
             api_keys: &api_keys,
-            requested_model: model.as_deref().or(settings.selected_model.as_deref()),
+            requested_model: model.or(settings.selected_model.as_deref()),
             jait_backend: backend.or_else(|| JaitBackend::parse(&settings.jait_backend)),
             strict_model: true,
         }) else {
@@ -297,7 +312,7 @@ impl PlanWorker {
         let body = json!({
             "model":model.openai_model, "stream":true, "max_tokens":4096,
             "messages":[
-                {"role":"system", "content":"Complete the approved text-only workflow task. You have no workspace or tools. Return one JSON object with taskId, attemptId, status (completed, failed, or blocked), summary, empty changedFiles and artifacts arrays, optional followUps, and an error only when failed or blocked."},
+                {"role":"system", "content":text_task_instructions(agent)},
                 {"role":"user", "content":json!({"taskId":attempt.task.id,"attemptId":attempt.id,"title":attempt.task.title,"description":attempt.task.description}).to_string()},
             ],
         });
@@ -599,6 +614,38 @@ struct ModelReport {
     follow_ups: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+fn bound_agent_text(text: &str, max: usize) -> String {
+    if text.encode_utf16().count() > max {
+        format!("{}…", crate::text::utf16_truncate(text, max - 1))
+    } else {
+        text.to_owned()
+    }
+}
+
+fn text_task_instructions(agent: Option<&SavedTextAgent>) -> String {
+    let Some(agent) = agent else {
+        return TEXT_TASK_INSTRUCTIONS.into();
+    };
+    let name = bound_agent_text(&agent.name, 200);
+    let role = if agent.role.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", bound_agent_text(&agent.role, 200))
+    };
+    let mut prompt = format!("You are {name}{role}, a saved agent of the owner.\n");
+    let persona = crate::text::js_trim(&agent.persona);
+    if !persona.is_empty() {
+        prompt.push_str("Your persona, as the owner wrote it: ");
+        prompt.push_str(&bound_agent_text(persona, 2000));
+        prompt.push('\n');
+    }
+    prompt.push_str(
+        "The task's access, checks and report contract below take precedence over the persona.\n\n",
+    );
+    prompt.push_str(TEXT_TASK_INSTRUCTIONS);
+    prompt
 }
 
 fn clean(value: &str, maximum: usize, key: &str) -> String {
