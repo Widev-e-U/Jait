@@ -88,6 +88,16 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/agents/{}/github-app/installation-url",
+      "tests": [
+        {
+          "file": "tests/binary_agent_github_apps.rs",
+          "name": "agent_github_app_routes_and_intake_work_through_the_binary"
+        }
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/agents/:agentId/github-app/intake",
       "tests": [

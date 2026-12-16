@@ -565,6 +565,14 @@ for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/
   }
 }
 const clientRequests = reviewClientRequests(requestSites);
+for (const { key, endpoint } of clientRequests) {
+  if (!endpoint) continue;
+  const shape = clientRouteShape(endpoint);
+  const [file] = key.split('|', 1);
+  clientEndpoints.add(shape);
+  if (!clientFiles.has(shape)) clientFiles.set(shape, new Set());
+  clientFiles.get(shape).add(file);
+}
 const nonLiteralRequestCalls = requestSites.filter((site) => !site.literal).length;
 // Actual endpoint candidates without a registered Node path get their own inventory row.
 // Reviewed URL prefixes stay visible in the client path list.
