@@ -1356,6 +1356,7 @@ pub struct WsHub {
     config: WsHubConfig,
     inner: Mutex<HubInner>,
     shutdown: broadcast::Sender<String>,
+    attachment_reads: tokio::sync::Semaphore,
     pub(crate) consent_order: tokio::sync::Mutex<()>,
     next_client_id: AtomicU64,
 }
@@ -1376,6 +1377,9 @@ impl WsHub {
             config,
             inner: Mutex::new(HubInner::default()),
             shutdown,
+            attachment_reads: tokio::sync::Semaphore::new(
+                filesystem_requests::MAX_ATTACHMENT_READS,
+            ),
             consent_order: tokio::sync::Mutex::new(()),
             next_client_id: AtomicU64::new(1),
         }

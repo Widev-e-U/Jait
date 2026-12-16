@@ -21,7 +21,7 @@ mod computer_windows;
 
 use jait_desktop_core as core;
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Sink receives `(channel, payload)` pairs, mirroring `webContents.send`.
 pub type HostSink = Arc<dyn Fn(&str, &Value) + Send + Sync>;
@@ -172,74 +172,102 @@ impl HostState {
         }
     }
 
-
     #[cfg(all(windows, feature = "experimental-computer-control"))]
     fn computer_op(&self, op: &str, params: &Value, meta: &Value) -> Value {
         use chrono::{DateTime, Utc};
         let now = || Utc::now().timestamp_millis();
         let owner = meta.get("sessionId").and_then(Value::as_str).unwrap_or("");
-        let id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
-        let result: Result<Value, String> = (|| {
-            match op {
-                "computer.revoke" => {
-                    self.computer_control.revoke();
+        let id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let result: Result<Value, String> = (|| match op {
+            "computer.revoke" => {
+                self.computer_control.revoke();
+                Ok(json!({}))
+            }
+            "computer.session" => match params.get("action").and_then(Value::as_str) {
+                Some("stop") => {
+                    self.computer_control.stop(id, owner);
                     Ok(json!({}))
                 }
-                "computer.session" => match params.get("action").and_then(Value::as_str) {
-                    Some("stop") => {
-                        self.computer_control.stop(id, owner);
-                        Ok(json!({}))
-                    }
-                    Some("start") => {
-                        let expiry = params.get("expiresAt").and_then(Value::as_str)
-                            .ok_or("Control expiry is required")?;
-                        let expiry = DateTime::parse_from_rfc3339(expiry).map_err(|_| "Invalid control expiry")?.timestamp_millis();
-                        let ticket = self.computer_control.begin(id, owner, expiry, now()).map_err(str::to_owned)?;
-                        let allowed = computer_windows::confirm();
-                        self.computer_control.finish(ticket, allowed, now()).map_err(str::to_owned)?;
-                        let control = self.computer_control.clone();
-                        std::thread::spawn(move || {
-                            while control.is_current(ticket, Utc::now().timestamp_millis()) {
-                                if computer_windows::abort_pressed() {
-                                    control.revoke_generation(ticket);
-                                    break;
-                                }
-                                std::thread::sleep(Duration::from_millis(100));
+                Some("start") => {
+                    let expiry = params
+                        .get("expiresAt")
+                        .and_then(Value::as_str)
+                        .ok_or("Control expiry is required")?;
+                    let expiry = DateTime::parse_from_rfc3339(expiry)
+                        .map_err(|_| "Invalid control expiry")?
+                        .timestamp_millis();
+                    let ticket = self
+                        .computer_control
+                        .begin(id, owner, expiry, now())
+                        .map_err(str::to_owned)?;
+                    let allowed = computer_windows::confirm();
+                    self.computer_control
+                        .finish(ticket, allowed, now())
+                        .map_err(str::to_owned)?;
+                    let control = self.computer_control.clone();
+                    std::thread::spawn(move || {
+                        while control.is_current(ticket, Utc::now().timestamp_millis()) {
+                            if computer_windows::abort_pressed() {
+                                control.revoke_generation(ticket);
+                                break;
                             }
-                        });
-                        Ok(json!({}))
-                    }
-                    _ => Err("Unsupported computer session action".into()),
-                },
-                "computer.geometry" => self.computer_control.with_active(id, owner, now(), computer_windows::geometry),
-                "computer.observe" => self.computer_control.with_active(id, owner, now(), computer_windows::observe),
-                "computer.clipboard.read" => self.computer_control.with_active(id, owner, now(), || {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    });
+                    Ok(json!({}))
+                }
+                _ => Err("Unsupported computer session action".into()),
+            },
+            "computer.geometry" => {
+                self.computer_control
+                    .with_active(id, owner, now(), computer_windows::geometry)
+            }
+            "computer.observe" => {
+                self.computer_control
+                    .with_active(id, owner, now(), computer_windows::observe)
+            }
+            "computer.clipboard.read" => {
+                self.computer_control.with_active(id, owner, now(), || {
                     computer_windows::ensure_geometry(params)?;
                     computer_windows::clipboard_read()
-                }),
-                "computer.clipboard.write" => {
-                    let text = params.get("text").and_then(Value::as_str).ok_or("Clipboard text is required")?;
-                    self.computer_control.with_active(id, owner, now(), || {
-                        computer_windows::ensure_geometry(params)?;
-                        computer_windows::clipboard_write(text)
-                    })
-                }
-                "computer.act" => {
-                    let delay = params.get("waitAfterMs").and_then(Value::as_u64).unwrap_or(0);
-                    if delay > 10_000 { return Err("waitAfterMs must be at most 10000".into()) }
-                    self.computer_control.with_active(id, owner, now(), || {
-                        computer_windows::ensure_geometry(params)?;
-                        computer_windows::act(params)
-                    })?;
-                    if delay > 0 { std::thread::sleep(Duration::from_millis(delay)); }
-                    if params.get("includeScreenshot").and_then(Value::as_bool) == Some(false) {
-                        Ok(json!({}))
-                    } else {
-                        self.computer_control.with_active(id, owner, now(), computer_windows::observe)
-                    }
-                }
-                _ => Err("Unsupported computer operation".into()),
+                })
             }
+            "computer.clipboard.write" => {
+                let text = params
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or("Clipboard text is required")?;
+                self.computer_control.with_active(id, owner, now(), || {
+                    computer_windows::ensure_geometry(params)?;
+                    computer_windows::clipboard_write(text)
+                })
+            }
+            "computer.act" => {
+                let delay = params
+                    .get("waitAfterMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if delay > 10_000 {
+                    return Err("waitAfterMs must be at most 10000".into());
+                }
+                self.computer_control.with_active(id, owner, now(), || {
+                    computer_windows::ensure_geometry(params)?;
+                    computer_windows::act(params)
+                })?;
+                if delay > 0 {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                if params.get("includeScreenshot").and_then(Value::as_bool) == Some(false) {
+                    Ok(json!({}))
+                } else {
+                    self.computer_control
+                        .with_active(id, owner, now(), computer_windows::observe)
+                }
+            }
+            _ => Err("Unsupported computer operation".into()),
         })();
         match result {
             Ok(data) => tool_ok("Computer operation completed.", data),
@@ -352,6 +380,25 @@ impl HostState {
                             "content": text,
                             "size": text.len(),
                         }))
+                    }
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    "readprojectbinarychunk" => {
+                        let offset = params["offset"]
+                            .as_u64()
+                            .ok_or("Invalid project file chunk offset.")?;
+                        let revision = match &params["revision"] {
+                            Value::Null => None,
+                            Value::String(revision) => Some(revision.as_str()),
+                            _ => return Err("Invalid project file revision.".into()),
+                        };
+                        let root = str_param("projectRoot");
+                        let chunk = core::project_binary::read_chunk(
+                            std::path::Path::new(&root),
+                            &path,
+                            offset,
+                            revision,
+                        )?;
+                        to_json(chunk)
                     }
                     // Gateway contract: readBinary → { content } (base64).
                     "readbinary" | "readfilebinary" | "readfile" => {
@@ -490,11 +537,7 @@ impl HostState {
                             path.clone()
                         } else {
                             let c = str_param("cwd");
-                            if c.is_empty() {
-                                ".".to_string()
-                            } else {
-                                c
-                            }
+                            if c.is_empty() { ".".to_string() } else { c }
                         };
                         // Legacy shell quotes paths with JSON.stringify — mirror that.
                         let quoted = |s: &str| -> String {
@@ -844,13 +887,21 @@ impl HostState {
                 let meta = arg(2);
                 match op.as_str() {
                     "computer.capabilities" => {
-                        let available = cfg!(all(windows, feature = "experimental-computer-control"));
-                        Ok(tool_ok("", json!({ "input": available, "observe": available, "shareControl": available })))
-                    },
-                    #[cfg(all(windows, feature = "experimental-computer-control"))]
-                    "computer.session" | "computer.act" | "computer.observe" | "computer.geometry" | "computer.revoke" | "computer.clipboard.read" | "computer.clipboard.write" => {
-                        Ok(self.computer_op(&op, &params, &meta))
+                        let available =
+                            cfg!(all(windows, feature = "experimental-computer-control"));
+                        Ok(tool_ok(
+                            "",
+                            json!({ "input": available, "observe": available, "shareControl": available }),
+                        ))
                     }
+                    #[cfg(all(windows, feature = "experimental-computer-control"))]
+                    "computer.session"
+                    | "computer.act"
+                    | "computer.observe"
+                    | "computer.geometry"
+                    | "computer.revoke"
+                    | "computer.clipboard.read"
+                    | "computer.clipboard.write" => Ok(self.computer_op(&op, &params, &meta)),
                     // ── Shell ────────────────────────────────────────────
                     // Legacy shell parity (the shell's `desktop:tool-op execute` handler):
                     // the foreground envelope is `{ ok, message }` where message
@@ -2036,7 +2087,7 @@ fn run_shell_command_inner(command: &str, cwd: &str, timeout_ms: Option<u64>) ->
                 stderr: e.to_string(),
                 exit_code: -1,
                 timed_out: false,
-            }
+            };
         }
     };
     // Drain pipes on worker threads so large output can't deadlock `wait`.
@@ -2308,12 +2359,13 @@ exit 2
     fn host_info_maps_ops_and_errors_on_unknown() {
         let st = state();
         // The version op surfaces the composite hostApp string, e.g. "jait-desktop 0.1.782".
-        assert!(st
-            .dispatch("desktop:host-info", &[json!("version")])
-            .unwrap()
-            .as_str()
-            .unwrap_or_default()
-            .contains(env!("CARGO_PKG_VERSION")));
+        assert!(
+            st.dispatch("desktop:host-info", &[json!("version")])
+                .unwrap()
+                .as_str()
+                .unwrap_or_default()
+                .contains(env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(
             st.dispatch("desktop:host-info", &[json!("platform")])
                 .unwrap(),
@@ -2419,19 +2471,21 @@ exit 2
             .expect("search ok");
         assert!(hits.is_object(), "search returns a JSON object: {hits}");
         // unknown mode is rejected like the legacy desktop shell handler does
-        assert!(st
-            .dispatch(
+        assert!(
+            st.dispatch(
                 "desktop:search-op",
                 &[
                     json!("run"),
                     json!({"root": dir, "query": "hi glue", "mode": "text", "limit": 10}),
                 ],
             )
-            .is_err());
+            .is_err()
+        );
         // unsupported op errors
-        assert!(st
-            .dispatch("desktop:fs-op", &[json!("frobnicate")])
-            .is_err());
+        assert!(
+            st.dispatch("desktop:fs-op", &[json!("frobnicate")])
+                .is_err()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2459,6 +2513,48 @@ exit 2
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn fs_op_reads_bounded_project_binary_chunks() {
+        let st = state();
+        let dir = temp_dir().canonicalize().unwrap();
+        let path = dir.join("attachment");
+        let first_chunk = 4 * 1024 * 1024;
+        let mut bytes = vec![0xAB; first_chunk];
+        bytes.extend([0, 0xFF, 0x42]);
+        std::fs::write(&path, &bytes).unwrap();
+        let read = |path: &str, offset: usize, revision: Value| {
+            st.dispatch(
+                "desktop:fs-op",
+                &[
+                    json!("readProjectBinaryChunk"),
+                    json!({"projectRoot": dir, "path": path, "offset": offset, "revision": revision}),
+                ],
+            )
+        };
+        let first = read("attachment", 0, Value::Null).expect("first project attachment chunk");
+        assert_eq!(first["size"], json!(bytes.len()));
+        assert_eq!(first["offset"], json!(0));
+        assert_eq!(
+            base64_decode(first["content"].as_str().unwrap()),
+            bytes[..first_chunk]
+        );
+        let revision = first["revision"].clone();
+        let last = read("attachment", first_chunk, revision.clone()).unwrap();
+        assert_eq!(last["revision"], revision);
+        assert_eq!(last["offset"], json!(first_chunk));
+        assert_eq!(
+            base64_decode(last["content"].as_str().unwrap()),
+            [0, 0xFF, 0x42]
+        );
+        assert!(read("attachment", first_chunk, Value::Null).is_err());
+        assert!(read("../attachment", 0, Value::Null).is_err());
+        std::fs::rename(&path, dir.join("original")).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        assert!(read("attachment", first_chunk, revision).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The ws `proxyFsOp` bridge (node capability) sends `(op, params-object)`
@@ -2552,12 +2648,13 @@ exit 2
         assert_eq!(git["exitCode"], json!(0));
 
         // errors propagate (unknown path → dispatch error, like the legacy shell rejects)
-        assert!(st
-            .dispatch(
+        assert!(
+            st.dispatch(
                 "desktop:fs-op",
                 &[json!("read"), json!({ "path": dir.join("nope.txt") })],
             )
-            .is_err());
+            .is_err()
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -3092,10 +3189,12 @@ exit 2
             },
             Duration::from_secs(5),
         );
-        assert!(snapshot.iter().any(|(_, p)| p["line"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("FAKE-CODEX-NOTICE")));
+        assert!(snapshot.iter().any(|(_, p)| {
+            p["line"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("FAKE-CODEX-NOTICE")
+        }));
         let started = Instant::now();
         let models = st.dispatch(
             "desktop:provider-op",
@@ -3170,15 +3269,16 @@ exit 2
             )
             .unwrap();
         assert_eq!(result["rateLimits"]["primary"]["windowDurationMins"], 10080);
-        assert!(st
-            .dispatch(
+        assert!(
+            st.dispatch(
                 "desktop:provider-op",
                 &[
                     json!("read-usage"),
                     json!({"providerId": "../other", "providerType": "codex"}),
                 ]
             )
-            .is_err());
+            .is_err()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3382,10 +3482,12 @@ exit 2
             "terminal output events fanned out: {snapshot:?}"
         );
 
-        assert!(snapshot
-            .iter()
-            .filter(|(ch, _)| ch == "terminal:output")
-            .all(|(_, p)| p["terminalId"] == term_id));
+        assert!(
+            snapshot
+                .iter()
+                .filter(|(ch, _)| ch == "terminal:output")
+                .all(|(_, p)| p["terminalId"] == term_id)
+        );
         let repeated = st
             .dispatch(
                 "desktop:terminal-op",
@@ -3441,9 +3543,11 @@ exit 2
             |(ch, p)| ch == "terminal:exit" && p["terminalId"] == term_id,
             Duration::from_secs(10),
         );
-        assert!(snapshot
-            .iter()
-            .any(|(ch, p)| ch == "terminal:exit" && p["terminalId"] == term_id));
+        assert!(
+            snapshot
+                .iter()
+                .any(|(ch, p)| ch == "terminal:exit" && p["terminalId"] == term_id)
+        );
         assert!(
             st.dispatch(
                 "desktop:terminal-op",
@@ -3502,12 +3606,14 @@ exit 2
                 "seed",
             ],
         ] {
-            assert!(std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let inventory = |path: &std::path::Path| {
             st.dispatch(
@@ -3518,14 +3624,18 @@ exit 2
         let output = inventory(&repo).unwrap();
         let root = output["root"].as_str().unwrap().trim_end();
         assert_eq!(std::path::Path::new(root).canonicalize().unwrap(), repo);
-        assert!(output["refs"]
-            .as_str()
-            .unwrap()
-            .starts_with("refs/heads/inventory-test\0"));
-        assert!(output["listing"]
-            .as_str()
-            .unwrap()
-            .contains("branch refs/heads/inventory-test\0"));
+        assert!(
+            output["refs"]
+                .as_str()
+                .unwrap()
+                .starts_with("refs/heads/inventory-test\0")
+        );
+        assert!(
+            output["listing"]
+                .as_str()
+                .unwrap()
+                .contains("branch refs/heads/inventory-test\0")
+        );
 
         let nested = repo.join("nested");
         std::fs::create_dir(&nested).unwrap();
@@ -3723,11 +3833,12 @@ exit 2
     #[test]
     fn fs_op_unknown_op_errors() {
         let st = state();
-        assert!(st
-            .dispatch(
+        assert!(
+            st.dispatch(
                 "desktop:fs-op",
                 &[json!("teleport"), json!({ "path": "/x" })]
             )
-            .is_err());
+            .is_err()
+        );
     }
 }

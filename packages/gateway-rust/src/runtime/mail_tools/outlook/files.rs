@@ -23,6 +23,16 @@ static FILES: LazyLock<BlockingLane> =
     LazyLock::new(|| BlockingLane::new(NonZeroU16::new(2).unwrap()));
 const SAVE: &str = "email_attachment_save";
 const ADD: &str = "email_draft_attachment_add";
+pub(super) fn paired_path(path: Option<&str>) -> Result<&str, ToolResult> {
+    let path = path.ok_or_else(refused)?;
+    if workflow_path(path).as_deref() != Some(path)
+        || path.contains(['\\', ':'])
+        || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+    {
+        return Err(refused());
+    }
+    Ok(path)
+}
 fn refused() -> ToolResult {
     invalid(
         "Choose a permitted relative path in an active, local project you own. Downloads require a new file and uploads require a regular file up to 25 MiB.",

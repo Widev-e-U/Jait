@@ -1383,6 +1383,7 @@ struct McpBearerAuth {
     auth: crate::routes::auth::AuthState,
     project_root: std::path::PathBuf,
     acp: super::acp_mcp::Grants,
+    paired: Option<crate::providers::paired_mcp::Grants>,
 }
 
 /// Conflicting header/query scope must never grant settings access.
@@ -1424,6 +1425,41 @@ fn account_name(name: &str) -> bool {
 }
 
 impl McpBearerAuth {
+    async fn resolve_paired(
+        &self,
+        token: &str,
+        headers: &axum::http::HeaderMap,
+        query: &std::collections::HashMap<String, String>,
+    ) -> Result<crate::routes::mcp_server::McpToolContext, axum::response::Response> {
+        use crate::routes::auth::{denied, internal_error};
+        let grant = self
+            .paired
+            .as_ref()
+            .and_then(|grants| grants.lookup(token))
+            .ok_or_else(denied)?;
+        let session = grant.scope.chat_session.as_str();
+        if headers
+            .get_all("x-jait-session-id")
+            .iter()
+            .any(|value| value.to_str().ok() != Some(session))
+            || query.get("sessionId").is_some_and(|id| id != session)
+        {
+            return Err(denied());
+        }
+        if !super::tools_mount::paired_mcp_grant_is_current(&self.auth, &grant)
+            .await
+            .map_err(|_| internal_error())?
+        {
+            return Err(denied());
+        }
+        Ok(crate::routes::mcp_server::McpToolContext {
+            user_id: Some(grant.scope.owner.clone()),
+            session_id: Some(grant.scope.chat_session.clone()),
+            paired_grant: Some(grant),
+            ..Default::default()
+        })
+    }
+
     async fn resolve_acp(
         &self,
         token: &str,
@@ -1523,10 +1559,13 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
                 headers
                     .get(axum::http::header::AUTHORIZATION)
                     .and_then(|v| v.to_str().ok()),
-            )
-            .filter(|token| token.starts_with(super::acp_mcp::TOKEN_PREFIX))
-            {
-                return self.resolve_acp(token, headers, query).await;
+            ) {
+                if token.starts_with(super::acp_mcp::TOKEN_PREFIX) {
+                    return self.resolve_acp(token, headers, query).await;
+                }
+                if token.starts_with(crate::providers::paired_mcp::TOKEN_PREFIX) {
+                    return self.resolve_paired(token, headers, query).await;
+                }
             }
             let user = crate::routes::auth::require_user(&self.auth, headers)
                 .await
@@ -1591,6 +1630,7 @@ struct ProjectMcpTools {
     consent: crate::security::consent_manager::ConsentManager,
     services: super::tools_mount::InteractiveTools,
     questions: crate::services::input_requests::UserQuestionService,
+    ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
     descriptors: Vec<crate::routes::mcp_server::McpToolDescriptor>,
 }
 
@@ -1634,9 +1674,17 @@ impl ProjectMcpTools {
         consent: crate::security::consent_manager::ConsentManager,
         project_root: std::path::PathBuf,
         services: super::tools_mount::InteractiveTools,
-        questions: crate::services::input_requests::UserQuestionService,
+        (questions, ws_hub): (
+            crate::services::input_requests::UserQuestionService,
+            std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+        ),
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
+            .chain(
+                crate::tools::email_tools::definitions()
+                    .into_iter()
+                    .filter(|d| d["name"] == super::tools_mount::OUTLOOK_PROJECT_UPLOAD),
+            )
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
@@ -1675,6 +1723,7 @@ impl ProjectMcpTools {
             consent,
             services,
             questions,
+            ws_hub,
             descriptors,
         })
     }
@@ -1692,7 +1741,11 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             let user_id = ctx.user_id.as_deref().ok_or("Authentication required")?;
             let disabled = self.disabled_tools(user_id).await?;
             let mut descriptors = self.descriptors.clone();
-            if ctx.acp_revoked.is_none() && ctx.session_id.is_some() && !ctx.session_id_inferred {
+            if ctx.paired_grant.is_none()
+                && ctx.acp_revoked.is_none()
+                && ctx.session_id.is_some()
+                && !ctx.session_id_inferred
+            {
                 descriptors.extend(
                     self.services
                         .external_mcp
@@ -1717,6 +1770,12 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             Ok(descriptors
                 .iter()
                 .filter(|tool| {
+                    if ctx.paired_grant.is_some() {
+                        return tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD;
+                    }
+                    if tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD {
+                        return false;
+                    }
                     if account_name(&tool.name) {
                         return ctx.settings_access
                             && !ctx.session_id_inferred
@@ -1755,7 +1814,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
         ctx: crate::routes::mcp_server::McpToolContext,
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolOutcome, String>> {
         Box::pin(async move {
-            let external = if ctx.acp_revoked.is_none()
+            let external = if ctx.paired_grant.is_none()
+                && ctx.acp_revoked.is_none()
                 && ctx.session_id.is_some()
                 && !ctx.session_id_inferred
             {
@@ -1766,6 +1826,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 Vec::new()
             };
+            if name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD && ctx.paired_grant.is_none() {
+                return Err("Paired authority required".into());
+            }
             let account = account_name(name);
             if (account
                 && (!ctx.settings_access || ctx.session_id_inferred || ctx.session_id.is_none()))
@@ -1783,10 +1846,56 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             {
                 return Err(format!("Unknown tool: {name}"));
             }
-            let (Some(user_id), Some(session_id), Some(root)) =
-                (ctx.user_id, ctx.session_id, ctx.project_root)
-            else {
-                return Err("An owned session is required (x-jait-session-id)".into());
+            let paired = ctx.paired_grant;
+            let (user_id, session_id, project_root) = if let Some(grant) = &paired {
+                if name != super::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                    || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant).await?
+                {
+                    return Err(
+                        "Paired provider execution authority is unavailable for this tool".into(),
+                    );
+                }
+                (
+                    grant.scope.owner.clone(),
+                    grant.scope.chat_session.clone(),
+                    std::path::PathBuf::from(&grant.scope.project_root),
+                )
+            } else {
+                let (Some(user_id), Some(session_id), Some(root)) =
+                    (ctx.user_id, ctx.session_id, ctx.project_root)
+                else {
+                    return Err("An owned session is required (x-jait-session-id)".into());
+                };
+                // MCP requests can target a remote project whose path also exists on
+                // this host. Resolve the owned session again at execution admission.
+                let (owner, lookup) = (user_id.clone(), session_id.clone());
+                let local = self
+                    .auth
+                    .with_database(move |db| {
+                        let session = crate::services::sessions::SessionService::new(db)
+                            .get(&lookup, Some(&owner))?
+                            .filter(|session| session.status.as_deref() == Some("active"));
+                        match session {
+                            Some(session) => {
+                                Ok(crate::services::projects::local_execution_allowed(
+                                    db,
+                                    &owner,
+                                    session.project_id.as_deref(),
+                                )?)
+                            }
+                            None => Ok(false),
+                        }
+                    })
+                    .await
+                    .map_err(|_| "Could not verify project execution authority".to_string())?;
+                if !local {
+                    return Err("Project execution node is not available".into());
+                }
+                let project_root = std::path::PathBuf::from(root);
+                if !project_root.is_absolute() {
+                    return Err("Session project root is invalid".into());
+                }
+                (user_id, session_id, project_root)
             };
             let acp_terminal = ctx.acp_revoked.is_some() && name == "terminal.run";
             let pinned_project = if acp_terminal {
@@ -1807,29 +1916,6 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             } else {
                 None
             };
-            // MCP requests can target a remote project whose path also exists on
-            // this host. Resolve the owned session again at execution admission.
-            let (owner, lookup) = (user_id.clone(), session_id.clone());
-            let local = self
-                .auth
-                .with_database(move |db| {
-                    let session = crate::services::sessions::SessionService::new(db)
-                        .get(&lookup, Some(&owner))?
-                        .filter(|session| session.status.as_deref() == Some("active"));
-                    match session {
-                        Some(session) => Ok(session.allows_local_execution(db, &owner)?),
-                        None => Ok(false),
-                    }
-                })
-                .await
-                .map_err(|_| "Could not verify project execution authority".to_string())?;
-            if !local {
-                return Err("Project execution node is not available".into());
-            }
-            let project_root = std::path::PathBuf::from(root);
-            if !project_root.is_absolute() {
-                return Err("Session project root is invalid".into());
-            }
             // While the session awaits a user's answer, other actions stay paused.
             if !matches!(name, "context.read" | "tools.search" | "jait.catalog")
                 && let Some(pending) = self
@@ -1861,6 +1947,21 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 }
             }
             let disabled_tools = self.disabled_tools(&user_id).await?;
+            let mut personal = self.services.personal_tools.clone();
+            let allowed_tools = if let Some(grant) = &paired {
+                let hub = self
+                    .ws_hub
+                    .lock()
+                    .ok()
+                    .and_then(|hub| hub.clone())
+                    .ok_or("Project execution node is not available")?;
+                personal.mail.paired = Some((grant.clone(), hub));
+                Some(std::collections::HashSet::from([
+                    super::tools_mount::OUTLOOK_PROJECT_UPLOAD.to_owned(),
+                ]))
+            } else {
+                None
+            };
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
                 &session_id,
@@ -1868,26 +1969,38 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 super::chat_tools::ProjectToolOptions {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
+                    allowed_tools: allowed_tools.as_ref(),
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
-                    personal_tools: account.then(|| self.services.personal_tools.clone()),
+                    personal_tools: (account || paired.is_some()).then_some(personal),
                     external,
                     ..self.services.options(&self.auth)
                 },
             )?;
-            super::chat_tools::enforce_project_authority(
-                &mut executor,
-                self.auth.clone(),
-                self.project_root.clone(),
-                pinned_project,
-            );
+            if let Some(grant) = &paired {
+                std::sync::Arc::get_mut(&mut executor)
+                    .expect("new project executor is unshared")
+                    .set_effect_authority(super::tools_mount::enforce_paired_mcp_authority(
+                        self.auth.clone(),
+                        grant.clone(),
+                    ));
+            } else {
+                super::chat_tools::enforce_project_authority(
+                    &mut executor,
+                    self.auth.clone(),
+                    self.project_root.clone(),
+                    pinned_project,
+                );
+            }
             use crate::security::consent_executor::ExecutionOrigin;
             let context = crate::security::consent_executor::ToolExecutionContext {
                 user_id,
                 session_id,
                 action_id: ctx.action_id,
                 project_root,
-                origin: if account {
+                origin: if paired.is_some() {
+                    ExecutionOrigin::PairedUpload
+                } else if account {
                     ExecutionOrigin::McpAccount
                 } else if acp_terminal {
                     ExecutionOrigin::AcpTerminal
@@ -1895,7 +2008,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     ExecutionOrigin::Mcp
                 },
                 runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
-                cancellation: ctx.acp_revoked.clone().unwrap_or_default(),
+                cancellation: paired
+                    .map(|grant| grant.revoked)
+                    .or(ctx.acp_revoked.clone())
+                    .unwrap_or_default(),
                 on_output: None,
             };
             let execution = executor.execute(
@@ -1925,16 +2041,25 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
     }
 }
 
+pub(crate) struct McpRouteServices {
+    pub questions: crate::services::input_requests::UserQuestionService,
+    pub acp: super::acp_mcp::Grants,
+    pub paired: Option<crate::providers::paired_mcp::Grants>,
+    pub ws_hub: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::ws::WsHub>>>>,
+}
+
 /// `/mcp*` for authenticated callers, exposing the native project tools behind consent.
 pub(crate) fn mcp_routes(
     auth: &crate::routes::auth::AuthState,
     consent: crate::security::consent_manager::ConsentManager,
     project_root: std::path::PathBuf,
     services: super::tools_mount::InteractiveTools,
-    (questions, acp): (
-        crate::services::input_requests::UserQuestionService,
-        super::acp_mcp::Grants,
-    ),
+    McpRouteServices {
+        questions,
+        acp,
+        paired,
+        ws_hub,
+    }: McpRouteServices,
 ) -> Result<axum::Router, String> {
     Ok(crate::routes::mcp_server::router(
         crate::routes::mcp_server::McpRoutes::new()
@@ -1943,12 +2068,13 @@ pub(crate) fn mcp_routes(
                 consent,
                 project_root.clone(),
                 services,
-                questions,
+                (questions, ws_hub),
             )?))
             .with_auth(std::sync::Arc::new(McpBearerAuth {
                 auth: auth.clone(),
                 project_root,
                 acp,
+                paired,
             })),
     ))
 }

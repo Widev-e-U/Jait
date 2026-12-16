@@ -32,7 +32,14 @@ impl MailTools {
         let mut review = Review {
             draft: None,
             #[cfg(target_os = "linux")]
-            file: files::Review::prepare(name, self, ctx, preview).await?,
+            file: if let Some((grant, _)) = &self.paired {
+                files::paired_path(preview.get("path").and_then(Value::as_str))?;
+                preview.insert("projectRoot".into(), json!(grant.scope.project_root));
+                preview.insert("device".into(), json!(grant.scope.node));
+                None
+            } else {
+                files::Review::prepare(name, self, ctx, preview).await?
+            },
         };
         if name == "email_draft_send" {
             let id = preview
@@ -71,6 +78,37 @@ impl MailTools {
         let work = async {
             #[cfg(target_os = "linux")]
             if matches!(name, "email_attachment_save" | "email_draft_attachment_add") {
+                if let Some((grant, hub)) = &self.paired {
+                    let account = account.ok_or_else(denied)?;
+                    let path = files::paired_path(args["path"].as_str())?;
+                    let bytes = hub
+                        .read_project_attachment(
+                            &ctx.user_id,
+                            &grant.scope.node,
+                            &grant.scope.project_root,
+                            path,
+                            &ctx.cancellation,
+                        )
+                        .await
+                        .map_err(|_| {
+                            invalid("Could not read the approved file on the paired device.")
+                        })?;
+                    self.authorize(name, ctx).await?;
+                    let target = self
+                        .email
+                        .write_target(Some(&ctx.user_id), Some(&account.id), Some(account))
+                        .await
+                        .map_err(invalid)?;
+                    self.authorize(name, ctx).await?;
+                    return target
+                        .add_attachment(
+                            args["id"].as_str().ok_or_else(denied)?,
+                            path.rsplit('/').next().ok_or_else(denied)?,
+                            bytes,
+                        )
+                        .await
+                        .map_err(invalid);
+                }
                 let file = review.and_then(|r| r.file.as_ref()).ok_or_else(denied)?;
                 return file
                     .execute(name, self, ctx, account.ok_or_else(denied)?, &args)

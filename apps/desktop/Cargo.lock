@@ -732,6 +732,7 @@ dependencies = [
  "dirs",
  "ignore",
  "keyring",
+ "libc",
  "once_cell",
  "parking_lot",
  "portable-pty",
@@ -742,6 +743,7 @@ dependencies = [
  "tokio",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

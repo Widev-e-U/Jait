@@ -67,6 +67,7 @@ pub enum ExecutionOrigin {
     Mcp,
     /// Only settings.get/update on an authenticated personal session.
     McpAccount,
+    PairedUpload,
     /// A foreground-only command on a turn-scoped ACP lease.
     AcpTerminal,
     User,
@@ -531,6 +532,17 @@ impl ConsentAwareExecutor {
                 "Device access requires a permitted tool in an interactive chat.",
             ));
         }
+        let paired_upload = context.origin == ExecutionOrigin::PairedUpload;
+        if paired_upload
+            && (name != crate::runtime::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                || self.authority.is_none()
+                || self.personal_reviewer.is_none())
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Paired authority is restricted to the approved upload.",
+            ));
+        }
         let account_update = name == "settings.update";
         if context.origin == ExecutionOrigin::McpAccount
             && !account_update
@@ -553,9 +565,8 @@ impl ConsentAwareExecutor {
                 || !(matches!(
                     context.origin,
                     ExecutionOrigin::Agent | ExecutionOrigin::User
-                ) || (!plan_tool
-                    && !mail_tool
-                    && context.origin == ExecutionOrigin::McpAccount))
+                ) || paired_upload
+                    || (!plan_tool && !mail_tool && context.origin == ExecutionOrigin::McpAccount))
                 || context.session_id.starts_with("channel:"))
         {
             return Ok(ToolResult::message(

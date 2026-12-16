@@ -234,7 +234,8 @@ impl SessionTurnManager {
                 super::chat_turn::TurnInputs {
                     skill_card,
                     steering,
-                    todos: events
+                    todos: stored_history
+                        .messages
                         .iter()
                         .rev()
                         .find_map(|event| match event {

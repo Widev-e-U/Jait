@@ -158,6 +158,7 @@ async fn request_context_rejects_an_omitted_tool_even_when_it_was_in_the_origina
     let mut cfg = config();
     cfg.tools[0].description = "x".repeat(2000);
     cfg.tools.push(TurnTool {
+        compatibility_only: false,
         name: "tools.search".into(),
         description: "discover".into(),
         parameters: json!({"type":"object"}),
@@ -206,6 +207,7 @@ async fn request_context_never_sends_an_unfit_user_message_or_retries_indefinite
         let mut cfg = config();
         cfg.tools = (0..12)
             .map(|i| TurnTool {
+                compatibility_only: false,
                 name: format!("t{i}"),
                 description: "fixture".repeat(80),
                 parameters: json!({"type":"object"}),

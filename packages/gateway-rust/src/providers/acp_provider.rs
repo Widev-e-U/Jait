@@ -2792,6 +2792,7 @@ impl AcpSessionOwner {
                                 replay_blocked = true;
                                 match tokio::time::timeout(Duration::from_secs(1), approvals.admit(callback)).await {
                                     Ok(Ok(Some(event))) => {
+                                        replay_blocked = true;
                                         if event_tx.try_send(AcpOwnedEvent { turn_id: turn_id.clone(), event: AcpOwnerEvent::Approval(event) }).is_err() {
                                             break Err("ACP owner event capacity exceeded or receiver closed".into());
                                         }
@@ -2851,6 +2852,12 @@ impl AcpSessionOwner {
                                     }
                                     if failure.is_some() { break; }
                                 }
+                                // The reader also queues callbacks before publishing the response.
+                                // A peer that settles without waiting for permission cannot report
+                                // a successful turn, even when select picked the response first.
+                                if !callbacks.is_empty() || !approvals.pending.is_empty() {
+                                    break Err("ACP prompt settled with an unanswered callback".into());
+                                }
                                 break match failure { Some(error) => Err(error), None => result };
                             }
                         }
@@ -2898,27 +2905,36 @@ impl AcpSessionOwner {
                 {
                     break 'attempts Err(error);
                 }
-                tokio::select! {
-                    biased;
-                    _ = cancellation.wait_cancelled() => break 'attempts Err("ACP turn cancelled".to_string()),
-                    _ = task_stop.cancelled() => break 'attempts Err("ACP owner stopped".to_string()),
-                    // There is no in-flight request during backoff. Acknowledge an
-                    // interrupt locally and never issue the next session/prompt.
-                    command = control_rx.recv() => match command {
-                        Some(OwnerControl::Interrupt(reply)) => {
-                            let _ = reply.send(Ok(()));
-                            break 'attempts Err("ACP turn cancelled".to_string());
-                        }
-                        Some(OwnerControl::Approval { reply, .. }) => {
-                            let _ = reply.send(Ok(false));
+                // Forward late metadata without resetting the retry deadline. Bound the
+                // drain so a continuously readable peer cannot starve the timer.
+                let backoff = tokio::time::sleep(Duration::from_millis(delay_ms));
+                tokio::pin!(backoff);
+                let mut remaining = 65;
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.wait_cancelled() => break 'attempts Err("ACP turn cancelled".to_string()),
+                        _ = task_stop.cancelled() => break 'attempts Err("ACP owner stopped".to_string()),
+                        Some(command) = control_rx.recv() => {
+                            match command {
+                                OwnerControl::Interrupt(reply) => { let _ = reply.send(Ok(())); break 'attempts Err("ACP turn cancelled".to_string()); }
+                                OwnerControl::Approval { reply, .. } => { let _ = reply.send(Ok(false)); }
+                            }
                             break 'attempts Err(error);
                         }
-                        None => break 'attempts Err("ACP owner controls closed".to_string()),
-                    },
-                    _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => {
-                        if !callbacks.is_empty() || !transport_events.is_empty() {
-                            break 'attempts Err(error);
+                        late = transport_events.recv() => {
+                            let Some(late) = late else {break 'attempts Err(error)};
+                            remaining -= 1;
+                            if remaining == 0 {break 'attempts Err(error)}
+                            let Ok(events) = mapper.route_transport_event(&gateway_session_id,&acp_session_id,late) else {break 'attempts Err(error)};
+                            let blocks = events.iter().any(AcpEvent::blocks_prompt_retry);
+                            for event in events {
+                                if event_tx.try_send(AcpOwnedEvent {turn_id:turn_id.clone(),event:AcpOwnerEvent::Update(event)}).is_err() {break 'attempts Err(error);}
+                            }
+                            if blocks { break 'attempts Err(error); }
                         }
+                        Some(_) = callbacks.recv() => break 'attempts Err(error),
+                        _ = &mut backoff => break,
                     }
                 }
             };
@@ -3033,6 +3049,76 @@ impl AcpProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn late_metadata_during_backoff_allows_retry_but_output_does_not() {
+        let script = r#"set -eu
+IFS= read -r prompt
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Rate limited. Try again in 500ms."}}'
+sleep 0.03
+printf '%s\n' "$1"
+IFS= read -r prompt
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
+while IFS= read -r line; do :; done"#;
+        for (update, retry) in [
+            (
+                json!({"sessionUpdate":"available_commands_update","availableCommands":[]}),
+                true,
+            ),
+            (
+                json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"partial"}}),
+                false,
+            ),
+        ] {
+            let notification = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":update}});
+            let config = AcpProviderConfig {
+                id: "test".into(),
+                command: "/bin/sh".into(),
+                provider_type: "test".into(),
+                execution_node_id: None,
+                args: vec![
+                    "-c".into(),
+                    script.into(),
+                    "peer".into(),
+                    notification.to_string(),
+                ],
+            };
+            let (transport, updates, _) =
+                AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+            let (owner, mut events) = AcpSessionOwner::start_cancellable(
+                transport,
+                updates,
+                "gateway".into(),
+                "agent".into(),
+                "turn".into(),
+                json!([]),
+                ProcessCancellation::default(),
+            )
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let mut saw_notice = false;
+                let mut saw_update = false;
+                while let Some(event) = events.recv().await {
+                    match event.event {
+                        AcpOwnerEvent::Update(AcpEvent::ProviderRetry(_)) => saw_notice = true,
+                        AcpOwnerEvent::Update(AcpEvent::Provider(
+                            ProviderEvent::Token { .. } | ProviderEvent::Activity { .. },
+                        )) => saw_update = true,
+                        _ => {}
+                    }
+                }
+                let result = owner.settle().await.unwrap().result;
+                assert_eq!(result.is_ok(), retry, "{result:?}");
+                assert!(saw_update);
+                if retry {
+                    assert!(saw_notice);
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
 
     async fn owner_with_pending_approval() -> (
         AcpSessionOwner,

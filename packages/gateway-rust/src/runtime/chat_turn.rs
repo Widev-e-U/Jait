@@ -383,6 +383,70 @@ pub struct TurnCoordinator<'a> {
     pub tools: &'a dyn TurnTools,
     pub persistence: &'a dyn TurnPersistence,
 }
+
+struct CodeModeInvoke<'a, 'turn> {
+    turn: &'a TurnCoordinator<'turn>,
+    nested_budget: &'a mut usize,
+    total_calls: &'a mut usize,
+    schedule: bool,
+    ledger: &'a mut work_ledger::WorkLedger,
+    execution_context: &'a ToolExecutionContext,
+    sink: &'a EventSink,
+    call_id: &'a str,
+    round: usize,
+}
+
+impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
+    fn invoke(&mut self, name: String, args: Value) -> crate::tools::code_mode::InvokeFuture<'_> {
+        let turn = self.turn;
+        let nested_budget = &mut *self.nested_budget;
+        let total_calls = &mut *self.total_calls;
+        let schedule = self.schedule;
+        let ledger = &mut *self.ledger;
+        let execution_context = self.execution_context;
+        let sink = self.sink;
+        let call_id = self.call_id;
+        let round = self.round;
+        Box::pin(async move {
+            if *nested_budget == 0 {
+                return Err("Turn tool call limit reached".to_owned());
+            }
+            *nested_budget -= 1;
+            *total_calls += 1;
+            turn.persistence
+                .check_authority()
+                .await
+                .map_err(|_| "Session is no longer available")?;
+            if schedule && let Some(skipped) = ledger.redundant(&name, &args) {
+                return Ok(skipped);
+            }
+            let mut child = execution_context.clone();
+            child.action_id = uuid::Uuid::new_v4().to_string();
+            let id = child.action_id.clone();
+            sink(json!({
+                "type":"tool_start", "call_id":id, "tool":name,
+                "args":args, "parentCallId":call_id,
+            }))
+            .await
+            .map_err(|_| "Event delivery stopped")?;
+            let result = turn
+                .tools
+                .execute(&name, &args, &child)
+                .await
+                .unwrap_or_else(|_| ToolResult::message(false, "Tool execution failed"));
+            if schedule {
+                ledger.record(&name, &args, &result, round);
+            }
+            sink(json!({
+                "type":"tool_result", "call_id":id, "tool":name,
+                "ok":result.ok, "message":result.message, "parentCallId":call_id,
+            }))
+            .await
+            .map_err(|_| "Event delivery stopped")?;
+            Ok(result)
+        })
+    }
+}
 impl TurnCoordinator<'_> {
     pub async fn run(
         &self,
@@ -833,7 +897,7 @@ impl TurnCoordinator<'_> {
                 && !advertised.is_empty()
                 && parsed.tool_calls.is_empty()
                 && !parsed.content_text.is_empty()
-                && round < self.config.max_rounds
+                && !final_round
                 && total_calls < self.config.max_tool_calls
             {
                 ledger.refresh(self.tools.execution_snapshots(context), round);
@@ -1049,43 +1113,16 @@ impl TurnCoordinator<'_> {
                                     })
                                 })
                                 .collect();
-                            let invoke = async |name: String, args: Value| {
-                                if nested_budget == 0 {
-                                    return Err("Turn tool call limit reached".to_owned());
-                                }
-                                nested_budget -= 1;
-                                total_calls += 1;
-                                self.persistence
-                                    .check_authority()
-                                    .await
-                                    .map_err(|_| "Session is no longer available")?;
-                                if schedule && let Some(skipped) = ledger.redundant(&name, &args) {
-                                    return Ok(skipped);
-                                }
-                                let mut child = execution_context.clone();
-                                child.action_id = uuid::Uuid::new_v4().to_string();
-                                let id = child.action_id.clone();
-                                sink(json!({
-                                    "type":"tool_start", "call_id":id, "tool":name,
-                                    "args":args, "parentCallId":call.id,
-                                }))
-                                .await
-                                .map_err(|_| "Event delivery stopped")?;
-                                let result = self
-                                    .tools
-                                    .execute(&name, &args, &child)
-                                    .await
-                                    .unwrap_or_else(|_| {
-                                        ToolResult::message(false, "Tool execution failed")
-                                    });
-                                if schedule {
-                                    ledger.record(&name, &args, &result, round);
-                                }
-                                sink(json!({
-                                    "type":"tool_result", "call_id":id, "tool":name,
-                                    "ok":result.ok, "message":result.message, "parentCallId":call.id,
-                                })).await.map_err(|_| "Event delivery stopped")?;
-                                Ok(result)
+                            let invoke = CodeModeInvoke {
+                                turn: self,
+                                nested_budget: &mut nested_budget,
+                                total_calls: &mut total_calls,
+                                schedule,
+                                ledger: &mut ledger,
+                                execution_context: &execution_context,
+                                sink: &sink,
+                                call_id: &call.id,
+                                round,
                             };
                             Ok(crate::tools::code_mode::run(input, catalog, invoke).await)
                         };
@@ -1554,6 +1591,7 @@ mod tests {
         let mut settings = config();
         let definition = crate::tools::code_mode::definition().unwrap();
         settings.tools.push(TurnTool {
+            compatibility_only: false,
             name: "tools.execute".into(),
             description: "Code Mode".into(),
             parameters: definition["parameters"].clone(),
@@ -1954,8 +1992,7 @@ mod tests {
                 },
                 &context(),
                 sink(),
-                None,
-                None,
+                TurnInputs::default(),
             )
             .await;
         assert_eq!(result.unwrap_err(), TurnError::InvalidToolCalls);

@@ -497,7 +497,7 @@ impl PlanWorker {
             config: TurnConfig {
                 model: model.openai_model,
                 tools,
-                max_rounds: 12,
+                rounds: crate::runtime::chat_turn::TurnRounds::Bounded(12),
                 max_tool_calls: 32,
                 max_history_bytes: 1024 * 1024,
                 max_tool_result_bytes: 64 * 1024,

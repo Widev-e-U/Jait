@@ -207,6 +207,20 @@ impl WsHub {
             })
     }
 
+    pub(crate) fn has_paired_provider(&self, node: &str, provider: &str) -> bool {
+        let Some(nodes) = &self.config.nodes else {
+            return false;
+        };
+        let inner = self.inner.lock().expect("hub state");
+        !inner.stopped
+            && inner.clients.iter().any(|(id, client)| {
+                Self::credential_current(client)
+                    && nodes
+                        .paired_node(node, id)
+                        .is_some_and(|n| n.capabilities.providers.iter().any(|p| p == provider))
+            })
+    }
+
     async fn capability_target(
         &self,
         user: &str,
@@ -350,6 +364,64 @@ impl WsHub {
         .await
     }
 
+    pub(crate) async fn request_bound_provider_start(
+        self: &Arc<Self>,
+        user: &str,
+        node: &str,
+        session_id: &str,
+        mut params: Value,
+        dispatch_check: ProviderDispatchCheck,
+    ) -> Result<ProviderDispatchCheck, FilesystemRequestError> {
+        params["op"] = json!("start-session");
+        params["sessionId"] = json!(session_id);
+        // Startup, its first turn and any late cleanup belong to one socket generation.
+        let client_id = self
+            .capability_target(user, node, NodeCapability::Agent)
+            .await?;
+        let socket = {
+            let inner = self.inner.lock().expect("hub state");
+            let generation = inner
+                .clients
+                .get(&client_id)
+                .ok_or(FilesystemRequestError::Unavailable)?
+                .generation;
+            PairedNodeSocket {
+                user_id: user.to_owned(),
+                node_id: node.to_owned(),
+                client_id,
+                generation,
+            }
+        };
+        let hub = self.clone();
+        let on_socket: ProviderDispatchCheck = Arc::new(move || {
+            let current = hub.paired_socket_current(&hub.inner.lock().expect("hub state"), &socket);
+            Box::pin(async move { current })
+        });
+        let check = Self::check_provider_socket(dispatch_check, on_socket.clone());
+        self.request_paired_remote_op_with_timeout(
+            user,
+            node,
+            RemoteOpKind::Provider,
+            NodeCapability::Agent,
+            session_id,
+            params,
+            crate::providers::remote_cli::START_SESSION_TIMEOUT,
+            Some(check),
+            None,
+        )
+        .await?;
+        Ok(on_socket)
+    }
+
+    pub(crate) fn check_provider_socket(
+        check: ProviderDispatchCheck,
+        socket: ProviderDispatchCheck,
+    ) -> ProviderDispatchCheck {
+        Arc::new(move || {
+            let (check, socket) = (check.clone(), socket.clone());
+            Box::pin(async move { check().await && socket().await })
+        })
+    }
     pub(crate) async fn request_bound_provider_turn(
         &self,
         user: &str,

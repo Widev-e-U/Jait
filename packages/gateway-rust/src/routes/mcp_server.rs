@@ -215,6 +215,7 @@ pub struct McpToolContext {
     pub(crate) acp_terminal: bool,
     pub(crate) acp_attachments: bool,
     pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
+    pub(crate) paired_grant: Option<crate::providers::paired_mcp::Grant>,
     pub(crate) question_resume: Option<crate::services::input_requests::QuestionResume>,
 }
 
@@ -236,6 +237,7 @@ impl Default for McpToolContext {
             acp_terminal: false,
             acp_attachments: false,
             acp_revoked: None,
+            paired_grant: None,
             question_resume: None,
         }
     }
@@ -644,18 +646,33 @@ x-jait-session-id.",
             })
             .map(|d| json!({"name":d.name,"parameters":d.parameters,"description":d.description}))
             .collect();
-        let run = crate::tools::code_mode::run(&args, catalog, async |name, input| {
-            let mut nested = ctx.clone();
-            nested.action_id = uuid::Uuid::new_v4().to_string();
-            let result = source.execute(&name, input, nested).await?;
-            let text = result
-                .content
-                .first()
-                .and_then(|v| v["text"].as_str())
-                .ok_or("Expected a text tool result")?;
-            serde_json::from_str::<crate::security::consent_executor::ToolResult>(text)
-                .map_err(|_| "Invalid tool response".into())
-        });
+        struct McpInvoker<'a> {
+            source: &'a dyn McpToolSource,
+            ctx: &'a McpToolContext,
+        }
+        impl crate::tools::code_mode::Invoke for McpInvoker<'_> {
+            fn invoke(
+                &mut self,
+                name: String,
+                input: Value,
+            ) -> crate::tools::code_mode::InvokeFuture<'_> {
+                let source = self.source;
+                let ctx = self.ctx;
+                Box::pin(async move {
+                    let mut nested = ctx.clone();
+                    nested.action_id = uuid::Uuid::new_v4().to_string();
+                    let result = source.execute(&name, input, nested).await?;
+                    let text = result
+                        .content
+                        .first()
+                        .and_then(|v| v["text"].as_str())
+                        .ok_or("Expected a text tool result")?;
+                    serde_json::from_str::<crate::security::consent_executor::ToolResult>(text)
+                        .map_err(|_| "Invalid tool response".into())
+                })
+            }
+        }
+        let run = crate::tools::code_mode::run(&args, catalog, McpInvoker { source, ctx });
         let result = if let Some(token) = &ctx.acp_revoked {
             tokio::select! {biased; _=token.wait_cancelled()=>return tool_error(id,"The ACP turn ended"), output=run=>output}
         } else {
@@ -821,9 +838,15 @@ impl McpRoutes {
         &self,
         headers: &HeaderMap,
         query: &HashMap<String, String>,
+        admit_paired: bool,
     ) -> Result<McpToolContext, Response> {
         if let Some(auth) = &self.auth {
-            return auth.resolve(headers, query).await;
+            let context = auth.resolve(headers, query).await?;
+            // Paired providers only use the canonical streamable endpoint.
+            if context.paired_grant.is_some() && !admit_paired {
+                return Err(crate::routes::auth::denied());
+            }
+            return Ok(context);
         }
         let session = headers
             .get("x-jait-session-id")
@@ -1065,7 +1088,10 @@ async fn streamable_post(
     let negotiated = requested.unwrap_or(DEFAULT_PROTOCOL_VERSION);
 
     let query = query_params(&uri);
-    let context = match state.authorize(&headers, &query).await {
+    let context = match state
+        .authorize(&headers, &query, uri.path() == "/mcp")
+        .await
+    {
         Ok(context) => context,
         Err(response) => return response,
     };
@@ -1133,7 +1159,7 @@ pub async fn get_mcp_sse(
     uri: axum::http::Uri,
 ) -> Response {
     let query = query_params(&uri);
-    let owner = match state.authorize(&headers, &query).await {
+    let owner = match state.authorize(&headers, &query, false).await {
         Ok(context) if context.acp_revoked.is_some() => return crate::routes::auth::denied(),
         Ok(context) => context.user_id,
         Err(response) => return response,
@@ -1190,7 +1216,7 @@ pub async fn post_mcp_messages(
     }
     let negotiated = requested.unwrap_or(DEFAULT_PROTOCOL_VERSION);
 
-    let context = match state.authorize(&headers, &query).await {
+    let context = match state.authorize(&headers, &query, false).await {
         Ok(context) => context,
         Err(response) => return response,
     };
@@ -1302,6 +1328,62 @@ mod tests {
                     "Authentication required",
                 ))
             })
+        }
+    }
+
+    #[tokio::test]
+    async fn paired_context_only_enters_canonical_streamable_post() {
+        use crate::providers::paired_mcp::{Grant, Scope};
+
+        struct PairedAuth;
+        impl McpAuthenticator for PairedAuth {
+            fn resolve<'a>(
+                &'a self,
+                _headers: &'a HeaderMap,
+                _query: &'a HashMap<String, String>,
+            ) -> BoxFuture<'a, Result<McpToolContext, Response>> {
+                Box::pin(async {
+                    Ok(McpToolContext {
+                        paired_grant: Some(Grant {
+                            scope: Scope {
+                                persona_agent_id: None,
+                                owner: "owner".into(),
+                                thread: "thread".into(),
+                                chat_session: "session".into(),
+                                provider_session: "provider-session".into(),
+                                provider_id: "codex".into(),
+                                project: "project".into(),
+                                project_root: "/workspace".into(),
+                                node: "node".into(),
+                            },
+                            revoked: Default::default(),
+                        }),
+                        ..Default::default()
+                    })
+                })
+            }
+        }
+
+        let state = McpRoutes::new().with_auth(Arc::new(PairedAuth));
+        let error = state
+            .authorize(&HeaderMap::new(), &HashMap::new(), false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), crate::routes::auth::denied().status());
+
+        let initialize = r#"{"jsonrpc":"2.0","method":"initialize","id":1}"#;
+        for (path, status) in [
+            ("/mcp", StatusCode::OK),
+            ("/mcp/sse", crate::routes::auth::denied().status()),
+        ] {
+            let response = streamable_post(
+                state.clone(),
+                HeaderMap::new(),
+                path.parse().unwrap(),
+                Body::from(initialize),
+            )
+            .await;
+            assert_eq!(response.status(), status, "{path}");
         }
     }
 
@@ -1945,7 +2027,7 @@ mod tests {
     async fn auth_denial_is_passed_through_untouched() {
         let state = McpRoutes::new().with_auth(Arc::new(DenyingAuth));
         let response = state
-            .authorize(&HeaderMap::new(), &HashMap::new())
+            .authorize(&HeaderMap::new(), &HashMap::new(), false)
             .await
             .expect_err("denial must not yield a context");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -1966,7 +2048,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-jait-session-id", "sess-42".parse().unwrap());
         let context = state
-            .authorize(&headers, &HashMap::new())
+            .authorize(&headers, &HashMap::new(), false)
             .await
             .expect("context");
         assert_eq!(context.session_id.as_deref(), Some("sess-42"));

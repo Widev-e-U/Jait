@@ -1423,6 +1423,16 @@ impl Application {
             },
         });
         // The settings factory needs the opened auth state, so it is built here on request.
+        let repository_events: crate::routes::repositories::RepositoryEventSink = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, kind, payload| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_to_user(owner, kind, payload);
+                }
+            })
+        };
         let team_tools = super::team_chat_mount::TeamTools::new(auth.worker());
         let acp_mcp = super::acp_mcp::Grants::with_settings_key(auth.signing_secret());
         let external_mcp = super::external_mcp::Hub::new(
@@ -1506,6 +1516,7 @@ impl Application {
         let personal_tools = super::tools_mount::PersonalTools {
             account: account_tools,
             mail: super::mail_tools::MailTools {
+                paired: None,
                 auth: auth.clone(),
                 root: config.project_root.clone(),
                 email: email.clone(),
@@ -1517,6 +1528,9 @@ impl Application {
                 config.project_root.clone(),
             ),
         };
+        let paired_mcp = std::env::var("JAIT_PUBLIC_URL")
+            .ok()
+            .and_then(|url| crate::providers::paired_mcp::Grants::from_public_url(url.trim()));
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
             (None, true) => Some(Arc::new(
@@ -1645,6 +1659,7 @@ impl Application {
                         mobile_push.clone(),
                     ));
                     chat.session_waits = Some(session_waits.clone());
+                    chat.paired_mcp = paired_mcp.clone();
                     if settings_chat {
                         chat.loop_wake = Some(loop_wake.clone());
                     }
@@ -1853,6 +1868,7 @@ impl Application {
                     })
                 })
                 .with_consent(consent.clone())
+                .with_paired_mcp(paired_mcp.clone())
                 .with_persona_node_provider_check({
                     let nodes = nodes.clone();
                     Arc::new(move |owner, provider| {
@@ -1994,9 +2010,13 @@ impl Application {
             .merge({
                 let mut routes = crate::routes::agent_control::AgentControlRoutes::new(auth.clone());
                 let halt_chat = chat.clone();
+                let halt_grants = paired_mcp.clone();
                 let halt_plans = plan_worker.clone();
                 let plan_run_events = plan_run_events.clone();
                 routes.on_halt_persisted = Arc::new(move |db, owner| {
+                    if let Some(grants) = &halt_grants {
+                        grants.revoke_owner(owner);
+                    }
                     if let Some(chat) = &halt_chat {
                         chat.cancel_owner_threads(owner);
                     }
@@ -2186,7 +2206,12 @@ impl Application {
                     consent.clone(),
                     config.project_root.clone(),
                     interactive_tools,
-                    (questions.clone(), acp_mcp.clone()),
+                    super::channels_mount::McpRouteServices {
+                        questions: questions.clone(),
+                        acp: acp_mcp.clone(),
+                        paired: paired_mcp.clone(),
+                        ws_hub: ws_hub.clone(),
+                    },
                 )
                 .map_err(std::io::Error::other)?,
             );

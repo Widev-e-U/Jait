@@ -327,6 +327,227 @@ async fn list_tools(State(state): State<ToolsState>, request: Request) -> Respon
     auth::response(200, json!({ "tools": tools }))
 }
 
+pub(crate) const OUTLOOK_PROJECT_UPLOAD: &str = "email_draft_attachment_add";
+
+#[derive(Clone, PartialEq, Eq)]
+struct PairedAttachmentProject {
+    project: String,
+    root: String,
+    node: String,
+}
+
+/// The session path alone is caller-settable. Bind the read to the same
+/// persisted, active workspace and device before and during the consented effect.
+fn paired_attachment_project(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session: &crate::services::sessions::SessionRecord,
+) -> rusqlite::Result<Option<PairedAttachmentProject>> {
+    let (Some(project), Some(root)) = (
+        session.project_id.as_deref(),
+        session.project_path.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    if root.is_empty() || root.chars().any(char::is_control) {
+        return Ok(None);
+    }
+    let projects = crate::services::projects::ProjectService::new(db);
+    let Some(workspace) = projects.get(project, Some(owner))? else {
+        return Ok(None);
+    };
+    let Some(node) = workspace
+        .node_id
+        .filter(|node| !node.is_empty() && node != "gateway")
+    else {
+        return Ok(None);
+    };
+    if workspace.status.as_deref() != Some("active") || workspace.root_path.as_deref() != Some(root)
+    {
+        return Ok(None);
+    }
+    let mut seen = std::collections::HashSet::from([project.to_owned()]);
+    let mut parent = workspace.parent_id;
+    while let Some(id) = parent {
+        if seen.len() >= 64 || !seen.insert(id.clone()) {
+            return Ok(None);
+        }
+        let Some(ancestor) = projects.get(&id, Some(owner))? else {
+            return Ok(None);
+        };
+        if ancestor.status.as_deref() != Some("active")
+            || ancestor
+                .node_id
+                .as_deref()
+                .is_some_and(|id| id != "gateway" && id != node.as_str())
+        {
+            return Ok(None);
+        }
+        parent = ancestor.parent_id;
+    }
+    Ok(Some(PairedAttachmentProject {
+        project: project.to_owned(),
+        root: root.to_owned(),
+        node,
+    }))
+}
+
+/// Revalidate the paired provider's original binding using persisted authority.
+fn paired_mcp_scope_is_current(
+    db: &rusqlite::Connection,
+    scope: &crate::providers::paired_mcp::Scope,
+) -> rusqlite::Result<bool> {
+    use crate::services::{
+        agent_control::AgentControlService,
+        node_credentials::NodeCredentialsService,
+        node_permissions::{NodeCapability, NodePermissionsService},
+    };
+
+    let bound: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_threads AS thread
+         WHERE thread.id = ?1 AND thread.user_id = ?2 AND thread.session_id = ?3
+           AND thread.execution_node_id = ?4 AND thread.provider_session_id = ?5
+           AND thread.status = 'running'
+           AND NOT EXISTS (SELECT 1 FROM agent_threads AS other
+             WHERE other.user_id = thread.user_id AND other.id <> thread.id
+               AND other.execution_node_id = thread.execution_node_id
+               AND other.provider_session_id = thread.provider_session_id))",
+        rusqlite::params![
+            scope.thread,
+            scope.owner,
+            scope.chat_session,
+            scope.node,
+            scope.provider_session
+        ],
+        |row| row.get(0),
+    )?;
+    if !bound
+        || AgentControlService::new(db, &String::new).is_halted(&scope.owner)?
+        || NodeCredentialsService::new(Some(db))
+            .owner(&scope.node)?
+            .as_deref()
+            != Some(scope.owner.as_str())
+        || !NodePermissionsService::new(Some(db)).is_granted(&scope.node, NodeCapability::Agent)
+    {
+        return Ok(false);
+    }
+    let current = paired_mcp_scope(
+        db,
+        &scope.owner,
+        &scope.thread,
+        &scope.chat_session,
+        &scope.node,
+        &scope.provider_session,
+    )?;
+    Ok(current.as_ref() == Some(scope))
+}
+
+/// Resolve the scope from the active workspace, never from a startup payload.
+pub(crate) fn paired_mcp_scope(
+    db: &rusqlite::Connection,
+    owner: &str,
+    thread: &str,
+    chat_session: &str,
+    node: &str,
+    provider_session: &str,
+) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
+    use rusqlite::OptionalExtension;
+    // Re-resolve the selection for every grant check. A missing account must
+    // never fall back to a device's default credentials.
+    let Some((provider_id, persona_agent_id)) = db
+        .query_row(
+            "SELECT provider_id, NULLIF(persona_agent_id, '') FROM agent_threads
+         WHERE id=?1 AND user_id=?2 AND provider_id IS NOT NULL",
+            [thread, owner],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    // A paired provider cannot enforce a handoff tool list. Recheck on every
+    // use, including after consent, in case permissions changed after startup.
+    use crate::services::team_handoff_authority::{PersonaBinding, for_thread};
+    if let Some(agent) = &persona_agent_id {
+        let binding = PersonaBinding {
+            agent: agent.clone(),
+            delivery: thread.to_owned(),
+            thread: true,
+        };
+        if !binding.current(db, owner, chat_session, None)? {
+            return Ok(None);
+        }
+    } else if for_thread(db, owner, thread)?.is_some() {
+        return Ok(None);
+    }
+    let Some(kind) = crate::providers::paired_mcp::provider_type(&provider_id) else {
+        return Ok(None);
+    };
+    let allowed: bool = db.query_row(
+        "SELECT CASE WHEN ?1=?2 THEN NOT EXISTS (SELECT 1 FROM provider_accounts WHERE id=?1)
+         ELSE EXISTS (SELECT 1 FROM provider_accounts WHERE id=?1 AND provider_type=?2 AND user_id=?3 AND node_id=?4) END",
+        [provider_id.as_str(), kind, owner, node], |row| row.get(0),
+    )?;
+    if !allowed {
+        return Ok(None);
+    }
+    let Some(session) = SessionService::new(db)
+        .get(chat_session, Some(owner))?
+        .filter(|session| session.status.as_deref() == Some("active"))
+    else {
+        return Ok(None);
+    };
+    Ok(paired_attachment_project(db, owner, &session)?
+        .filter(|project| project.node == node)
+        .map(|project| crate::providers::paired_mcp::Scope {
+            owner: owner.to_owned(),
+            thread: thread.to_owned(),
+            chat_session: chat_session.to_owned(),
+            provider_session: provider_session.to_owned(),
+            provider_id,
+            persona_agent_id,
+            project: project.project,
+            project_root: project.root,
+            node: project.node,
+        }))
+}
+
+/// Check persisted provider authority and lease revocation together. Callers must
+/// run this again after any consent wait, before dispatching a paired effect.
+pub(crate) async fn paired_mcp_grant_is_current(
+    auth: &AuthState,
+    grant: &crate::providers::paired_mcp::Grant,
+) -> Result<bool, String> {
+    if grant.revoked.is_cancelled() {
+        return Ok(false);
+    }
+    let scope = grant.scope.clone();
+    let current = auth
+        .with_database(move |db| Ok(paired_mcp_scope_is_current(db, &scope)?))
+        .await
+        .map_err(|_| "Could not verify paired provider authority".to_owned())?;
+    Ok(current && !grant.revoked.is_cancelled())
+}
+
+pub(crate) fn enforce_paired_mcp_authority(
+    auth: AuthState,
+    grant: crate::providers::paired_mcp::Grant,
+) -> crate::security::consent_executor::EffectAuthority {
+    Arc::new(move |context| {
+        let matches_scope = context.user_id == grant.scope.owner
+            && context.session_id == grant.scope.chat_session
+            && context.project_root == std::path::Path::new(&grant.scope.project_root);
+        let (auth, grant) = (auth.clone(), grant.clone());
+        Box::pin(async move {
+            if matches_scope && paired_mcp_grant_is_current(&auth, &grant).await? {
+                Ok(())
+            } else {
+                Err("Paired provider execution authority is no longer available".into())
+            }
+        })
+    })
+}
+
 /// The device and its grant are checked at the WS boundary. Recheck the
 /// account, session and exact project binding again when the frame leaves
 /// the queue, not just when the HTTP request was admitted.
@@ -617,6 +838,106 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             auth::response(200, response)
         }
         Err(_) => auth::internal_error(),
+    }
+}
+
+#[cfg(test)]
+mod paired_authority_tests {
+    use super::*;
+
+    #[test]
+    fn paired_mcp_authority_denies_an_ambiguous_binding_or_halted_owner() {
+        let db = crate::db::open_database(std::path::Path::new(":memory:")).unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+                VALUES ('owner', 'owner', 'fixture', 'old', 'old');
+             INSERT INTO nodes (node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at)
+                VALUES ('node', 'owner', 'old', 'old', 'old', 'old');
+             INSERT INTO node_permissions (node_id, capability, granted, updated_at)
+                VALUES ('node', 'agent', 1, 'old');
+             INSERT INTO projects (id, user_id, title, root_path, node_id, created_at, last_active_at, status)
+                VALUES ('project', 'owner', 'Fixture', '/remote/work', 'node', 'old', 'old', 'active');
+             INSERT INTO sessions (id, user_id, project_id, project_path, created_at, last_active_at, status)
+                VALUES ('chat', 'owner', 'project', '/remote/work', 'old', 'old', 'active');
+             INSERT INTO agent_threads (id, user_id, session_id, title, provider_id, provider_session_id,
+                                        execution_node_id, status, created_at, updated_at)
+                VALUES ('thread', 'owner', 'chat', 'Work', 'codex', 'provider-session',
+                        'node', 'running', 'old', 'old');",
+        )
+        .unwrap();
+        let scope = paired_mcp_scope(&db, "owner", "thread", "chat", "node", "provider-session")
+            .unwrap()
+            .unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &scope).unwrap());
+
+        let account = "claude-code-019f7eb3-bc14-784a-ad1d-e24718b934d6";
+        let resolve = || {
+            paired_mcp_scope(&db, "owner", "thread", "chat", "node", "provider-session").unwrap()
+        };
+        db.execute_batch(
+            r#"
+            INSERT INTO persona_agents VALUES('helper','owner','{"name":"Helper"}','now');
+            UPDATE agent_threads SET persona_agent_id='helper';
+        "#,
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        let bound = resolve().unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &bound).unwrap());
+        for profile in [r#"{"paused":true}"#, r#"{"allowedTools":["file.read"]}"#] {
+            db.execute("UPDATE persona_agents SET data=?1", [profile])
+                .unwrap();
+            assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
+            assert!(resolve().is_none());
+        }
+        db.execute("DELETE FROM persona_agents", []).unwrap();
+        assert!(resolve().is_none());
+        db.execute("UPDATE agent_threads SET persona_agent_id=NULL", [])
+            .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &bound).unwrap());
+        db.execute("UPDATE agent_threads SET provider_id=?1", [account])
+            .unwrap();
+        assert!(resolve().is_none());
+        db.execute("INSERT INTO users (id,username,password_hash,created_at,updated_at) VALUES ('other','other','fixture','old','old')",[]).unwrap();
+        db.execute("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at) VALUES (?1,'other','claude-code','node','Work','old','old')",[account]).unwrap();
+        assert!(resolve().is_none());
+        db.execute(
+            "UPDATE provider_accounts SET user_id='owner',provider_type='codex'",
+            [],
+        )
+        .unwrap();
+        assert!(resolve().is_none());
+        db.execute(
+            "UPDATE provider_accounts SET provider_type='claude-code'",
+            [],
+        )
+        .unwrap();
+        let saved = resolve().unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &saved).unwrap());
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        db.execute("UPDATE agent_threads SET provider_id='codex'", [])
+            .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &saved).unwrap());
+
+        db.execute_batch(
+            "INSERT INTO agent_threads (id, user_id, title, provider_id, provider_session_id,
+                                        execution_node_id, status, created_at, updated_at)
+                VALUES ('duplicate', 'owner', 'Duplicate', 'codex', 'provider-session',
+                        'node', 'completed', 'old', 'old');",
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
+        db.execute("DELETE FROM agent_threads WHERE id = 'duplicate'", [])
+            .unwrap();
+        assert!(paired_mcp_scope_is_current(&db, &scope).unwrap());
+
+        db.execute(
+            "INSERT INTO agent_control (user_id, halted, updated_at) VALUES ('owner', 1, 'now')",
+            [],
+        )
+        .unwrap();
+        assert!(!paired_mcp_scope_is_current(&db, &scope).unwrap());
     }
 }
 

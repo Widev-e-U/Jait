@@ -17,6 +17,8 @@ pub mod credentials;
 pub mod fsops;
 pub mod gitops;
 pub mod info;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod project_binary;
 pub mod providers;
 pub mod runner;
 pub mod search;
@@ -126,7 +128,7 @@ impl DesktopEvent {
                 return DesktopEvent::Direct {
                     channel: "gateway:event".into(),
                     payload: serde_json::Value::Null,
-                }
+                };
             }
         };
         let session_id = json

@@ -23,6 +23,7 @@ use std::{
 
 #[derive(Clone)]
 pub(crate) struct MailTools {
+    pub paired: Option<(crate::providers::paired_mcp::Grant, Arc<WsHub>)>,
     pub auth: AuthState,
     pub root: PathBuf,
     pub email: Arc<EmailService>,
@@ -41,6 +42,36 @@ fn invalid(reason: impl ToString) -> ToolResult {
 
 impl MailTools {
     async fn authorize(&self, name: &str, ctx: &ToolExecutionContext) -> Result<(), ToolResult> {
+        if let Some((grant, _)) = &self.paired {
+            if ctx.origin != ExecutionOrigin::PairedUpload
+                || name != super::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                || ctx.cancellation.is_cancelled()
+                || grant.scope.owner != ctx.user_id
+                || grant.scope.chat_session != ctx.session_id
+                || ctx.project_root != Path::new(&grant.scope.project_root)
+                || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant)
+                    .await
+                    .unwrap_or(false)
+            {
+                return Err(denied());
+            }
+            let owner = ctx.user_id.clone();
+            let enabled = self
+                .auth
+                .with_database(move |db| {
+                    let disabled = UserService::new(db)
+                        .get_settings(&owner)?
+                        .disabled_tools
+                        .into_iter()
+                        .collect();
+                    Ok(["file.read", super::tools_mount::OUTLOOK_PROJECT_UPLOAD]
+                        .iter()
+                        .all(|tool| !crate::tools::tool_names::is_tool_disabled(tool, &disabled)))
+                })
+                .await
+                .unwrap_or(false);
+            return if enabled { Ok(()) } else { Err(denied()) };
+        }
         if !matches!(ctx.origin, ExecutionOrigin::User | ExecutionOrigin::Agent)
             || ctx.cancellation.is_cancelled()
             || ctx.user_id.is_empty()

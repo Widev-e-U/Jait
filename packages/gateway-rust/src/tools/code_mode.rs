@@ -8,13 +8,23 @@ use crate::tools::{
     validate::{ToolInput, validate_tool_input},
 };
 use serde_json::{Value, json};
-use std::{rc::Rc, time::Duration};
+use std::{future::Future, pin::Pin, rc::Rc, time::Duration};
 use tokio::{
     sync::Semaphore,
     time::{Instant, timeout},
 };
 
 pub(crate) const NAME: &str = "tools.execute";
+
+pub(crate) type InvokeFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<ToolResult, String>> + Send + 'a>>;
+
+/// Supplies nested tool calls to the guest. Keeping the boxed future explicitly
+/// `Send` avoids the higher-ranked `AsyncFnMut` bound that leaks a `'static`
+/// requirement when the turn future is spawned.
+pub(crate) trait Invoke {
+    fn invoke(&mut self, name: String, args: Value) -> InvokeFuture<'_>;
+}
 static SLOTS: Semaphore = Semaphore::const_new(8);
 const DEADLINE: &str = "Execution time limit reached";
 const BOOT: &str = r#"
@@ -88,7 +98,7 @@ fn validate(tool: &Value, args: &Value) -> Result<Value, String> {
 pub(crate) async fn run(
     input: &Value,
     catalog: Vec<Value>,
-    invoke: impl AsyncFnMut(String, Value) -> Result<ToolResult, String>,
+    mut invoke: impl Invoke + Send,
 ) -> ToolResult {
     let Some(code) = input["code"]
         .as_str()
@@ -100,7 +110,7 @@ pub(crate) async fn run(
         return ToolResult::message(false, "Code Mode is busy.");
     };
     let mut actions = vec![];
-    let result = execute(code, catalog, invoke, &mut actions).await;
+    let result = execute(code, catalog, &mut invoke, &mut actions).await;
     let summary = if actions.is_empty() {
         String::new()
     } else {
@@ -119,7 +129,7 @@ pub(crate) async fn run(
 async fn execute(
     code: &str,
     mut catalog: Vec<Value>,
-    mut invoke: impl AsyncFnMut(String, Value) -> Result<ToolResult, String>,
+    invoke: &mut (dyn Invoke + Send),
     actions: &mut Vec<String>,
 ) -> Result<Option<Value>, String> {
     catalog.retain(|d| d["name"].as_str().is_some_and(candidate));
@@ -168,7 +178,7 @@ async fn execute(
             };
             let input = validate(tool, &op["args"])?;
             actions.push(name.to_owned());
-            let mut result = invoke(name.to_owned(), input).await?;
+            let mut result = invoke.invoke(name.to_owned(), input).await?;
             if !result.ok
                 && let Some(last) = actions.last_mut()
             {
@@ -204,17 +214,28 @@ mod tests {
 
     #[tokio::test]
     async fn code_mode_sandbox_scopes_search_and_only_passes_json() {
+        struct Invoker<'a>(&'a mut usize);
+        impl Invoke for Invoker<'_> {
+            fn invoke(&mut self, name: String, args: Value) -> InvokeFuture<'_> {
+                let calls = self.0;
+                Box::pin(async move {
+                    *calls += 1;
+                    assert_eq!(name, "file.read");
+                    assert_eq!(args, json!({"path":"notes"}));
+                    Ok(ToolResult {
+                        ok: true,
+                        message: "ok".into(),
+                        data: Some(json!({"value":"');throw 1;//","terminalOutputAnsi":"hidden"})),
+                    })
+                })
+            }
+        }
         let mut calls = 0;
         let result=run(&json!({"code":r#"
             const hits = await search({query:'file.read'});
             const r = await tools[hits[0].name]({path:'notes'});
             return [hits.length, r.data.value, r.data.terminalOutputAnsi, typeof process, typeof fetch, typeof require];
-        "#}),catalog(),async |name, args| {
-            calls+=1;
-            assert_eq!(name,"file.read");
-            assert_eq!(args,json!({"path":"notes"}));
-            Ok(ToolResult{ok:true,message:"ok".into(),data:Some(json!({"value":"');throw 1;//","terminalOutputAnsi":"hidden"}))})
-        }).await;
+        "#}),catalog(),Invoker(&mut calls)).await;
         assert_eq!(calls, 1, "{}", result.message);
         assert_eq!(
             result.data,
@@ -231,6 +252,12 @@ mod tests {
 
     #[tokio::test]
     async fn code_mode_rejects_bad_calls_and_stops_unbounded_guest_code() {
+        struct Never;
+        impl Invoke for Never {
+            fn invoke(&mut self, _name: String, _args: Value) -> InvokeFuture<'_> {
+                Box::pin(async { panic!("must never dispatch") })
+            }
+        }
         for code in [
             "return await call('tools.execute',{})",
             "return await call('user.ask')",
@@ -243,20 +270,24 @@ mod tests {
             "while(true){}",
             "while(true) await Promise.resolve()",
         ] {
-            let result = run(&json!({"code":code}), catalog(), async |_, _| {
-                panic!("must never dispatch")
-            })
-            .await;
+            let result = run(&json!({"code":code}), catalog(), Never).await;
             assert!(!result.ok, "{code}");
+        }
+        struct Counting<'a>(&'a mut usize);
+        impl Invoke for Counting<'_> {
+            fn invoke(&mut self, _name: String, _args: Value) -> InvokeFuture<'_> {
+                let calls = self.0;
+                Box::pin(async move {
+                    *calls += 1;
+                    Ok(ToolResult::message(true, "ok"))
+                })
+            }
         }
         let mut calls = 0;
         let result = run(
             &json!({"code":"for(let n=0;n<17;n++)await tools['file.read']({path:'a'})"}),
             catalog(),
-            async |_, _| {
-                calls += 1;
-                Ok(ToolResult::message(true, "ok"))
-            },
+            Counting(&mut calls),
         )
         .await;
         assert_eq!(calls, 16, "{}", result.message);

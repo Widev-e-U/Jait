@@ -1,5 +1,5 @@
 //! Stored team handoff permissions used by thread admission and settings.
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -105,6 +105,101 @@ impl ThreadHandoff {
 
 /// Loads permissions for the owning room only. Across grants, any restriction stays in force.
 /// The newest grant supplies the consent session. Only running legacy deliveries without a
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PersonaBinding {
+    pub agent: String,
+    pub delivery: String,
+    pub thread: bool,
+}
+
+impl PersonaBinding {
+    /// A consent response cannot authorize a different grant, profile or thread.
+    pub(crate) fn current(
+        &self,
+        db: &Connection,
+        owner: &str,
+        session: &str,
+        admitted: Option<&ThreadHandoff>,
+    ) -> rusqlite::Result<bool> {
+        if crate::services::agent_control::AgentControlService::new(db, &String::new)
+            .is_halted(owner)?
+        {
+            return Ok(false);
+        }
+        if self.thread {
+            if !db.query_row("SELECT EXISTS(SELECT 1 FROM agent_threads WHERE user_id=?1 AND id=?2 AND session_id=?3 AND persona_agent_id=?4)",params![owner,self.delivery,session,self.agent],|r|r.get::<_,bool>(0))? { return Ok(false); }
+        } else if self.delivery != session {
+            return Ok(false);
+        }
+        let raw: Option<String> = db
+            .query_row(
+                "SELECT data FROM persona_agents WHERE user_id=?1 AND id=?2",
+                params![owner, self.agent],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else { return Ok(false) };
+        if serde_json::from_str::<Value>(&raw).map_err(invalid_message)?["paused"] == true {
+            return Ok(false);
+        }
+        let grant = for_thread(db, owner, &self.delivery)?;
+        Ok(restrict_profile(db, owner, &self.agent, session, grant)?.as_ref() == admitted)
+    }
+}
+
+pub(crate) fn profile_tools(profile: &Value) -> Option<Vec<String>> {
+    let list = profile["allowedTools"]
+        .as_array()
+        .filter(|v| !v.is_empty())?;
+    let mut tools = Vec::new();
+    for name in list.iter().filter_map(Value::as_str).chain([
+        "team.chat",
+        "todo",
+        "tools.search",
+        "jait.catalog",
+    ]) {
+        if !tools.iter().any(|tool| tool == name) {
+            tools.push(name.to_owned());
+        }
+    }
+    Some(tools)
+}
+
+/// Combine a saved profile's current ceiling with prior grants. Never replace the
+/// originating consent session. A missing bound profile cannot grant any tools.
+pub(crate) fn restrict_profile(
+    db: &Connection,
+    owner: &str,
+    agent: &str,
+    session: &str,
+    mut grant: Option<ThreadHandoff>,
+) -> rusqlite::Result<Option<ThreadHandoff>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT data FROM persona_agents WHERE user_id=?1 AND id=?2",
+            params![owner, agent],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let tools = match raw {
+        Some(raw) => profile_tools(&serde_json::from_str(&raw).map_err(invalid_message)?),
+        None => Some(Vec::new()),
+    };
+    if let Some(tools) = tools {
+        let limit = ThreadHandoff {
+            runtime_mode: RuntimeMode::Supervised,
+            allowed_tools: Some(tools),
+            consent_session_id: session.to_owned(),
+        };
+        if let Some(current) = &mut grant {
+            current.restrict_with(limit)
+        } else {
+            grant = Some(limit)
+        }
+    }
+    Ok(grant)
+}
+
 /// recorded grant imply supervision.
 pub(crate) fn for_thread(
     db: &Connection,

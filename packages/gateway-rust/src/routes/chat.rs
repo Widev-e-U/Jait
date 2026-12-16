@@ -318,6 +318,7 @@ pub struct ChatRoutes {
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
     pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
+    pub(crate) paired_mcp: Option<crate::providers::paired_mcp::Grants>,
 }
 impl ChatRoutes {
     pub(crate) fn wake_loop(&self, session: &str) {
@@ -461,6 +462,7 @@ impl ChatRoutes {
             consent: None,
             consent_claim: None,
             ws_hub: None,
+            paired_mcp: None,
         })
     }
     pub(crate) fn with_ws_hub(
@@ -3113,6 +3115,24 @@ impl RemoteThreadBinding {
         .map(Option::flatten)
     }
 
+    fn may_clean_up_start(
+        &self,
+        db: &rusqlite::Connection,
+        started_at: &str,
+        activity_id: &str,
+    ) -> rusqlite::Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
+        // Never stop a handle reclaimed by another turn, thread or recovery record.
+        let (bound, recovering): (i64, bool) = tx.query_row(
+            "SELECT (SELECT COUNT(*) FROM agent_threads WHERE execution_node_id=?1 AND provider_session_id=?2),
+                    EXISTS(SELECT 1 FROM thread_recovery AS recovery JOIN agent_threads AS thread ON thread.id=recovery.thread_id
+                           WHERE thread.execution_node_id=?1 AND recovery.stale_provider_session_id=?2)",
+            rusqlite::params![self.node,self.provider_session], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        Ok(!recovering
+            && (bound == 0
+                || (bound == 1 && self.turn_is_current(&tx, started_at, activity_id)?)))
+    }
+
     fn turn_is_current(
         &self,
         db: &rusqlite::Connection,
@@ -3203,10 +3223,64 @@ async fn complete_acknowledged_remote_turn(
     Ok(())
 }
 
+struct RemoteStart {
+    previous_status: String,
+    previous_session: Option<String>,
+    provider: String,
+    grants: crate::providers::paired_mcp::Grants,
+}
+
+impl RemoteStart {
+    fn prepare(
+        &self,
+        db: &rusqlite::Connection,
+        binding: &RemoteThreadBinding,
+    ) -> rusqlite::Result<Option<(crate::providers::paired_mcp::Lease, Value)>> {
+        use rusqlite::OptionalExtension;
+        let Some(chat) = binding.chat_session.as_deref() else {
+            return Ok(None);
+        };
+        let Some(scope) = crate::runtime::tools_mount::paired_mcp_scope(
+            db,
+            &binding.owner,
+            &binding.thread_id,
+            chat,
+            &binding.node,
+            &binding.provider_session,
+        )?
+        else {
+            return Ok(None);
+        };
+        // Read execution options from the owned row in the admission transaction.
+        let Some(kind) = crate::providers::paired_mcp::provider_type(&self.provider) else {
+            return Ok(None);
+        };
+        let params = db.query_row(
+            "SELECT model, reasoning_effort, runtime_mode FROM agent_threads
+             WHERE id=?1 AND user_id=?2 AND session_id=?3 AND execution_node_id=?4
+               AND provider_session_id IS ?5 AND status=?6 AND provider_id=?7 AND working_directory=?8",
+            rusqlite::params![binding.thread_id,binding.owner,chat,binding.node,self.previous_session,self.previous_status,self.provider,scope.project_root],
+            |row| {
+                let mut params=json!({"providerId":self.provider,"providerType":kind,"workingDirectory":scope.project_root,
+                    "mode":if row.get::<_,Option<String>>(2)?.as_deref()==Some("full-access") {"full-access"} else {"supervised"}});
+                for (i,key) in ["model","reasoningEffort"].iter().enumerate() {
+                    if let Some(value) = row.get::<_,Option<String>>(i)? {params[*key]=json!(value);}
+                }
+                Ok(params)
+            }).optional()?;
+        Ok(params.map(|mut params| {
+            let lease = self.grants.issue(scope);
+            params["mcpServers"] = json!(lease.servers());
+            (lease, params)
+        }))
+    }
+}
+
 async fn send_bound_remote_thread(
     state: ChatRoutes,
     hub: Arc<crate::ws::WsHub>,
     binding: RemoteThreadBinding,
+    startup: Option<RemoteStart>,
     params: Value,
     (kind, summary, payload): (&'static str, String, Value),
 ) -> Response {
@@ -3230,11 +3304,19 @@ async fn send_bound_remote_thread(
         if control.halted {
             return Ok::<_, DbError>(Err(response(409, json!(agent_control::agent_halted_body(&control, Some("send-message"))))));
         }
-        match lookup.current_status(&tx)?.as_deref() {
-            Some("running") => return Ok(Err(response(409, json!({"error":"A turn is already in progress"})))),
-            None => return Ok(Err(response(409, json!({"error":"Thread session changed before sending"})))),
-            _ => {}
-        }
+        let prepared = if let Some(start) = startup {
+            let Some(prepared) = start.prepare(&tx, &lookup)? else {
+                return Ok(Err(response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}))));
+            };
+            Some(prepared)
+        } else {
+            match lookup.current_status(&tx)?.as_deref() {
+                Some("running") => return Ok(Err(response(409, json!({"error":"A turn is already in progress"})))),
+                None => return Ok(Err(response(409, json!({"error":"Thread session changed before sending"})))),
+                _ => {}
+            }
+            None
+        };
         if team_handoff_authority::for_thread(&tx, &lookup.owner, &lookup.thread_id)?.is_some() {
             return Ok(Err(response(403, json!({"error":"The active thread cannot enforce this team handoff's permissions."}))));
         }
@@ -3251,9 +3333,9 @@ async fn send_bound_remote_thread(
         thread_recovery::mark_running(&tx, &lookup.thread_id, &lookup.provider_session, &started_at)?;
         let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
         tx.commit()?;
-        Ok(Ok((started_at, activity, status)))
+        Ok(Ok((started_at, activity, status, prepared)))
     }).await;
-    let (started_at, activity, status) = match admission {
+    let (started_at, activity, status, prepared) = match admission {
         Ok(Ok(admission)) => admission,
         Ok(Err(response)) => return response,
         Err(_) => return auth::internal_error(),
@@ -3304,16 +3386,100 @@ async fn send_bound_remote_thread(
             })
         })
     };
-    let failure = match hub
-        .request_bound_provider_turn(
-            &binding.owner,
-            &binding.node,
-            &binding.provider_session,
-            params,
-            dispatch_check,
-        )
-        .await
-    {
+    let mut dispatch_check: crate::ws::ProviderDispatchCheck = dispatch_check;
+    let run_turn = async {
+        let mut lease = None;
+        if let Some((pending, options)) = prepared {
+            let grant = pending.grant().ok_or(FilesystemRequestError::Unavailable)?;
+            let check = dispatch_check.clone();
+            let auth = state.auth.clone();
+            let provider_hub = hub.clone();
+            let authorized: crate::ws::ProviderDispatchCheck = Arc::new(move || {
+                let (auth, grant, check) = (auth.clone(), grant.clone(), check.clone());
+                let provider_hub = provider_hub.clone();
+                Box::pin(async move {
+                    check().await
+                        && crate::providers::paired_mcp::provider_type(&grant.scope.provider_id)
+                            .is_some_and(|kind| {
+                                provider_hub.has_paired_provider(&grant.scope.node, kind)
+                            })
+                        && crate::runtime::tools_mount::paired_mcp_grant_is_current(&auth, &grant)
+                            .await
+                            .unwrap_or(false)
+                })
+            });
+            // Never forward a device's startup error containing echoed credentials.
+            let socket = hub
+                .request_bound_provider_start(
+                    &binding.owner,
+                    &binding.node,
+                    &binding.provider_session,
+                    options,
+                    authorized.clone(),
+                )
+                .await
+                .map_err(|e| match e {
+                    FilesystemRequestError::Remote(_) => {
+                        FilesystemRequestError::Remote("Provider startup failed".into())
+                    }
+                    other => other,
+                })?;
+            dispatch_check = crate::ws::WsHub::check_provider_socket(authorized, socket.clone());
+            if !dispatch_check().await {
+                drop(pending);
+                let cleanup: crate::ws::ProviderDispatchCheck = Arc::new({
+                    let (auth, binding, at, id) = (
+                        state.auth.clone(),
+                        binding.clone(),
+                        started_at.clone(),
+                        activity_id.clone(),
+                    );
+                    move || {
+                        let (auth, binding, at, id) =
+                            (auth.clone(), binding.clone(), at.clone(), id.clone());
+                        Box::pin(async move {
+                            auth.with_database(move |db| {
+                                Ok(binding.may_clean_up_start(db, &at, &id)?)
+                            })
+                            .await
+                            .unwrap_or(false)
+                        })
+                    }
+                });
+                let check = crate::ws::WsHub::check_provider_socket(cleanup, socket);
+                if hub
+                    .request_bound_provider_stop(
+                        &binding.owner,
+                        &binding.node,
+                        &binding.provider_session,
+                        check,
+                    )
+                    .await
+                    .is_err()
+                {
+                    eprintln!("Could not clean up late paired provider startup");
+                }
+                return Err(FilesystemRequestError::Unavailable);
+            }
+            lease = Some(pending);
+        }
+        let result = hub
+            .request_bound_provider_turn(
+                &binding.owner,
+                &binding.node,
+                &binding.provider_session,
+                params,
+                dispatch_check,
+            )
+            .await?;
+        if let Some(pending) = lease
+            && !pending.commit_session()
+        {
+            return Err(FilesystemRequestError::Unavailable);
+        }
+        Ok(result)
+    };
+    let failure = match run_turn.await {
         Ok(result) => {
             if result["completed"] == true
                 && complete_acknowledged_remote_turn(
@@ -3582,14 +3748,17 @@ async fn admit_thread_turn(
         return *error;
     }
     if selection_changed && remote_node.is_some() {
-        // Switching providers retires the paired provider session. This
-        // gateway cannot open a new paired provider session yet, so refuse
-        // without mutating -- the same 503 as a paired start.
+        // Startup currently accepts the stored selection only. Refuse a switch
+        // before retiring any existing provider session.
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
-    let needs_remote_start =
-        remote_node.is_some() && matches!(action, ThreadAction::Start | ThreadAction::Resume);
-    if needs_remote_start || (remote_node.is_none() && repository_device.is_some()) {
+    let needs_remote_start = matches!(action, ThreadAction::Start | ThreadAction::Resume)
+        || (action == ThreadAction::Send
+            && status == "completed"
+            && provider_session_id
+                .as_deref()
+                .is_none_or(|id| !valid_session(id)));
+    if remote_node.is_none() && repository_device.is_some() {
         // Startup needs a freshly authorized provider session and scoped MCP binding.
         // An existing provider handle or a gateway chat ID cannot stand in for it.
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
@@ -3602,15 +3771,40 @@ async fn admit_thread_turn(
                 json!({"error":"CONFLICT","details":"No running thread session to steer"}),
             );
         }
-        let Some(remote_session) = provider_session_id.as_deref().filter(|s| valid_session(s))
-        else {
+        let mut startup = None;
+        let fresh;
+        let remote_session = if needs_remote_start {
+            let (Some(grants), Some(provider)) =
+                (state.paired_mcp.clone(), effective_provider.as_deref())
+            else {
+                return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+            };
+            if restart.is_some()
+                || start_guard.is_some()
+                || repository_device
+                    .as_deref()
+                    .is_some_and(|device| device != node)
+                || !session_id.as_deref().is_some_and(valid_session)
+            {
+                return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+            }
+            startup = Some(RemoteStart {
+                previous_status: status.clone(),
+                previous_session: provider_session_id.clone(),
+                provider: provider.to_owned(),
+                grants,
+            });
+            fresh = crate::db::identifiers::uuidv7().to_string();
+            Some(fresh.as_str())
+        } else {
+            provider_session_id.as_deref().filter(|s| valid_session(s))
+        };
+        let Some(remote_session) = remote_session else {
             return match action {
                 ThreadAction::Send if status != "completed" => response(
                     409,
                     json!({"error":"Thread has no active session — use /start instead"}),
                 ),
-                // The reference restarts completed threads via /start. This
-                // gateway cannot open a new paired provider session yet.
                 _ => response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"})),
             };
         };
@@ -3619,6 +3813,12 @@ async fn admit_thread_turn(
             .as_ref()
             .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
         {
+            if let Some(start) = &startup
+                && !crate::providers::paired_mcp::provider_type(&start.provider)
+                    .is_some_and(|kind| hub.has_paired_provider(node, kind))
+            {
+                return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+            }
             let mut params = json!({
                 "threadId": id,
                 "sessionId": remote_session,
@@ -3641,7 +3841,7 @@ async fn admit_thread_turn(
             let activity = thread_message_activity(&body, &message);
             // The caller can disconnect while the paired provider is still processing the turn.
             return tokio::spawn(send_bound_remote_thread(
-                state, hub, binding, params, activity,
+                state, hub, binding, startup, params, activity,
             ))
             .await
             .unwrap_or_else(|_| auth::internal_error());

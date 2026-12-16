@@ -34,9 +34,10 @@ fn fixture() -> Connection {
 }
 
 fn replay(db: &Connection) -> Vec<Value> {
-    let mut history = Vec::new();
+    let mut history = crate::runtime::chat_turn::TurnHistory::new(Vec::new());
     load(db, "u", "s", &mut history).unwrap();
     let messages = history
+        .messages
         .iter()
         .map(TurnEvent::to_message)
         .collect::<Vec<_>>();

@@ -147,12 +147,13 @@ fn ledger_config() -> TurnConfig {
     let mut c = config();
     c.tools.extend(
         ["todo", "terminal.run", "terminal.execution"].map(|name| TurnTool {
+            compatibility_only: false,
             name: name.into(),
             description: name.into(),
             parameters: json!({"type":"object"}),
         }),
     );
-    c.max_rounds = 6;
+    c.rounds = TurnRounds::Bounded(6);
     c
 }
 
@@ -183,7 +184,7 @@ async fn work_ledger_coordinator_defers_text_and_does_not_repeat_a_yielded_comma
         persistence: &store,
     }
     .run_with_skill_card(
-        vec![],
+        TurnHistory::new(vec![]),
         TurnEvent::User {
             content: "check".into(),
         },
