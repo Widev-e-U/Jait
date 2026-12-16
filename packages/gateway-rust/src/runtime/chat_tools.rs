@@ -425,6 +425,7 @@ pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
             .unwrap_or_default()
             .into(),
         parameters: definition["parameters"].clone(),
+        compatibility_only: false,
     }
 }
 
@@ -502,9 +503,15 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(cfg!(unix).then(|| crate::tools::terminal_execution::metadata().clone()))
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
-    .chain(super::browser_tools::definitions())
     .chain(super::query_tools::definitions())
     .chain(cfg!(unix).then(|| crate::tools::core_search::metadata().clone()))
+    .chain(super::floorplan_tools::definitions())
+    .chain(
+        crate::tools::homeassistant_tools::definitions()
+            .iter()
+            .cloned(),
+    )
+    .chain(super::browser_tools::public_definitions())
     .chain(super::chat_attachments::definitions())
     .collect())
 }
@@ -711,8 +718,10 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
+    pub homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
     pub query_tools: Option<super::query_tools::QueryTools>,
+    pub floorplan: Option<Arc<crate::services::floorplan::FloorplanService>>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
@@ -1021,6 +1030,24 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
                 )
             }),
     );
+    let profile =
+        crate::security::tool_profiles::get_profile("coding").expect("reviewed coding profile");
+    permissions.extend(
+        [
+            "plan.run.list",
+            "plan.run.status",
+            "plan.run.attempts",
+            "plan.run.integration",
+            "plan.template.list",
+        ]
+        .into_iter()
+        .map(|name| {
+            profile
+                .get(name)
+                .expect("reviewed plan read permission")
+                .snapshot()
+        }),
+    );
     permissions.extend(calendar_definitions().iter().filter_map(|definition| {
         let name = definition["name"].as_str()?;
         Some(permission(
@@ -1142,7 +1169,9 @@ pub(crate) fn project_tools_with_terminals(
         calendar,
         browser_tools,
         query_tools,
+        floorplan,
         team_tools,
+        homeassistant,
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
@@ -1226,16 +1255,31 @@ pub(crate) fn project_tools_with_terminals(
         consent_session: consent_session_id.clone(),
         supervised: supervised_team_handoff,
     };
-    if browser_tools.is_some() {
+    if floorplan.is_some() {
         turn_tools.extend(
-            super::browser_tools::definitions()
+            super::floorplan_tools::definitions()
                 .iter()
-                .map(|def| turn_tool(def, "")),
+                .map(|definition| turn_tool(definition, "")),
         );
+    }
+    if let Some(tools) = &browser_tools {
+        turn_tools.extend(tools.registered_definitions().into_iter().map(
+            |(definition, compatibility_only)| TurnTool {
+                compatibility_only,
+                ..turn_tool(&definition, "")
+            },
+        ));
     }
     if calendar.is_some() {
         turn_tools.extend(
             calendar_definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
+    if homeassistant.is_some() {
+        turn_tools.extend(
+            crate::tools::homeassistant_tools::definitions()
                 .iter()
                 .map(|definition| turn_tool(definition, "")),
         );
@@ -1674,17 +1718,53 @@ pub(crate) fn project_tools_with_terminals(
                         }),
                     );
                 }
-                if let Some(browser_tools) = browser_tools {
-                    for definition in super::browser_tools::definitions() {
-                        let tools=browser_tools.clone();
-                        registry.register(definition, Rc::new(move |definition,input,ctx| {
-                            let tools=tools.clone();
-                            let name=definition["name"].as_str().unwrap_or_default();
-                            let value=input.value();
+                if let Some(floorplan) = floorplan {
+                    for definition in super::floorplan_tools::definitions() {
+                        let floorplan = floorplan.clone();
+                        registry.register(definition, Rc::new(move |definition, input, ctx| {
+                            let floorplan = floorplan.clone();
+                            let name = definition["name"].as_str().unwrap_or_default();
+                            let input = input.value();
                             Box::pin(async move {
-                                Ok(rendered_result(tools.execute(name,value,ctx.capabilities.execution()).await))
+                                let result = super::floorplan_tools::execute(&floorplan, name, &input, ctx.capabilities.execution()).await;
+                                Ok(rendered_result(result))
                             })
                         }));
+                    }
+                }
+                if let Some(browser_tools) = browser_tools {
+                    for (definition, compatibility_only) in browser_tools.registered_definitions() {
+                        let tools = browser_tools.clone();
+                        let execute: ExecutePort<RegistryAuthority> = Rc::new(move |definition, input, ctx| {
+                            let tools = tools.clone();
+                            let name = definition["name"].as_str().unwrap_or_default();
+                            let value = input.value();
+                            Box::pin(async move {
+                                Ok(rendered_result(tools.execute(name, value, ctx.capabilities.execution()).await))
+                            })
+                        });
+                        if compatibility_only {
+                            registry.register_compatibility(definition, execute);
+                        } else {
+                            registry.register(definition, execute);
+                        }
+                    }
+                }
+                if let Some(homeassistant) = homeassistant {
+                    for definition in crate::tools::homeassistant_tools::definitions() {
+                        let tools = homeassistant.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let tools = tools.clone();
+                                let name = definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let execution = ctx.capabilities.execution().clone();
+                                Box::pin(async move {
+                                    Ok(rendered_result(tools.execute(&name, &input, &execution).await))
+                                })
+                            }),
+                        );
                     }
                 }
                 if let Some(calendar) = calendar {

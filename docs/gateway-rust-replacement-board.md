@@ -75,11 +75,16 @@ on this reference (`01a279de-4374-76f7-a140-2af9ab24de8b`).
 [TypeScript workflow tests](../packages/gateway/src/services/browser-workflows.test.ts).
 
 The TypeScript checkpoint query bounds model replay from the first retained
-message. The Rust journal counts the full session against its admission caps.
-Long chats can therefore hit the journal limit before replaying a short retained
-history. Long-chat admission and recovery across a stored checkpoint remain open.
+message. Rust loads owner-scoped checkpoints from imported Node history. It
+also recognizes a checkpoint anchored to a native user message for gateway-owned
+model calls. The turn validates the full replay history and reserves earlier
+tool IDs before reducing the provider request. External provider sessions use
+their recovery history. Native admission and UI projection still count the full
+journal against their storage limits. Generating new summaries and continuing
+past those limits remain open.
 [Reference checkpoint replay](../packages/gateway/src/routes/chat.ts#L3837) ·
-[Rust journal bounds](../packages/gateway-rust/src/runtime/chat_store.rs).
+[Rust journal bounds and replay](../packages/gateway-rust/src/runtime/chat_store.rs) ·
+[Rust model history validation](../packages/gateway-rust/src/runtime/chat_turn.rs).
 
 ### Integration reconciliation — 2026-12-10
 
@@ -641,6 +646,43 @@ serially on that snapshot (`01a25a35-cc31-7d91-ab15-ac538eb59ff4`). Two cases
 timed out at account registration in the parallel run
 (`01a25a30-4724-7b1c-a033-45208e60e5f6`).
 
+Drafting a plan validates dependency order, authored resource claims, worker
+and tool choices, and verification checks. It saves the draft to an owned
+repository with every task proposed and publishes the Plan view event to that
+owner. Draft validation rejects NUL bytes in command gates, consistent with the
+native process admission check. The draft keeps the authored worker and gate
+fields for the owner to review. Executor support for those fields is tracked
+separately.
+[TypeScript draft contract](../packages/gateway/src/tools/plan-tools.test.ts) ·
+[Native run parser](../packages/gateway-rust/src/services/plan_runs.rs) ·
+[Rust composed fixture](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
+The native text worker retains the task's explicit Jait backend and model in
+its durable run definition. A check-only task runs its gates under the same
+attempt admission and cancellation controls. JSON gates validate bounded files
+against the workflow schema from the owned repository. The native gate uses
+scoped file handles on Linux and Windows, so the file must meet the existing
+regular, single-link file checks at open time. Command gates keep their separate
+consent step. The composed fixtures cover an explicit model override and
+check-only artifact and JSON gates in a gateway with no model credentials.
+[TypeScript worker selection](../packages/gateway/src/services/orchestration/in-process-agent.ts) ·
+[TypeScript check-only worker](../packages/gateway/src/services/orchestration/orchestrator.ts) ·
+[TypeScript file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts) ·
+[Rust scoped files](../packages/gateway-rust/src/security/scoped_file.rs) ·
+[Rust composed fixtures](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
+Plan apply and cleanup share the owner, local checkout, and finished-run checks
+across HTTP and chat tools. The web Plan panel reads the worktree paths in
+`cleanup.kept` after apply and `kept` after cleanup. Rust returns these lists and
+the updated target commit as `head`. Cleanup confines removal to the run's
+managed worktrees and uses Git's non-forced branch deletion. Git can retain a
+branch whose configured upstream still needs its commits. The composed fixture
+covers dirty worktrees, an existing merge, a foreign owner, and deletion of a
+task branch only after the review branch contains it.
+[Plan panel caller](../apps/web/src/components/automation/PlanRunPanel.tsx) ·
+[TypeScript apply and cleanup](../packages/gateway/src/services/orchestration/workspace.ts) ·
+[Rust composed fixture](../packages/gateway-rust/tests/binary_plans_routes.rs).
+
 The [reference verifier dispatcher](../packages/gateway/src/services/orchestration/command-verifier.ts)
 routes command, file and review checks separately. The
 [file verifier](../packages/gateway/src/services/orchestration/artifact-verifier.ts)
@@ -739,14 +781,38 @@ belongs to the current project after approval.
 [Model result serializer](../packages/gateway/src/tools/model-result.ts#L66) ·
 [Native registry bridge](../packages/gateway-rust/src/runtime/chat_tools.rs).
 
-The query API runs a generated script from the map directory. The graph lookup
-functions already live in a gateway-owned skill asset. The agent tool needs to
-use those trusted functions with the owned project's graph as data. This keeps
-the lookup within the authorization for a read operation. Scan and build need
-the same project scope for their inputs and outputs. The governed ledger keeps
-all four tools pending until the composed paths have current evidence.
-[Query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+The TypeScript query service launches the generated command in the map directory.
+The Rust map lookup uses the bundled query code with `graph.json` opened through
+a file handle scoped to the selected root. The generated viewer command reads
+its adjacent graph. A differential run matched overview, find, show, path and
+unknown-item output (`01a27a5c-648e-755a-a999-9d2c173c6a88`). Rust exposes
+`floorplan.query` and `floorplan.status` through the interactive tool
+dispatcher. An explicit `projectRoot` must resolve to the chat's authorized
+local root. Status opens the scan, architecture, graph, and index beneath
+that root. The direct responses include `projectRoot` and status returns the
+same map metadata as the HTTP status route. Model results carry the message.
+The binary fixture exercises both tools and denial of a root outside the
+chat's scope. Scan and build still need scoped inputs and outputs. All four
+tools remain pending in the governed ledger.
+[Reference query service](../packages/gateway/src/services/floorplan.ts#L358) ·
+[Native map service](../packages/gateway-rust/src/services/floorplan.rs) ·
 [Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
+
+## Preview tools
+
+The TypeScript registry exposes `browser.close`, `browser.restart`, and
+`browser.logs` for discovery. The older `preview.*` calls are compatibility
+entries. Rust mounts these names on the owner-checked Preview service. The
+`browser.inspect` compatibility call uses the same handler and navigation
+permission checks as `browser.open`. Starting or restarting a project command
+passes through the launch authority for the
+selected root, command, and loopback target. Browser data requires a continuous
+sharing grant. The tool updates the owner's session panel state for reconnect.
+The standalone fixture covers lookup, launch approval, panel replay, sharing,
+logs, and close.
+[TypeScript registry](../packages/gateway/src/tools/index.ts#L736) ·
+[Preview tool adapter](../packages/gateway-rust/src/runtime/preview_chat.rs) ·
+[Standalone fixture](../packages/gateway-rust/tests/binary_tool_policy.rs).
 
 ## Preview subscription replay
 

@@ -494,6 +494,7 @@ mod homeassistant_tools {
                 "homeassistant.states",
                 "homeassistant.call_service",
                 "homeassistant.services",
+                "homeassistant.assist",
             ]
         );
     }
@@ -508,6 +509,8 @@ mod homeassistant_tools {
         );
         assert_eq!(prop_keys(&md[0]), vec!["entity_id"]);
         assert_eq!(prop_keys(&md[2]), vec!["domain"]);
+        assert_eq!(required(&md[3]), vec!["text"]);
+        assert_eq!(prop_keys(&md[3]), vec!["language", "text"]);
         assert!(required(&md[0]).is_empty());
         assert!(required(&md[2]).is_empty());
     }
@@ -542,6 +545,6 @@ mod homeassistant_tools {
                 "{name} needs a real description"
             );
         }
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), 4);
     }
 }

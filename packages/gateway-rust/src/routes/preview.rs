@@ -40,6 +40,12 @@ pub enum PreviewOperation {
     Inspect {
         selector: Option<String>,
     },
+    #[cfg(unix)]
+    ToolSession,
+    #[cfg(unix)]
+    ToolInspect {
+        screenshot: bool,
+    },
     Start {
         project_root: Option<String>,
         target: Option<String>,
@@ -89,6 +95,15 @@ pub enum PreviewFailure {
     Unavailable,
     Failed,
 }
+#[cfg(unix)]
+pub(crate) fn redact_tool_capture(session: &mut Value) {
+    if let Some(fields) = session.as_object_mut() {
+        fields.remove("title");
+        fields.insert("browserEvents".into(), json!([]));
+        fields.insert("metrics".into(), Value::Null);
+    }
+}
+
 pub type PreviewPort = Arc<
     dyn Fn(
             PreviewCall,
@@ -175,6 +190,40 @@ impl PreviewRoutes {
         })
         .await
         .ok()?
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn call_from_tool(
+        &self,
+        call: PreviewCall,
+        turn_cancel: ProcessCancellation,
+    ) -> Result<PreviewReply, PreviewFailure> {
+        if !self
+            .owned(call.owner_id.clone(), call.session_id.clone())
+            .await
+            .map_err(|_| PreviewFailure::Failed)?
+        {
+            return Err(PreviewFailure::Unavailable);
+        }
+        let port = self.port.as_ref().ok_or(PreviewFailure::Unavailable)?;
+        let _permit = self
+            .permits
+            .try_acquire()
+            .map_err(|_| PreviewFailure::Unavailable)?;
+        let redact_sample = matches!(
+            call.operation,
+            PreviewOperation::Start { .. } | PreviewOperation::Restart
+        );
+        let cancel = PreviewCancellation(ProcessCancellation::default());
+        let mut reply = tokio::select! {
+            biased;
+            () = turn_cancel.wait_cancelled() => return Err(PreviewFailure::Failed),
+            reply = port(call, cancel.0.clone()) => reply?,
+        };
+        if redact_sample && let PreviewReply::Value(session) = &mut reply {
+            redact_tool_capture(session);
+        }
+        Ok(reply)
     }
 
     async fn invoke(&self, call: PreviewCall) -> Response {

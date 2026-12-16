@@ -7,6 +7,7 @@ pub(crate) mod plan;
 
 pub mod user_ask;
 
+pub mod request_context;
 pub mod swarm_mailbox;
 pub mod token_estimator;
 pub(crate) mod tool_schema_depth;

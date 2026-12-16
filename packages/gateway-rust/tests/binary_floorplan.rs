@@ -595,3 +595,143 @@ async fn floorplan_events_stream_starts_with_ready() {
     let text = String::from_utf8_lossy(&first);
     assert!(text.contains("event: ready"), "{text}");
 }
+
+#[tokio::test]
+async fn floorplan_lookup_uses_the_authorized_session_root() {
+    let gateway = Gateway::start_configured(|_, command| {
+        command.env("PATH", std::env::var_os("PATH").unwrap());
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("project");
+    let map = project.join("floorplan");
+    std::fs::create_dir_all(map.join(".cache")).unwrap();
+    std::fs::write(map.join(".cache/scan.json"), r#"{"files":[{}]}"#).unwrap();
+    std::fs::write(map.join("architecture.json"), r#"{"title":"Session map"}"#).unwrap();
+    std::fs::write(map.join("index.html"), "<html>Map fixture</html>").unwrap();
+    let graph = json!({
+        "project": {"name": "Session map"},
+        "generatedAt": "2026-01-02T03:04:05.000Z",
+        "nodes": [{"id": "gateway", "label": "Gateway", "kind": "subsystem"}],
+        "files": [],
+        "links": []
+    });
+    std::fs::write(map.join("graph.json"), graph.to_string()).unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let project_record: Value = client
+        .post(url("projects"))
+        .bearer_auth(&token)
+        .json(&json!({"title": "Floor plan", "nodeId": "gateway", "rootPath": project}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session: Value = client
+        .post(url("sessions"))
+        .bearer_auth(&token)
+        .json(&json!({"projectId": project_record["id"], "projectPath": project}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let execute = async |tool: &str, input: Value| {
+        let pending_url = url("consent/pending");
+        let request = client
+            .post(url("tools/execute"))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId": session["id"], "tool": tool, "input": input}));
+        let approve = async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let pending: Value = client
+                        .get(&pending_url)
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                        .unwrap()
+                        .error_for_status()
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(request) = pending["requests"].get(0) {
+                        assert_eq!(request["toolName"], tool);
+                        assert_eq!(request["sessionId"], session["id"]);
+                        let id = request["id"].as_str().unwrap();
+                        client
+                            .post(url(&format!("consent/{id}/approve")))
+                            .bearer_auth(&token)
+                            .json(&json!({}))
+                            .send()
+                            .await
+                            .unwrap()
+                            .error_for_status()
+                            .unwrap();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("Floor plan tool consent");
+        };
+        let (response, ()) = tokio::join!(request.send(), approve);
+        response
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let result = execute("floorplan.query", json!({"command":"overview"})).await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["projectRoot"], json!(project));
+    let overview: Value = serde_json::from_str(result["message"].as_str().unwrap()).unwrap();
+    assert_eq!(overview["project"], "Session map");
+    assert_eq!(overview["systems"][0]["id"], "n:gateway");
+
+    let status = execute("floorplan.status", json!({})).await;
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["projectRoot"], json!(project));
+    assert_eq!(status["message"], "Map built 2026-01-02T03:04:05.000Z.");
+    assert!(status.get("data").is_none());
+    let http_status: Value = client
+        .get(url(&format!("floorplan?{}", encode(&project))))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["status"], http_status);
+
+    let denied = execute(
+        "floorplan.query",
+        json!({"command":"overview", "projectRoot":gateway.directory}),
+    )
+    .await;
+    assert_eq!(
+        denied,
+        json!({
+            "ok": false,
+            "message": "Project root outside authorized scope",
+            "data": { "pageLinks": [{ "pageId": "chat", "title": "Chat", "href": "/" }] },
+        })
+    );
+}

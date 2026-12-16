@@ -34,6 +34,7 @@ pub mod channels_host;
 pub mod channels_mount;
 pub mod chat_acp;
 pub(crate) mod chat_attachments;
+mod chat_compaction;
 pub(crate) mod chat_completion;
 mod chat_history_import;
 #[cfg(target_os = "linux")]
@@ -46,6 +47,8 @@ pub mod chat_terminal;
 pub mod chat_tools;
 pub mod consent_mount;
 pub mod consent_ws;
+mod floorplan_tools;
+mod homeassistant;
 pub(crate) mod mail_tools;
 pub mod maintenance_mount;
 pub mod mobile_mount;
@@ -54,6 +57,8 @@ pub(crate) mod plan_integration;
 pub(crate) mod plan_tools;
 #[cfg(unix)]
 pub mod preview_authority;
+#[cfg(unix)]
+mod preview_chat;
 #[cfg(unix)]
 pub mod preview_docker;
 #[cfg(unix)]

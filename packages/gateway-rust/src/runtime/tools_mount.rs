@@ -55,6 +55,8 @@ pub(crate) struct InteractiveTools {
     pub messenger: Arc<MessengerBridge>,
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
+    pub floorplan: Arc<crate::services::floorplan::FloorplanService>,
+    pub homeassistant: Arc<super::homeassistant::HomeAssistant>,
     pub team_tools: super::team_chat_mount::TeamTools,
     pub chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 }
@@ -68,6 +70,8 @@ impl InteractiveTools {
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
             query_tools: Some(self.query_tools.clone()),
+            floorplan: Some(self.floorplan.clone()),
+            homeassistant: Some(self.homeassistant.clone()),
             team_tools: Some(self.team_tools.clone()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
@@ -103,13 +107,15 @@ const SCHEDULED_SESSION_NAME: &str = "Scheduled jobs";
 /// anything else fails the run. Consent, disabled tools and path confinement are unchanged.
 /// The application token stops these executions during shutdown; effect revocation keeps its
 /// separate per-effect token.
-pub fn scheduled_tool_executor(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scheduled_tool_executor(
     auth: AuthState,
     consent: ConsentManager,
     project_root: PathBuf,
     cancellation: ProcessCancellation,
     messenger: Arc<MessengerBridge>,
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
+    homeassistant: Option<Arc<super::homeassistant::HomeAssistant>>,
     chat_terminals: Option<super::chat_terminal::ChatTerminals>,
 ) -> crate::scheduler::service::ExecuteTool {
     std::sync::Arc::new(move |execution: Value| {
@@ -117,6 +123,7 @@ pub fn scheduled_tool_executor(
         let cancellation = cancellation.clone();
         let messenger = messenger.clone();
         let calendar = calendar.clone();
+        let homeassistant = homeassistant.clone();
         let chat_terminals = chat_terminals.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
@@ -232,6 +239,7 @@ pub fn scheduled_tool_executor(
                     decision_db: Some(auth.worker()),
                     messenger: Some(messenger),
                     calendar,
+                    homeassistant,
                     terminals: chat_terminals,
                     ..Default::default()
                 },
@@ -589,8 +597,25 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         .filter(|value| !value.is_null())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let dry_run = options.dry_run;
     match executor.execute(&tool, &input, &context, options).await {
-        Ok(result) => auth::response(200, serde_json::to_value(result).unwrap_or(Value::Null)),
+        Ok(result) => {
+            use super::floorplan_tools::{QUERY, STATUS, project_root_text};
+
+            let include_root = result.ok && !dry_run && matches!(tool.as_str(), QUERY | STATUS);
+            let mut response = serde_json::to_value(result).unwrap_or(Value::Null);
+            if include_root {
+                response["projectRoot"] = json!(project_root_text(&input, &context.project_root));
+                if tool == STATUS
+                    && let Some(status) = response
+                        .as_object_mut()
+                        .and_then(|object| object.remove("data"))
+                {
+                    response["status"] = status;
+                }
+            }
+            auth::response(200, response)
+        }
         Err(_) => auth::internal_error(),
     }
 }
@@ -619,6 +644,7 @@ mod scheduler_owner_tests {
             root.clone(),
             ProcessCancellation::default(),
             Arc::new(MessengerBridge::default()),
+            None,
             None,
             None,
         );

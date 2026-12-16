@@ -69,6 +69,10 @@ struct ConfiguredModel {
     prompt: String,
 }
 impl TurnProvider for ConfiguredModel {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        true
+    }
+
     fn stream<'a>(
         &'a self,
         mut body: Value,

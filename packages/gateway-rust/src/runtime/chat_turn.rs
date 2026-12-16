@@ -125,6 +125,16 @@ pub trait TurnPersistence: Send + Sync {
         self.check_capacity(0, 0, 0)
     }
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>>;
+
+    /// Checkpoints are disposable model context. Failure to cache a live
+    /// summary cannot fail a turn or permit a write to the message journal.
+    fn save_history_checkpoint(
+        &self,
+        _checkpoint: GeneratedCheckpoint,
+        _cancellation: ProcessCancellation,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 pub trait TurnProvider: Send + Sync {
     /// Remaining estimated input tokens after provider-specific instructions.
@@ -132,14 +142,43 @@ pub trait TurnProvider: Send + Sync {
     fn input_token_budget(&self) -> usize {
         usize::MAX
     }
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        false
+    }
+
+    fn compact_history<'a>(
+        &'a self,
+        _input: CompactionInput<'a>,
+        _cancellation: &'a ProcessCancellation,
+    ) -> Option<BoxFuture<'a, Option<GeneratedCheckpoint>>> {
+        None
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,
         cancellation: &'a ProcessCancellation,
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>>;
+
+    /// Native model routes can project each request to their context window.
+    /// CLI and paired providers own their context and receive the usual body.
+    fn stream_for_turn<'a>(
+        &'a self,
+        body: Value,
+        _current_prompt: usize,
+        _input_budget: f64,
+        cancellation: &'a ProcessCancellation,
+        sink: EventSink,
+    ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
+        self.stream(body, cancellation, sink)
+    }
 }
 impl TurnProvider for OpenAiHttp {
+    fn uses_saved_history_checkpoints(&self) -> bool {
+        true
+    }
+
     fn stream<'a>(
         &'a self,
         body: Value,
@@ -185,6 +224,8 @@ pub struct TurnTool {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// Existing clients can invoke the alias, while model discovery uses the public name.
+    pub compatibility_only: bool,
 }
 pub(super) const MAX_CHECKPOINT_INTERVAL: usize = 200;
 pub(super) const MAX_TOOL_CALLS_PER_ROUND: usize = 128;
@@ -268,6 +309,7 @@ pub enum TurnError {
         message: String,
     },
     ProviderStreamRetryExhausted,
+    ProviderContextLimit,
     /// The provider refused a setting the user chose. The text is fixed and safe to show.
     SettingRejected(&'static str),
     Persistence(String),
@@ -291,6 +333,48 @@ pub(super) struct TurnInputs<'a> {
     pub todos: &'a [Value],
 }
 
+pub struct TurnHistory<T> {
+    pub(crate) messages: Vec<T>,
+    pub(crate) prompts: Vec<(usize, String)>,
+    pub(crate) checkpoint: Option<ReplayCheckpoint>,
+    pub(crate) summarized_imported_prompts: u64,
+}
+
+impl<T> TurnHistory<T> {
+    pub(crate) fn new(messages: Vec<T>) -> Self {
+        Self {
+            messages,
+            prompts: Vec::new(),
+            checkpoint: None,
+            summarized_imported_prompts: 0,
+        }
+    }
+}
+
+pub(crate) struct ReplayCheckpoint {
+    pub(crate) first_retained: usize,
+    pub(crate) summary: String,
+    pub(crate) summarized_prompts: u64,
+}
+
+pub struct CompactionInput<'a> {
+    pub(crate) messages: &'a [Value],
+    pub(crate) tools: &'a [Value],
+    pub(crate) prompts: &'a [(usize, String)],
+    pub(crate) current_prompt: usize,
+    pub(crate) summarized_prompts: u64,
+    pub(crate) model: &'a str,
+}
+
+#[derive(Clone)]
+pub struct GeneratedCheckpoint {
+    pub(crate) first_retained: usize,
+    /// A missing ID means the current durably admitted user prompt is retained.
+    pub(crate) first_retained_id: Option<String>,
+    pub(crate) summary: String,
+    pub(crate) summarized_prompts: u64,
+}
+
 /// Callers must lease the authenticated session for the full turn. Independent
 /// coordinators must never concurrently append/execute against the same session.
 pub struct TurnCoordinator<'a> {
@@ -308,7 +392,7 @@ impl TurnCoordinator<'_> {
         sink: EventSink,
     ) -> Result<TurnOutcome, TurnError> {
         self.run_with_skill_card(
-            history,
+            TurnHistory::new(history),
             TurnEvent::User {
                 content: user_content,
             },
@@ -323,7 +407,7 @@ impl TurnCoordinator<'_> {
     /// model sees the notification while the chat only shows the notice line.
     pub(super) async fn run_with_skill_card(
         &self,
-        mut history: Vec<Value>,
+        history: TurnHistory<Value>,
         user: TurnEvent,
         context: &ToolExecutionContext,
         sink: EventSink,
@@ -343,10 +427,65 @@ impl TurnCoordinator<'_> {
         }
         let deadline = Instant::now() + self.config.timeout;
         check_cancelled(&context.cancellation)?;
+        let TurnHistory {
+            messages: mut history,
+            mut prompts,
+            checkpoint,
+            summarized_imported_prompts,
+        } = history;
+        let mut summarized_prompts = summarized_imported_prompts;
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
+        // Validate the full journal and remember its tool IDs before using a summary for the model.
+        if self.provider.uses_saved_history_checkpoints()
+            && let Some(ReplayCheckpoint {
+                first_retained,
+                summary,
+                summarized_prompts: saved_count,
+            }) = checkpoint
+            && first_retained < history.len()
+        {
+            let mut replay = vec![TurnEvent::HistoryCheckpoint { content: summary }.to_message()];
+            replay.extend_from_slice(&history[first_retained..]);
+            replay.push(user.to_message());
+            if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
+                replay.pop();
+                history = replay;
+                prompts.retain_mut(|(index, _)| {
+                    if *index < first_retained {
+                        return false;
+                    }
+                    *index = *index - first_retained + 1;
+                    true
+                });
+                summarized_prompts = saved_count;
+            }
+        }
+        let mut current_prompt = history.len();
+        let mut can_compact = !prompts.is_empty()
+            && matches!(
+                user,
+                TurnEvent::User { .. } | TurnEvent::UploadedUser { .. }
+            );
         let synthetic = matches!(&user, TurnEvent::SyntheticUser { .. }).then_some(history.len());
         let mut learned_budget = usize::MAX;
         self.persist(&mut history, user, deadline).await?;
+        let schemas: Vec<_> = if tools.is_empty() {
+            Vec::new()
+        } else {
+            self.config
+                .tools
+                .iter()
+                .filter(|tool| !tool.compatibility_only)
+                .map(|tool| {
+                    json!({"type": "function", "function": {
+                        "name": tool.name.replace('.', "_"),
+                        "description": tool.description,
+                        "parameters": tool_schema_depth::prune(&tool.parameters),
+                    }})
+                })
+                .collect()
+        };
+        let mut unreported_input_budget = f64::INFINITY;
         let mut total_calls = 0;
         let mut steering_head = None;
         let mut committed_content_length = 0;
@@ -398,6 +537,49 @@ impl TurnCoordinator<'_> {
                         .await?;
                 }
             }
+            let checkpoint = if can_compact {
+                let compaction = self.provider.compact_history(
+                    CompactionInput {
+                        messages: &history,
+                        tools: &schemas,
+                        prompts: &prompts,
+                        current_prompt,
+                        summarized_prompts,
+                        model: &self.config.model,
+                    },
+                    &context.cancellation,
+                );
+                if let Some(compaction) = compaction {
+                    can_compact = false;
+                    bounded(
+                        self.persistence.check_authority(),
+                        &context.cancellation,
+                        deadline,
+                    )
+                    .await?
+                    .map_err(TurnError::Persistence)?;
+                    bounded(compaction, &context.cancellation, deadline).await?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(checkpoint) = checkpoint {
+                let mut replay = vec![json!({"role":"system", "content":checkpoint.summary})];
+                replay.extend_from_slice(&history[checkpoint.first_retained..]);
+                if validate_turn_history(&replay, self.config.max_history_bytes).is_ok() {
+                    current_prompt = current_prompt - checkpoint.first_retained + 1;
+                    bounded(
+                        self.persistence
+                            .save_history_checkpoint(checkpoint, context.cancellation.clone()),
+                        &context.cancellation,
+                        deadline,
+                    )
+                    .await?;
+                    history = replay;
+                }
+            }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
             if schedule {
                 ledger.refresh(self.tools.execution_snapshots(context), round);
@@ -409,20 +591,8 @@ impl TurnCoordinator<'_> {
                     messages.insert(0, json!({"role":"system","content":text}));
                 }
             }
-            if !tools.is_empty() {
-                let schemas: Vec<_> = self
-                    .config
-                    .tools
-                    .iter()
-                    .map(|tool| {
-                        json!({"type": "function", "function": {
-                            "name": tool.name.replace('.', "_"),
-                            "description": tool.description,
-                            "parameters": tool_schema_depth::prune(&tool.parameters),
-                        }})
-                    })
-                    .collect();
-                body["tools"] = Value::Array(schemas);
+            if !schemas.is_empty() {
+                body["tools"] = json!(schemas);
             }
             let synthetic_index = synthetic.map(|i| {
                 i + body["messages"]
@@ -467,6 +637,8 @@ impl TurnCoordinator<'_> {
                 }
             }
             let mut attempt = 0;
+            let mut context_attempt = 0;
+            let mut input_budget = unreported_input_budget;
             let (result, partial, attempt_id) = loop {
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) =
@@ -479,12 +651,40 @@ impl TurnCoordinator<'_> {
                 .await?
                 .map_err(TurnError::Persistence)?;
                 let result = bounded(
-                    self.provider
-                        .stream(body.clone(), &context.cancellation, round_sink),
+                    self.provider.stream_for_turn(
+                        body.clone(),
+                        current_prompt,
+                        input_budget,
+                        &context.cancellation,
+                        round_sink,
+                    ),
                     &context.cancellation,
                     deadline,
                 )
                 .await;
+                if let Ok(Err(StreamFailure::ContextRejected {
+                    input_budget: smaller,
+                    reported_window,
+                    ..
+                })) = &result
+                    && context_attempt < 3
+                {
+                    // A rejected HTTP request emitted no model deltas and consumed
+                    // no tool round. The next attempt rechecks session authority.
+                    input_budget = input_budget.min(*smaller);
+                    if !reported_window {
+                        unreported_input_budget = input_budget;
+                    }
+                    context_attempt += 1;
+                    if context_attempt == 1 {
+                        let notice = json!({
+                            "type":"steering", "sessionId":context.session_id, "hidden":true,
+                            "message":"The model rejected the context size. Retrying with a smaller request…"
+                        });
+                        emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
+                    }
+                    continue;
+                }
                 let classification = match &result {
                     Ok(Err(StreamFailure::ContextTooLarge { reported_window }))
                         if reductions < 3 =>
@@ -587,9 +787,12 @@ impl TurnCoordinator<'_> {
                             TurnError::SettingRejected(request_context::TOO_LARGE)
                         }
                         Ok(Err(StreamFailure::Cancelled)) => TurnError::Cancelled,
-                        Ok(Err(StreamFailure::Http { status, message })) => {
-                            TurnError::ProviderHttp { status, message }
-                        }
+                        Ok(Err(
+                            StreamFailure::Http { status, message }
+                            | StreamFailure::ContextRejected {
+                                status, message, ..
+                            },
+                        )) => TurnError::ProviderHttp { status, message },
                         Ok(Err(StreamFailure::RetryableHttp {
                             status, message, ..
                         })) => TurnError::Provider(format!(
@@ -598,6 +801,7 @@ impl TurnCoordinator<'_> {
                         Ok(Err(StreamFailure::RetryableStream(_))) => {
                             TurnError::ProviderStreamRetryExhausted
                         }
+                        Ok(Err(StreamFailure::RequestTooLarge)) => TurnError::ProviderContextLimit,
                         Ok(Err(StreamFailure::Other(message))) => TurnError::Provider(message),
                         Ok(Err(StreamFailure::SettingRejected(message))) => {
                             TurnError::SettingRejected(message)
@@ -1200,6 +1404,10 @@ mod tests {
         }
     }
     impl TurnProvider for Provider {
+        fn uses_saved_history_checkpoints(&self) -> bool {
+            true
+        }
+
         fn stream<'a>(
             &'a self,
             body: Value,
@@ -1259,6 +1467,7 @@ mod tests {
             tools: vec![TurnTool {
                 name: "file.read".into(),
                 description: "Read authorized file".into(),
+                compatibility_only: false,
                 parameters: json!({"type":"object"}),
             }],
             rounds: TurnRounds::Bounded(4),
@@ -1695,12 +1904,80 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn saved_summary_keeps_older_tool_ids_reserved() {
+        let provider = Provider::new(vec![reply(vec![call("old", "file_read", "{}")])]);
+        let tools = Tools::new(ToolResult::message(true, "unused"));
+        let store = Store::default();
+        let summary = "[conversation-summary]\nPreserved task context.\n[/conversation-summary]";
+        let messages = vec![
+            TurnEvent::User {
+                content: "Earlier question".into(),
+            }
+            .to_message(),
+            TurnEvent::Assistant {
+                content: String::new(),
+                thinking: String::new(),
+                tool_calls: vec![call("old", "file_read", "{}")],
+            }
+            .to_message(),
+            TurnEvent::Tool {
+                tool_call_id: "old".into(),
+                name: "file.read".into(),
+                result: ToolResult::message(true, "Earlier answer"),
+            }
+            .to_message(),
+            TurnEvent::User {
+                content: "Keep this question".into(),
+            }
+            .to_message(),
+        ];
+        let coordinator = TurnCoordinator {
+            config: config(),
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        };
+        let result = coordinator
+            .run_with_skill_card(
+                TurnHistory {
+                    messages,
+                    checkpoint: Some(ReplayCheckpoint {
+                        first_retained: 3,
+                        summary: summary.into(),
+                        summarized_prompts: 1,
+                    }),
+                    ..TurnHistory::new(Vec::new())
+                },
+                TurnEvent::User {
+                    content: "Read again".into(),
+                },
+                &context(),
+                sink(),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(result.unwrap_err(), TurnError::InvalidToolCalls);
+        assert!(tools.calls.lock().unwrap().is_empty());
+        let request = &provider.requests.lock().unwrap()[0];
+        assert_eq!(
+            request["messages"],
+            json!([
+                {"role":"system", "content":summary},
+                {"role":"user", "content":"Keep this question"},
+                {"role":"user", "content":"Read again"},
+            ])
+        );
+    }
+
     #[test]
     fn ambiguous_tool_mapping_is_rejected() {
         let mut settings = config();
         settings.tools.push(TurnTool {
             name: "file_read".into(),
             description: "collision".into(),
+            compatibility_only: false,
             parameters: json!({}),
         });
         assert_eq!(

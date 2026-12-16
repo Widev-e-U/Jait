@@ -2,8 +2,13 @@
 //! Ownership is checked in every transaction, including after transfer/deletion.
 //! This log is separate from the production UI message/tool projection.
 use super::chat_events::{EventBus, client_stream_frame};
-use super::chat_projection::{has_briefings, has_fork_messages, require_native_history};
-use super::chat_turn::{TurnEvent, TurnPersistence};
+use super::chat_projection::{
+    has_briefings, has_fork_messages, projected_user_id, require_native_history,
+};
+use super::{
+    chat_history_import::{MAX_SUMMARIZED_PROMPTS, valid_summary},
+    chat_turn::{GeneratedCheckpoint, ReplayCheckpoint, TurnEvent, TurnHistory, TurnPersistence},
+};
 use crate::execution::process_runner::ProcessCancellation;
 use crate::providers::todo_result::extract_todo_result_items;
 use crate::routes::{
@@ -398,6 +403,15 @@ impl SqliteTurnStore {
 
     /// Returns all candidate turn events or fails: never silently drops old tool context.
     pub async fn load(&self) -> Result<Vec<TurnEvent>, String> {
+        self.load_history(false)
+            .await
+            .map(|history| history.messages)
+    }
+
+    pub(super) async fn load_history(
+        &self,
+        read_checkpoint: bool,
+    ) -> Result<TurnHistory<TurnEvent>, String> {
         let owner = self.owner.clone();
         let session = self.session.clone();
         self.with_database(move |db| {
@@ -409,17 +423,19 @@ impl SqliteTurnStore {
             if count > MAX_HISTORY_EVENTS || bytes > MAX_HISTORY_BYTES {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
-            let mut events = Vec::with_capacity(count);
-            super::chat_history_import::load(&tx, &owner, &session, &mut events)?;
+            let mut history = TurnHistory::new(Vec::with_capacity(count));
+            super::chat_history_import::load(&tx, &owner, &session, &mut history)?;
+            let events = &mut history.messages;
             if has_fork {
                 let mut statement = tx.prepare(&format!(
-                    "SELECT m.role,m.content,CASE WHEN m.role='assistant' THEN m.thinking END
+                    "SELECT m.role,m.content,CASE WHEN m.role='assistant' THEN m.thinking END,m.id
                      {FORK_MODEL_ROWS} ORDER BY m.created_at,m.id"
                 ))?;
                 let mut rows = statement.query([&session])?;
                 while let Some(row) = rows.next()? {
                     let content = row.get(1)?;
                     let event = if row.get::<_, String>(0)? == "user" {
+                        history.prompts.push((events.len(), row.get(3)?));
                         TurnEvent::User { content }
                     } else {
                         TurnEvent::Assistant {
@@ -476,11 +492,14 @@ impl SqliteTurnStore {
                     }
                     let event = serde_json::from_value(value["event"].clone())?;
                     if matches!(event, TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }) {
-                        provider.finish_turn(&mut events);
+                        provider.finish_turn(events);
                         let log=row.get::<_,i64>(0)?;
                         while briefings.front().is_some_and(|(after,_)|*after<log){
                             let (_,event)=briefings.pop_front().expect("front checked");
                             events.push(event);
+                        }
+                        if matches!(event, TurnEvent::User { .. }) {
+                            history.prompts.push((events.len(), projected_user_id(&session, log)));
                         }
                         has_request = true;
                     }
@@ -488,12 +507,73 @@ impl SqliteTurnStore {
                         events.push(event);
                     }
                 }
-                provider.finish_turn(&mut events);
+                provider.finish_turn(events);
                 events.extend(briefings.into_iter().map(|(_,event)|event));
             }
+            if read_checkpoint
+                && let Some(saved) = super::chat_history_import::checkpoint(&tx, &owner, &session, false)?
+                && !events.iter().any(|event| matches!(event, TurnEvent::HistoryCheckpoint { content } if *content == saved.summary))
+                && let Some((index, _)) = history.prompts.iter().find(|(_, id)| *id == saved.first)
+            {
+                history.checkpoint = Some(ReplayCheckpoint {
+                    first_retained: *index,
+                    summary: saved.summary,
+                    summarized_prompts: saved.summarized_prompts,
+                });
+            }
             tx.commit()?;
-            Ok(events)
+            Ok(history)
         }).await.map_err(|_| "Turn history could not be loaded".into())
+    }
+
+    async fn save_checkpoint(
+        &self,
+        checkpoint: GeneratedCheckpoint,
+        cancellation: ProcessCancellation,
+    ) -> Result<(), Error> {
+        let Some(turn_id) = self.turn_id.clone() else {
+            return Ok(());
+        };
+        if !valid_summary(&checkpoint.summary)
+            || checkpoint.summarized_prompts > MAX_SUMMARIZED_PROMPTS
+        {
+            return Ok(());
+        }
+        let (owner, session) = (self.owner.clone(), self.session.clone());
+        self.with_database(move |db| {
+            if cancellation.is_cancelled() {
+                return Ok(());
+            }
+            let tx = db.unchecked_transaction()?;
+            require_owner(&tx, &owner, &session)?;
+            require_native_history(&tx, &session)?;
+            // The request frame follows the durable user event in the same
+            // transaction. The active turn supplies the source identity.
+            let Some(source_log) = tx.query_row(
+                "SELECT request_log_id-1 FROM rust_chat_turns
+                 WHERE turn_id=?1 AND session_id=?2 AND owner_id=?3 AND state='started'",
+                params![turn_id, session, owner],
+                |row| row.get::<_, i64>(0),
+            ).optional()? else {
+                return Ok(());
+            };
+            let source = projected_user_id(&session, source_log);
+            let first = checkpoint.first_retained_id.as_deref().unwrap_or(&source);
+            let value = json!({"summary":checkpoint.summary,"summarizedPrompts":checkpoint.summarized_prompts}).to_string();
+            tx.execute(
+                "INSERT INTO chat_history_checkpoints (session_id,user_id,first_retained_id,source_prompt_id,summary)
+                 SELECT ?1,?2,m.id,p.id,?5 FROM messages m JOIN messages p ON p.session_id=m.session_id
+                 WHERE m.session_id=?1 AND m.id=?3 AND p.id=?4 AND m.role='user' AND p.role='user'
+                   AND (m.created_at,m.id)<=(p.created_at,p.id)
+                 ON CONFLICT(session_id) DO UPDATE SET user_id=excluded.user_id,
+                    first_retained_id=excluded.first_retained_id,source_prompt_id=excluded.source_prompt_id,summary=excluded.summary",
+                params![session, owner, first, source, value],
+            )?;
+            if !cancellation.is_cancelled() {
+                tx.commit()?;
+            }
+            Ok(())
+        }).await
     }
 
     /// Check space for one maximum-size ordinary frame and a terminal frame.
@@ -874,21 +954,36 @@ impl TurnPersistence for SqliteTurnStore {
     }
     fn check_authority(&self) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            let Some(thread) = self.thread_activity.clone() else {
-                return Ok(());
+            let thread = self.thread_activity.clone();
+            let failure = if thread.is_some() {
+                "Thread turn is no longer active"
+            } else {
+                "Turn is no longer active"
             };
             let (owner, session) = (self.owner.clone(), self.session.clone());
             self.with_database(move |db| {
                 require_owner(db, &owner, &session)?;
-                thread.require_running(db, &owner, &session)
+                if let Some(thread) = thread {
+                    thread.require_running(db, &owner, &session)?;
+                }
+                Ok(())
             })
             .await
-            .map_err(|_| "Thread turn is no longer active".into())
+            .map_err(|_| failure.into())
         })
     }
 
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(self.append_event(event))
+    }
+    fn save_history_checkpoint(
+        &self,
+        checkpoint: GeneratedCheckpoint,
+        cancellation: ProcessCancellation,
+    ) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = self.save_checkpoint(checkpoint, cancellation).await;
+        })
     }
 }
 // Runtime-private metadata: no production schema version is claimed by this opt-in runtime.
@@ -2026,6 +2121,76 @@ mod tests {
         assert_eq!(store(&restarted).load().await.unwrap(), events);
         restarted.shutdown().await.unwrap();
     }
+    #[tokio::test]
+    async fn a_checkpoint_cannot_replace_the_saved_context_after_cancellation_or_owner_transfer() {
+        let auth = open(Path::new(":memory:"));
+        auth.with_database(|db| {
+            db.execute(
+                "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                 VALUES ('owner','owner','unused','1','1'),('other','other','unused','1','1')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let adapter = store(&auth).with_turn();
+        adapter
+            .append(TurnEvent::User {
+                content: "Current prompt".into(),
+            })
+            .await
+            .unwrap();
+        let candidate = |text| GeneratedCheckpoint {
+            first_retained: 0,
+            first_retained_id: None,
+            summary: format!("[conversation-summary]\n{text}\n[/conversation-summary]"),
+            summarized_prompts: 1,
+        };
+        let original = candidate("Original checkpoint");
+        let expected = original.summary.clone();
+        adapter
+            .save_checkpoint(original, ProcessCancellation::default())
+            .await
+            .unwrap();
+        let cancelled = ProcessCancellation::default();
+        cancelled.cancel();
+        adapter
+            .save_checkpoint(candidate("Cancelled update"), cancelled)
+            .await
+            .unwrap();
+        let mut foreign_boundary = candidate("Wrong boundary");
+        foreign_boundary.first_retained_id = Some(projected_user_id("other-session", 1));
+        adapter
+            .save_checkpoint(foreign_boundary, ProcessCancellation::default())
+            .await
+            .unwrap();
+        let actual = adapter
+            .load_history(true)
+            .await
+            .unwrap()
+            .checkpoint
+            .unwrap();
+        assert_eq!(actual.summary, expected);
+        assert_eq!(actual.first_retained, 0);
+        assert_eq!(actual.summarized_prompts, 1);
+
+        auth.with_database(|db| {
+            db.execute("UPDATE sessions SET user_id='other' WHERE id='session'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(
+            adapter
+                .save_checkpoint(candidate("Stale owner"), ProcessCancellation::default())
+                .await
+                .is_err()
+        );
+        assert!(adapter.check_authority().await.is_err());
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn ownership_and_active_status_checked_on_every_read_and_write() {
         let auth = open(Path::new(":memory:"));

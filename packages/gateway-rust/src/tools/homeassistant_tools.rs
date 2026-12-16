@@ -23,6 +23,7 @@ use url::Url;
 const MAX_BODY: usize = 1_048_576;
 const MAX_INPUT: usize = 65_536;
 const TIMEOUT: Duration = Duration::from_secs(30);
+const ASSIST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct HomeAssistantContext {
     pub user_id: String,
@@ -67,8 +68,15 @@ pub struct HomeAssistantTools {
 }
 
 pub fn metadata() -> Value {
-    serde_json::from_str(include_str!("homeassistant-metadata.json"))
-        .expect("embedded Home Assistant metadata is valid JSON")
+    Value::Array(definitions().to_vec())
+}
+
+pub(crate) fn definitions() -> &'static [Value] {
+    static DEFINITIONS: std::sync::LazyLock<Vec<Value>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("homeassistant-metadata.json"))
+            .expect("embedded Home Assistant metadata is a valid JSON array")
+    });
+    &DEFINITIONS
 }
 
 fn failure(message: impl Into<String>) -> Value {
@@ -167,6 +175,7 @@ fn describe_error(status: u16, data: &Value) -> String {
     )
 }
 
+#[derive(Debug)]
 struct Request {
     path: String,
     body: Option<Value>,
@@ -177,6 +186,7 @@ fn request(name: &str, input: &Value) -> Result<Request, String> {
         return Err("Invalid or oversized Home Assistant input".into());
     }
     let allowed: &[&str] = match name {
+        "homeassistant.assist" => &["text", "language"],
         "homeassistant.states" => &["entity_id"],
         "homeassistant.services" => &["domain"],
         "homeassistant.call_service" => &["domain", "service", "entity_id", "service_data"],
@@ -201,6 +211,22 @@ fn request(name: &str, input: &Value) -> Result<Request, String> {
         }
     }
     match name {
+        "homeassistant.assist" => {
+            let text = field(input, "text");
+            if text.is_empty() || text.encode_utf16().count() > 2000 {
+                return Err("Provide a command or query of up to 2000 characters.".into());
+            }
+            let mut body = serde_json::Map::new();
+            body.insert("text".into(), json!(text));
+            let language = field(input, "language");
+            if !language.is_empty() {
+                body.insert("language".into(), json!(language));
+            }
+            Ok(Request {
+                path: "/conversation/process".into(),
+                body: Some(Value::Object(body)),
+            })
+        }
         "homeassistant.states" => {
             let entity = field(input, "entity_id");
             if matches!(entity, "." | "..") {
@@ -250,6 +276,42 @@ fn request(name: &str, input: &Value) -> Result<Request, String> {
 
 fn presentation(name: &str, input: &Value, data: Value) -> Value {
     match name {
+        "homeassistant.assist" => {
+            let response = data.get("response");
+            let speech = response
+                .and_then(|r| r.pointer("/speech/plain/speech"))
+                .and_then(Value::as_str)
+                .map(trim)
+                .filter(|s| !s.is_empty());
+            let response_data = response.and_then(|r| r.get("data"));
+            let ok_with_data = |message: &str| match response_data {
+                Some(d) => success(message, d.clone()),
+                None => json!({"ok": true, "message": message}),
+            };
+            match response
+                .and_then(|r| r.get("response_type"))
+                .and_then(Value::as_str)
+            {
+                Some("action_done") => {
+                    if response_data
+                        .and_then(|d| d.get("failed"))
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                    {
+                        ok_with_data("Home Assistant reported one or more failed targets.")
+                    } else {
+                        ok_with_data(speech.unwrap_or("Home Assistant completed the action."))
+                    }
+                }
+                Some("query_answer") => {
+                    ok_with_data(speech.unwrap_or("Home Assistant returned a query answer."))
+                }
+                Some("error") => {
+                    failure(speech.unwrap_or("Home Assistant Assist could not handle the request."))
+                }
+                _ => failure("Home Assistant Assist returned an unexpected response."),
+            }
+        }
         "homeassistant.states" => {
             let entity = field(input, "entity_id");
             if !entity.is_empty() {
@@ -367,6 +429,11 @@ impl HomeAssistantTools {
         if *cancelled.borrow() {
             return failure("Home Assistant request cancelled");
         }
+        let timeout = if name == "homeassistant.assist" {
+            ASSIST_TIMEOUT
+        } else {
+            TIMEOUT
+        };
         let work = self.execute_inner(name, input, context);
         tokio::pin!(work);
         tokio::select! {
@@ -377,7 +444,7 @@ impl HomeAssistantTools {
                     if cancelled.changed().await.is_err() { break; }
                 }
             } => failure("Home Assistant request cancelled"),
-            result = tokio::time::timeout(TIMEOUT, &mut work) => match result {
+            result = tokio::time::timeout(timeout, &mut work) => match result {
                 Ok(result) => result,
                 Err(_) => failure("Home Assistant request timed out"),
             }
@@ -411,8 +478,16 @@ impl HomeAssistantTools {
             .acquire()
             .await
             .map_err(|_| "Home Assistant tools unavailable")?;
+        let spec = if name == "homeassistant.assist" {
+            Some(request(name, input)?)
+        } else {
+            None
+        };
         let (base_url, token) = credentials(&context.api_keys, &self.environment)?;
-        let spec = request(name, input)?;
+        let spec = match spec {
+            Some(spec) => spec,
+            None => request(name, input)?,
+        };
         let method = if spec.body.is_some() { "POST" } else { "GET" };
         let mut url = base_url.clone();
         url.set_path(&format!(
@@ -455,7 +530,11 @@ impl HomeAssistantTools {
             .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .timeout(TIMEOUT)
+            .timeout(if name == "homeassistant.assist" {
+                ASSIST_TIMEOUT
+            } else {
+                TIMEOUT
+            })
             .resolve_to_addrs(host, &approval.addresses)
             .build()
             .map_err(|_| "Home Assistant HTTP client unavailable")?;
@@ -583,6 +662,78 @@ mod tests {
                 json!([{}])
             )["message"],
             "Called light.turn_on on a, b (1 state changed)."
+        );
+    }
+
+    #[test]
+    fn assist_request_and_presentation_match_typescript() {
+        let spec = request(
+            "homeassistant.assist",
+            &json!({"text": " Turn on bedroom lights ", "language": " de "}),
+        )
+        .unwrap();
+        assert_eq!(spec.path, "/conversation/process");
+        assert_eq!(
+            spec.body.unwrap(),
+            json!({"text": "Turn on bedroom lights", "language": "de"})
+        );
+        let no_lang = request(
+            "homeassistant.assist",
+            &json!({"text": "Status", "language": "   "}),
+        )
+        .unwrap();
+        assert_eq!(no_lang.body.unwrap(), json!({"text": "Status"}));
+        assert_eq!(
+            request("homeassistant.assist", &json!({"text": "   "})).unwrap_err(),
+            "Provide a command or query of up to 2000 characters."
+        );
+        assert_eq!(
+            request("homeassistant.assist", &json!({"text": "a".repeat(2001)})).unwrap_err(),
+            "Provide a command or query of up to 2000 characters."
+        );
+
+        let done = presentation(
+            "homeassistant.assist",
+            &json!({"text": "Turn on lights"}),
+            json!({"response": {"response_type": "action_done", "speech": {"plain": {"speech": "Turned on the lights"}}, "data": {"success": [{"name": "Light"}]}}}),
+        );
+        assert_eq!(done["ok"], true);
+        assert_eq!(done["message"], "Turned on the lights");
+        assert_eq!(done["data"]["success"][0]["name"], "Light");
+
+        let partial_fail = presentation(
+            "homeassistant.assist",
+            &json!({"text": "Turn on lights"}),
+            json!({"response": {"response_type": "action_done", "speech": {"plain": {"speech": "Done"}}, "data": {"failed": [{"name": "Lamp"}]}}}),
+        );
+        assert_eq!(partial_fail["ok"], true);
+        assert_eq!(
+            partial_fail["message"],
+            "Home Assistant reported one or more failed targets."
+        );
+
+        let query = presentation(
+            "homeassistant.assist",
+            &json!({"text": "Temperature?"}),
+            json!({"response": {"response_type": "query_answer", "speech": {"plain": {"speech": "21 degrees"}}}}),
+        );
+        assert_eq!(query, json!({"ok": true, "message": "21 degrees"}));
+
+        let err = presentation(
+            "homeassistant.assist",
+            &json!({"text": "Do something"}),
+            json!({"response": {"response_type": "error", "speech": {"plain": {"speech": "No matching area"}}}}),
+        );
+        assert_eq!(err, json!({"ok": false, "message": "No matching area"}));
+
+        let unexpected = presentation(
+            "homeassistant.assist",
+            &json!({"text": "Do something"}),
+            json!({"response": {"response_type": "unknown"}}),
+        );
+        assert_eq!(
+            unexpected,
+            json!({"ok": false, "message": "Home Assistant Assist returned an unexpected response."})
         );
     }
 
@@ -717,6 +868,53 @@ mod transport_tests {
             task.await
                 .unwrap()
                 .starts_with("POST /prefix/api/services/light/turn_on HTTP/1.1")
+        );
+    }
+
+    #[tokio::test]
+    async fn assist_post_authorizes_conversation_endpoint_and_redacts_response() {
+        let body = r#"{"response":{"response_type":"action_done","speech":{"plain":{"speech":"Turned on bedroom lights"}},"data":{"success":[{"name":"Bedroom"}],"token":"a-secret-token"}}}"#;
+        let (address, task) = server(format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let authorize: HomeAssistantAuthorize = Arc::new(move |req| {
+            Box::pin(async move {
+                assert_eq!(req.tool_name, "homeassistant.assist");
+                assert_eq!(req.method, "POST");
+                assert_eq!(req.path, "/conversation/process");
+                assert_eq!(req.url.path(), "/prefix/api/conversation/process");
+                assert_eq!(
+                    req.body,
+                    Some(json!({"text": "Turn on bedroom lights", "language": "en"}))
+                );
+                Ok(ApprovedAddresses {
+                    addresses: vec![address],
+                    expires_at: Instant::now() + ASSIST_TIMEOUT,
+                })
+            })
+        });
+        let tools = tools(address, authorize);
+        let (_sender, context) = context();
+        let result = tools
+            .execute(
+                "homeassistant.assist",
+                &json!({"text": " Turn on bedroom lights ", "language": " en "}),
+                &context,
+            )
+            .await;
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["message"], "Turned on bedroom lights");
+        assert_eq!(result["data"]["token"], "[REDACTED]");
+        let raw = task.await.unwrap();
+        assert!(
+            raw.starts_with("POST /prefix/api/conversation/process HTTP/1.1\r\n"),
+            "{raw}"
+        );
+        assert!(
+            raw.to_lowercase()
+                .contains("authorization: bearer a-secret-token")
         );
     }
 

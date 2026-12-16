@@ -39,6 +39,10 @@ fn prefix(session: &str) -> String {
     format!("rust-chat:{session}:")
 }
 
+pub(super) fn projected_user_id(session: &str, log: i64) -> String {
+    format!("{}{log}:user", prefix(session))
+}
+
 pub(crate) const CLIENT_IDS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rust_chat_client_ids (client_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, log_id INTEGER NOT NULL)";
 /// The display segments a user turn was sent with, keyed by the turn's user log entry. They are the
 /// user message's `segments`, which the Node gateway stores the same way.
@@ -728,7 +732,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 user_log = Some(log);
                 assistant = None;
                 let mut row = Projected::new(
-                    format!("{}{log}:user", prefix(session)),
+                    projected_user_id(session, log),
                     "user",
                     next_stamp(now, &mut last_visible_stamp)?,
                 );
@@ -1187,13 +1191,42 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         } else {
             Some(serde_json::to_string(&row.segments)?)
         };
-        db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},segments,if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
+        let tool_calls = (!row.calls.is_empty())
+            .then(|| serde_json::to_string(&row.calls))
+            .transpose()?;
+        let thinking = (!row.thinking.is_empty()).then_some(row.thinking.as_str());
+        if stale.remove(&id) {
+            update_message.execute(params![
+                id,
+                session,
+                row.role,
+                row.content,
+                tool_calls,
+                row.created_at
+            ])?;
+            update_metadata.execute(params![id, session, segments, thinking])?;
+        } else {
+            insert.execute(params![
+                id,
+                session,
+                row.role,
+                row.content,
+                tool_calls,
+                row.created_at,
+                segments,
+                thinking
+            ])?;
+        }
         if let Some(persona) = personas.get(&id) {
             db.execute(
                 "UPDATE messages SET persona=?1 WHERE session_id=?2 AND id=?3 AND role='assistant'",
                 params![persona, session, id],
             )?;
         }
+    }
+    let mut delete = db.prepare("DELETE FROM messages WHERE id=?1 AND session_id=?2")?;
+    for id in stale {
+        delete.execute(params![id, session])?;
     }
     Ok(())
 }

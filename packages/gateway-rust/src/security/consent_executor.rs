@@ -632,7 +632,8 @@ impl ConsentAwareExecutor {
             tool_permissions::resolve_tool_permission(name, &self.options.permissions);
         // Opening a URL has both effects. A read-only browser grant or a saved
         // inspection approval must never substitute for navigation consent.
-        let open_url = name == "browser.open" && input.get("url").is_some();
+        let open_url =
+            matches!(name, "browser.open" | "browser.inspect") && input.get("url").is_some();
         if open_url {
             if let Some(reason) = self.tool_policy_denial("browser.navigate") {
                 return Ok(ToolResult::message(false, reason));
@@ -1278,6 +1279,31 @@ fn summary(name: &str, input: &Value) -> String {
         "file.write" => format!("Write to file: {}", value_or(input, "path", "(unknown)")),
         "file.patch" => format!("Patch file: {}", value_or(input, "path", "(unknown)")),
         "file.read" => format!("Read file: {}", value_or(input, "path", "(unknown)")),
+        "homeassistant.assist" => input["text"].as_str().map_or_else(
+            || "Ask Home Assistant".to_owned(),
+            |text| format!("Send “{text}” to Home Assistant"),
+        ),
+        "homeassistant.call_service" => {
+            let service = format!(
+                "{}.{}",
+                js_text(input.get("domain")),
+                js_text(input.get("service"))
+            );
+            let target = match input.get("entity_id") {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Some(Value::String(target)) => target.clone(),
+                _ => String::new(),
+            };
+            if target.is_empty() {
+                format!("Call Home Assistant {service}")
+            } else {
+                format!("Call Home Assistant {service} for {target}")
+            }
+        }
         "os.install" => format!(
             "Install package: {}",
             value_or(input, "package", "(unknown)")
@@ -1411,24 +1437,30 @@ mod tests {
             batch.data.unwrap()["results"][0]["result"]["message"],
             reason
         );
-        let executor = executor.with_allowed_tools(Some(HashSet::from(["browser.open".into()])));
+        let browser_open_names = ["browser.open", "browser.inspect"];
+        let executor =
+            executor.with_allowed_tools(Some(browser_open_names.map(str::to_owned).into()));
         let navigation = json!({"url":"http://127.0.0.1/"});
-        let blocked = executor
-            .execute("browser.open", &navigation, &context, Default::default())
-            .await
-            .unwrap();
-        assert_eq!(blocked, ToolResult::message(false, reason));
+        for name in browser_open_names {
+            let blocked = executor
+                .execute(name, &navigation, &context, Default::default())
+                .await
+                .unwrap();
+            assert_eq!(blocked, ToolResult::message(false, reason));
+        }
         let executor = executor
             .with_allowed_tools(None)
             .with_disabled_tools(HashSet::from(["browser.navigate".into()]));
-        let blocked = executor
-            .execute("browser.open", &navigation, &context, Default::default())
-            .await
-            .unwrap();
-        assert_eq!(
-            blocked,
-            ToolResult::message(false, "Tool is disabled in user settings")
-        );
+        for name in browser_open_names {
+            let blocked = executor
+                .execute(name, &navigation, &context, Default::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                blocked,
+                ToolResult::message(false, "Tool is disabled in user settings")
+            );
+        }
         assert_eq!(consent.pending_count(), 0);
     }
 

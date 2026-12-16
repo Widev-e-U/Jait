@@ -1299,6 +1299,9 @@ impl Application {
         let terminals = terminals.with_control(local_terminals.clone());
         let terminal_monitor =
             crate::services::background_command_monitor::BackgroundCommandMonitor::new();
+        let floorplan = Arc::new(crate::services::floorplan::FloorplanService::from_env(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../gateway/skills/floorplan"),
+        ));
         let chat_terminals = cfg!(unix).then(|| {
             super::chat_terminal::ChatTerminals::new(
                 terminals.clone(),
@@ -1311,6 +1314,7 @@ impl Application {
             )
             .with_secrets(secret_input.clone())
         });
+        let homeassistant = Arc::new(super::homeassistant::HomeAssistant::new(&auth).await);
         let scheduler_stop = crate::execution::process_runner::ProcessCancellation::default();
         // Reconcile scheduler state before starting services that retain database ownership.
         let mut scheduler_options = crate::scheduler::service::SchedulerOptions::new(
@@ -1323,6 +1327,7 @@ impl Application {
                 scheduler_stop.clone(),
                 messenger_bridge.clone(),
                 Some(calendar_tools.clone()),
+                Some(homeassistant.clone()),
                 chat_terminals.clone(),
             ),
         );
@@ -1385,16 +1390,6 @@ impl Application {
             Some(question_observer("user-question.requested")),
             Some(question_observer("user-question.resolved")),
         );
-        let repository_events: crate::routes::repositories::RepositoryEventSink = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, kind, payload| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_to_user(owner, kind, payload);
-                }
-            })
-        };
         let model_fetchers = crate::providers::model_fetchers::ModelFetchers::new(
             Arc::new(
                 crate::providers::model_fetchers::SystemCatalogueHttp::with_client(
@@ -1545,7 +1540,9 @@ impl Application {
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
                 .with_query_tools(query_tools.clone())
+                .with_floorplan(floorplan.clone())
                 .with_team_tools(team_tools.clone())
+                .with_homeassistant(homeassistant.clone())
                 .with_saved_loops(
                     repository_events.clone(),
                     {
@@ -1824,6 +1821,8 @@ impl Application {
             #[cfg(target_os = "linux")]
             secret_files,
             external_mcp: external_mcp.clone(),
+            floorplan: floorplan.clone(),
+            homeassistant,
             messenger: messenger_bridge.clone(),
             calendar: calendar_tools.clone(),
             browser_tools: browser_tools.clone(),
@@ -1895,13 +1894,7 @@ impl Application {
             .merge(composed_filesystem_routes(auth.clone(), &config.project_root, filesystem_nodes.clone()).router())
             .merge(AssistantProfileRoutes { auth: auth.clone() }.router())
             .merge(
-                FloorplanRoutes::new(
-                    auth.clone(),
-                    Arc::new(crate::services::floorplan::FloorplanService::from_env(
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("../gateway/skills/floorplan"),
-                    )),
-                )
+                FloorplanRoutes::new(auth.clone(), floorplan)
                 .with_ws_hub(ws_hub.clone())
                 .router(),
             )
@@ -2138,7 +2131,14 @@ impl Application {
                 managed_preview,
             );
         #[cfg(unix)]
-        browser_tools.attach(&preview_runtime, questions.clone());
+        {
+            browser_tools.attach(&preview_runtime, questions.clone());
+            browser_tools.attach_preview_tools(super::preview_chat::new(
+                preview_routes.clone(),
+                auth.clone(),
+                Arc::downgrade(&ws_hub),
+            ));
+        }
         #[cfg(not(unix))]
         let (preview_routes, preview_browser_host) = super::preview_mount::preview_routes_with_host(
             auth.clone(),

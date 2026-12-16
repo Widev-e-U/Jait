@@ -1539,6 +1539,77 @@ mod unix_impl {
             session
         }
 
+        async fn tool_capture(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+            inspect: Option<bool>,
+        ) -> PreviewReply {
+            let Some(owner) = self.owners.lock().await.get(owner_id).cloned() else {
+                return PreviewReply::Value(Value::Null);
+            };
+            let guard = owner.lock().await;
+            // A standalone browser record can contain a destination entered by the owner.
+            let mut session = guard.session_json(session_id, None);
+            let grant = guard
+                .host
+                .state(session_id)
+                .filter(|state| state.shared_with_agent)
+                .and_then(|state| {
+                    Some((
+                        state.generation,
+                        guard.meta.get(session_id)?.sharing_revoked.clone(),
+                    ))
+                });
+            drop(guard);
+            if session.is_null() {
+                return PreviewReply::Value(session);
+            }
+            // A model needs an uninterrupted sharing grant for browser data. Use
+            // the owner's ordinary preview lifecycle metadata when capture is denied.
+            let Some((generation, revoked)) = grant else {
+                crate::routes::preview::redact_tool_capture(&mut session);
+                return if inspect.is_some() {
+                    PreviewReply::Suppressed
+                } else {
+                    PreviewReply::Value(session)
+                };
+            };
+            if self.capture_allowed(owner_id, session_id).await && !revoked.is_cancelled() {
+                let mut captured = match inspect {
+                    Some(screenshot) => self
+                        .inspect_managed_page(owner_id, session_id, None, screenshot)
+                        .await
+                        .unwrap_or_else(|| preview_inspection(session.clone(), None, None)),
+                    None => self.session_with_events(&owner, session_id, None).await,
+                };
+                if self.capture_allowed(owner_id, session_id).await
+                    && !revoked.is_cancelled()
+                    && !self.closed.is_cancelled()
+                    && owner
+                        .lock()
+                        .await
+                        .host
+                        .state(session_id)
+                        .is_some_and(|state| {
+                            state.shared_with_agent && state.generation == generation
+                        })
+                    && !revoked.is_cancelled()
+                {
+                    if inspect.is_some() && captured.is_object() {
+                        captured["browserId"] = session["browserId"].clone();
+                    }
+                    return PreviewReply::Value(captured);
+                }
+            }
+            crate::routes::preview::redact_tool_capture(&mut session);
+            if inspect.is_some() {
+                PreviewReply::Suppressed
+            } else {
+                PreviewReply::Value(session)
+            }
+        }
+
         // A preview can be unshared and shared again during a capture. Pin
         // both the viewer lease and the uninterrupted grant, then recheck the
         // database before returning any page content to a tool.
@@ -1831,6 +1902,7 @@ mod unix_impl {
             owner_id: &str,
             session_id: &str,
             selector: Option<String>,
+            include_screenshot: bool,
         ) -> Option<Value> {
             let owner = self.owners.lock().await.get(owner_id).cloned()?;
             let (origin, handle, browser) = {
@@ -1857,10 +1929,14 @@ mod unix_impl {
                 return Some(Value::Null);
             }
             // Leave space for the page, formatted snapshot, and session metadata.
-            let screenshot = browser
-                .screenshot()
-                .await
-                .filter(|image| image.len() <= 1024 * 1024);
+            let screenshot = if include_screenshot {
+                browser
+                    .screenshot()
+                    .await
+                    .filter(|image| image.len() <= 1024 * 1024)
+            } else {
+                None
+            };
             let selector = selector.filter(|value| !value.is_empty() && value.len() <= 4096);
             let inspection = browser.inspect(selector, None).await;
             let events = browser.browser_events().await;
@@ -2091,6 +2167,12 @@ mod unix_impl {
                             .await,
                     ))
                 }
+                PreviewOperation::ToolSession => Ok(self
+                    .tool_capture(&call.owner_id, &call.session_id, None)
+                    .await),
+                PreviewOperation::ToolInspect { screenshot } => Ok(self
+                    .tool_capture(&call.owner_id, &call.session_id, Some(screenshot))
+                    .await),
                 PreviewOperation::Logs { since_id } => {
                     let owner_handle = self.owner(&call.owner_id).await?;
                     let mut guard = owner_handle.lock().await;
@@ -2431,7 +2513,12 @@ mod unix_impl {
                         return Ok(PreviewReply::Suppressed);
                     }
                     if let Some(inspection) = self
-                        .inspect_managed_page(&call.owner_id, &call.session_id, selector.clone())
+                        .inspect_managed_page(
+                            &call.owner_id,
+                            &call.session_id,
+                            selector.clone(),
+                            true,
+                        )
                         .await
                     {
                         if !self.capture_allowed(&call.owner_id, &call.session_id).await {

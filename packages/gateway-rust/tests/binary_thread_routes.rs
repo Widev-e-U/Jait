@@ -2819,3 +2819,333 @@ async fn user_notify_delivers_one_live_private_reply_per_agent_run() {
         .unwrap();
     assert_eq!(stored, (1, "The test report is ready.".to_owned()));
 }
+
+async fn checkpoint_test_model(
+    reject: impl Fn(&Value) -> Option<&'static str> + Send + Sync + 'static,
+) -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+    tokio::task::JoinHandle<()>,
+) {
+    use axum::http::StatusCode;
+
+    let (captured, requests) = tokio::sync::mpsc::unbounded_channel();
+    let reject = std::sync::Arc::new(reject);
+    let endpoint = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let captured = captured.clone();
+            let reject = reject.clone();
+            async move {
+                // A completed chat also requests a non-streaming phone summary.
+                // Answer it independently so a duplicate chat turn still fails the test.
+                if body["stream"] == false
+                    && body["messages"][0]["content"].as_str().is_some_and(|s| s.starts_with("You write a one-line phone notification"))
+                {
+                    assert!(body.get("tools").is_none());
+                    let reply = json!({"choices":[{"message":{"role":"assistant","content":"Task completed."}}]});
+                    return (StatusCode::OK, [("content-type", "application/json")], reply.to_string());
+                }
+                let checkpoint = body["stream"] == false
+                    && body["messages"][0]["content"].as_str().is_some_and(|text|
+                        text.starts_with("You are a context compaction engine."));
+                let error = reject(&body);
+                let _ = captured.send(body);
+                if let Some(message) = error {
+                    let reply = json!({"error":{"message":message}});
+                    return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], reply.to_string());
+                }
+                if checkpoint {
+                    let reply = json!({"choices":[{"message":{"content":"The first prompt supplied the checkpoint fixture."},"finish_reason":"stop"}]});
+                    return (StatusCode::OK, [("content-type", "application/json")], reply.to_string());
+                }
+                let delta = json!({"choices":[{"delta":{"content":"Direct answer"},"finish_reason":"stop"}]});
+                (StatusCode::OK, [("content-type", "text/event-stream")], format!("data: {delta}\n\ndata: [DONE]\n\n"))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+    (base, requests, model)
+}
+
+#[tokio::test]
+async fn native_chat_replays_its_saved_checkpoint_after_restart() {
+    let (base, mut requests, model) = checkpoint_test_model(|_| None).await;
+    let mut gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings",gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let send = async |gateway_base: &str, content: &str| {
+        let response = client
+            .post(format!("{gateway_base}/api/chat"))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId":id,"content":content}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(response.contains("Direct answer"), "{response}");
+    };
+    for input in ["Summarized request", "Keep this turn"] {
+        send(&gateway.base, input).await;
+        let request = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            request["messages"].as_array().unwrap().last().unwrap()["content"],
+            input
+        );
+    }
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    let summary = "[conversation-summary]\nPreserved context from the first request.\n[/conversation-summary]";
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(db.execute(
+            "INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+             SELECT s.id,s.user_id,m.id,m.id,?2 FROM sessions s JOIN messages m ON m.session_id=s.id
+             WHERE s.id=?1 AND m.role='user' AND m.content='Keep this turn'",
+            rusqlite::params![id, json!({"summary": summary, "summarizedPrompts": 1}).to_string()],
+        ).unwrap(), 1);
+    }
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+    send(&gateway.base, "Continue after a restart").await;
+    let request = tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let messages = request["messages"].as_array().unwrap();
+    for (role, content) in [
+        ("system", summary),
+        ("user", "Keep this turn"),
+        ("user", "Continue after a restart"),
+    ] {
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["role"] == role && message["content"] == content),
+            "missing {content}"
+        );
+    }
+    assert!(
+        messages
+            .iter()
+            .all(|message| message["content"] != "Summarized request")
+    );
+    let transcript = client
+        .get(format!("{}/api/sessions/{id}/messages", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(transcript.contains("Summarized request"));
+    model.abort();
+}
+
+#[tokio::test]
+async fn native_chat_generates_a_durable_checkpoint_and_replays_it_after_restart() {
+    const OLD: &str = "First input to compact. ";
+    const SOURCE: &str = "Keep the newest prompt exactly.";
+    const RESTARTED: &str = "Continue after restarting the gateway.";
+    const SUMMARY: &str = "[conversation-summary]\nThe first prompt supplied the checkpoint fixture.\n[/conversation-summary]";
+
+    let (base, mut requests, model) = checkpoint_test_model(|_| None).await;
+    let mut gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings", gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let send = async |gateway_base: &str, content: &str, model: &str| {
+        let response = client
+            .post(format!("{gateway_base}/api/chat"))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId":id,"content":content,"model":model}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(response.contains("Direct answer"), "{response}");
+    };
+    let long = format!("{OLD}{}", "original conversation. ".repeat(1_200));
+    send(&gateway.base, &long, "fixture-model").await;
+    let initial = requests.try_recv().unwrap();
+    assert_eq!(
+        initial["messages"].as_array().unwrap().last().unwrap()["content"],
+        long
+    );
+
+    // This model family has an 8k context window. The previous request fits
+    // the original model and needs compaction for the smaller one.
+    send(&gateway.base, SOURCE, "gpt-4-checkpoint-fixture").await;
+    let checkpoint_request = requests.try_recv().unwrap();
+    assert_eq!(checkpoint_request["stream"], false);
+    assert_eq!(checkpoint_request["model"], "gpt-4-checkpoint-fixture");
+    assert!(checkpoint_request.get("tools").is_none());
+    let input = checkpoint_request["messages"][1]["content"]
+        .as_str()
+        .unwrap();
+    assert!(input.contains(OLD));
+    assert!(input.contains(SOURCE));
+
+    let assert_replay = |request: Value, current: &str| {
+        assert_eq!(request["stream"], true);
+        let messages = request["messages"].as_array().unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["role"] == "system" && message["content"] == SUMMARY)
+        );
+        assert!(!messages.iter().any(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(OLD))
+        }));
+        assert_eq!(messages.last().unwrap()["content"], current);
+    };
+    assert_replay(requests.try_recv().unwrap(), SOURCE);
+    assert!(requests.try_recv().is_err());
+
+    gateway.child.kill().unwrap();
+    gateway.child.wait().unwrap();
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let (first, source, saved): (String, String, String) = db
+            .query_row(
+                "SELECT m.content,p.content,c.summary FROM chat_history_checkpoints c
+             JOIN sessions s ON s.id=c.session_id AND s.user_id=c.user_id
+             JOIN messages m ON m.session_id=s.id AND m.id=c.first_retained_id AND m.role='user'
+             JOIN messages p ON p.session_id=s.id AND p.id=c.source_prompt_id AND p.role='user'
+             WHERE s.id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(first, SOURCE);
+        assert_eq!(source, SOURCE);
+        assert_eq!(
+            serde_json::from_str::<Value>(&saved).unwrap(),
+            json!({"summary":SUMMARY,"summarizedPrompts":1})
+        );
+    }
+    (gateway.child, gateway.base) = Gateway::spawn(&gateway.directory, None);
+    send(&gateway.base, RESTARTED, "fixture-model").await;
+    assert_replay(requests.try_recv().unwrap(), RESTARTED);
+    assert!(requests.try_recv().is_err());
+
+    let transcript = client
+        .get(format!("{}/api/sessions/{id}/messages", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(transcript.contains(&long));
+    assert!(transcript.contains(SOURCE));
+    assert!(transcript.contains(RESTARTED));
+    assert!(!transcript.contains("The first prompt supplied the checkpoint fixture."));
+    model.abort();
+}
+
+#[tokio::test]
+async fn native_chat_reduces_rejected_model_context_without_changing_history() {
+    const EARLIER: &str = "An earlier turn that must remain visible. ";
+    const CURRENT: &str = "Keep the latest request in full.";
+    fn includes_earlier(body: &Value) -> bool {
+        body["messages"].as_array().unwrap().iter().any(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(EARLIER))
+        })
+    }
+    let (model_base, mut requests, model) = checkpoint_test_model(|body| {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        (last["content"] == CURRENT && includes_earlier(body))
+            .then_some("maximum context length is 4096")
+    })
+    .await;
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let id = session["id"].as_str().unwrap();
+    client.patch(format!("{}/api/auth/settings", gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":model_base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let send = async |content: &str| {
+        client
+            .post(format!("{}/api/chat", gateway.base))
+            .bearer_auth(&token)
+            .json(&json!({"sessionId":id,"content":content}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    let initial = format!("{EARLIER}{}", "previous output ".repeat(1_500));
+    let response = send(&initial).await;
+    assert!(response.contains("Direct answer"), "{response}");
+    assert!(includes_earlier(&requests.try_recv().unwrap()));
+
+    let response = send(CURRENT).await;
+    assert!(
+        response.contains("Retrying with a smaller request"),
+        "{response}"
+    );
+    assert!(response.contains("Direct answer"), "{response}");
+    assert!(includes_earlier(&requests.try_recv().unwrap()));
+    let retry = requests.try_recv().unwrap();
+    assert!(!includes_earlier(&retry));
+    let admitted = retry["messages"].as_array().unwrap();
+    assert_eq!(admitted.first().unwrap()["role"], "system");
+    assert_eq!(admitted.last().unwrap()["content"], CURRENT);
+    assert!(requests.try_recv().is_err());
+
+    // The reported limit also applies to the next turn. Refuse an overlong
+    // current prompt locally, instead of hiding it or sending another request.
+    let response = send(&"overlong current prompt ".repeat(850)).await;
+    assert!(
+        response.contains("The request exceeds this model's available context"),
+        "{response}"
+    );
+    assert!(requests.try_recv().is_err());
+    let transcript = client
+        .get(format!("{}/api/sessions/{id}/messages", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(transcript.contains(&initial));
+    assert!(transcript.contains(CURRENT));
+    model.abort();
+}

@@ -337,7 +337,14 @@ pub enum ResumeRun {
 }
 
 #[derive(Clone)]
+pub(super) struct CompletedDependency {
+    pub task_id: String,
+    pub summary: String,
+}
+
+#[derive(Clone)]
 pub(super) struct TextAttempt {
+    pub completed_dependencies: Vec<CompletedDependency>,
     pub provider_key: String,
     pub run: String,
     pub plan_id: Option<String>,
@@ -1085,6 +1092,38 @@ fn stored_json(row: &Row<'_>, column: &str) -> rusqlite::Result<Value> {
         .unwrap_or(Value::Null))
 }
 
+fn completed_dependencies(
+    db: &Connection,
+    run: &str,
+    dependency_ids: &[String],
+) -> rusqlite::Result<Vec<CompletedDependency>> {
+    if dependency_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = db.prepare(
+        "SELECT prior.task_id, prior.result
+         FROM json_each(?2) dependency
+         JOIN orchestration_task_runs prior
+           ON prior.run_id = ?1 AND prior.task_id = dependency.value
+         WHERE prior.state = 'passed'
+         ORDER BY dependency.key",
+    )?;
+    let rows = statement.query_map(params![run, json!(dependency_ids).to_string()], |row| {
+        Ok((row.get(0)?, stored_json(row, "result")?))
+    })?;
+    let mut summaries = Vec::new();
+    for row in rows {
+        let (task_id, report) = row?;
+        if let Some(summary) = report["summary"].as_str() {
+            summaries.push(CompletedDependency {
+                task_id,
+                summary: summary.into(),
+            });
+        }
+    }
+    Ok(summaries)
+}
+
 fn text_queue_full(db: &Connection, owner: &str) -> rusqlite::Result<bool> {
     let (total, owned): (i64, i64) = db.query_row(
         "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
@@ -1425,6 +1464,7 @@ impl PlanRunStore<'_> {
         let Some((run, owner, repo_id, previous, task, provider_key)) = selected else {
             return Ok(None);
         };
+        let completed_dependencies = completed_dependencies(&tx, &run, &task.depends_on)?;
         let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
@@ -1449,6 +1489,7 @@ impl PlanRunStore<'_> {
         )?;
         tx.commit()?;
         Ok(Some(TextAttempt {
+            completed_dependencies,
             provider_key,
             run,
             plan_id,
