@@ -3,7 +3,7 @@
 use super::{
     application::{Application, ApplicationConfig},
     blocking::BlockingLane,
-    chat_turn::{TurnConfig, TurnTool},
+    chat_turn::{TurnConfig, TurnRounds, TurnTool},
 };
 use crate::{
     config::GatewayConfig,
@@ -178,7 +178,7 @@ impl ChatFactory for SmokeFactory {
                         description: "Write the approved disposable hello.txt file".into(),
                         parameters: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}),
                     }],
-                    max_rounds: 4,
+                    rounds: TurnRounds::Bounded(4),
                     max_tool_calls: 4,
                     max_history_bytes: 1024 * 1024,
                     max_tool_result_bytes: 4096,

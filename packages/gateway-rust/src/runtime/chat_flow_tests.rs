@@ -45,7 +45,7 @@ fn config() -> TurnConfig {
             description: "Owned fixture process".into(),
             parameters: json!({"type":"object","properties":{}}),
         }],
-        max_rounds: 4,
+        rounds: TurnRounds::Bounded(4),
         max_tool_calls: 4,
         max_history_bytes: 128 * 1024,
         max_tool_result_bytes: 4096,

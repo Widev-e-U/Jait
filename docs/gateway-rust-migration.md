@@ -1,5 +1,26 @@
 # Gateway migration to Rust
 
+## Continuous native chat tool turns — 2026-12-15
+
+The saved-settings Jait provider uses `JAIT_MAX_ROUNDS` as a checkpoint interval.
+The owner's saved value takes precedence over the gateway setting and the
+64-round default. The interval is capped at 200. At each checkpoint the model
+receives one temporary system message asking it to reassess the work. The
+checkpoint stays out of the stored transcript and the client receives an ordinary
+completion when the model finishes.
+
+Rust reserves capacity for each complete tool batch before dispatch. Continuous
+turns have a 128-step batch cap and retain the turn deadline, request byte limit,
+and durable event limits. Bounded runtimes still report their round limit through
+the existing `hit_max_rounds` completion field, which the web client uses to show
+Continue.
+
+[TypeScript route](../packages/gateway/src/routes/chat.ts) ·
+[TypeScript loop](../packages/gateway/src/tools/agent-loop.ts) ·
+[Rust coordinator](../packages/gateway-rust/src/runtime/chat_turn.rs) ·
+[Standalone regression](../packages/gateway-rust/tests/binary_tool_policy.rs) ·
+[Web client](../apps/web/src/hooks/useChat.ts)
+
 ## Thread session-turn provider switching — 2026-12-11
 
 A thread turn (HTTP start/send/resume and the `thread.control` start/send
