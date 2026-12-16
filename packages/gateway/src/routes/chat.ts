@@ -1,4 +1,5 @@
 import { executionSessionsFor, MAX_RESTART_ATTEMPTS } from "../services/execution-sessions.js";
+import { sleep } from "../lib/small-utils.js";
 import { ChatSessionTurns, type DurableActiveTurn } from "../services/chat-session-turns.js";
 import { loadHistoryCheckpoint, saveHistoryCheckpoint } from "../services/chat-history-checkpoints.js";
 import { sessionTeamHandoffAuthority } from "../services/team-handoff-authority.js";
@@ -1264,8 +1265,6 @@ function parseQueuedChatMessages(raw: unknown): QueuedChatMessage[] {
   }
   return queue;
 }
-
-
 
 // ── In-memory state ──────────────────────────────────────────────────
 
@@ -2583,9 +2582,6 @@ function persistedStreamingMessageWindow(
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function createAbortError(): Error {
   const error = new Error("Cancelled");

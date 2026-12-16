@@ -14,6 +14,7 @@
  */
 
 import { isShellPromptLine } from "../tools/shell-prompt.js";
+import { escapeRegExp } from "../lib/small-utils.js";
 
 /** Minimal terminal-surface contract the monitor needs (satisfied by TerminalSurface). */
 export interface MonitorableSurface {
@@ -141,10 +142,6 @@ export function extractCompletionOutput(raw: string, command: string, shell = ""
     text = "…(truncated)\n" + text.slice(-MAX_OUTPUT_CHARS);
   }
   return text || "(no output)";
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export interface TerminalExecutionSnapshot {

@@ -18,12 +18,7 @@ import { parseContextFlowEvent } from '@/lib/context-flow'
 import { parseUserMessageSegments, userMessageTextFromSegments } from '@/lib/user-message-segments'
 import type { ToolCallInfo } from '@/components/chat/tool-call-card'
 import { normalizeToolArgs } from '@/lib/tool-call-body'
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
+import { asRecordOrNull } from '@/lib/record'
 
 function asString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
@@ -33,7 +28,7 @@ function parseJsonObject(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string') return null
   try {
     const parsed = JSON.parse(value) as unknown
-    return asRecord(parsed)
+    return asRecordOrNull(parsed)
   } catch {
     return null
   }
@@ -53,8 +48,8 @@ function mergeArgs(...sources: Array<Record<string, unknown> | null | undefined>
 }
 
 function extractToolArgs(payload: Record<string, unknown>, tool: string): Record<string, unknown> {
-  const args = asRecord(payload.args)
-  const data = asRecord(payload.data)
+  const args = asRecordOrNull(payload.args)
+  const data = asRecordOrNull(payload.data)
   const parsedMessage = parseJsonObject(payload.message)
   const normalizedTool = tool.replace('_', '.')
 
@@ -92,7 +87,7 @@ function extractToolResultMessage(payload: Record<string, unknown>, summary: str
     asString(payload.summary)
   if (direct) return direct
 
-  const data = asRecord(payload.data)
+  const data = asRecordOrNull(payload.data)
   const nested =
     asString(data?.message) ??
     asString(data?.output) ??
@@ -107,7 +102,7 @@ function extractToolResultMessage(payload: Record<string, unknown>, summary: str
 function applyToolResult(call: ToolCallInfo, activity: ThreadActivity, payload: Record<string, unknown>, resultData: unknown) {
   const tool = typeof payload.tool === 'string' ? payload.tool : 'unknown'
   const ok = typeof payload.ok === 'boolean' ? payload.ok : activity.kind === 'tool.result'
-  call.args = normalizeToolArgs(call.tool, mergeArgs(call.args, extractToolArgs(payload, tool)), asRecord(resultData) ?? undefined)
+  call.args = normalizeToolArgs(call.tool, mergeArgs(call.args, extractToolArgs(payload, tool)), asRecordOrNull(resultData) ?? undefined)
   call.parentCallId = call.parentCallId ?? (payload.parentCallId as string | undefined)
   call.status = ok ? 'success' : 'error'
   call.result = {
@@ -269,7 +264,7 @@ export function activitiesToMessages(activities: ThreadActivity[]): ChatMessage[
             callId: synthesizedCallId,
             parentCallId: payload.parentCallId as string | undefined,
             tool,
-            args: normalizeToolArgs(tool, extractToolArgs(payload, tool), asRecord(resultData) ?? undefined),
+            args: normalizeToolArgs(tool, extractToolArgs(payload, tool), asRecordOrNull(resultData) ?? undefined),
             status: ok ? 'success' : 'error',
             startedAt: new Date(act.createdAt).getTime(),
           }

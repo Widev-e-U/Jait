@@ -1,6 +1,7 @@
 import type { UserQuestionService } from "../services/user-questions.js";
 import { CODE_MODE, runCodeMode } from "../tools/code-mode.js";
 import { isToolDisabled } from "../tools/tool-names.js";
+import { isRecord } from "../lib/small-utils.js";
 import { projectToolEvidence } from "../tools/context-evidence.js";
 import { projectModelData, boundModelData } from "../tools/model-result.js";
 import { pruneToolSchemaDepth } from "../tools/tool-schema-depth.js";
@@ -97,10 +98,6 @@ function capMcpToolResultText(text: string): string {
   const tailChars = 4_000;
   const headChars = MAX_MCP_TOOL_RESULT_TEXT_CHARS - tailChars - marker.length;
   return text.slice(0, headChars) + marker + text.slice(-tailChars);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 export function mcpContentForToolResult(uiResult: ToolResult, context?: ToolContext, toolName?: string): McpToolContent[] {

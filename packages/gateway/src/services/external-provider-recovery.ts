@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { asRecord } from "../lib/small-utils.js";
 import type { JaitDB } from "../db/connection.js";
 import { messages } from "../db/schema.js";
 import { extractTodoResultItems } from "../providers/todo-result.js";
@@ -63,11 +64,6 @@ export function loadExternalProviderRecoveryHistory(
     .orderBy(desc(messages.createdAt), desc(messages.id)).limit(MAX_RECENT_TOOL_BATCHES).all().reverse()
     .map(row => parseStoredArray(row.toolCalls));
   return { messages: ordered, toolBatches };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown> : undefined;
 }
 
 function firstText(...values: unknown[]): string | undefined {

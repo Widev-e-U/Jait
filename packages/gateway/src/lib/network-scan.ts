@@ -1,4 +1,5 @@
 import { exec } from "node:child_process";
+import { sleep } from "./small-utils.js";
 import { promisify } from "node:util";
 import { platform, networkInterfaces } from "node:os";
 import { createConnection } from "node:net";
@@ -139,10 +140,6 @@ export function parseArpTable(output: string): HostEntry[] {
   }
 
   return results;
-}
-
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function mapConcurrent<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {

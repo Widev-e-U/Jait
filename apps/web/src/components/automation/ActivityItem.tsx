@@ -6,16 +6,12 @@
 
 import { AlertCircle, CheckCircle2, Info, MessageSquare, Network, Shield, User, Wrench, XCircle, type LucideIcon } from 'lucide-react'
 import type { ThreadActivity } from '@/lib/agents-api'
+import { asRecordOrNull } from '@/lib/record'
 
 type ActivityMeta = {
   icon: LucideIcon
   label: string
   cardClass: string
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  return value as Record<string, unknown>
 }
 
 function truncate(value: string, max = 220): string {
@@ -77,10 +73,10 @@ function getMeta(kind: string, role?: string): ActivityMeta {
 }
 
 export function ActivityItem({ activity }: { activity: ThreadActivity }) {
-  const payload = asRecord(activity.payload)
+  const payload = asRecordOrNull(activity.payload)
   const role = typeof payload?.role === 'string' ? payload.role : undefined
   const tool = typeof payload?.tool === 'string' ? payload.tool : undefined
-  const args = asRecord(payload?.args)
+  const args = asRecordOrNull(payload?.args)
   const message = typeof payload?.message === 'string' ? payload.message : undefined
   const meta = getMeta(activity.kind, role)
   const Icon = meta.icon

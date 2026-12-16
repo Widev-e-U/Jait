@@ -1,4 +1,5 @@
 import type { JaitDB } from "../db/index.js";
+import { asRecord } from "./small-utils.js";
 import { subAgentHistory } from "../db/schema.js";
 
 /**
@@ -18,12 +19,6 @@ export interface SubAgentPayload {
   durationMs?: number;
   segments?: unknown;
   toolCalls?: unknown;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
 
 function collectFromData(data: Record<string, unknown> | undefined, out: SubAgentPayload[]): void {

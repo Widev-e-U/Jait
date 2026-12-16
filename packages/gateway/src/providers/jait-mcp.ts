@@ -1,10 +1,8 @@
+import { isRecord } from "../lib/small-utils.js";
+
 export { JAIT_CORE_MCP_SERVER_NAME, JAIT_DEFERRED_MCP_SERVER_NAME } from "@jait/shared";
 export const JAIT_CORE_CODE_MODE_NAMESPACE = "mcp__jait_core";
 export const OMNIROUTE_MCP_SERVER_NAME = "omniroute";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 export function mergeJaitCodexConfig(rawConfig?: string): string {
   let config: Record<string, unknown> = {};

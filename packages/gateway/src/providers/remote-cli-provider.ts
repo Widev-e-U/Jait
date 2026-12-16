@@ -10,6 +10,7 @@
  */
 
 import { EventEmitter } from "node:events";
+import { asRecordOrNull } from "../lib/small-utils.js";
 import type {
   CliProviderAdapter,
   ProviderId,
@@ -42,18 +43,12 @@ interface RemoteProviderEventDispatcher {
 
 const remoteProviderEventDispatchers = new WeakMap<WsControlPlane, RemoteProviderEventDispatcher>();
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 function asNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
 function normalizeCodexModelList(result: unknown): ProviderModelInfo[] {
-  const response = asRecord(result);
+  const response = asRecordOrNull(result);
   const rawModels = Array.isArray(result)
     ? result
     : Array.isArray(response?.data)
@@ -61,7 +56,7 @@ function normalizeCodexModelList(result: unknown): ProviderModelInfo[] {
       : [];
 
   return rawModels.flatMap((rawModel) => {
-    const model = asRecord(rawModel);
+    const model = asRecordOrNull(rawModel);
     if (!model || model.hidden === true) return [];
 
     const id = asNonEmptyString(model.id) ?? asNonEmptyString(model.model);
@@ -73,7 +68,7 @@ function normalizeCodexModelList(result: unknown): ProviderModelInfo[] {
     const description = asNonEmptyString(model.description) ?? undefined;
     const supportedReasoningEfforts = Array.isArray(model.supportedReasoningEfforts)
       ? model.supportedReasoningEfforts.flatMap((rawEffort) => {
-        const effort = asRecord(rawEffort);
+        const effort = asRecordOrNull(rawEffort);
         const reasoningEffort = effort ? asNonEmptyString(effort.reasoningEffort) : undefined;
         if (!reasoningEffort) return [];
         const effortDescription = effort ? asNonEmptyString(effort.description) ?? undefined : undefined;
@@ -379,7 +374,7 @@ export class RemoteCliProvider implements CliProviderAdapter {
   private handleRemoteEvent(sessionId: string, event: unknown): void {
     if (!this.sessions.has(sessionId)) return;
 
-    const runnerEvent = asRecord(event);
+    const runnerEvent = asRecordOrNull(event);
     const runnerEventType = asNonEmptyString(runnerEvent?.type);
     if (runnerEventType === "provider.line") {
       const line = asNonEmptyString(runnerEvent?.line);

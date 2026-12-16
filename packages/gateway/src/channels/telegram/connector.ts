@@ -11,6 +11,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { sleepUntilAborted } from "../../lib/small-utils.js";
 import type {
   ChannelCommandDescriptor,
   ChannelConfig,
@@ -291,20 +292,6 @@ export function describePollFailure(message: string, errorCode?: number): string
   return message;
 }
 
-/** Sleep that resolves early when the connector is stopped. */
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
-
 export class TelegramConnector implements ChannelConnector {
   readonly id = "telegram";
   readonly label = "Telegram";
@@ -451,7 +438,7 @@ export class TelegramConnector implements ChannelConnector {
    */
   private async retryConnect(signal: AbortSignal): Promise<void> {
     for (let attempt = 1; !signal.aborted; attempt += 1) {
-      await delay(this.backoffFor(attempt), signal);
+      await sleepUntilAborted(this.backoffFor(attempt), signal);
       if (signal.aborted) return;
       try {
         await this.connectAndPoll(signal);
@@ -771,7 +758,7 @@ export class TelegramConnector implements ChannelConnector {
           : this.backoffFor(failures);
         this.log(`poll failed (attempt ${failures}, retrying in ${wait}ms): ${detail}`);
         if (conflict || failures >= POLL_FAILURES_BEFORE_ERROR) this.reportPollFailure(detail);
-        await delay(wait, signal);
+        await sleepUntilAborted(wait, signal);
       }
     }
   }

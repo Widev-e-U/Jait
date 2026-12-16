@@ -33,6 +33,7 @@ describe("auth settings routes", () => {
       url: "/api/auth/settings",
       headers,
       payload: {
+        api_keys: { openai: "test-key" },
         default_chat_runtime_mode: "full-access",
         default_agent_sandbox: true,
         project_picker_path: "/tmp/project",
@@ -42,6 +43,7 @@ describe("auth settings routes", () => {
 
     expect(patchResponse.statusCode).toBe(200);
     expect(patchResponse.json()).toMatchObject({
+      api_keys: { openai: "test-key" },
       default_chat_runtime_mode: "full-access",
       default_agent_sandbox: true,
       project_picker_path: "/tmp/project",
@@ -70,6 +72,16 @@ describe("auth settings routes", () => {
       project_picker_path: "/tmp/project",
       project_picker_node_id: "gateway",
     });
+
+    const clearKeys = await app.inject({
+      method: "PATCH",
+      url: "/api/auth/settings",
+      headers,
+      payload: { api_keys: [] },
+    });
+    expect(clearKeys.statusCode).toBe(200);
+    expect(clearKeys.json().api_keys).toEqual({});
+    expect(users.getSettings(user.id).apiKeys).toEqual({});
 
     await app.close();
     sqlite.close();

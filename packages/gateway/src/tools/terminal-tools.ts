@@ -14,6 +14,7 @@
  */
 
 import { runSandboxBackgroundTerminal } from "./sandbox-background-terminal.js";
+import { escapeRegExp } from "../lib/small-utils.js";
 import type { ToolDefinition, ToolContext, ToolResult } from "./contracts.js";
 import type { SurfaceRegistry } from "../surfaces/registry.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -462,10 +463,6 @@ function inferFallbackExitCode(rawOutput: string): number {
     return 126;
   }
   return 0;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function rewriteProjectPathForSandboxCommand(command: string, projectRoot: string): string {

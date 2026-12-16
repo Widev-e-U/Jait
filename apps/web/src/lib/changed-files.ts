@@ -1,10 +1,7 @@
 import type { ChangedFile, FileChangeState } from '@/components/chat/files-changed'
+import { isRecord } from '@/lib/record'
 
 const validStates = new Set<FileChangeState>(['undecided', 'accepted', 'rejected'])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
 
 export function normalizeChangedFiles(value: unknown): ChangedFile[] {
   if (!Array.isArray(value)) return []

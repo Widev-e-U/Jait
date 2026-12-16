@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { sleep } from "../lib/small-utils.js";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -232,10 +233,6 @@ async function waitForDisplay(displayNum: number, timeoutMs = 5000): Promise<voi
     await sleep(100);
   }
   throw new Error(`Xvfb display :${displayNum} did not become ready within ${timeoutMs}ms`);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function reservePort(): Promise<number> {

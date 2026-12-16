@@ -1,4 +1,5 @@
 import { compactProviderContext, type ProviderContextState } from "./context-control.js";
+import { isRecord } from "../lib/small-utils.js";
 import { parseAcpUsage } from "./usage.js";
 import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, waitForProviderRetry } from "./provider-retry.js";
 import { cliSessionIdle } from "./session-idle.js";
@@ -2076,10 +2077,6 @@ interface TerminalAuthSpec {
    * must not be reused for `login`.
    */
   command?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toStringArray(value: unknown): string[] {

@@ -1,4 +1,5 @@
 import { decodeLegacyJaitMcpToolName, parseJaitMcpToolReference, readJaitMcpToolWrapper } from "@jait/shared";
+import { asRecord } from "../lib/small-utils.js";
 import { limitUtf8 } from "../lib/bounded-json.js";
 
 interface HistoryToolResult {
@@ -31,12 +32,6 @@ const EDIT_TOOLS = new Set([
 ]);
 const INVOCATION_KEYS = new Set(["arguments", "args", "input", "invocation", "parameters"]);
 const IMAGE_PATH_KEYS = ["path", "file_path", "filePath", "file", "filename", "output", "content"] as const;
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
 
 function toolName(input: HistoryToolResult): string {
   const args = asRecord(input.args);

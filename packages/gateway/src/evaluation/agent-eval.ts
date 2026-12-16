@@ -1,4 +1,5 @@
 import { promisify } from "node:util";
+import { errorMessage } from "../lib/small-utils.js";
 import { execFile } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { spawn } from "node:child_process";
@@ -97,9 +98,6 @@ export interface TaskReport {
 }
 // Only this module can authorize a live run against its freshly booted gateway.
 const isolatedOptions = new WeakSet<EvalOptions>();
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 async function request(options: EvalOptions, endpoint: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const response = await (options.fetch ?? globalThis.fetch)(new URL(endpoint, options.gateway), {
     method: body === undefined ? "GET" : "POST",

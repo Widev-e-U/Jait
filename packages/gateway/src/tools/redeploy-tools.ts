@@ -19,6 +19,7 @@
  */
 
 import { execSync, spawn } from "node:child_process";
+import { sleep } from "../lib/small-utils.js";
 import { describeUpdateFailure } from "../routes/update-failure.js";
 import type { ToolDefinition, ToolResult, ToolContext } from "./contracts.js";
 
@@ -347,8 +348,4 @@ async function waitForHealth(url: string, timeoutMs: number): Promise<boolean> {
     await sleep(1_000);
   }
   return false;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

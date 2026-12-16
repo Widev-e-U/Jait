@@ -1,4 +1,5 @@
 import { getStateDirectory } from "../state-directory.js";
+import { isRecord } from "../lib/small-utils.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,6 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
 };
 
 type FetchLike = typeof fetch;
-type JsonRecord = Record<string, unknown>;
 
 interface PackageDistribution {
   package: string;
@@ -265,10 +265,6 @@ function currentPlatformTarget(): string | null {
 function resolveBinaryLauncherPath(): string {
   const currentPath = fileURLToPath(import.meta.url);
   return join(dirname(currentPath), `acp-binary-launcher${extname(currentPath)}`);
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function readString(value: unknown): string | null {
