@@ -124,7 +124,9 @@ def prepare_compiler_caches():
             if destination.is_symlink():
                 destination.unlink()
             destination.mkdir(parents=True, exist_ok=True)
-        elif cache.exists():
+        elif cache.exists() and (destination.is_symlink() or not destination.is_dir()):
+            # Earlier validation may have created its own cache before a live
+            # contract run populated the shared parent cache.
             link(destination, cache)
 
 

@@ -172,7 +172,7 @@ fn parse_post_body(body: &Value) -> Result<PostInput, ()> {
 
 /// `GET /api/team-rooms`
 pub fn list_rooms(service: &TeamChatService<'_>, user: &AuthUser) -> RouteResponse {
-    RouteResponse::ok(json!({ "rooms": service.list(&user.id) }))
+    RouteResponse::ok(json!({ "rooms": service.room_summaries(&user.id) }))
 }
 
 /// `POST /api/team-rooms` — discriminated union of create-vs-ensure.

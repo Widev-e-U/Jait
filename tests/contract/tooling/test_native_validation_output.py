@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import runpy
+from tempfile import TemporaryDirectory
 import uuid
 import unittest
 from unittest.mock import patch
@@ -75,6 +76,25 @@ class ValidationOutputTests(unittest.TestCase):
             self.assertTrue(config['OUTPUT'].is_relative_to(ROOT / '.jait/artifacts'))
             self.assertEqual(config['SNAPSHOT'], config['OUTPUT'] / 'frozen-source')
             self.assertEqual(config['RUN_OUTPUT'], config['SNAPSHOT'] / '.jait/artifacts')
+
+    def test_existing_frozen_contract_cache_survives_live_cache_creation(self):
+        prepare = configuration('contract-cache-test')['prepare_compiler_caches']
+        artifacts = ROOT / '.jait/artifacts/native-validation-output-tests'
+        artifacts.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=artifacts) as directory:
+            workspace = Path(directory)
+            frozen_output = workspace / 'frozen' / '.jait/artifacts'
+            frozen_cache = frozen_output / 'rust-contract-target'
+            frozen_cache.mkdir(parents=True)
+            sentinel = frozen_cache / 'existing-build'
+            sentinel.write_text('snapshot cache')
+            (workspace / '.jait/artifacts/rust-contract-target').mkdir(parents=True)
+
+            with patch.dict(prepare.__globals__, {'ROOT': workspace, 'RUN_OUTPUT': frozen_output}):
+                prepare()
+
+            self.assertFalse(frozen_cache.is_symlink())
+            self.assertEqual(sentinel.read_text(), 'snapshot cache')
 
     def test_path_escape_and_shell_fragments_are_rejected(self):
         for label in ['.', '..', '../escape', '/absolute', 'a/b', r'a\b', '$(id)', 'x;cmd', 'a b', 'a' * 65]:
