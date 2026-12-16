@@ -10,9 +10,9 @@
     "This inventory does not enumerate route/tool/schema/event contracts or prove gateway behavior."
   ],
   "summary": {
-    "test_files": 483,
-    "test_declarations": 4208,
-    "runtime_source_files": 515,
+    "test_files": 484,
+    "test_declarations": 4215,
+    "runtime_source_files": 516,
     "source_files_without_direct_test_import": 153,
     "rust_verified_declarations": 1110,
     "retained_test_files": 2,
@@ -13485,7 +13485,7 @@
     },
     {
       "path": "packages/gateway/src/providers/tool-surface.test.ts",
-      "fingerprint": "ba871bf201fbd2f8",
+      "fingerprint": "1425ad3fd592c83a",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/providers/acp-provider.ts",
@@ -13555,7 +13555,7 @@
           "id": "packages/gateway/src/providers/tool-surface.test.ts:54:3",
           "line": 54,
           "column": 3,
-          "name": "adds nothing for direct providers (canonical names already work)",
+          "name": "offers scoped gateway Code Mode to direct and unclassified providers",
           "suite": [
             "formatProviderToolCallingInstructions"
           ],
@@ -13566,8 +13566,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:59:3",
-          "line": 59,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:60:3",
+          "line": 60,
           "column": 3,
           "name": "teaches OpenCode models the execute/search() Code Mode path",
           "suite": [
@@ -13580,8 +13580,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:71:3",
-          "line": 71,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:72:3",
+          "line": 72,
           "column": 3,
           "name": "covers both calling conventions for unclassified future providers",
           "suite": [
@@ -13594,8 +13594,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:80:3",
-          "line": 80,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:81:3",
+          "line": 81,
           "column": 3,
           "name": "denies native actions and keeps the Code Mode gateway itself available",
           "suite": [
@@ -13608,8 +13608,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:89:3",
-          "line": 89,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:90:3",
+          "line": 90,
           "column": 3,
           "name": "merges into an existing overlay without dropping other settings",
           "suite": [
@@ -13622,8 +13622,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:103:3",
-          "line": 103,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:104:3",
+          "line": 104,
           "column": 3,
           "name": "leaves an unparsable existing overlay untouched",
           "suite": [
@@ -13636,8 +13636,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:122:3",
-          "line": 122,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:123:3",
+          "line": 123,
           "column": 3,
           "name": "flags a binding that connected but never delivered a tools/call",
           "suite": [
@@ -13650,8 +13650,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:131:3",
-          "line": 131,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:132:3",
+          "line": 132,
           "column": 3,
           "name": "does not flag healthy, young, quiet-tool-free, or unbound sessions",
           "suite": [
@@ -13664,8 +13664,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:200:3",
-          "line": 200,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:201:3",
+          "line": 201,
           "column": 3,
           "name": "injects native-tool denies for opencode",
           "suite": [
@@ -13678,8 +13678,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:209:3",
-          "line": 209,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:210:3",
+          "line": 210,
           "column": 3,
           "name": "does not inject the overlay for direct providers",
           "suite": [
@@ -17077,7 +17077,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.external-providers.test.ts",
-      "fingerprint": "3632636801e157bc",
+      "fingerprint": "901c1d7154a272b3",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -17120,8 +17120,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:67:3",
-          "line": 67,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:66:3",
+          "line": 66,
           "column": 3,
           "name": "teaches OpenCode models to reach Jait tools through Code Mode execute/search",
           "suite": [
@@ -17134,8 +17134,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:80:3",
-          "line": 80,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:79:3",
+          "line": 79,
           "column": 3,
           "name": "covers both MCP calling conventions for unclassified future providers",
           "suite": [
@@ -17148,8 +17148,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:90:3",
-          "line": 90,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:89:3",
+          "line": 89,
           "column": 3,
           "name": "does not allow gateway CLI profiles in a remote project",
           "suite": [
@@ -17162,8 +17162,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:98:3",
-          "line": 98,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:97:3",
+          "line": 97,
           "column": 3,
           "name": "keeps project and explicitly selected personal devices ahead of incidental remote surfaces",
           "suite": [
@@ -17176,8 +17176,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:105:3",
-          "line": 105,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:104:3",
+          "line": 104,
           "column": 3,
           "name": "keeps a chat without an owner on the gateway (no drift to a remote surface node)",
           "suite": [
@@ -17190,8 +17190,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:112:3",
-          "line": 112,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:111:3",
+          "line": 111,
           "column": 3,
           "name": "recognizes edit-style tool names used by external providers",
           "suite": [
@@ -17204,8 +17204,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:123:3",
-          "line": 123,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:122:3",
+          "line": 122,
           "column": 3,
           "name": "ignores non-mutating tools",
           "suite": [
@@ -17218,8 +17218,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:131:3",
-          "line": 131,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:130:3",
+          "line": 130,
           "column": 3,
           "name": "preserves the reset time of an Antigravity quota error",
           "suite": [
@@ -17232,8 +17232,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:136:3",
-          "line": 136,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:135:3",
+          "line": 135,
           "column": 3,
           "name": "keeps auth and provider limit errors stable as authentication required",
           "suite": [
@@ -17246,8 +17246,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:142:3",
-          "line": 142,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:141:3",
+          "line": 141,
           "column": 3,
           "name": "extracts actionable ACP details and distinguishes non-recoverable limits",
           "suite": [
@@ -17260,8 +17260,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:413:3",
-          "line": 413,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:412:3",
+          "line": 412,
           "column": 3,
           "name": "does not reuse a cached CLI after the authenticated session owner changes",
           "suite": [
@@ -17274,8 +17274,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:439:3",
-          "line": 439,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:438:3",
+          "line": 438,
           "column": 3,
           "name": "restarts a cached CLI when the selected provider adapter changes",
           "suite": [
@@ -17288,8 +17288,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:466:3",
-          "line": 466,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:465:3",
+          "line": 465,
           "column": 3,
           "name": "attributes a user message to the authenticated account, ignoring a claimed author",
           "suite": [
@@ -17302,8 +17302,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:490:3",
-          "line": 490,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:489:3",
+          "line": 489,
           "column": 3,
           "name": "refreshes a %s goal in reused CLI sessions",
           "suite": [
@@ -17316,8 +17316,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:526:3",
-          "line": 526,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:525:3",
+          "line": 525,
           "column": 3,
           "name": "delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)",
           "suite": [
@@ -17330,8 +17330,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:558:3",
-          "line": 558,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:557:3",
+          "line": 557,
           "column": 3,
           "name": "lets a CLI provider read the end of an upload kept out of its prompt",
           "suite": [
@@ -17344,8 +17344,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:600:3",
-          "line": 600,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:599:3",
+          "line": 599,
           "column": 3,
           "name": "runs Codex without an API key for the configured OpenCode Go backend",
           "suite": [
@@ -17358,8 +17358,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:620:3",
-          "line": 620,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:619:3",
+          "line": 619,
           "column": 3,
           "name": "summarizes a CLI reply only in saved-agent chats (saved agent=%s)",
           "suite": [
@@ -17372,8 +17372,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:682:3",
-          "line": 682,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:681:3",
+          "line": 681,
           "column": 3,
           "name": "resumes an idle CLI after a delayed %s answer through HTTP",
           "suite": [
@@ -17386,8 +17386,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:724:3",
-          "line": 724,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:723:3",
+          "line": 723,
           "column": 3,
           "name": "delivers background completions to an active CLI without exposing internal steering",
           "suite": [
@@ -17400,8 +17400,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:769:3",
-          "line": 769,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:768:3",
+          "line": 768,
           "column": 3,
           "name": "allows a silent CLI turn to finish without interrupting it",
           "suite": [
@@ -17414,8 +17414,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:798:3",
-          "line": 798,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:797:3",
+          "line": 797,
           "column": 3,
           "name": "streams actionable provider limit errors without retrying a fresh session",
           "suite": [
@@ -17428,8 +17428,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:827:3",
-          "line": 827,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:826:3",
+          "line": 826,
           "column": 3,
           "name": "passes the requested runtime mode to the provider and restarts when the mode changes",
           "suite": [
@@ -17442,8 +17442,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:871:3",
-          "line": 871,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:870:3",
+          "line": 870,
           "column": 3,
           "name": "restarts the provider session when the selected model or reasoning effort changes",
           "suite": [
@@ -17456,8 +17456,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:921:3",
-          "line": 921,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:920:3",
+          "line": 920,
           "column": 3,
           "name": "resolves supervised chat approval requests without leaving the stream open",
           "suite": [
@@ -17470,8 +17470,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:962:3",
-          "line": 962,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:961:3",
+          "line": 961,
           "column": 3,
           "name": "includes the Jait system prompt in the first external-provider turn without streaming the context trace",
           "suite": [
@@ -17484,8 +17484,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:998:3",
-          "line": 998,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:997:3",
+          "line": 997,
           "column": 3,
           "name": "gives OpenCode the Code Mode tool-calling prompt and Jait MCP servers on its first turn",
           "suite": [
@@ -17498,8 +17498,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1033:3",
-          "line": 1033,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1032:3",
+          "line": 1032,
           "column": 3,
           "name": "records MCP binding activity per Jait session for dead-binding detection",
           "suite": [
@@ -17512,8 +17512,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1068:3",
-          "line": 1068,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1067:3",
+          "line": 1067,
           "column": 3,
           "name": "sends the compact external-provider prompt even when the Jait backend is Ollama",
           "suite": [
@@ -17526,8 +17526,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1104:3",
-          "line": 1104,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1103:3",
+          "line": 1103,
           "column": 3,
           "name": "includes the Jait system prompt in external-provider context trace for reused sessions",
           "suite": [
@@ -17540,8 +17540,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1147:3",
-          "line": 1147,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1146:3",
+          "line": 1146,
           "column": 3,
           "name": "rebuilds the work context after a %s",
           "suite": [
@@ -17554,8 +17554,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1223:3",
-          "line": 1223,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1222:3",
+          "line": 1222,
           "column": 3,
           "name": "persists and streams todo_list updates from Codex todo completions",
           "suite": [
@@ -17568,8 +17568,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1276:3",
-          "line": 1276,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1275:3",
+          "line": 1275,
           "column": 3,
           "name": "keeps external-provider tool calls interleaved with text after completion",
           "suite": [
@@ -17582,8 +17582,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1325:3",
-          "line": 1325,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1324:3",
+          "line": 1324,
           "column": 3,
           "name": "clears the streaming flag instead of wedging the session when the requested provider is unavailable",
           "suite": [
@@ -17596,8 +17596,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1363:3",
-          "line": 1363,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1362:3",
+          "line": 1362,
           "column": 3,
           "name": "preserves a cancelled external-provider partial answer after reload",
           "suite": [
@@ -17610,8 +17610,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1429:3",
-          "line": 1429,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1428:3",
+          "line": 1428,
           "column": 3,
           "name": "clears streaming when cancellation interrupts a hung provider sendTurn request",
           "suite": [
@@ -17624,8 +17624,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1508:3",
-          "line": 1508,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1507:3",
+          "line": 1507,
           "column": 3,
           "name": "stops a hung CLI session before restart and starts a fresh provider session",
           "suite": [
@@ -17638,8 +17638,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1592:3",
-          "line": 1592,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1591:3",
+          "line": 1591,
           "column": 3,
           "name": "captures estimated metrics for external-provider turns and serves them via the context-flow endpoint",
           "suite": [
@@ -17652,8 +17652,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1667:1",
-          "line": 1667,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1666:1",
+          "line": 1666,
           "column": 1,
           "name": "marks replies completed after a reader leaves as new unread activity",
           "suite": [],
@@ -17664,8 +17664,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1705:1",
-          "line": 1705,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1704:1",
+          "line": 1704,
           "column": 1,
           "name": "keeps remote CLI startup on the selected device (personal=%s)",
           "suite": [],
@@ -17676,8 +17676,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1793:1",
-          "line": 1793,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1792:1",
+          "line": 1792,
           "column": 1,
           "name": "keeps a gateway project on the gateway when Windows surfaces are attached",
           "suite": [],
@@ -17688,8 +17688,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1844:1",
-          "line": 1844,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1843:1",
+          "line": 1843,
           "column": 1,
           "name": "keeps a project-less chat with no pinned node on the gateway when Windows surfaces are attached",
           "suite": [],
@@ -19211,7 +19211,7 @@
     },
     {
       "path": "packages/gateway/src/routes/native-thread-continuation.test.ts",
-      "fingerprint": "0c404dde993ebf01",
+      "fingerprint": "b2048440983b08ec",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -19240,8 +19240,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:77:3",
-          "line": 77,
+          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:78:3",
+          "line": 78,
           "column": 3,
           "name": "keeps a surviving native session and does not restart or replay its history",
           "suite": [
@@ -19254,8 +19254,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:106:3",
-          "line": 106,
+          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:107:3",
+          "line": 107,
           "column": 3,
           "name": "does not overwrite %s work after a late rejected send",
           "suite": [
@@ -19268,8 +19268,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:133:3",
-          "line": 133,
+          "id": "packages/gateway/src/routes/native-thread-continuation.test.ts:134:3",
+          "line": 134,
           "column": 3,
           "name": "marks a rejected follow-up as error instead of leaving phantom running work",
           "suite": [
@@ -62705,6 +62705,121 @@
       ]
     },
     {
+      "path": "packages/gateway/src/tools/code-mode.test.ts",
+      "fingerprint": "35fabc9677be0a5f",
+      "lane": "http-tools-config",
+      "direct_source_imports": [
+        "packages/gateway/src/config.ts",
+        "packages/gateway/src/routes/mcp-server.ts",
+        "packages/gateway/src/tools/agent-loop.ts",
+        "packages/gateway/src/tools/code-mode.ts",
+        "packages/gateway/src/tools/contracts.ts",
+        "packages/gateway/src/tools/registry.ts",
+        "packages/gateway/src/tools/work-ledger.ts"
+      ],
+      "declaration_count": 7,
+      "cases": [
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:39:3",
+          "line": 39,
+          "column": 3,
+          "name": "discovers exact names, composes results and returns only selected fields",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:53:3",
+          "line": 53,
+          "column": 3,
+          "name": "isolates globals and denies host APIs, recursion and invalid inputs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:67:3",
+          "line": 67,
+          "column": 3,
+          "name": "limits calls, cancels and terminates runaway jobs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:73:3",
+          "line": 73,
+          "column": 3,
+          "name": "only offers scripts over HTTP with a guarded executor (guarded=%s)",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it.each([true, false])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:112:3",
+          "line": 112,
+          "column": 3,
+          "name": "stops before the next MCP call when the request is cancelled",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:139:3",
+          "line": 139,
+          "column": 3,
+          "name": "retains MCP session, permission checks, tool sets and per-action IDs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:182:3",
+          "line": 182,
+          "column": 3,
+          "name": "enforces Jait loop limits and history in %s",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it.each([\"agent\", \"disabled\", \"restricted\", \"plan\", \"background\"])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        }
+      ]
+    },
+    {
       "path": "packages/gateway/src/tools/computer-tools.test.ts",
       "fingerprint": "d28193bc57669318",
       "lane": "http-tools-config",
@@ -73644,7 +73759,7 @@
     },
     {
       "path": "packages/gateway/src/voice-assistant/handoff.test.ts",
-      "fingerprint": "e8ff885773e3ed77",
+      "fingerprint": "7cebc27e15f7fdeb",
       "lane": "native-integrations",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -73652,6 +73767,7 @@
         "packages/gateway/src/db/schema.ts",
         "packages/gateway/src/providers/contracts.ts",
         "packages/gateway/src/providers/registry.ts",
+        "packages/gateway/src/security/consent-manager.ts",
         "packages/gateway/src/services/session-state.ts",
         "packages/gateway/src/services/sessions.ts",
         "packages/gateway/src/services/threads.ts",
@@ -73663,8 +73779,8 @@
       "declaration_count": 6,
       "cases": [
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:37:3",
-          "line": 37,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:38:3",
+          "line": 38,
           "column": 3,
           "name": "acknowledges an idle wake once and keeps it out of the user's messages",
           "suite": [
@@ -73677,8 +73793,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:56:3",
-          "line": 56,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:57:3",
+          "line": 57,
           "column": 3,
           "name": "forwards one initial request as a user turn after the upstream session starts",
           "suite": [
@@ -73691,8 +73807,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:76:3",
-          "line": 76,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:77:3",
+          "line": 77,
           "column": 3,
           "name": "routes a room-qualified Assist call through the executor and returns its result to Realtime",
           "suite": [
@@ -73705,8 +73821,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:115:3",
-          "line": 115,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:116:3",
+          "line": 116,
           "column": 3,
           "name": "persists final voice turns once in the owner's normal chat, in conversation order",
           "suite": [
@@ -73719,8 +73835,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:185:3",
-          "line": 185,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:186:3",
+          "line": 186,
           "column": 3,
           "name": "routes the title turn using the %s scenario",
           "suite": [
@@ -73733,8 +73849,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:270:3",
-          "line": 270,
+          "id": "packages/gateway/src/voice-assistant/handoff.test.ts:277:3",
+          "line": 277,
           "column": 3,
           "name": "applies saved Realtime settings and truncates queued audio after generation ends",
           "suite": [
@@ -76887,6 +77003,7 @@
         "packages/gateway/src/threads.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
         "packages/gateway/src/tools/chat-control-tool.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/project-chat-tool.test.ts",
         "packages/gateway/src/tools/secret-file-tool.test.ts",
         "packages/gateway/src/voice-assistant/handoff.test.ts",
@@ -78862,7 +78979,7 @@
     },
     {
       "path": "packages/gateway/src/providers/tool-surface.ts",
-      "fingerprint": "a287f94a5a396197",
+      "fingerprint": "2c8981e35e5f94f9",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/providers/tool-surface.test.ts"
@@ -79270,7 +79387,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.ts",
-      "fingerprint": "15ad9683d6f95da5",
+      "fingerprint": "9419e5e01bff0430",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-runtime.test.ts",
@@ -79786,7 +79903,7 @@
     },
     {
       "path": "packages/gateway/src/routes/mcp-server.ts",
-      "fingerprint": "87bef96b6697ede2",
+      "fingerprint": "62450cdfca8577e7",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat.external-providers.test.ts",
@@ -79796,6 +79913,7 @@
         "packages/gateway/src/services/messenger-service.test.ts",
         "packages/gateway/src/tools/catalog-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/context-overhead.test.ts",
         "packages/gateway/src/tools/diagram-tools.test.ts",
         "packages/gateway/src/tools/link-tools.test.ts"
@@ -80614,7 +80732,8 @@
         "packages/gateway/src/sprint4.test.ts",
         "packages/gateway/src/tools/browser-fast-click.integration.test.ts",
         "packages/gateway/src/tools/browser-fast-click.test.ts",
-        "packages/gateway/src/tools/browser-stagehand.integration.test.ts"
+        "packages/gateway/src/tools/browser-stagehand.integration.test.ts",
+        "packages/gateway/src/voice-assistant/handoff.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -84995,7 +85114,7 @@
     },
     {
       "path": "packages/gateway/src/tools/agent-loop.ts",
-      "fingerprint": "c0d0916fa16e238b",
+      "fingerprint": "88cccb7ca92caa81",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/channels/manager.test.ts",
@@ -85013,6 +85132,7 @@
         "packages/gateway/src/tools/agent-loop-rate-limit.test.ts",
         "packages/gateway/src/tools/agent-loop.test.ts",
         "packages/gateway/src/tools/agent-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/preview-tools.test.ts",
         "packages/gateway/src/tools/ssh-tools.test.ts",
         "packages/gateway/src/tools/stream-tool-call-slots.test.ts",
@@ -85037,7 +85157,7 @@
     },
     {
       "path": "packages/gateway/src/tools/agent-tools.ts",
-      "fingerprint": "c3ed85c797d66d1e",
+      "fingerprint": "949531afa0ff8d9d",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/agent-tool-execution.test.ts",
@@ -85358,6 +85478,17 @@
       "parity_review": "Checks all five tool metadata/forwarding/messages, required trimmed root, index count fallback, sorted/capped top nodes, empty queries, path absence, ready/pending status and Error/primitive failure handling for every handler. Service is a spy; no indexing, query engine or model executes. Service limits and authorization remain separate. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
     },
     {
+      "path": "packages/gateway/src/tools/code-mode.ts",
+      "fingerprint": "e61a9070b381caaf",
+      "lane": "http-tools-config",
+      "direct_test_references": [
+        "packages/gateway/src/tools/code-mode.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
       "path": "packages/gateway/src/tools/command-output-filters.ts",
       "fingerprint": "de40dbe0923f996b",
       "lane": "http-tools-config",
@@ -85422,6 +85553,7 @@
         "packages/gateway/src/tools/channel-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
         "packages/gateway/src/tools/code-graph-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/computer-tools.test.ts",
         "packages/gateway/src/tools/core/get-fs.test.ts",
         "packages/gateway/src/tools/core/read.test.ts",
@@ -85841,7 +85973,7 @@
     },
     {
       "path": "packages/gateway/src/tools/index.ts",
-      "fingerprint": "7fe8542a5ec83ac5",
+      "fingerprint": "4a21a7946195ed74",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-swarm-live-prose.test.ts",
@@ -85970,7 +86102,7 @@
     },
     {
       "path": "packages/gateway/src/tools/mcp-tool-names.ts",
-      "fingerprint": "47f88ee0f68fa28f",
+      "fingerprint": "d360c27eecc1b96f",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/providers/acp-provider.test.ts",
@@ -86838,7 +86970,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "3c045f30dc4f466d",
+      "fingerprint": "be1d4bde9b4b1c34",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",
@@ -86910,7 +87042,7 @@
     },
     {
       "path": "packages/gateway/src/tools/registry.ts",
-      "fingerprint": "eab0916999ce2cba",
+      "fingerprint": "bfb488eaa79877fc",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/channels/reminders.integration.test.ts",
@@ -86956,6 +87088,7 @@
         "packages/gateway/src/tools/browser-tools-integration.test.ts",
         "packages/gateway/src/tools/catalog-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/context-overhead.test.ts",
         "packages/gateway/src/tools/diagram-tools.test.ts",
         "packages/gateway/src/tools/link-tools.test.ts",
@@ -87651,6 +87784,7 @@
       "fingerprint": "5aab2cee5054808a",
       "lane": "http-tools-config",
       "direct_test_references": [
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/work-ledger.test.ts"
       ],
       "status": "pending",

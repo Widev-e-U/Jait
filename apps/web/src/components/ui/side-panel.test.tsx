@@ -18,12 +18,12 @@ describe('SidePanel', () => {
     expect(markup).toContain('>main</span>')
   })
 
-  it('uses the workspace header and heading styles', () => {
+  it('uses the panel toolbar and workspace heading styles', () => {
     const markup = renderToStaticMarkup(
       <SidePanel label="Repositories" title="Repositories" />,
     )
 
-    expect(markup).toContain('ui-workspace-header')
+    expect(markup).toContain('ui-panel-toolbar')
     expect(markup).toContain('ui-workspace-heading')
   })
 

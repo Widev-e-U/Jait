@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 515,
+  "inventory_total": 516,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -9469,7 +9469,19 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Check the offline import against the Node checkpoint contract. Implement saving fresh checkpoints for native long-running chats and prove restart recovery."
+    },
+    {
+      "reference": "packages/gateway/src/tools/code-mode.ts",
+      "reference_sha256": "7049e07e87de5d61bbff102a20b9bfb979400d6605acb4abc9fa4408c7584cf6",
+      "status": "unreviewed",
+      "native": [],
+      "contracts": [],
+      "targets": [],
+      "review": "New source recorded pending native review.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Review native behavior against the new reference."
     }
   ],
-  "updated_at": "2026-12-15T15:02:36Z"
+  "updated_at": "2026-12-16T00:09:46Z"
 }

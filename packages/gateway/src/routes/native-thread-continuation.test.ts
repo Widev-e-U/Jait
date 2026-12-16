@@ -31,7 +31,7 @@ describe("native thread continuation", () => {
     const config = { ...loadConfig(), nodeEnv: "test" as const, openaiApiKey: "fixture", agentMaxRounds: 0 };
     const thread = threadService.create({
       userId: "user-1", title: "Captain", providerId: "jait",
-      workingDirectory: process.cwd(), model: "gpt-4o", runtimeMode: "supervised",
+      workingDirectory: process.cwd(), model: "gpt-4o",
     });
     const registry = new ProviderRegistry();
     let provider = new JaitProvider({ config, threadService });
@@ -60,7 +60,8 @@ describe("native thread continuation", () => {
       const current = threadService.getById(thread.id)!;
       expect(current.providerSessionId).not.toBe(oldSession);
       expect(current.workingDirectory).toBe(thread.workingDirectory);
-      expect(current.runtimeMode).toBe("supervised");
+      expect(current).not.toHaveProperty("runtimeMode");
+      expect(runAgentLoop.mock.calls[0]![0].auth.runtimeMode).toBe("full-access");
       expect(runAgentLoop).toHaveBeenCalledOnce();
       const sentHistory = runAgentLoop.mock.calls[0]![0].history;
       const prompt = sentHistory.filter((entry: any) => entry.role === "user").map((entry: any) => entry.content).join("\n");
