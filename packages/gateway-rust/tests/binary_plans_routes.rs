@@ -2546,12 +2546,15 @@ async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binar
                 let task: Value =
                     serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
                 observed.send(body).await.unwrap();
-                if task["taskId"] == "prepare" {
+                let summary = if task["taskId"] == "prepare" {
                     first_task.notified().await;
-                }
+                    "Predecessor result with fixture-workflow-key"
+                } else {
+                    "Completed the approved task"
+                };
                 let report = json!({
                     "taskId":task["taskId"], "attemptId":task["attemptId"], "status":"completed",
-                    "summary":"Completed the approved task", "changedFiles":[], "artifacts":[],
+                    "summary":summary, "changedFiles":[], "artifacts":[],
                 });
                 let chunk = json!({"choices":[{"index":0,"delta":{"content":report.to_string()},"finish_reason":"stop"}]});
                 ([ ("content-type", "text/event-stream") ], format!("data: {chunk}\n\ndata: [DONE]\n\n"))
@@ -2726,6 +2729,14 @@ async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binar
         .unwrap();
     assert_eq!(second["model"], "fixture-saved-model");
     assert!(second.get("tools").is_none());
+    let task: Value =
+        serde_json::from_str(second["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        task["dependencyResults"],
+        json!([
+            {"taskId":"prepare","summary":"Predecessor result with [redacted]","changedFiles":[],"artifacts":[]},
+        ])
+    );
     let instructions = second["messages"][0]["content"].as_str().unwrap();
     assert!(
         instructions.contains("You are Evidence reviewer, Reviewer, a saved agent of the owner.")
