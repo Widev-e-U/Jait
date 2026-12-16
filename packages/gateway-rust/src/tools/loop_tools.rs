@@ -69,26 +69,76 @@ pub fn describe_loop(tool: &str, state: Option<&ChatLoop>) -> String {
             count("evidence")
         ),
     ];
-    if let Some(milestones) = value["milestones"]
-        .as_array()
-        .filter(|items| !items.is_empty())
+    if let Some(milestones) = value["milestones"].as_array()
+        && !milestones.is_empty()
     {
-        let done = if state.is_some_and(|loop_state| loop_state.status == "completed") {
+        let done = if value["status"].as_str() == Some("completed") {
             milestones.len()
         } else {
-            state
-                .and_then(|loop_state| loop_state.completed_milestones)
-                .unwrap_or(0)
+            value["completedMilestones"].as_f64().unwrap_or(0.) as usize
         };
-        let mut line = format!("Milestones: {done}/{} completed", milestones.len());
-        if let Some(current) = milestones
+        let current = milestones
             .get(done)
             .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-        {
-            line.push_str(&format!(" · Current: {}", clip(current)));
-        }
-        lines.push(line);
+            .unwrap_or_default();
+        lines.push(format!(
+            "Milestones: {done}/{} completed{}",
+            milestones.len(),
+            if current.is_empty() {
+                String::new()
+            } else {
+                format!(" · Current: {}", clip(current))
+            }
+        ));
+    }
+    if let Some(checks) = value["checks"].as_array()
+        && !checks.is_empty()
+    {
+        let hidden = checks
+            .iter()
+            .filter(|check| check["hidden"].as_bool() == Some(true))
+            .count();
+        let last = value.get("checkResults");
+        let suffix = match last {
+            Some(result) if result.is_object() => {
+                let attempt = result["attempt"].as_f64().unwrap_or(0.) as i64;
+                let passed = result["passed"].as_bool() == Some(true);
+                let failed = result["results"].as_array().map_or(0, |items| {
+                    items
+                        .iter()
+                        .filter(|item| item["passed"].as_bool() != Some(true))
+                        .count()
+                });
+                format!(
+                    " · attempt {attempt}: {}",
+                    if passed {
+                        "passed".to_owned()
+                    } else {
+                        format!(
+                            "{failed} failed{}",
+                            if result["guard"]["passed"].as_bool() == Some(true) {
+                                ""
+                            } else {
+                                ", protected test files changed"
+                            }
+                        )
+                    }
+                )
+            }
+            _ => String::new(),
+        };
+        lines.push(format!(
+            "Gateway checks: {}{suffix}",
+            format!(
+                "{}{}",
+                checks.len(),
+                if hidden > 0 {
+                    format!(" ({hidden} hidden)")
+                } else {
+                    String::new()
+                }
+            )
+        ));
     }
     if !text("summary").is_empty() {
         lines.push(format!("Progress: {}", clip(&text("summary"))));
@@ -218,7 +268,11 @@ pub struct MonitoredLoopTools {
     pub(crate) gate: Option<std::sync::Arc<crate::runtime::chat_loop_gate::LoopGateRunner>>,
 }
 impl MonitoredLoopTools {
-    pub fn new(
+    /// Build tools without a gateway check runner (monitored review path
+    /// only). The Linux-only `gate` field stays crate-private and is
+    /// always `None` here; external contract harnesses use this
+    /// constructor because they cannot name the private gate type.
+    pub fn without_gate(
         database: crate::db::worker::DatabaseWorker,
         terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
         runtime: crate::services::chat_loops::LoopRuntime,
@@ -232,6 +286,16 @@ impl MonitoredLoopTools {
             #[cfg(target_os = "linux")]
             gate: None,
         }
+    }
+
+    /// Standard constructor retained for internal call sites.
+    pub fn new(
+        database: crate::db::worker::DatabaseWorker,
+        terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
+        runtime: crate::services::chat_loops::LoopRuntime,
+        engine: std::sync::Arc<crate::services::system_one::SystemOne>,
+    ) -> Self {
+        Self::without_gate(database, terminal_monitor, runtime, engine)
     }
 
     pub async fn execute(
@@ -420,9 +484,11 @@ impl MonitoredLoopTools {
             })
             .await
             .map_err(|e| e.to_string())??;
-        if let Some(signal) = signal.filter(|signal| signal.is_aborted()) {
-            return Err(signal.reason());
-        }
+        // Cancellation around the gate/review never leaks the abort reason
+        // as an error: it surfaces through the review outcome
+        // ("unavailable"), matching the TS catch-around-review behaviour.
+        // No abort guard runs before the commit either — the commit itself
+        // maps the aborted signal to the unavailable monitor.
         #[cfg(target_os = "linux")]
         let mut prepared = prepared;
         #[cfg(target_os = "linux")]
@@ -447,18 +513,15 @@ impl MonitoredLoopTools {
                 chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             )?;
         }
-        let reviewed = prepared
+        let mut reviewed = prepared
             .review(&self.engine, context.api_keys.as_ref(), signal)
             .await;
+        if signal.is_some_and(|signal| signal.is_aborted()) {
+            reviewed.apply_cancellation();
+        }
         let runtime = self.runtime.clone();
-        let signal = signal.cloned();
         self.database
-            .run(move |db| {
-                if let Some(signal) = signal.filter(|signal| signal.is_aborted()) {
-                    return Ok(Err(signal.reason()));
-                }
-                Ok(ChatLoopService::new(db, runtime).commit_review(reviewed))
-            })
+            .run(move |db| Ok(ChatLoopService::new(db, runtime).commit_review(reviewed)))
             .await
             .map_err(|e| e.to_string())?
     }

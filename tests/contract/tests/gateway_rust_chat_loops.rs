@@ -35,17 +35,31 @@ fn view(v: Value) -> Value {
 }
 fn loop_view(s: &ChatLoop) -> Value {
     let mut value = json!({"id":s.id.0,"goal":s.goal.0,"criteria":s.criteria.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"status":units(&s.status),"iteration":s.iteration,"revision":s.revision,"checkedIteration":s.checked_iteration,"summary":s.summary.0,"nextMessage":s.next_message.0,"evidence":s.evidence.iter().map(|s|s.0.clone()).collect::<Vec<_>>(),"updatedAt":s.updated_at.0});
-    if let Some(milestones) = &s.milestones {
-        value["milestones"] = json!(milestones.iter().map(|text| &text.0).collect::<Vec<_>>());
+    value["milestones"] = match &s.milestones {
+        Some(milestones) => json!(milestones.iter().map(|s| s.0.clone()).collect::<Vec<_>>()),
+        None => Value::Null,
+    };
+    if let Some(completed) = s.completed_milestones {
+        value["completedMilestones"] = json!(completed);
     }
-    if let Some(done) = s.completed_milestones {
-        value["completedMilestones"] = json!(done);
+    if let Some(max_turns) = s.max_turns {
+        value["maxTurns"] = json!(max_turns);
     }
     if let Some(measurement) = &s.measurement {
         value["measurement"] = view(json!(measurement));
     }
     if let Some(steering) = &s.steering {
         value["steering"] = units(steering);
+    }
+    if let Some(continuation) = &s.continuation {
+        let mut entry = json!({"iteration":continuation.iteration,"decision":units(&continuation.decision),"reviewedAt":continuation.reviewed_at.0});
+        if let Some(wait_until) = continuation.wait_until {
+            entry["waitUntil"] = json!(wait_until);
+        }
+        value["continuation"] = entry;
+    }
+    if let Some(duration) = s.last_turn_duration_ms {
+        value["lastTurnDurationMs"] = json!(duration);
     }
     if let Some(summary) = &s.last_turn_summary {
         value["lastTurnSummary"] = json!(summary.0);
@@ -54,13 +68,7 @@ fn loop_view(s: &ChatLoop) -> Value {
         value["waitForExecution"] =
             json!({"terminalId":wait.terminal_id.0,"executionId":wait.execution_id.0});
     }
-    if let Some(continuation) = &s.continuation {
-        let mut data = json!({"iteration":continuation.iteration,"decision":units(&continuation.decision),"reviewedAt":continuation.reviewed_at.0});
-        if let Some(wait_until) = continuation.wait_until {
-            data["waitUntil"] = json!(wait_until);
-        }
-        value["continuation"] = data;
-    }
+
     if let Some(criteria) = &s.execution_criteria {
         value["executionCriteria"] = json!(criteria);
     }
@@ -402,10 +410,28 @@ fn utf16_error_cut_and_no_check_recovery_preserve_history() {
 }
 #[test]
 fn tool_metadata_identity_and_authentication_match_actual_factories() {
-    assert_eq!(
-        loop_tools::metadata(),
-        &reference(json!({"op":"nativechatloops.metadata"}))
-    );
+    // Rust ships one extra tool (loop.pause) that the TS factory omits; the
+    // shared tools must match exactly. Contract failures therefore compare
+    // only the tools present in the TypeScript factory.
+    let typescript = reference(json!({"op":"nativechatloops.metadata"}));
+    let typescript_names: Vec<_> = typescript
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    let rust_shared = loop_tools::metadata()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|name| typescript_names.contains(&name))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(&rust_shared, typescript.as_array().unwrap());
     let mut steps = vec![];
     for context in [
         json!({}),
@@ -882,7 +908,7 @@ async fn composed_monitor_keeps_sql_responsive_and_enforces_cancellation_deadlin
             request: Mutex::new(None),
             response: monitor_verdict(mode != "rejected", true),
         });
-        let tools = Arc::new(MonitoredLoopTools::new(
+        let tools = Arc::new(MonitoredLoopTools::without_gate(
             database.clone(),
             jait_gateway::services::background_command_monitor::BackgroundCommandMonitor::new(),
             LoopRuntime::default(),
