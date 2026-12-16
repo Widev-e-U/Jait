@@ -287,16 +287,30 @@ export class WsControlPlane {
    */
   start(httpServer?: HttpServer) {
     if (httpServer) {
-      this.wss = new WebSocketServer({ noServer: true });
+      this.wss = new WebSocketServer({
+        noServer: true,
+        verifyClient: ({ req }, done) => {
+          if (isAllowedRequestOrigin(req.headers, this.config)) {
+            done(true);
+            return;
+          }
+          // The bundled Android WebView loads from https://localhost. Verify its
+          // explicit account token before upgrading this cross-origin request.
+          const url = new URL(req.url ?? "/", "http://localhost");
+          const token = url.searchParams.get("token");
+          if (req.headers.origin !== "https://localhost" || url.pathname !== "/"
+              || url.searchParams.get("surface") !== "mobile" || !token) {
+            done(false, 403);
+            return;
+          }
+          void this.verifyAccountToken(token).then(() => done(true), () => done(false, 403));
+        },
+      });
       console.log("WebSocket control plane attached to HTTP server (shared port)");
       httpServer.on("upgrade", (req, socket, head) => {
         const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
         if (url.pathname.startsWith("/api/live-view/") || url.pathname.startsWith("/preview/")) return;
         if (url.pathname.startsWith("/ws/voice-assistant")) return;
-        if (!isAllowedRequestOrigin(req.headers, this.config)) {
-          socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-          return;
-        }
         this.wss?.handleUpgrade(req, socket, head, (ws) => {
           this.wss?.emit("connection", ws, req);
         });
@@ -410,6 +424,15 @@ export class WsControlPlane {
     return match ? match.slice("jait_token=".length) : null;
   }
 
+  private async verifyAccountToken(token: string): Promise<{ userId: string; expiresAt: number }> {
+    const { payload } = await jose.jwtVerify(token, this.jwtSecret, { algorithms: ["HS256"] });
+    if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number"
+        || payload.purpose || (this.isValidUser && !this.isValidUser(payload.sub))) {
+      throw new Error("Invalid account token");
+    }
+    return { userId: payload.sub, expiresAt: payload.exp * 1000 };
+  }
+
   private async authenticateClient(client: ConnectedClient, token: string): Promise<boolean> {
     this.messenger.unregister(client.id);
     try {
@@ -422,9 +445,7 @@ export class WsControlPlane {
         client.nodeCredential = token;
         return true;
       }
-      const { payload } = await jose.jwtVerify(token, this.jwtSecret, { algorithms: ["HS256"] });
-      if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number"
-          || payload.purpose || (this.isValidUser && !this.isValidUser(payload.sub))) throw new Error("Invalid account token");
+      const { userId, expiresAt } = await this.verifyAccountToken(token);
       // Re-authentication may change identity: drop all prior subscriptions.
       client.terminalSubscriptions.clear();
       client.sessionId = null;
@@ -432,8 +453,8 @@ export class WsControlPlane {
       client.pairedNodeId = undefined;
       client.nodeCredential = undefined;
       client.authenticated = true;
-      client.expiresAt = payload.exp * 1000;
-      client.userId = payload.sub;
+      client.expiresAt = expiresAt;
+      client.userId = userId;
       return true;
     } catch {
       client.authenticated = false;

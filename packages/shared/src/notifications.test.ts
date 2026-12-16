@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  androidNotificationContent,
   chatNotificationLink,
   safeNotificationLink,
   notificationPreview,
@@ -27,6 +28,22 @@ describe('notification destinations', () => {
   it('produces a bounded readable preview', () => {
     expect(notificationPreview('## Done\n**Built** [Jait](https://jait.dev)\n```ts\nsecret code\n```')).toBe('Done Built Jait [code]');
     expect(notificationPreview('a'.repeat(300))).toHaveLength(200);
+  });
+});
+
+describe('Android notification copy', () => {
+  it('keeps the completion body when removing the generic title', () => {
+    expect(androidNotificationContent({ kind: 'completion', title: 'Response ready', body: 'Build passed' }))
+      .toEqual({ title: '', body: 'Build passed' });
+    expect(androidNotificationContent({ kind: 'completion', title: 'Response ready', body: '' }))
+      .toEqual({ title: '', body: '' });
+  });
+
+  it('keeps meaningful titles and leaves other notifications alone', () => {
+    expect(androidNotificationContent({ kind: 'completion', title: 'Loop finished', body: 'Build passed' }))
+      .toEqual({ title: 'Loop finished', body: 'Build passed' });
+    expect(androidNotificationContent({ title: 'Response ready', body: 'New message' }))
+      .toEqual({ title: 'Response ready', body: 'New message' });
   });
 });
 

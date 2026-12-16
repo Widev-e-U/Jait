@@ -196,7 +196,7 @@ function insideRealProject(root, path) {
 }
 
 export function isGatewayRuntimePath(path) {
-  return /\.(?:[cm]?js|tsx?)$/.test(path) && !path.endsWith('.d.ts') && !/\.(test|spec)\.[cm]?[jt]sx?$/.test(path);
+  return /\.(?:[cm]?[jt]s|tsx)$/.test(path) && !/\.d\.[cm]?ts$/.test(path) && !/\.(test|spec)\.[cm]?[jt]sx?$/.test(path);
 }
 
 export function runtimePaths(root, directory) {

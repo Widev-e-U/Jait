@@ -51,6 +51,28 @@ const started = (context, label) => existsSync(join(context.root, `${label}.star
 const release = (context, label) => writeFileSync(join(context.root, `${label}.release`), '');
 const gateway = ['--crate-name', 'jait_gateway', '--edition=2024', 'src/lib.rs', '--emit=dep-info,metadata,link', '--test'];
 
+test('only non-incremental gateway unit builds tune rustc memory, respecting explicit settings', { skip, timeout: 10000 }, t => {
+  const context = fixture(t);
+  const compiler = join(context.root, 'rustc');
+  writeFileSync(compiler, '#!/bin/sh\nprintf "%s" "${MALLOC_CONF-unset}"\n', { mode: 0o755 });
+  const runner = { CARGO_INCREMENTAL: '0', CARGO_PKG_NAME: 'jait-gateway', JAIT_RUST_BUILD_QUEUE_HELD: context.lock };
+  function allocator(args, overrides = {}) {
+    const env = { ...process.env, ...runner, JAIT_RUSTC_QUEUE_LOCK: context.lock, JAIT_RUSTC_QUEUE: 'on', MALLOC_CONF: undefined, ...overrides };
+    const result = spawnSync(queue, [compiler, ...args], { env, encoding: 'utf8', timeout: 2000 });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  assert.equal(allocator(gateway), 'narenas:1,dirty_decay_ms:0,muzzy_decay_ms:0');
+  assert.equal(allocator(gateway, { MALLOC_CONF: 'narenas:2' }), 'narenas:2');
+  assert.equal(allocator(gateway, { MALLOC_CONF: '' }), '');
+  assert.equal(allocator(gateway, { CARGO_INCREMENTAL: '1' }), 'unset');
+  assert.equal(allocator(gateway, { JAIT_RUST_BUILD_QUEUE_HELD: undefined }), 'unset');
+  assert.equal(allocator(gateway, { CARGO_PKG_NAME: 'other' }), 'unset');
+  assert.equal(allocator(gateway.slice(0, -1)), 'unset');
+  assert.equal(allocator([...gateway, '--emit=dep-info,metadata']), 'unset');
+  assert.equal(allocator(['--crate-name', 'other', '--test']), 'unset');
+});
+
 test('other crates and bypassed compiles run while a jait_gateway compile holds the slot', { skip, timeout: 10000 }, async t => {
   const context = fixture(t);
   const holder = compile(context, 'holder', gateway);

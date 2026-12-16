@@ -2067,6 +2067,63 @@ async fn auto_provider_uses_only_owner_models_and_rejects_an_invented_choice() {
     server.abort();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn persona_read_uses_project_and_returns_only_requested_lines() {
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!(["read"])).await;
+    std::fs::write(
+        gateway.directory.join("notes.txt"),
+        "not-selected\nproject-read-marker\nlast-line",
+    )
+    .unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let endpoint = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+        let tx = tx.clone();
+        async move {
+            if body["stream"] == false {
+                return ([("content-type", "application/json")],json!({"choices":[{"message":{"content":"Done"}}]}).to_string());
+            }
+            let event = if body["messages"].as_array().unwrap().iter().any(|m| m["role"]=="tool") {
+                json!({"choices":[{"delta":{"content":"Read complete"},"finish_reason":"stop"}]})
+            } else {
+                let args = json!({"path":"notes.txt", "startLine":2, "endLine":2});
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"read1","type":"function","function":{"name":"read","arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]})
+            };
+            tx.send(body).unwrap();
+            ([("content-type","text/event-stream")],format!("data: {event}\n\ndata: [DONE]\n\n"))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+    client.patch(format!("{}/api/auth/settings",gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let stream = client
+        .post(format!("{}/api/chat", gateway.base))
+        .bearer_auth(&token)
+        .json(
+            &json!({"sessionId":session["id"],"content":"Read line two","personaAgentId":"worker"}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(stream.contains("Read complete"), "{stream}");
+    let request = rx.try_recv().unwrap();
+    assert_eq!(request["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(request["tools"][0]["function"]["name"], "read");
+    let result = rx.try_recv().unwrap()["messages"].to_string();
+    assert!(result.contains("project-read-marker"), "{result}");
+    assert!(!result.contains("not-selected") && !result.contains("last-line"));
+    server.abort();
+}
+
 #[tokio::test]
 async fn selected_chat_persona_is_owned_scoped_inherited_and_detachable() {
     let (base, mut requests, model) = recorded_model().await;

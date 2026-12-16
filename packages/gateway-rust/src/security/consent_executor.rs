@@ -481,6 +481,18 @@ impl ConsentAwareExecutor {
                 "Tool arguments must be an object",
             ));
         }
+        // A persona's project-only read grant must never reach the device reviewer
+        // or a remote delegate, even if a model supplies a hidden nodeId.
+        if name == "read"
+            && input.get("nodeId").is_some()
+            && self
+                .options
+                .permissions
+                .get(name)
+                .is_some_and(|p| p.consent_level == ConsentLevel::None)
+        {
+            return Ok(ToolResult::message(false, "Expected a local project path."));
+        }
         let targeted =
             crate::tools::remote_executor::supports_target(name) || name == "file.write_secret";
         if targeted

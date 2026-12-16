@@ -178,6 +178,17 @@ describe("createRemoteToolExecutor", () => {
     expect(ws.proxyToolOp).not.toHaveBeenCalled();
   });
 
+  it("blocks scoped unattended reads on the unscoped remote tool relay", async () => {
+    const ws = createMockWs();
+    const localExecutor = vi.fn();
+    const execute = createRemoteToolExecutor({ ws, localExecutor }, remoteNode.id);
+
+    await expect(execute("read", { path: "." }, { ...createToolContext(), projectScopedRead: true }))
+      .resolves.toMatchObject({ ok: false });
+    expect(localExecutor).not.toHaveBeenCalled();
+    expect(ws.proxyToolOp).not.toHaveBeenCalled();
+  });
+
   it("keeps gateway-local tools on the gateway even with a remote node", async () => {
     const ws = createMockWs();
     const localExecutor = vi.fn(async () => ({ ok: true, message: "local memory" }));

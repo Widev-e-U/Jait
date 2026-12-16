@@ -539,6 +539,7 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
       },
       reportError: (agentId, error) => app.log.warn({ agentId, error }, "Agent self-check failed"),
       reportDecision: (agentId, choice, busy) => app.log.info({ agentId, choice, busy }, "Agent self-check decision"),
+      reportSystemOneFailure: (agentId, details) => app.log.warn({ agentId, ...details }, "Agent self-check System One attempt failed"),
       publishFailure: (userId, { session, reply }) => {
         if (!reply) return;
         publishInvitedReply(session.id, reply);

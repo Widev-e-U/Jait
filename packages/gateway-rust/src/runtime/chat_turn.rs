@@ -682,6 +682,9 @@ impl TurnCoordinator<'_> {
             {
                 return Err(TurnError::ToolCallLimit);
             }
+            let mut nested_budget = self.config.max_tool_calls
+                - total_calls
+                - calls.iter().map(|(_, _, _, n)| n).sum::<usize>();
             let assistant = TurnEvent::Assistant {
                 content: parsed.content_text,
                 thinking: parsed.thinking_text,
@@ -785,13 +788,67 @@ impl TurnCoordinator<'_> {
                     {
                         skipped
                     } else {
-                        match bounded(
-                            self.tools.execute(&tool.name, input, &execution_context),
-                            &context.cancellation,
-                            deadline,
-                        )
-                        .await
-                        {
+                        let dispatch = async {
+                            if tool.name != crate::tools::code_mode::NAME {
+                                return self
+                                    .tools
+                                    .execute(&tool.name, input, &execution_context)
+                                    .await;
+                            }
+                            let catalog = self
+                                .config
+                                .tools
+                                .iter()
+                                .filter(|t| advertised.contains(t.name.replace('.', "_").as_str()))
+                                .map(|t| {
+                                    json!({
+                                        "name": t.name,
+                                        "description": t.description,
+                                        "parameters": t.parameters,
+                                    })
+                                })
+                                .collect();
+                            let invoke = async |name: String, args: Value| {
+                                if nested_budget == 0 {
+                                    return Err("Turn tool call limit reached".to_owned());
+                                }
+                                nested_budget -= 1;
+                                total_calls += 1;
+                                self.persistence
+                                    .check_authority()
+                                    .await
+                                    .map_err(|_| "Session is no longer available")?;
+                                if schedule && let Some(skipped) = ledger.redundant(&name, &args) {
+                                    return Ok(skipped);
+                                }
+                                let mut child = execution_context.clone();
+                                child.action_id = uuid::Uuid::new_v4().to_string();
+                                let id = child.action_id.clone();
+                                sink(json!({
+                                    "type":"tool_start", "call_id":id, "tool":name,
+                                    "args":args, "parentCallId":call.id,
+                                }))
+                                .await
+                                .map_err(|_| "Event delivery stopped")?;
+                                let result = self
+                                    .tools
+                                    .execute(&name, &args, &child)
+                                    .await
+                                    .unwrap_or_else(|_| {
+                                        ToolResult::message(false, "Tool execution failed")
+                                    });
+                                if schedule {
+                                    ledger.record(&name, &args, &result, round);
+                                }
+                                sink(json!({
+                                    "type":"tool_result", "call_id":id, "tool":name,
+                                    "ok":result.ok, "message":result.message, "parentCallId":call.id,
+                                })).await.map_err(|_| "Event delivery stopped")?;
+                                Ok(result)
+                            };
+                            Ok(crate::tools::code_mode::run(input, catalog, invoke).await)
+                        };
+                        match bounded(Box::pin(dispatch), &context.cancellation, deadline).await {
                             Ok(Ok(result)) => result,
                             Ok(Err(_)) => ToolResult::message(false, "Tool execution failed"),
                             Err(error) => {
@@ -1243,6 +1300,46 @@ mod tests {
         );
         assert!(tools.calls.lock().unwrap().is_empty());
     }
+    #[cfg(jait_code_mode)]
+    #[tokio::test]
+    async fn code_mode_nested_calls_keep_owner_and_turn_limits() {
+        let mut settings = config();
+        let definition = crate::tools::code_mode::definition().unwrap();
+        settings.tools.push(TurnTool {
+            name: "tools.execute".into(),
+            description: "Code Mode".into(),
+            parameters: definition["parameters"].clone(),
+        });
+        settings.max_tool_calls = 2;
+        let args = json!({"code":"await call('file.read',{path:'a'}); return await call('file.read',{path:'b'})"});
+        let provider = Provider::new(vec![
+            reply(vec![call("nested", "tools_execute", &args.to_string())]),
+            reply(vec![]),
+        ]);
+        let tools = Tools::new(ToolResult::message(true, "contents"));
+        let store = Store::default();
+        let context = context();
+        let coordinator = TurnCoordinator {
+            config: settings,
+            provider: &provider,
+            tools: &tools,
+            persistence: &store,
+        };
+        let outcome = coordinator
+            .run(vec![], "Read".into(), &context, sink())
+            .await
+            .unwrap();
+        assert_eq!(outcome.tool_calls, 2);
+        let calls = tools.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "file.read");
+        assert_eq!(calls[0].1, json!({"path":"a"}));
+        assert_eq!(calls[0].2.session_id, context.session_id);
+        assert_eq!(calls[0].2.user_id, context.user_id);
+        assert_ne!(calls[0].2.action_id, context.action_id);
+        assert!(store.events.lock().unwrap().iter().any(|e|matches!(e,TurnEvent::Tool{result,..} if !result.ok && result.message.contains("Turn tool call limit"))));
+    }
+
     #[tokio::test]
     async fn continues_tool_round_with_durable_events_and_server_context() {
         let provider = Provider::new(vec![

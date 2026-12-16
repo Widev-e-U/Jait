@@ -1,6 +1,7 @@
 import { cachedModelContextWindow } from "../providers/model-fetchers.js";
 import { contextRejection, effectiveContextWindow, modelContextKey, observedModelContext, rememberModelContext } from "../services/model-context-limit.js";
 import { fitRequestContext, isContextCheckpoint } from "./request-context.js";
+import { CODE_MODE, runCodeMode } from "./code-mode.js";
 import { isToolDisabled, toolPolicyNames } from "./tool-names.js";
 import { applyContextCaching, compareCachePrefix, type CachePrefixSnapshot } from "../services/context-cache.js";
 import { contextBudget, contextBudgetFromJson, boundSummaryInput, captureUsageAnchor, estimateAnchoredContext, pruneToolContext, compactionPlan, shouldCommitCompaction, priceTokenUsage, type ContextBudget, type UsageAnchor, type TokenPrices } from "../services/context-budget.js";
@@ -875,6 +876,7 @@ export function fromOpenAIName(name: string): string {
  * aliases) which is what `isParallelSafe` receives after `fromOpenAIName`.
  */
 const SEQUENTIAL_TOOLS = new Set([
+  CODE_MODE,
   // Shell / terminal — stateful, side-effect heavy
   "execute",
   "terminal.run",
@@ -1989,6 +1991,10 @@ export async function parseOpenAIStream(
 // ── Execute a single tool call with validation + retry ───────────────
 
 interface ExecuteOneOptions {
+  codeModeAllowed?: (name: string) => boolean;
+  nestedExecutions?: ExecutedToolCall[];
+  // Already resolved by exact registry name inside the sandbox dispatcher.
+  nestedName?: string;
   tc: OpenAIToolCall;
   sessionId: string;
   auth?: { userId?: string; apiKeys?: Record<string, string>; providerId?: string; model?: string; jaitBackend?: string; runtimeMode?: string };
@@ -2013,7 +2019,7 @@ async function executeOneToolCall(opts: ExecuteOneOptions): Promise<{
   let args: unknown;
   try { args = JSON.parse(tc.function.arguments); } catch { args = {}; }
 
-  const internalName = fromOpenAIName(tc.function.name);
+  const internalName = opts.nestedName ?? fromOpenAIName(tc.function.name);
   const previousFailure = opts.previousFailures?.get(toolCallSignature(tc));
   if (previousFailure && isInvalidToolFailure(previousFailure.message)) {
     const message = `Repeated invalid call blocked: ${previousFailure.message}. Change the tool name or arguments before retrying.`;
@@ -2088,6 +2094,33 @@ async function executeOneToolCall(opts: ExecuteOneOptions): Promise<{
         result = { ok: false, message: "Cancelled" };
         break;
       }
+    }
+
+    if (internalName === CODE_MODE) {
+      const allowed = opts.codeModeAllowed;
+      if (!toolRegistry || !allowed?.(CODE_MODE)) {
+        result = { ok: false, message: "Code Mode is unavailable in this session." };
+        break;
+      }
+      result = await runCodeMode(args, {
+        registry: toolRegistry, signal,
+        candidates: toolRegistry.list().filter(tool => allowed(tool.name)),
+        async invoke(name, input) {
+          const nested = await executeOneToolCall({
+            ...opts, nestedName: name, codeModeAllowed: undefined, maxRetries: 0,
+            tc: { id: randomUUID(), type: "function", function: { name, arguments: JSON.stringify(input) } },
+            onEvent(event) {
+              if (event.type === "tool_start" || event.type === "tool_result") {
+                onEvent?.({ ...event, parent_call_id: event.parent_call_id ?? tc.id });
+              } else onEvent?.(event);
+            },
+          });
+          opts.nestedExecutions?.push(nested.executed);
+          return nested.result;
+        },
+      });
+      // A script may already have performed writes. Never replay it on a transient error.
+      break;
     }
 
     try {
@@ -5087,6 +5120,12 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
       // Append visual tool output only after all matching tool responses, as
       // providers require tool results to remain adjacent to their tool calls.
       const execStartIndex = executedToolCalls.length;
+      const nestedExecutions: ExecutedToolCall[] = [];
+      const codeModeOffered = mode === "agent" && hasTools
+        && roundToolSchemas.some(schema => schema.function.name === toOpenAIName(CODE_MODE));
+      const codeModeAllowed = (name: string) => codeModeOffered
+        && !isToolDisabled(name, disabledTools) && !roundQuarantinedToolNames.has(name)
+        && (!options.allowedTools || options.allowedTools.has(name));
       const toolImages: Array<{ base64: string; mimeType: string }> = [];
       while (!queue.isEmpty) {
         if (abort.signal.aborted) {
@@ -5122,6 +5161,7 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
             signal: abort.signal,
             toolRegistry,
             previousFailures: repeatedFailureCounts,
+            codeModeAllowed, nestedExecutions,
             maxRetries,
             onEvent,
             executeTool,
@@ -5156,6 +5196,7 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
                   signal: abort.signal,
                   toolRegistry,
                   previousFailures: repeatedFailureCounts,
+                  codeModeAllowed, nestedExecutions,
                   maxRetries,
                   onEvent,
                   executeTool,
@@ -5201,7 +5242,10 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
       // "same call, same result" are reset — re-running the same test after
       // a fix is progress, not a duplicate loop.
       {
-        const roundExecutions = executedToolCalls.slice(execStartIndex);
+        // Track the actual effects of scripts, never interpret a JS return value
+        // as a real terminal execution. Only the outer call goes in LLM history.
+        const roundExecutions = executedToolCalls.slice(execStartIndex)
+          .filter(call => call.tool !== CODE_MODE).concat(nestedExecutions);
         for (const executed of roundExecutions) {
           workLedger.recordToolResult({ tool: executed.tool, data: executed.data, args: executed.args, round });
         }

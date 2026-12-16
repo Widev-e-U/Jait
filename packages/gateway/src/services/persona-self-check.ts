@@ -14,7 +14,7 @@ import { THREAD_NOTIFICATION_RULE } from "../tools/prompts/shared-sections.js";
 import type { AgentControlService } from "./agent-control.js";
 import { callJaitLlmCompletion, resolveJaitLlmConfig } from "./jait-llm.js";
 import { boundText, redactSecrets } from "./orchestration/agent-report.js";
-import { DecisionError, evaluateDecision, SYSTEM_ONE_COOLDOWN_MS, systemOneEnabled } from "./system-one.js";
+import { DecisionError, type DecisionErrorCode, evaluateDecision, SYSTEM_ONE_COOLDOWN_MS, systemOneEnabled } from "./system-one.js";
 import { teamGoalMilestones, THREAD_BRIEFING_MESSAGE_PREFIX, type TeamChatService } from "./team-chat.js";
 import { PERSONA_SELF_CHECK_SCOPE } from "./team-handoff-authority.js";
 import { PERSONA_SELF_CHECK_RECOVERY, type ThreadService } from "./threads.js";
@@ -23,7 +23,8 @@ import type { UserService } from "./users.js";
 const INTERVAL_MS = 30 * 60_000;
 const DECISION_TIMEOUT_MS = 60_000;
 const BACKGROUND_REQUEST_MS = 20_000;
-const FALLBACK_RESERVE_MS = 20_000;
+const SYSTEM_ONE_BUDGET_MS = 40_000;
+const ASSIGNED_MODEL_MAX_TOKENS = 8_192;
 const MIN_RETRY_MS = 1_500;
 const CHECK_THREAD_TITLE = "Agent self-check";
 const FAILURE_NOTICE_PREFIX = "self-check-failed:";
@@ -79,6 +80,15 @@ interface Dependencies {
   startThread: (userId: string, threadId: string, message: string, signal: AbortSignal, teamWork: boolean) => Promise<void>;
   reportError: (agentId: string, error: unknown) => void;
   reportDecision?: (agentId: string, choice: Choice, busy: boolean) => void;
+  reportSystemOneFailure?: (agentId: string, details: {
+    code: DecisionErrorCode;
+    stage?: DecisionError["stage"];
+    status?: number;
+    attempt: number;
+    timeoutMs: number;
+    elapsedMs: number;
+    stateChars: number;
+  }) => void;
   publishFailure?: (userId: string, delivery: NonNullable<ReturnType<TeamChatService["deliverProfileMessage"]>>) => void;
 }
 
@@ -268,10 +278,8 @@ export class PersonaSelfCheck {
   }
 
   private async check(userId: string, agentId: string, signal: AbortSignal, scheduled: boolean): Promise<void> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(DECISION_TIMEOUT_MS)]);
-    const result = await this.review(userId, agentId, deadline);
+    const result = await this.review(userId, agentId, signal);
     if (!result || signal.aborted) return;
-    deadline.throwIfAborted();
     const { before } = result;
     const recovery = !before.directRequest && (result.choice === "idle" || result.choice === "adjust") ? before.recovery : undefined;
     const choice = recovery ? "adjust" : result.choice;
@@ -327,7 +335,8 @@ export class PersonaSelfCheck {
   }
 
   private async review(userId: string, agentId: string, signal: AbortSignal) {
-    const systemOneUntil = Date.now() + DECISION_TIMEOUT_MS - FALLBACK_RESERVE_MS;
+    const systemOneUntil = Date.now() + SYSTEM_ONE_BUDGET_MS;
+    const systemOneSignal = AbortSignal.any([signal, AbortSignal.timeout(SYSTEM_ONE_BUDGET_MS)]);
     let failure: string | undefined;
     const snapshot = () => {
       signal.throwIfAborted();
@@ -346,19 +355,32 @@ export class PersonaSelfCheck {
       const configured = Number.parseInt(apiKeys.SYSTEM_ONE_TIMEOUT_MS ?? "", 10);
       const timeout = Math.min(configured > 0 ? configured : BACKGROUND_REQUEST_MS, remaining);
       const settings = { ...apiKeys, SYSTEM_ONE_TIMEOUT_MS: String(timeout) };
+      const started = performance.now();
       try {
-        const result = await evaluateDecision(settings, state, { next: { type: "choice", instructions: POLICY, criteria: CHOICES } }, signal);
+        const result = await evaluateDecision(settings, state, { next: { type: "choice", instructions: POLICY, criteria: CHOICES } }, systemOneSignal);
+        systemOneSignal.throwIfAborted();
         const choice = result.answers.next?.choice;
         if (choice && Object.hasOwn(CHOICES, choice)) return { before, choice: choice as Choice };
         throw new DecisionError("invalid_response", "Invalid decision answer.");
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof DecisionError && error.code === "cancelled") throw error;
-        failure = error instanceof DecisionError ? error.message : "System One request failed.";
-        // A 20s timeout plus a 15s cooldown leaves ~5s for a retry. The next
-        // iteration caps its timeout at the remaining budget after the wait.
-        const retry = attempt === 0 && error instanceof DecisionError
-          && (error.code === "timeout" || error.code === "cooldown" || error.code === "unavailable")
+        if (!systemOneSignal.aborted && error instanceof DecisionError && error.code === "cancelled") throw error;
+        const decisionError = error instanceof DecisionError ? error : undefined;
+        failure = systemOneSignal.aborted ? "System One request timed out."
+          : decisionError?.message ?? "System One request failed.";
+        this.deps.reportSystemOneFailure?.(agentId, {
+          code: systemOneSignal.aborted ? "timeout" : decisionError?.code ?? "unavailable",
+          stage: decisionError?.stage,
+          status: decisionError?.status,
+          attempt: attempt + 1,
+          timeoutMs: timeout,
+          elapsedMs: Math.round(performance.now() - started),
+          stateChars: state.length,
+        });
+        // A request timeout goes directly to the assigned model. Other transient
+        // failures can retry when there is time left after the cooldown.
+        const retry = !systemOneSignal.aborted && attempt === 0 && error instanceof DecisionError
+          && (error.code === "cooldown" || error.code === "unavailable")
           && Date.now() + SYSTEM_ONE_COOLDOWN_MS + Math.min(timeout, MIN_RETRY_MS) <= systemOneUntil;
         if (retry) await delay(SYSTEM_ONE_COOLDOWN_MS, undefined, { signal });
         // Refresh the assignment and settings before retrying or changing providers.
@@ -370,23 +392,26 @@ export class PersonaSelfCheck {
     if (!review) return;
     const { before, state, apiKeys, jaitBackend } = review;
     const { profile } = before;
-    const instruction = `${POLICY}\nReturn only one of these words: ${JSON.stringify(CHOICES)}`;
+    const instruction = `${POLICY}\nDecide briefly. Return only one of these words: ${JSON.stringify(CHOICES)}`;
+    const assignedSignal = AbortSignal.any([signal, AbortSignal.timeout(DECISION_TIMEOUT_MS)]);
     try {
       let answer: string;
       if (profile.providerId === "jait") {
         const llm = resolveJaitLlmConfig({ config: this.deps.config, apiKeys, jaitBackend, requestedModel: profile.model ?? undefined });
         answer = await callJaitLlmCompletion(llm, [{ role: "system", content: instruction }, { role: "user", content: state }],
-          { signal, maxTokens: 1024, temperature: 0 });
+          { signal: assignedSignal, maxTokens: ASSIGNED_MODEL_MAX_TOKENS, temperature: 0 });
       } else {
-        answer = await this.askCli(userId, profile, `${instruction}\n\nEvidence:\n${state}`, signal);
+        answer = await this.askCli(userId, profile, `${instruction}\n\nEvidence:\n${state}`, assignedSignal);
       }
+      assignedSignal.throwIfAborted();
       const choice = answer?.trim().toLowerCase();
       if (choice && Object.hasOwn(CHOICES, choice)) return { before, choice: choice as Choice };
       throw new Error("The decision model returned no valid self-check decision.");
     } catch (error) {
       signal.throwIfAborted();
-      if (!failure) throw error;
-      throw new Error(`${failure} Assigned model failed: ${error instanceof Error ? error.message : "Unknown error"}`, { cause: error });
+      const cause = assignedSignal.aborted ? new Error("Assigned model request timed out.", { cause: error }) : error;
+      if (!failure) throw cause;
+      throw new Error(`${failure} Assigned model failed: ${cause instanceof Error ? cause.message : "Unknown error"}`, { cause });
     }
   }
 

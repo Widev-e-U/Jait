@@ -4,6 +4,10 @@ export DISPLAY=:99
 case "$JAIT_BROWSER_MODE" in
   settings) url=chrome://extensions/ ;;
   store) url=https://chromewebstore.google.com/category/extensions ;;
+  teams|teams-calendar)
+    url="${JAIT_SIGN_IN_URL:?missing private sign-in destination}"
+    unset JAIT_SIGN_IN_URL
+    ;;
   *) exit 1 ;;
 esac
 # Chromium can ignore chrome:// URLs passed on its command line. Keep the

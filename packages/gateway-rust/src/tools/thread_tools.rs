@@ -676,6 +676,9 @@ impl<C: Send + Sync> ThreadTools<C> {
                     spec[field] = input[field].clone();
                 }
             }
+            if spec["workingDirectory"].is_null() && context["projectRoot"].is_string() {
+                spec["workingDirectory"] = context["projectRoot"].clone();
+            }
             let provider_id = match self
                 .resolve_provider(context, &spec["providerId"], &spec["sessionId"], host)
                 .await?
@@ -1924,6 +1927,40 @@ mod batch_validation_tests {
             .unwrap();
         assert_eq!(result.unwrap(), "p");
         assert_eq!(*host.calls.lock().unwrap(), vec!["chosen"]);
+    }
+
+    #[tokio::test]
+    async fn batch_delegation_inherits_project_unless_directory_is_supplied() {
+        let host = Host::default();
+        let mut tools = tools();
+        tools.threads = Arc::new(|method, args, host: &Host| {
+            Box::pin(async move {
+                if method == "create" {
+                    assert_eq!(args[0]["kind"], "delegation");
+                    host.calls
+                        .lock()
+                        .unwrap()
+                        .push(str_of(&args[0]["workingDirectory"]));
+                    return Ok(Some(json!({"id":args[0]["title"]})));
+                }
+                Ok(Some(json!({})))
+            })
+        });
+        let mut input = json!({"model":"m", "providerId":"p", "prompt":"shared", "threads":[
+            {"title":"first"},
+            {"title":"second", "workingDirectory":"/project/worker"}
+        ]});
+        for expected in ["/project", "/project/batch"] {
+            let result = tools
+                .create_many(&input, &json!({"projectRoot":"/project"}), "u", &host)
+                .await
+                .unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            let mut calls = host.calls.lock().unwrap();
+            assert_eq!(&calls[calls.len() - 2..], &[expected, "/project/worker"]);
+            calls.clear();
+            input["workingDirectory"] = json!("/project/batch");
+        }
     }
 
     #[tokio::test]

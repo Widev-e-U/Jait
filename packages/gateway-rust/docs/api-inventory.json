@@ -11854,8 +11854,8 @@
       "name": "personaSelfCheck",
       "kind": "service",
       "nodeSites": [
-        "server.ts:552 personaSelfCheck?.start",
-        "services/persona-self-check.ts:104 setInterval"
+        "server.ts:553 personaSelfCheck?.start",
+        "services/persona-self-check.ts:114 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11942,7 +11942,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:1798 ws.start",
-        "ws.ts:312 setInterval"
+        "ws.ts:326 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12467,8 +12467,8 @@
     {
       "key": "routes/mcp-server.ts|registerMcpRoutes",
       "sites": [
-        "routes/mcp-server.ts:561 setInterval",
-        "routes/mcp-server.ts:686 setInterval"
+        "routes/mcp-server.ts:578 setInterval",
+        "routes/mcp-server.ts:703 setInterval"
       ],
       "reason": "keepalive on one MCP connection"
     },
@@ -12637,14 +12637,14 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1495 while (true)"
+        "tools/agent-loop.ts:1497 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1933 while (true)"
+        "tools/agent-loop.ts:1935 while (true)"
       ],
       "reason": "parses one provider stream"
     },

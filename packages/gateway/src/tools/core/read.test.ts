@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,6 +6,11 @@ import { SurfaceRegistry } from "../../surfaces/registry.js";
 import { FileSystemSurface } from "../../surfaces/filesystem.js";
 import type { ToolContext } from "../contracts.js";
 import { createReadTool } from "./read.js";
+import { ConsentAwareExecutor } from "../../security/consent-executor.js";
+import { ConsentManager } from "../../security/consent-manager.js";
+import { getProfile } from "../../security/tool-profiles.js";
+import { TrustEngine } from "../../security/trust-engine.js";
+import { ToolRegistry } from "../registry.js";
 
 const SESSION_ID = "session-read";
 
@@ -28,6 +33,35 @@ describe("read tool — line + byte caps", () => {
   function context(): ToolContext {
     return { sessionId: SESSION_ID, actionId: "action-1", projectRoot, requestedBy: "agent" };
   }
+
+  it("allows an unattended agent to read only within its project without creating an approval", async () => {
+    const root = join(projectRoot, "workspace");
+    const notes = join(root, ".jait", "notes.txt");
+    const outside = join(projectRoot, "outside.txt");
+    await mkdir(join(root, ".jait"), { recursive: true });
+    await writeFile(notes, "self-check notes");
+    await writeFile(outside, "outside the workspace");
+    await symlink(outside, join(root, "linked.txt"));
+
+    const toolRegistry = new ToolRegistry();
+    toolRegistry.register(createReadTool(registry));
+    const consentManager = new ConsentManager({ defaultTimeoutMs: 100 });
+    const executor = new ConsentAwareExecutor({
+      toolRegistry, consentManager, trustEngine: new TrustEngine(),
+      permissions: getProfile("coding"), sessionApprovals: new Set(),
+    });
+    const read = (path: string) => executor.execute("read", { path }, {
+      ...context(), projectRoot: root, runtimeMode: "supervised",
+    }, { suppressApprovalPrompt: true });
+
+    await expect(read(".")).resolves.toMatchObject({ ok: true, data: { entries: [".jait/", "linked.txt"] } });
+    await expect(read(".jait")).resolves.toMatchObject({ ok: true, data: { entries: ["notes.txt"] } });
+    await expect(read(notes)).resolves.toMatchObject({ ok: true, data: { content: expect.stringContaining("self-check notes") } });
+    for (const path of [outside, "../outside.txt", "linked.txt"]) {
+      await expect(read(path)).resolves.toMatchObject({ ok: false });
+    }
+    expect(consentManager.pendingCount).toBe(0);
+  });
 
   it("returns the whole file untouched when it's small", async () => {
     await writeFile(join(projectRoot, "small.ts"), "line1\nline2\nline3");

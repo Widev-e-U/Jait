@@ -273,10 +273,11 @@ test('output must stay inside project artifact storage', () => {
 });
 
 test('unrecorded gateway paths use the same source/test extensions as the coverage inventory', () => {
-  for (const path of ['packages/gateway/src/chat.ts', 'packages/gateway/src/util.mjs', 'packages/gateway/src/ui.tsx']) {
+  for (const path of ['packages/gateway/src/chat.ts', 'packages/gateway/src/util.mjs', 'packages/gateway/src/ui.tsx', 'packages/gateway/src/worker.mts', 'packages/gateway/src/host.cts']) {
     assert.equal(isGatewayRuntimePath(path), true);
   }
-  for (const path of ['packages/gateway/src/chat.test.ts', 'packages/gateway/src/util.spec.mjs', 'packages/gateway/src/types.d.ts', 'packages/gateway/src/fixture.json']) {
+  for (const path of ['packages/gateway/src/chat.test.ts', 'packages/gateway/src/util.spec.mjs', 'packages/gateway/src/types.d.ts', 'packages/gateway/src/fixture.json',
+    'packages/gateway/src/worker.test.mts', 'packages/gateway/src/host.spec.cts', 'packages/gateway/src/types.d.mts', 'packages/gateway/src/types.d.cts']) {
     assert.equal(isGatewayRuntimePath(path), false);
   }
 });

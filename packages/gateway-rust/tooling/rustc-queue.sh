@@ -41,6 +41,14 @@ if [ "$1" = --admitted ]; then
   target=lib
   [ -n "$binary" ] && target=bin
   [ -n "$test" ] && target='lib unit tests'
+  # rustc on Linux can retain large front-end allocations while LLVM runs.
+  # Return those pages promptly in the runner's non-incremental gateway unit
+  # test builds. This applies only to the compiler, never to the test process.
+  if [[ $mode == build && -n $test && -z $binary && -n ${JAIT_RUST_BUILD_QUEUE_HELD:-} &&
+        ${CARGO_PKG_NAME:-} == jait-gateway && ${CARGO_INCREMENTAL:-} == 0 &&
+        -z ${MALLOC_CONF+x} ]]; then
+    export MALLOC_CONF='narenas:1,dirty_decay_ms:0,muzzy_decay_ms:0'
+  fi
   summary="pid $$ since $(date -u +%H:%M:%SZ): $mode of $target in $PWD${out:+ -> $out}"
   printf '%s\n' "$summary" 2>/dev/null >"$lock.holder"
   log=$lock.log

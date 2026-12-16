@@ -235,7 +235,7 @@ export function clientWsLiterals(files) {
       for (const { value } of literals) add(consumed, value, path);
     }
     if (!frameBuilders && !WS_CLIENT_SOCKET.test(text)) continue;
-    if (!/\.tsx?$/.test(path)) continue;
+    if (!/\.(?:[cm]?ts|tsx)$/.test(path)) continue;
     const frames = clientFrameLiterals(parseTs(path, text), frameBuilders, declared, path === WS_COMMAND_FORWARDER);
     for (const type of frames.consumed) add(consumed, type, path);
     for (const type of frames.sent) add(sent, type, path);
@@ -266,13 +266,14 @@ const rustSrc = join(here, '..', 'src');
 const rustTests = join(here, '..', 'tests');
 const contractTests = join(here, '..', '..', '..', 'tests', 'contract');
 
+const tsExtensions = ['.ts', '.tsx', '.mts', '.cts'];
 function walk(dir, ext, out = []) {
   for (const name of readdirSync(dir)) {
     if (name === 'node_modules' || name === 'target' || name === 'dist') continue;
     const p = join(dir, name);
     const s = statSync(p);
     if (s.isDirectory()) walk(p, ext, out);
-    else if (ext.some((e) => name.endsWith(e)) && !/\.test\.ts$/.test(name)) out.push(p);
+    else if (ext.some((e) => name.endsWith(e)) && !/\.(?:test|spec|d)\.(?:[cm]?ts|tsx)$/.test(name)) out.push(p);
   }
   return out;
 }
@@ -283,7 +284,7 @@ const norm = (p) =>
 
 // --- Node routes (Fastify) ---
 // Every non-test gateway source, read once. The route, registration and service scans all use this list.
-const nodeSources = walk(nodeSrc, ['.ts']).map((f) => ({ path: relative(nodeSrc, f), text: readFileSync(f, 'utf8') }));
+const nodeSources = walk(nodeSrc, tsExtensions).map((f) => ({ path: relative(nodeSrc, f), text: readFileSync(f, 'utf8') }));
 // tooling/routes-inventory.mjs reads each route call and registration with the TypeScript compiler API. It throws on any
 // call or registration that its reviewed tables do not list, so every route below comes from reviewed sites.
 const nodeRoutes = new Map();
@@ -427,7 +428,7 @@ function isTested(path) {
 const wsClientFiles = WS_CLIENT_ROOTS.flatMap((root) => {
   const dir = join(pkgs, '..', root);
   if (!existsSync(dir)) return [];
-  return walk(dir, ['.ts', '.tsx'])
+  return walk(dir, tsExtensions)
     .filter((file) => !/\.(test|spec)\.[^.]+$/.test(file))
     .map((file) => ({ path: relative(join(pkgs, '..'), file), text: readFileSync(file, 'utf8') }));
 });
@@ -549,7 +550,7 @@ const requestSites = [];
 for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/src', 'packages/cli/src', 'packages/api-client/src']) {
   const directory = join(repo, root);
   if (!existsSync(directory)) continue;
-  for (const file of walk(directory, ['.ts', '.tsx', '.rs'])) {
+  for (const file of walk(directory, [...tsExtensions, '.rs'])) {
     if (/\.(test|spec)\.[^.]+$/.test(file)) continue;
     const text = readFileSync(file, 'utf8');
     const sourcePath = relative(repo, file);
@@ -560,7 +561,7 @@ for (const root of ['apps/web/src', 'apps/desktop/src', 'apps/desktop/src-tauri/
       if (!clientFiles.has(shape)) clientFiles.set(shape, new Set());
       clientFiles.get(shape).add(sourcePath);
     }
-    if (/\.tsx?$/.test(file)) requestSites.push(...clientRequestSites(sourcePath, text));
+    if (/\.(?:[cm]?ts|tsx)$/.test(file)) requestSites.push(...clientRequestSites(sourcePath, text));
   }
 }
 const clientRequests = reviewClientRequests(requestSites);

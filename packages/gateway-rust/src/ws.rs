@@ -125,14 +125,17 @@ impl HandshakeRequest {
         }
     }
 
+    fn query_value(&self, name: &str) -> Option<String> {
+        let (_, query) = self.target.split_once('?')?;
+        query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (percent_decode(key) == name).then(|| percent_decode(value))
+        })
+    }
+
     /// Select the first query token, then the bearer header, then the cookie.
     pub fn bearer_token(&self) -> Option<String> {
-        let query_token = self.target.split_once('?').and_then(|(_, query)| {
-            query.split('&').find_map(|pair| {
-                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                (percent_decode(key) == "token").then(|| percent_decode(value))
-            })
-        });
+        let query_token = self.query_value("token");
         let header_token = || {
             self.header("authorization")
                 .and_then(|value| value.strip_prefix("Bearer "))
@@ -155,12 +158,7 @@ impl HandshakeRequest {
     /// The first `surface` query value when it names a known client app, else `unknown`
     /// (`ws.ts` `parseClientSurface`). It only tailors notifications and grants nothing.
     pub fn client_surface(&self) -> &'static str {
-        let value = self.target.split_once('?').and_then(|(_, query)| {
-            query.split('&').find_map(|pair| {
-                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-                (percent_decode(key) == "surface").then(|| percent_decode(value))
-            })
-        });
+        let value = self.query_value("surface");
         match value.as_deref() {
             Some("desktop") => "desktop",
             Some("web") => "web",
@@ -3131,6 +3129,30 @@ impl WsHub {
     /// Bind `identity` only when the database-backed authority still knows the
     /// user. Without a configured authority this is the in-memory binding the
     /// tests and local (database-less) runtime use.
+    /// Android's bundled WebView uses a different origin from the gateway.
+    /// Require an explicit, current account token before switching protocols.
+    /// The normal socket admission still rechecks the account after upgrade.
+    pub(crate) async fn admits_mobile_origin(&self, request: &HandshakeRequest) -> bool {
+        if request.path() != "/"
+            || request.header("origin") != Some("https://localhost")
+            || request.client_surface() != "mobile"
+        {
+            return false;
+        }
+        let Some(authority) = &self.config.user_authority else {
+            return false;
+        };
+        let Some(token) = request.query_value("token").filter(|v| !v.is_empty()) else {
+            return false;
+        };
+        let Ok(identity) = self.config.token_verifier.verify(&token) else {
+            return false;
+        };
+        Self::identity_current(&identity)
+            && authority.user_exists(&identity.user_id).await
+            && Self::identity_current(&identity)
+    }
+
     async fn admit_identity(&self, client_id: &str, identity: WsIdentity) -> bool {
         match self.config.user_authority.clone() {
             Some(authority) => {

@@ -53,8 +53,8 @@ fn normalize(path: &FsPath) -> PathBuf {
     out
 }
 
-fn image_type(ext: &str) -> Option<&'static str> {
-    match ext {
+fn image_type(path: &FsPath) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
@@ -126,12 +126,10 @@ async fn screenshot(
             "Screenshot path must stay within the chat project",
         );
     }
-    let ext = resolved_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let Some(content_type) = image_type(&ext) else {
+    // A project symlink must not disguise a different file type as a screenshot.
+    let Some(content_type) =
+        image_type(&resolved_path).filter(|kind| image_type(&canonical_path) == Some(*kind))
+    else {
         return err(
             400,
             "UNSUPPORTED_FILE",

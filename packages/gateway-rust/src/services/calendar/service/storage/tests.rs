@@ -152,7 +152,7 @@ async fn late_refresh_cannot_restore_revoked_or_replaced_credentials() {
         assert!(pending.await.unwrap().is_err());
         let secrets = api.secrets.clone();
         let current = api
-            .run(move |db| Ok(secrets.get_value(db, Some(&user), "calendar-account", &id)?))
+            .run(move |db| secrets.get_value(db, Some(&user), "calendar-account", &id))
             .await
             .unwrap();
         if disconnect {

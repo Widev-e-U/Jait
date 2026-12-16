@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '../../..');
 const excluded = new Set(['node_modules', 'dist', 'build', 'web-dist', 'target', '.git']);
-function walk(dir) { return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(e => excluded.has(e.name) ? [] : e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.(?:[cm]?js|tsx?)$/.test(e.name) && !e.name.endsWith('.d.ts') ? [`${dir}/${e.name}`] : [] ).sort(); }
+function walk(dir) { return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(e => excluded.has(e.name) ? [] : e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.(?:[cm]?[jt]s|tsx)$/.test(e.name) && !/\.d\.[cm]?ts$/.test(e.name) ? [`${dir}/${e.name}`] : [] ).sort(); }
 function fingerprint(text) { let hash=0xcbf29ce484222325n; for(const b of Buffer.from(text)) hash=BigInt.asUintN(64,(hash ^ BigInt(b))*0x100000001b3n); return hash.toString(16).padStart(16,'0'); }
 function lane(p) {
  if (/security|consent|permission|auth|redact|ssrf|assessment|scope|execution-lease/.test(p)) return 'security-execution';
@@ -30,7 +30,7 @@ for(const p of testPaths) {
   }
   if(specifier?.startsWith('.')) {
    const relative=path.posix.normalize(path.posix.join(path.posix.dirname(p),specifier));
-   const candidates=[relative,relative.replace(/\.js$/,'.ts'),`${relative}.ts`,`${relative}/index.ts`];
+   const candidates=[relative,relative.replace(/\.([cm]?)js$/,'.$1ts'),`${relative}.ts`,`${relative}/index.ts`];
    for(const candidate of candidates) if(paths.includes(candidate) && !testPaths.includes(candidate)) { imported.push(candidate); if(!references.has(candidate))references.set(candidate,[]); references.get(candidate).push(p); break; }
   }
  }

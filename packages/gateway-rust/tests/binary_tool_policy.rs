@@ -3165,3 +3165,114 @@ async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -
     }
     panic!("Owner stream closed without a snapshot");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_tool_consent_controls_project_writes() {
+    let gateway = Gateway::start();
+    let original_root = gateway.directory.join("terminal-original");
+    std::fs::create_dir(&original_root).unwrap();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    let token = client
+        .post(url("/api/auth/register"))
+        .json(&json!({"username":"owner", "password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let project = client
+        .post(url("/api/projects"))
+        .bearer_auth(&token)
+        .json(&json!({"title":"Local", "rootPath":original_root, "nodeId":"gateway"}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session = client
+        .post(url("/api/sessions"))
+        .bearer_auth(&token)
+        .json(&json!({"projectId":project["id"], "projectPath":original_root}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap();
+    for (tool, name, input) in [
+        (
+            "file.write",
+            "file.txt",
+            json!({"path":"file.txt","content":"done"}),
+        ),
+        (
+            "terminal.run",
+            "shell.txt",
+            json!({"command":"printf done > shell.txt"}),
+        ),
+    ] {
+        let marker = original_root.join(name);
+        for decision in ["reject", "approve"] {
+            let request = client
+                .post(url("/api/tools/execute"))
+                .bearer_auth(&token)
+                .json(&json!({"tool":tool,"sessionId":session_id,"input":input}));
+            let running =
+                tokio::spawn(async move { request.send().await.unwrap().text().await.unwrap() });
+            let consent_id = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let pending = client
+                        .get(url("/api/consent/pending"))
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                        .unwrap()
+                        .json::<Value>()
+                        .await
+                        .unwrap();
+                    if let Some(id) = pending["requests"]
+                        .as_array()
+                        .and_then(|r| r.first())
+                        .and_then(|r| r["id"].as_str())
+                    {
+                        break id.to_owned();
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .expect("tool must request consent");
+            assert!(!marker.exists(), "{tool} ran before consent");
+            let resolved = client
+                .post(url(&format!("/api/consent/{consent_id}/{decision}")))
+                .bearer_auth(&token)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resolved.status(), 200);
+            let body = running.await.unwrap();
+            if decision == "reject" {
+                assert!(body.contains(&format!("User rejected {tool}")), "{body}");
+                assert!(!marker.exists(), "{tool} ran despite rejection: {body}");
+            } else {
+                assert_eq!(
+                    std::fs::read_to_string(&marker).as_deref().ok(),
+                    Some("done"),
+                    "{tool}: {body}"
+                );
+            }
+        }
+    }
+}

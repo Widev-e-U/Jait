@@ -157,18 +157,21 @@ describe('normalizeSystemNotification', () => {
     }
   })
 
-  it('uses the installed Android bridge when LocalNotifications is absent', async () => {
-    const notify = vi.fn(async () => {})
-    vi.stubGlobal('window', {
-      Capacitor: { Plugins: { AgentOverlay: { notify } } },
-    })
-    const expandedBody = 'Fixed notification previews\nThe expanded Android card shows the outcome and the follow-up details.'
-    await triggerSystemNotification({
-      id: 'chat-complete:session:1', kind: 'completion', title: 'Fixed notification previews', body: '',
-      expandedBody, agentName: 'James',
-    })
-    expect(notify).toHaveBeenCalledWith({ id: 'chat-complete:session:1', kind: 'completion', title: 'James', body: expandedBody })
-  })
+  it.each([{ agentName: undefined, title: '' }, { agentName: 'James', title: 'James' }])(
+    'uses the installed Android bridge with agent name $agentName', async ({ agentName, title }) => {
+      const notify = vi.fn(async () => {})
+      vi.stubGlobal('window', {
+        Capacitor: { Plugins: { AgentOverlay: { notify } } },
+      })
+      const expandedBody = 'Fixed notification previews\nThe expanded Android card shows the outcome and the follow-up details.'
+      const id = `chat-complete:session:${agentName ?? 'regular'}`
+      await triggerSystemNotification({
+        id, kind: 'completion', title: 'Fixed notification previews', body: '',
+        expandedBody, agentName,
+      })
+      expect(notify).toHaveBeenCalledWith({ id, kind: 'completion', title, body: expandedBody })
+    },
+  )
 
   it('forwards messenger image references to the Android bridge', async () => {
     const notify = vi.fn(async () => {})

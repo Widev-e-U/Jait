@@ -516,6 +516,16 @@ async fn new_thread(
     token: &str,
     root: &std::path::Path,
 ) -> (String, String) {
+    new_thread_of_kind(client, base, token, root, "delivery").await
+}
+
+async fn new_thread_of_kind(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    root: &std::path::Path,
+    kind: &str,
+) -> (String, String) {
     let (status, project) = send_json(
         client
             .post(format!("{base}/api/projects"))
@@ -536,7 +546,7 @@ async fn new_thread(
         client
             .post(format!("{base}/api/threads"))
             .bearer_auth(token)
-            .json(&json!({"title":"thread turn","providerId":"jait","sessionId":session_id})),
+            .json(&json!({"title":"thread turn","kind":kind,"providerId":"jait","sessionId":session_id})),
     )
     .await;
     assert_eq!(status, 201, "{thread}");
@@ -6005,6 +6015,49 @@ async fn acp_completion_notification_uses_the_owners_jait_backend_default() {
             .as_str()
             .unwrap()
             .contains("Assistant response:\nACP answered.")
+    );
+    model_task.abort();
+}
+
+#[tokio::test]
+async fn delegation_resumes_after_native_interruption_without_approving_pending_write() {
+    let (model_base, model_task) = serve_model(Model::default()).await;
+    let gateway = Gateway::start();
+    let base = &gateway.base;
+    let client = client();
+    let token = register(&client, base).await;
+    configure_model(&client, base, &token, &model_base).await;
+    let (thread, session) =
+        new_thread_of_kind(&client, base, &token, &gateway.directory, "delegation").await;
+    let mut ws = WsClient::connect(base, &token).await;
+    for (action, payload) in [
+        ("start", json!({"message":"start the note"})),
+        ("stop", json!({})),
+        ("resume", json!({"message":"follow up please (resume)"})),
+    ] {
+        let path = format!("/api/threads/{thread}/{action}");
+        let (status, body) = post_json(&client, base, &token, &path, payload).await;
+        assert_eq!(status, 200, "{action}: {body}");
+        if action == "start" {
+            ws.until("consent.required", WAIT)
+                .await
+                .expect("pending write");
+            continue;
+        }
+        let expected = if action == "stop" {
+            "interrupted"
+        } else {
+            "completed"
+        };
+        let saved = wait_for_status(&client, base, &token, &thread, expected).await;
+        assert_eq!(saved["kind"], "delegation");
+        assert_eq!(saved["sessionId"], session);
+    }
+    let messages = session_messages(&client, base, &token, &session).await;
+    assert!(messages.contains("Follow-up answered."), "{messages}");
+    assert_eq!(
+        std::fs::read_to_string(gateway.directory.join("thread-note.txt")).unwrap(),
+        "original\n"
     );
     model_task.abort();
 }

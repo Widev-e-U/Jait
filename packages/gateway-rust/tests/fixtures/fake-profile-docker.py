@@ -10,6 +10,7 @@ config, directory, host, endpoint, verb, *args = sys.argv[1:]
 assert config == "--config" and Path(directory) == Path.cwd()
 assert host == "--host" and endpoint == "unix:///run/jait-profiles-fixture.sock"
 assert not {"DOCKER_CONTEXT", "DOCKER_CONFIG", "HOME", "HTTP_PROXY", "JWT_SECRET"} & os.environ.keys()
+assert "JAIT_SIGN_IN_URL" not in os.environ, "settings and store profiles must not receive a login URL"
 root = Path.cwd().parent
 mode = (root / "scenario").read_text()
 identity = "a" * 64
@@ -41,7 +42,7 @@ elif verb == "create":
     assert args[10:-1] == [
         "--mount", f"type=volume,source=jait-browser-{key},target=/profile",
         "--env", "JAIT_BROWSER_MODE=" + setup, "--env", "JAIT_VIEWER_TOKEN",
-        "--publish", "127.0.0.1::6080/tcp",
+        "--env", "JAIT_SIGN_IN_URL", "--publish", "127.0.0.1::6080/tcp",
         "jait/sandbox-browser:stagehand-v4", "bash", "-c",
     ]
     token = os.environ["JAIT_VIEWER_TOKEN"]

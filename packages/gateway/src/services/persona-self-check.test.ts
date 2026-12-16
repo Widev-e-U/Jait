@@ -41,6 +41,7 @@ describe("saved-agent self-checks", () => {
   const chatBusy = vi.fn((_userId: string, _agentId: string) => false);
   const publishFailure = vi.fn();
   const reportDecision = vi.fn();
+  const reportSystemOneFailure = vi.fn();
   const chatMessages = (agentId = profile.id) => {
     const chat = team.openProfileChat(owner, agentId)!;
     return database.db.select().from(messages).where(eq(messages.sessionId, chat.id)).all();
@@ -63,7 +64,7 @@ describe("saved-agent self-checks", () => {
     providers = new ProviderRegistry();
     runner = new PersonaSelfCheck({ db: database.db, config: {} as AppConfig, providers,
       users: { getSettings: () => ({ apiKeys, jaitBackend: "openai" }) } as unknown as UserService,
-      team, control, threads, startThread, chatBusy, reportError: vi.fn(), publishFailure, reportDecision,
+      team, control, threads, startThread, chatBusy, reportError: vi.fn(), publishFailure, reportDecision, reportSystemOneFailure,
     });
   });
 
@@ -90,10 +91,10 @@ describe("saved-agent self-checks", () => {
     expect(callJaitLlmCompletion).not.toHaveBeenCalled();
   });
 
-  it.each(["timeout", "cooldown"] as const)("recovers from a startup %s without losing the rest of the sweep", async code => {
+  it("recovers from startup cooldown without losing the rest of the sweep", async () => {
     apiKeys = { JEV_API_KEY: "test" };
     threads.savePersonaAgent(owner, { ...profile, id: "second", name: "Second" });
-    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError(code, "Temporary failure"))
+    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("cooldown", "Temporary failure"))
       .mockResolvedValue(decision("idle"));
     const sweep = runner.sweep();
     await new Promise(resolve => setImmediate(resolve));
@@ -106,13 +107,13 @@ describe("saved-agent self-checks", () => {
     expect(publishFailure).not.toHaveBeenCalled();
   });
 
-  it.each(["timeout", "unavailable"] as const)("retries a real-duration %s within the remaining System One budget", async code => {
+  it("retries an unavailable request within the remaining System One budget", async () => {
     vi.useFakeTimers();
     apiKeys = { JEV_API_KEY: "test" };
     vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
       // Account for the request itself, unlike a mock that rejects immediately.
       vi.advanceTimersByTime(20_010);
-      throw new DecisionError(code, "Connection lost");
+      throw new DecisionError("unavailable", "Connection lost");
     }).mockResolvedValueOnce(decision("idle"));
     await runner.sweep();
     const calls = vi.mocked(evaluateDecision).mock.calls;
@@ -136,14 +137,23 @@ describe("saved-agent self-checks", () => {
     expect(publishFailure).not.toHaveBeenCalled();
   });
 
-  it("falls back after a Jev timeout and cooldown and keeps the remaining checks silent", async () => {
+  it("falls back immediately after a Jev timeout and keeps the remaining checks running", async () => {
     apiKeys = { JEV_API_KEY: "test" };
     threads.savePersonaAgent(owner, { ...profile, id: "second", name: "Second", model: "second-model" });
-    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("timeout", "Timed out"))
+    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("timeout", "Timed out", undefined, "body"))
       .mockRejectedValue(new DecisionError("cooldown", "Unavailable"));
-    vi.mocked(callJaitLlmCompletion).mockResolvedValue("idle");
+    vi.mocked(callJaitLlmCompletion).mockImplementationOnce(async (_llm, _messages, options) => {
+      expect(evaluateDecision).toHaveBeenCalledTimes(1);
+      expect(options?.maxTokens).toBe(8192);
+      expect(options?.signal?.aborted).toBe(false);
+      return "idle";
+    }).mockResolvedValue("idle");
     await runner.sweep();
-    expect(evaluateDecision).toHaveBeenCalledTimes(4);
+    expect(evaluateDecision).toHaveBeenCalledTimes(3);
+    expect(reportSystemOneFailure).toHaveBeenNthCalledWith(1, profile.id, {
+      code: "timeout", stage: "body", status: undefined, attempt: 1, timeoutMs: 20_000,
+      elapsedMs: expect.any(Number), stateChars: expect.any(Number),
+    });
     expect(vi.mocked(resolveJaitLlmConfig).mock.calls.map(([settings]) => settings.requestedModel)).toEqual([profile.model, "second-model"]);
     expect(reportDecision.mock.calls).toEqual([[profile.id, "idle", false], ["second", "idle", false]]);
     expect(publishFailure).not.toHaveBeenCalled();
@@ -171,14 +181,25 @@ describe("saved-agent self-checks", () => {
     expect(publishFailure).not.toHaveBeenCalled();
   });
 
-  it("reserves time for the assigned model even with a long System One timeout", async () => {
+  it("gives the assigned model a fresh deadline after the System One budget expires", async ({ onTestFinished }) => {
     vi.useFakeTimers();
+    const systemOneDeadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(systemOneDeadline.signal);
+    onTestFinished(() => { timeout.mockRestore(); });
     apiKeys.SYSTEM_ONE_TIMEOUT_MS = "120000";
-    vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("timeout", "Timed out"));
+    vi.mocked(evaluateDecision).mockImplementationOnce(async () => {
+      vi.advanceTimersByTime(40_000);
+      systemOneDeadline.abort();
+      throw new DecisionError("cancelled", "System One request cancelled.");
+    });
     vi.mocked(callJaitLlmCompletion).mockResolvedValueOnce("update");
     await runner.sweep();
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
     expect(vi.mocked(evaluateDecision).mock.calls[0]?.[0]?.SYSTEM_ONE_TIMEOUT_MS).toBe("40000");
+    expect(vi.mocked(evaluateDecision).mock.calls[0]?.[3]?.aborted).toBe(true);
+    expect(timeout.mock.calls).toEqual([[40_000], [60_000]]);
     expect(callJaitLlmCompletion).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(callJaitLlmCompletion).mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
     expect(startThread).toHaveBeenCalledTimes(1);
     expect(publishFailure).not.toHaveBeenCalled();
   });
@@ -187,6 +208,7 @@ describe("saved-agent self-checks", () => {
     vi.mocked(evaluateDecision).mockResolvedValue(decision("unknown"));
     vi.mocked(callJaitLlmCompletion).mockResolvedValueOnce("idle").mockResolvedValueOnce("maybe work");
     await runner.sweep();
+    expect(vi.mocked(callJaitLlmCompletion).mock.calls[0]?.[2]?.maxTokens).toBe(8192);
     expect(publishFailure).not.toHaveBeenCalled();
     await runner.sweep();
     expect(chatMessages()).toMatchObject([{ content: expect.stringContaining("Assigned model failed") }]);
@@ -226,11 +248,10 @@ describe("saved-agent self-checks", () => {
     new SessionService(database.db).appendTranscriptMessage({ userId: owner, sessionId: chat.id, role: "user",
       content: "Check the calendar.", createdAt: new Date().toISOString() });
     vi.mocked(evaluateDecision).mockRejectedValueOnce(new DecisionError("timeout", "System One request timed out."))
-      .mockRejectedValueOnce(new DecisionError("timeout", "System One request timed out."))
       .mockResolvedValueOnce(decision("work"));
     vi.mocked(callJaitLlmCompletion).mockRejectedValueOnce(new Error("Backend unavailable"));
     await runner.sweep();
-    expect(evaluateDecision).toHaveBeenCalledTimes(2);
+    expect(evaluateDecision).toHaveBeenCalledTimes(1);
     expect(publishFailure).toHaveBeenCalledTimes(1);
     await runner.sweep();
     expect(startThread).toHaveBeenCalledTimes(1);

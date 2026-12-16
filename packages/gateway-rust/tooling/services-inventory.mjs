@@ -108,7 +108,7 @@ export function walkGatewaySource(root) {
       if (name === 'node_modules' || name === 'dist') continue;
       const p = join(dir, name);
       if (statSync(p).isDirectory()) visit(p);
-      else if (name.endsWith('.ts') && !/\.test\.ts$/.test(name)) out.push({ path: relative(root, p), text: readFileSync(p, 'utf8') });
+      else if (/\.(?:[cm]?ts|tsx)$/.test(name) && !/\.(?:test|spec|d)\.(?:[cm]?ts|tsx)$/.test(name)) out.push({ path: relative(root, p), text: readFileSync(p, 'utf8') });
     }
   };
   visit(root);

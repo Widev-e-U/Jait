@@ -112,6 +112,9 @@ impl OllamaHttp {
                             .map_err(|_| invalid("Ollama event consumer failed"))?,
                 }
             }
+            if cancel.is_cancelled() {
+                return Ok(decoder.interrupted());
+            }
             if decoder.done {
                 return Ok(decoder.result());
             }
@@ -490,6 +493,27 @@ mod tests {
         let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(body["options"]["num_ctx"], 8192);
         assert_eq!(body["stream"], true);
+    }
+    #[tokio::test]
+    async fn cancellation_during_final_delivery_wins_over_done() {
+        let (base,task)=server("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{\"message\":{\"content\":\"answer\"},\"done\":true}\n",false).await;
+        let cancel = ProcessCancellation::default();
+        let control = cancel.clone();
+        let sink: EventSink = Arc::new(move |_| {
+            let control = control.clone();
+            Box::pin(async move {
+                control.cancel();
+                Ok(())
+            })
+        });
+        let result = OllamaHttp::configured(&base, "fixture-secret", "s", 8192.)
+            .unwrap()
+            .stream_native(json!({"model":"local","messages":[]}), &cancel, sink)
+            .await
+            .unwrap();
+        task.await.unwrap();
+        assert_eq!(result.content_text, "answer");
+        assert!(result.interrupted);
     }
     #[tokio::test]
     async fn stalled_sink_cancellation_returns_partial_and_drops_transport() {

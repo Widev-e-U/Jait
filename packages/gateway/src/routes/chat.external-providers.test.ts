@@ -59,8 +59,7 @@ describe("buildCliProviderSystemPrompt", () => {
     expect(prompt).not.toContain("graph TD");
     expect(prompt).not.toContain("## Preambles and progress updates");
     expect(prompt.length).toBeLessThan(12_000);
-    // Direct providers (Codex) expose MCP tools as callable functions, so
-    // no Code Mode section is added.
+    expect(prompt).toContain("tools_execute");
     expect(prompt).not.toContain("<providerToolCalling>");
   });
 
@@ -643,7 +642,7 @@ describe("chat external provider runtime mode selection", () => {
     }
   });
 
-  it.each([true, false])("summarizes a CLI reply only in saved-agent chats (saved agent=%s)", async (savedAgent) => {
+  it.each(["regular chat", "direct agent chat"])("sends CLI completion alerts for user chats (%s)", async (chatKind) => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const userService = new UserService(db);
@@ -657,8 +656,9 @@ describe("chat external provider runtime mode selection", () => {
       repositoryIds: [], skillIds: [], schedule: { kind: "adaptive", rules: "" },
       notificationChannels: [], notificationEvents: [],
     }));
-    const session = savedAgent ? teamChat.openProfileChat(user.id, "agent")!
-      : sessionService.create({ userId: user.id, name: "Chat without an agent" });
+    const directAgent = chatKind === "direct agent chat";
+    const session = directAgent ? teamChat.openProfileChat(user.id, "agent")!
+      : sessionService.create({ userId: user.id, name: chatKind });
     const provider = new MockChatProvider();
     provider.sendTurn.mockImplementation(async (sessionId) => {
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
@@ -680,16 +680,11 @@ describe("chat external provider runtime mode selection", () => {
       });
       expect(response.statusCode).toBe(200);
       expect(response.body).toContain("Connection worked");
-      if (!savedAgent) {
-        expect(provider.startSession).toHaveBeenCalledOnce();
-        expect(sendChatCompleted).not.toHaveBeenCalled();
-        return;
-      }
-      await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledWith(
-        user.id, expect.objectContaining({
-          kind: "completion", title: "Checked the connection", body: "", agentName: "James", sessionId: session.id,
-        }),
-      ));
+      await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
+      expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
+        kind: "completion", title: "Checked the connection", body: "", sessionId: session.id,
+      }));
+      expect(sendChatCompleted.mock.calls[0]?.[1].agentName).toBe(directAgent ? "James" : undefined);
       expect(response.body).not.toContain("Checked the connection");
       expect(provider.startSession).toHaveBeenNthCalledWith(2, expect.objectContaining({
         model: "codex-model", mode: "supervised", mcpServers: [],
@@ -1779,8 +1774,13 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     expect(surfaceRegistry.getBySession(session.id).map((s) => s.type)).toEqual(personal ? [] : ["remote-filesystem"]);
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("OS: Windows");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Shell: PowerShell");
-    expect(ws.publishChatNotification).not.toHaveBeenCalled();
-    expect(provider.startSession).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledWith(
+      user.id, expect.objectContaining({ kind: "completion", sessionId: session.id }),
+    ));
+    expect(provider.startSession).toHaveBeenCalledTimes(2);
+    expect(provider.startSession).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      workingDirectory: personal ? "." : root, mcpServers: [],
+    }));
     expect(gatewayProvider.startSession).not.toHaveBeenCalled();
     if (personal) {
       const headers = { authorization: `Bearer ${token}` };
@@ -1798,8 +1798,9 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       expect(changed.statusCode).toBe(200);
       const local = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "gateway turn", provider: "codex" } });
       expect(local.body).toContain('"type":"done"');
-      expect(gatewayProvider.startSession).toHaveBeenCalledOnce();
-      expect(gatewayProvider.startSession).toHaveBeenCalledWith(expect.objectContaining({ workingDirectory: process.cwd() }));
+      expect(gatewayProvider.startSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ workingDirectory: process.cwd() }));
+      await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledTimes(2));
+      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
       expect(spies[4]).toHaveBeenCalled();
       // A saved binding does not authorize a device after ownership changes.
       sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
@@ -1807,7 +1808,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       const denied = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "revoked device", provider: "codex" } });
       expect(denied.statusCode).toBe(403);
       expect(denied.json().error).toBe("NODE_FORBIDDEN");
-      expect(gatewayProvider.startSession).toHaveBeenCalledOnce();
+      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
     }
   } finally {
     await app.close();

@@ -24,10 +24,9 @@ export type AgentQuestionNotification = Pick<NotificationContext, "agentId" | "a
 
 export function androidNotificationContent(notification: { title: string; body: string } & NotificationContext): { title: string; body: string } {
   const { title, body, kind, expandedBody, agentName } = notification;
-  if (kind === "completion" && typeof expandedBody === "string" && expandedBody) {
-    return { title: agentName || "Response ready", body: expandedBody };
-  }
-  return { title, body };
+  if (kind !== "completion") return { title, body };
+  if (typeof expandedBody === "string" && expandedBody) return { title: agentName || "", body: expandedBody };
+  return { title: title === "Response ready" ? agentName || "" : title, body };
 }
 
 export interface NotificationAgentIdentity {

@@ -960,3 +960,74 @@ async fn chat_transcript_summary_and_owner_tool_details_through_the_binary() {
         );
     }
 }
+
+#[path = "chat/recovery.rs"]
+mod recovery;
+
+#[tokio::test]
+async fn selected_provider_stream_closes_on_chat_cancel() {
+    use futures_util::{StreamExt, stream};
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let model = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
+        let (held, closed) = tokio::sync::oneshot::channel::<()>();
+        tx.send((body, closed)).await.unwrap();
+        let first = stream::once(async { Ok::<_, std::convert::Infallible>("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"provider-fragment\"}}]}\n\n") });
+        let stall = stream::once(async move {
+            let _held = held;
+            std::future::pending().await
+        });
+        ([("content-type", "text/event-stream")], axum::body::Body::from_stream(first.chain(stall)))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let gateway = Gateway::start();
+    let client = client();
+    let base = &gateway.base;
+    let (owner, _) = owner_and_intruder(&client, base).await;
+    let (status, _) = call(&client, base, Some(&owner), "PATCH", "/api/auth/settings", json!({
+        "api_keys":{"OPENAI_BASE_URL":format!("http://{address}/v1"),"OPENAI_API_KEY":"test-key"},
+        "selected_model":"fixture-model"
+    })).await;
+    assert_eq!(status, 200);
+    let session = new_session(&client, base, &owner).await;
+    let mut response = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({"sessionId":session,"content":"Stream until stopped"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (body, closed) = rx.recv().await.unwrap();
+        assert_eq!(body["model"], "fixture-model");
+        assert_eq!(body["stream"], true);
+        let mut bytes = Vec::new();
+        while !String::from_utf8_lossy(&bytes).contains("provider-fragment") {
+            bytes.extend_from_slice(
+                &response
+                    .chunk()
+                    .await
+                    .unwrap()
+                    .expect("missing provider delta"),
+            );
+        }
+        let (status, result) = call(
+            &client,
+            base,
+            Some(&owner),
+            "POST",
+            "/api/chat/cancel",
+            json!({"sessionId":session}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(result["cancelled"], true);
+        closed.await.expect_err("provider stream should be dropped");
+    })
+    .await
+    .expect("stream or cancellation stalled");
+    task.abort();
+}

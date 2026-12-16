@@ -140,6 +140,35 @@ three smaller requests without re-executing completed tools. If the required
 text still cannot fit, the turn reports a size error. These changes apply
 to the model input only. Stored messages retain their original contents.
 
+## Code Mode and project reads
+
+A build with the pinned `quickjs-wasi` 3.0.0 reactor embeds it in the Rust
+binary. The build looks in `packages/gateway/node_modules/quickjs-wasi`.
+For a standalone build, set `JAIT_CODE_MODE_WASM` to the absolute path of
+`quickjs.wasm`. The build checks its SHA-256. An incorrect file fails the
+build. A missing default asset produces a warning and omits `tools.execute`.
+The binary runs the embedded module with Wasmtime and needs no Node process.
+
+When offered in a chat, a script can search and call tools advertised for that
+round. MCP scripts use the selected server's tool set. Each call goes through
+normal authorization and consent. The sandbox permits eight concurrent scripts,
+16 operations per script and three seconds of guest execution, excluding tool
+waits. It has a 16 MiB QuickJS heap and 32 MiB linear memory limit. Use direct
+tools for private prompts, screenshots and file batches. ACP's existing
+per-turn grants do not include Code Mode.
+
+Saved agents can use `read` for files or directory listings in the current
+project. The gateway checks both `file.read` and `file.list`, applies the
+session tool scope and refuses remote device targets for this local grant.
+
+## Android WebSocket connections
+
+The bundled WebView uses `https://localhost`. Outside the normal origin
+policy, only a root WebSocket request with `surface=mobile` and an explicit,
+valid account token in the query can upgrade. Cookies and bearer headers
+alone cannot authorize this exception. The gateway rechecks the account
+when the socket connects. Keep WebSocket query strings out of logs.
+
 ## Explicit Auto selection
 
 A local chat or thread that selects the `auto` provider uses the owner's
@@ -279,6 +308,51 @@ before retrying a timed-out upload.
 provider fixtures. They exercise owner checks, stale approval, rejection,
 signatures, draft-only delivery and upload failures. Interoperability with
 live providers still needs a separate check.
+
+### Calendar and Teams sign-in
+
+The Rust gateway serves Google, Microsoft and Android calendar accounts
+through the calendar routes and the `calendar_list` and `calendar_events`
+tools. Google reads up to four selected calendars at a time. Requests for
+the same account share token refresh. A cancelled or denied authorization
+cannot be completed by replaying the callback.
+
+For Microsoft, start Teams sign-in from Messenger. The operator must supply
+a trusted `JAIT_TEAMS_REAUTH_CMD` on a Unix host. It must wait for sign-in,
+exit successfully and print a final JSON line such as
+`{"state":"connected"}`. The command may receive `JAIT_TEAMS_SIGN_IN_EMAIL`.
+Guest sign-in passes `JAIT_TEAMS_ACCOUNT_ID` and `JAIT_TEAMS_TENANT_ID`
+and expects the same values as `accountId` and `tenantId` in the reply.
+Guest sign-in skips the home calendar. A new marker at
+`JAIT_TEAMS_REAUTH_SIGNAL_FILE` can complete a home sign-in in a test
+fixture. It cannot confirm guest identity. During browser shutdown the
+gateway clears the viewer link and closes passkey requests for that login.
+The removal command
+`JAIT_TEAMS_REMOVE_CMD` receives the account ID on standard input.
+
+The managed browser host or paired `JAIT_BROWSER_PROFILE_SETUP_CMD` and
+`JAIT_BROWSER_PROFILE_STOP_CMD` can supply a private viewer. Sign-in uses
+the user's selected Teams profile or a temporary one. The browser host
+must protect the URL and viewer credentials and dispose of temporary
+profiles when it closes the browser. The bridge host must confirm the
+Teams connection independently. The gateway never copies sign-in tokens
+from the browser. Deployments using only the Node bridge's apply scripts
+and interactive passkey support still need migration.
+
+After the host confirms sign-in, a home account can grant read-only
+calendar access in the private viewer. Configure Outlook OAuth in Email
+settings and register the callback `/api/email/oauth/callback` with
+Microsoft. The default origin uses localhost and the gateway's bound
+port. For a container or remote browser, set `JAIT_PUBLIC_URL` to an
+HTTPS origin reachable from that browser. Request headers cannot choose
+the Teams callback destination.
+
+`tests/profiles/teams.rs` and `tests/calendar/provider.rs` exercise local
+fixtures. `JAIT_CALENDAR_API_BASE` accepts a loopback test origin and
+routes provider requests there, including test credentials. Leave it
+unset for real accounts. The fixtures cover owner isolation, callback
+reuse, ordered event reads and redirects. A real Teams host and live
+Microsoft and Google accounts still require separate interoperability tests.
 
 ## Telegram connector
 
@@ -571,21 +645,21 @@ empty-JSON rejection, and POST/PATCH-guarded sites (for example in
 `routes/projects.rs` and `routes/skill_proposals.rs`) were deliberately left
 strict. The regression is covered in `tests/binary_misc_routes.rs`
 (`misc_routes_are_owned_through_the_binary`): a bodyless GET to `/api/skills`
-with a JSON content type returns 200 instead of the empty-JSON 400. This fix
-does not by itself promote any `native-coverage.json` rows; the ledger still
-reports 259 verified of 462 components as of 2026-12-11, and the live source
-inventory has since grown past the recorded 505 rows, so the ledger remains
-stale and must be regenerated from current source before cutover claims.
+with a JSON content type returns 200 instead of the empty-JSON 400. The source review for this behavior is separate from the route test.
 
 ## What the coverage numbers mean
 
-The [API inventory](docs/api-inventory.md) counts HTTP routes, WebSocket
-messages and background services. The [source ledger](native-coverage.json)
-tracks the TypeScript files behind those behaviors separately. At the
-2026-12-15 reconciliation, its 517 entries included 181 with earlier independent
-verification, 115 implemented, 168 partial, 50 absent and 3 unreviewed.
-Those labels describe source reviews. A passing binary test for one route
-cannot confirm every mode, platform or side effect of the underlying service.
+The [API inventory](docs/api-inventory.md) maps 537 HTTP routes, 161 WebSocket
+entries and 39 background services to binary tests. All 737 entries have test
+references. Use `node packages/gateway-rust/tooling/inventory-results.mjs
+<completed-cargo-run-directory>` to see which entries passed in a single run.
+
+The [source ledger](native-coverage.json) tracks TypeScript files separately.
+On 2026-12-16 its 519 entries included 179 with earlier independent verification,
+110 implemented, 187 partial and 43 absent. Partial entries include modules
+that have unit tests but still need a live caller, such as voice delegation.
+A passing binary test for one route cannot confirm every mode, platform or
+side effect of the underlying service.
 
 The dated sections below record earlier work. Their counts, test snapshots
 and outstanding items reflect the time of each entry. Use the current

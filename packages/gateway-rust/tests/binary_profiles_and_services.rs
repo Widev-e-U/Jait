@@ -12,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+#[path = "profiles/teams.rs"]
+mod teams;
+
 struct Gateway {
     child: Child,
     directory: PathBuf,
@@ -21,7 +25,7 @@ struct Gateway {
 impl Gateway {
     fn start(extra_env: &[(&str, String)]) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-profiles-services-tests")
+            .join("../../.jait/artifacts/disposable/binary-profiles-services-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
@@ -126,7 +130,7 @@ async fn register_two_users(client: &reqwest::Client, base: &str) -> (String, St
 #[tokio::test]
 async fn browser_profiles_routes_persist_and_enforce_isolation_through_the_binary() {
     let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.jait/artifacts/binary-profiles-services-tests")
+        .join("../../.jait/artifacts/disposable/binary-profiles-services-tests")
         .join(format!("stop-marker-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch).unwrap();
     let stop_file = scratch.join("stopped.txt");
@@ -579,6 +583,7 @@ async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_t
 #[tokio::test]
 async fn teams_calendar_denial_through_the_binary() {
     let gateway = Gateway::start(&[
+        ("JAIT_TEAMS_REAUTH_CMD", "sleep 30".into()),
         ("OUTLOOK_OAUTH_CLIENT_ID", "fixture-outlook-id".into()),
         (
             "OUTLOOK_OAUTH_CLIENT_SECRET",
@@ -612,7 +617,7 @@ async fn teams_calendar_denial_through_the_binary() {
         denied.text().await.unwrap(),
         "Calendar access was not granted."
     );
-    // Starting Teams reauth with Outlook OAuth credentials exercises start_teams_calendar_authorization cleanly.
+    // Calendar authorization must wait until the Teams host confirms sign-in.
     let reauth: Value = client
         .post(format!(
             "{}/api/messenger/bridge-reauth/teams",
@@ -751,7 +756,15 @@ async fn persona_self_check_persists_one_supervised_thread_through_the_binary() 
             s1_calls.load(Ordering::SeqCst)
         )
     });
-    assert_eq!(created_thread["runtimeMode"], "supervised");
+    // The public thread projection omits runtimeMode. Check the actual stored
+    // execution policy for the exact owner and thread returned by the API.
+    assert!(created_thread.get("runtimeMode").is_none());
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let mode: String = db.query_row(
+        "SELECT runtime_mode FROM agent_threads WHERE id=?1 AND user_id=?2 AND persona_agent_id='james'",
+        [created_thread["id"].as_str().unwrap(), &user_id], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(mode, "supervised");
     assert!(s1_calls.load(Ordering::SeqCst) >= 1);
 
     // Wait across another interval tick and verify deduplication prevents duplicate threads.

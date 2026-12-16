@@ -50,7 +50,10 @@ fn collect(
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
-                    ["rs", "ts", "tsx", "js", "mjs", "cjs", "toml", "lock"].contains(&ext)
+                    [
+                        "rs", "ts", "tsx", "mts", "cts", "js", "mjs", "cjs", "toml", "lock",
+                    ]
+                    .contains(&ext)
                         || (ext == "json"
                             && (path.starts_with(root.join("tests/contract/vectors"))
                                 || path.starts_with(root.join("tests/contract/corpus"))

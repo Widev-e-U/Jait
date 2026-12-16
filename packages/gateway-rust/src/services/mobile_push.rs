@@ -507,19 +507,21 @@ impl MobilePushService {
                     .into(),
             );
         }
-        if notification.get("kind").and_then(Value::as_str) == Some("completion")
-            && let Some(body) = notification
+        if notification.get("kind").and_then(Value::as_str) == Some("completion") {
+            let agent_name = notification
+                .get("agentName")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(body) = notification
                 .get("expandedBody")
                 .and_then(Value::as_str)
                 .filter(|body| !body.is_empty())
-        {
-            let title = notification
-                .get("agentName")
-                .and_then(Value::as_str)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Response ready");
-            data.insert("title".into(), title.into());
-            data.insert("body".into(), body.into());
+            {
+                data.insert("title".into(), agent_name.into());
+                data.insert("body".into(), body.into());
+            } else if notification.get("title").and_then(Value::as_str) == Some("Response ready") {
+                data.insert("title".into(), agent_name.into());
+            }
         }
         for key in [
             "link",

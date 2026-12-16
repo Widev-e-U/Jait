@@ -360,6 +360,60 @@ async fn root_websocket_shares_the_web_port_and_enforces_request_origin() {
 }
 
 #[tokio::test]
+async fn android_root_upgrade_requires_a_live_explicit_account_token() {
+    let gateway = Gateway::start_with_setup(true, |_| false);
+    let client = http_client();
+    let token = register(&client, &gateway.base, "owner", None).await;
+    let origin = "https://localhost";
+    let target = format!("/?surface=mobile&token={token}");
+    let (stream, head) =
+        WsClient::request_upgrade(&gateway.base, &target, "Origin: https://localhost\r\n").await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    let mut socket = WsClient(stream);
+    assert_eq!(
+        socket.until("session.created", WAIT).await.unwrap()["payload"]["authenticated"],
+        true
+    );
+    socket
+        .send(
+            json!({"type":"resource.subscribe","payload":{"resource":"root:/streaming-sessions"}}),
+        )
+        .await;
+    assert_eq!(
+        socket
+            .until("session.streaming-snapshot", WAIT)
+            .await
+            .unwrap()["payload"]["sessionIds"],
+        json!([])
+    );
+    drop(socket);
+    let removed = register_invited(&client, &gateway.base, &token).await;
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    assert_eq!(
+        db.execute("DELETE FROM users WHERE username='other'", [])
+            .unwrap(),
+        1
+    );
+    for (source, path) in [
+        (origin, "/?surface=mobile".into()),
+        (origin, "/?surface=mobile&token=".into()),
+        (origin, "/?surface=mobile&token=invalid".into()),
+        (origin, format!("/?surface=mobile&token={removed}")),
+        (origin, format!("/?surface=mobile&token=&token={token}")),
+        (origin, format!("/?surface=web&token={token}")),
+        (origin, format!("/ws?surface=mobile&token={token}")),
+        ("https://other.example", target.clone()),
+        ("https://localhost\r\nOrigin: https://other.example", target),
+    ] {
+        let headers = format!(
+            "Origin: {source}\r\nCookie: jait_token={token}\r\nAuthorization: Bearer {token}\r\n"
+        );
+        let (_, head) = WsClient::request_upgrade(&gateway.base, &path, &headers).await;
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    }
+}
+
+#[tokio::test]
 async fn environment_snapshot_reports_gateway_and_repository_connectivity() {
     let gateway = Gateway::start();
     let client = http_client();

@@ -10,11 +10,11 @@
     "This inventory does not enumerate route/tool/schema/event contracts or prove gateway behavior."
   ],
   "summary": {
-    "test_files": 484,
-    "test_declarations": 4219,
-    "runtime_source_files": 517,
-    "source_files_without_direct_test_import": 153,
-    "rust_verified_declarations": 1110,
+    "test_files": 485,
+    "test_declarations": 4230,
+    "runtime_source_files": 519,
+    "source_files_without_direct_test_import": 154,
+    "rust_verified_declarations": 1095,
     "retained_test_files": 2,
     "retained_test_declarations": 2
   },
@@ -13485,7 +13485,7 @@
     },
     {
       "path": "packages/gateway/src/providers/tool-surface.test.ts",
-      "fingerprint": "ba871bf201fbd2f8",
+      "fingerprint": "1425ad3fd592c83a",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/providers/acp-provider.ts",
@@ -13555,7 +13555,7 @@
           "id": "packages/gateway/src/providers/tool-surface.test.ts:54:3",
           "line": 54,
           "column": 3,
-          "name": "adds nothing for direct providers (canonical names already work)",
+          "name": "offers scoped gateway Code Mode to direct and unclassified providers",
           "suite": [
             "formatProviderToolCallingInstructions"
           ],
@@ -13566,8 +13566,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:59:3",
-          "line": 59,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:60:3",
+          "line": 60,
           "column": 3,
           "name": "teaches OpenCode models the execute/search() Code Mode path",
           "suite": [
@@ -13580,8 +13580,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:71:3",
-          "line": 71,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:72:3",
+          "line": 72,
           "column": 3,
           "name": "covers both calling conventions for unclassified future providers",
           "suite": [
@@ -13594,8 +13594,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:80:3",
-          "line": 80,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:81:3",
+          "line": 81,
           "column": 3,
           "name": "denies native actions and keeps the Code Mode gateway itself available",
           "suite": [
@@ -13608,8 +13608,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:89:3",
-          "line": 89,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:90:3",
+          "line": 90,
           "column": 3,
           "name": "merges into an existing overlay without dropping other settings",
           "suite": [
@@ -13622,8 +13622,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:103:3",
-          "line": 103,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:104:3",
+          "line": 104,
           "column": 3,
           "name": "leaves an unparsable existing overlay untouched",
           "suite": [
@@ -13636,8 +13636,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:122:3",
-          "line": 122,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:123:3",
+          "line": 123,
           "column": 3,
           "name": "flags a binding that connected but never delivered a tools/call",
           "suite": [
@@ -13650,8 +13650,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:131:3",
-          "line": 131,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:132:3",
+          "line": 132,
           "column": 3,
           "name": "does not flag healthy, young, quiet-tool-free, or unbound sessions",
           "suite": [
@@ -13664,8 +13664,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:200:3",
-          "line": 200,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:201:3",
+          "line": 201,
           "column": 3,
           "name": "injects native-tool denies for opencode",
           "suite": [
@@ -13678,8 +13678,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/providers/tool-surface.test.ts:209:3",
-          "line": 209,
+          "id": "packages/gateway/src/providers/tool-surface.test.ts:210:3",
+          "line": 210,
           "column": 3,
           "name": "does not inject the overlay for direct providers",
           "suite": [
@@ -17077,7 +17077,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.external-providers.test.ts",
-      "fingerprint": "11b896230bf3e463",
+      "fingerprint": "15db6a8aed557e89",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -17120,8 +17120,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:67:3",
-          "line": 67,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:66:3",
+          "line": 66,
           "column": 3,
           "name": "teaches OpenCode models to reach Jait tools through Code Mode execute/search",
           "suite": [
@@ -17134,8 +17134,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:80:3",
-          "line": 80,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:79:3",
+          "line": 79,
           "column": 3,
           "name": "covers both MCP calling conventions for unclassified future providers",
           "suite": [
@@ -17148,8 +17148,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:90:3",
-          "line": 90,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:89:3",
+          "line": 89,
           "column": 3,
           "name": "does not allow gateway CLI profiles in a remote project",
           "suite": [
@@ -17162,8 +17162,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:98:3",
-          "line": 98,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:97:3",
+          "line": 97,
           "column": 3,
           "name": "keeps project and explicitly selected personal devices ahead of incidental remote surfaces",
           "suite": [
@@ -17176,8 +17176,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:105:3",
-          "line": 105,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:104:3",
+          "line": 104,
           "column": 3,
           "name": "keeps a chat without an owner on the gateway (no drift to a remote surface node)",
           "suite": [
@@ -17190,8 +17190,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:112:3",
-          "line": 112,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:111:3",
+          "line": 111,
           "column": 3,
           "name": "recognizes edit-style tool names used by external providers",
           "suite": [
@@ -17204,8 +17204,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:123:3",
-          "line": 123,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:122:3",
+          "line": 122,
           "column": 3,
           "name": "ignores non-mutating tools",
           "suite": [
@@ -17218,8 +17218,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:131:3",
-          "line": 131,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:130:3",
+          "line": 130,
           "column": 3,
           "name": "preserves the reset time of an Antigravity quota error",
           "suite": [
@@ -17232,8 +17232,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:136:3",
-          "line": 136,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:135:3",
+          "line": 135,
           "column": 3,
           "name": "keeps auth and provider limit errors stable as authentication required",
           "suite": [
@@ -17246,8 +17246,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:142:3",
-          "line": 142,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:141:3",
+          "line": 141,
           "column": 3,
           "name": "extracts actionable ACP details and distinguishes non-recoverable limits",
           "suite": [
@@ -17260,8 +17260,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:413:3",
-          "line": 413,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:412:3",
+          "line": 412,
           "column": 3,
           "name": "does not reuse a cached CLI after the authenticated session owner changes",
           "suite": [
@@ -17274,8 +17274,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:439:3",
-          "line": 439,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:438:3",
+          "line": 438,
           "column": 3,
           "name": "resolves Auto to an owned adapter and model while keeping the chat on Auto",
           "suite": [
@@ -17288,8 +17288,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:465:3",
-          "line": 465,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:464:3",
+          "line": 464,
           "column": 3,
           "name": "restarts a cached CLI when the selected provider adapter changes",
           "suite": [
@@ -17302,8 +17302,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:492:3",
-          "line": 492,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:491:3",
+          "line": 491,
           "column": 3,
           "name": "attributes a user message to the authenticated account, ignoring a claimed author",
           "suite": [
@@ -17316,8 +17316,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:516:3",
-          "line": 516,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:515:3",
+          "line": 515,
           "column": 3,
           "name": "refreshes a %s goal in reused CLI sessions",
           "suite": [
@@ -17330,8 +17330,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:552:3",
-          "line": 552,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:551:3",
+          "line": 551,
           "column": 3,
           "name": "delivers uploaded images on first and reused turns, including display-segment uploads (recovery=%s)",
           "suite": [
@@ -17344,8 +17344,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:584:3",
-          "line": 584,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:583:3",
+          "line": 583,
           "column": 3,
           "name": "lets a CLI provider read the end of an upload kept out of its prompt",
           "suite": [
@@ -17358,8 +17358,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:626:3",
-          "line": 626,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:625:3",
+          "line": 625,
           "column": 3,
           "name": "runs Codex without an API key for the configured OpenCode Go backend",
           "suite": [
@@ -17372,22 +17372,22 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:646:3",
-          "line": 646,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:645:3",
+          "line": 645,
           "column": 3,
-          "name": "summarizes a CLI reply only in saved-agent chats (saved agent=%s)",
+          "name": "sends CLI completion alerts for user chats (%s)",
           "suite": [
             "chat external provider runtime mode selection"
           ],
-          "declaration": "it.each([true, false])",
+          "declaration": "it.each([\"regular chat\", \"direct agent chat\"])",
           "parameterized": true,
           "status": "pending",
           "rust_cases": [],
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:708:3",
-          "line": 708,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:703:3",
+          "line": 703,
           "column": 3,
           "name": "resumes an idle CLI after a delayed %s answer through HTTP",
           "suite": [
@@ -17400,8 +17400,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:750:3",
-          "line": 750,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:745:3",
+          "line": 745,
           "column": 3,
           "name": "delivers background completions to an active CLI without exposing internal steering",
           "suite": [
@@ -17414,8 +17414,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:795:3",
-          "line": 795,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:790:3",
+          "line": 790,
           "column": 3,
           "name": "allows a silent CLI turn to finish without interrupting it",
           "suite": [
@@ -17428,8 +17428,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:824:3",
-          "line": 824,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:819:3",
+          "line": 819,
           "column": 3,
           "name": "streams actionable provider limit errors without retrying a fresh session",
           "suite": [
@@ -17442,8 +17442,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:853:3",
-          "line": 853,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:848:3",
+          "line": 848,
           "column": 3,
           "name": "passes the requested runtime mode to the provider and restarts when the mode changes",
           "suite": [
@@ -17456,8 +17456,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:897:3",
-          "line": 897,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:892:3",
+          "line": 892,
           "column": 3,
           "name": "restarts the provider session when the selected model or reasoning effort changes",
           "suite": [
@@ -17470,8 +17470,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:947:3",
-          "line": 947,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:942:3",
+          "line": 942,
           "column": 3,
           "name": "resolves supervised chat approval requests without leaving the stream open",
           "suite": [
@@ -17484,8 +17484,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:988:3",
-          "line": 988,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:983:3",
+          "line": 983,
           "column": 3,
           "name": "includes the Jait system prompt in the first external-provider turn without streaming the context trace",
           "suite": [
@@ -17498,8 +17498,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1024:3",
-          "line": 1024,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1019:3",
+          "line": 1019,
           "column": 3,
           "name": "gives OpenCode the Code Mode tool-calling prompt and Jait MCP servers on its first turn",
           "suite": [
@@ -17512,8 +17512,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1059:3",
-          "line": 1059,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1054:3",
+          "line": 1054,
           "column": 3,
           "name": "records MCP binding activity per Jait session for dead-binding detection",
           "suite": [
@@ -17526,8 +17526,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1094:3",
-          "line": 1094,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1089:3",
+          "line": 1089,
           "column": 3,
           "name": "sends the compact external-provider prompt even when the Jait backend is Ollama",
           "suite": [
@@ -17540,8 +17540,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1130:3",
-          "line": 1130,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1125:3",
+          "line": 1125,
           "column": 3,
           "name": "includes the Jait system prompt in external-provider context trace for reused sessions",
           "suite": [
@@ -17554,8 +17554,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1173:3",
-          "line": 1173,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1168:3",
+          "line": 1168,
           "column": 3,
           "name": "rebuilds the work context after a %s",
           "suite": [
@@ -17568,8 +17568,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1249:3",
-          "line": 1249,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1244:3",
+          "line": 1244,
           "column": 3,
           "name": "persists and streams todo_list updates from Codex todo completions",
           "suite": [
@@ -17582,8 +17582,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1302:3",
-          "line": 1302,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1297:3",
+          "line": 1297,
           "column": 3,
           "name": "keeps external-provider tool calls interleaved with text after completion",
           "suite": [
@@ -17596,8 +17596,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1351:3",
-          "line": 1351,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1346:3",
+          "line": 1346,
           "column": 3,
           "name": "clears the streaming flag instead of wedging the session when the requested provider is unavailable",
           "suite": [
@@ -17610,8 +17610,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1389:3",
-          "line": 1389,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1384:3",
+          "line": 1384,
           "column": 3,
           "name": "preserves a cancelled external-provider partial answer after reload",
           "suite": [
@@ -17624,8 +17624,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1455:3",
-          "line": 1455,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1450:3",
+          "line": 1450,
           "column": 3,
           "name": "clears streaming when cancellation interrupts a hung provider sendTurn request",
           "suite": [
@@ -17638,8 +17638,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1534:3",
-          "line": 1534,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1529:3",
+          "line": 1529,
           "column": 3,
           "name": "stops a hung CLI session before restart and starts a fresh provider session",
           "suite": [
@@ -17652,8 +17652,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1618:3",
-          "line": 1618,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1613:3",
+          "line": 1613,
           "column": 3,
           "name": "captures estimated metrics for external-provider turns and serves them via the context-flow endpoint",
           "suite": [
@@ -17666,8 +17666,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1693:1",
-          "line": 1693,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1688:1",
+          "line": 1688,
           "column": 1,
           "name": "marks replies completed after a reader leaves as new unread activity",
           "suite": [],
@@ -17678,8 +17678,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1731:1",
-          "line": 1731,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1726:1",
+          "line": 1726,
           "column": 1,
           "name": "keeps remote CLI startup on the selected device (personal=%s)",
           "suite": [],
@@ -17690,8 +17690,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1819:1",
-          "line": 1819,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1820:1",
+          "line": 1820,
           "column": 1,
           "name": "keeps a gateway project on the gateway when Windows surfaces are attached",
           "suite": [],
@@ -17702,8 +17702,8 @@
           "boundary": "http-or-websocket-contract"
         },
         {
-          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1870:1",
-          "line": 1870,
+          "id": "packages/gateway/src/routes/chat.external-providers.test.ts:1871:1",
+          "line": 1871,
           "column": 1,
           "name": "keeps a project-less chat with no pinned node on the gateway when Windows surfaces are attached",
           "suite": [],
@@ -37317,7 +37317,7 @@
     },
     {
       "path": "packages/gateway/src/services/mobile-push.test.ts",
-      "fingerprint": "8e37440cd0437ef2",
+      "fingerprint": "bb6de5f86dcab01e",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/db/index.ts",
@@ -42145,7 +42145,7 @@
     },
     {
       "path": "packages/gateway/src/services/persona-self-check.test.ts",
-      "fingerprint": "c87cc39485d941f3",
+      "fingerprint": "83c0f29d57a6947f",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -42165,8 +42165,8 @@
       "declaration_count": 29,
       "cases": [
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:77:3",
-          "line": 77,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:78:3",
+          "line": 78,
           "column": 3,
           "name": "checks on startup and every 30 minutes and keeps idle decisions silent",
           "suite": [
@@ -42179,36 +42179,36 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:93:3",
-          "line": 93,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:94:3",
+          "line": 94,
           "column": 3,
-          "name": "recovers from a startup %s without losing the rest of the sweep",
+          "name": "recovers from startup cooldown without losing the rest of the sweep",
           "suite": [
             "saved-agent self-checks"
           ],
-          "declaration": "it.each([\"timeout\", \"cooldown\"] as const)",
-          "parameterized": true,
+          "declaration": "it",
+          "parameterized": false,
           "status": "pending",
           "rust_cases": [],
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:109:3",
-          "line": 109,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:110:3",
+          "line": 110,
           "column": 3,
-          "name": "retries a real-duration %s within the remaining System One budget",
+          "name": "retries an unavailable request within the remaining System One budget",
           "suite": [
             "saved-agent self-checks"
           ],
-          "declaration": "it.each([\"timeout\", \"unavailable\"] as const)",
-          "parameterized": true,
+          "declaration": "it",
+          "parameterized": false,
           "status": "pending",
           "rust_cases": [],
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:126:3",
-          "line": 126,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:127:3",
+          "line": 127,
           "column": 3,
           "name": "respects a configured timeout and stops during cooldown without retrying",
           "suite": [
@@ -42221,10 +42221,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:139:3",
-          "line": 139,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:140:3",
+          "line": 140,
           "column": 3,
-          "name": "falls back after a Jev timeout and cooldown and keeps the remaining checks silent",
+          "name": "falls back immediately after a Jev timeout and keeps the remaining checks running",
           "suite": [
             "saved-agent self-checks"
           ],
@@ -42235,8 +42235,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:152:3",
-          "line": 152,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:162:3",
+          "line": 162,
           "column": 3,
           "name": "falls back to the assigned supervised CLI model and closes its session",
           "suite": [
@@ -42249,10 +42249,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:174:3",
-          "line": 174,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:184:3",
+          "line": 184,
           "column": 3,
-          "name": "reserves time for the assigned model even with a long System One timeout",
+          "name": "gives the assigned model a fresh deadline after the System One budget expires",
           "suite": [
             "saved-agent self-checks"
           ],
@@ -42263,8 +42263,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:186:3",
-          "line": 186,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:207:3",
+          "line": 207,
           "column": 3,
           "name": "uses the assigned model on an invalid choice and rejects invalid fallback output",
           "suite": [
@@ -42277,8 +42277,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:196:3",
-          "line": 196,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:218:3",
+          "line": 218,
           "column": 3,
           "name": "checks every unpaused agent, including agents with active work, and reports each failed check in its own chat",
           "suite": [
@@ -42291,8 +42291,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:224:3",
-          "line": 224,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:246:3",
+          "line": 246,
           "column": 3,
           "name": "leaves a pending direct request actionable after a decision failure",
           "suite": [
@@ -42305,8 +42305,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:239:3",
-          "line": 239,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:260:3",
+          "line": 260,
           "column": 3,
           "name": "posts one error for a failing self-check thread and links to the run",
           "suite": [
@@ -42319,8 +42319,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:251:3",
-          "line": 251,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:272:3",
+          "line": 272,
           "column": 3,
           "name": "uses the assigned provider model without System One and opens a full-access, deduplicated update thread",
           "suite": [
@@ -42333,24 +42333,10 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:268:3",
-          "line": 268,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:289:3",
+          "line": 289,
           "column": 3,
           "name": "does not reopen answered chat or failed checks, but accepts fresh requests",
-          "suite": [
-            "saved-agent self-checks"
-          ],
-          "declaration": "it",
-          "parameterized": false,
-          "status": "pending",
-          "rust_cases": [],
-          "boundary": "public-behavior-or-isolated-protocol-fixture"
-        },
-        {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:296:3",
-          "line": 296,
-          "column": 3,
-          "name": "cancels a decision on global stop and discards a late result",
           "suite": [
             "saved-agent self-checks"
           ],
@@ -42364,6 +42350,20 @@
           "id": "packages/gateway/src/services/persona-self-check.test.ts:317:3",
           "line": 317,
           "column": 3,
+          "name": "cancels a decision on global stop and discards a late result",
+          "suite": [
+            "saved-agent self-checks"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:338:3",
+          "line": 338,
+          "column": 3,
           "name": "checks each teammate every half hour and privately starts only the milestone owner's work",
           "suite": [
             "saved-agent self-checks"
@@ -42375,8 +42375,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:343:3",
-          "line": 343,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:364:3",
+          "line": 364,
           "column": 3,
           "name": "keeps team self-checks inside the agent's project boundary",
           "suite": [
@@ -42389,8 +42389,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:359:3",
-          "line": 359,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:380:3",
+          "line": 380,
           "column": 3,
           "name": "privately reviews a configured board for an active team without an individually assigned milestone",
           "suite": [
@@ -42403,8 +42403,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:382:3",
-          "line": 382,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:403:3",
+          "line": 403,
           "column": 3,
           "name": "reviews live progress even when newer finished threads fill the history, without starting a second run",
           "suite": [
@@ -42417,8 +42417,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:401:3",
-          "line": 401,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:422:3",
+          "line": 422,
           "column": 3,
           "name": "distinguishes a later failed run from a milestone still waiting for its results",
           "suite": [
@@ -42431,8 +42431,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:424:3",
-          "line": 424,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:445:3",
+          "line": 445,
           "column": 3,
           "name": "checks a failed continuation linked by a dependent teammate once even when the owner chooses idle",
           "suite": [
@@ -42445,8 +42445,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:454:3",
-          "line": 454,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:475:3",
+          "line": 475,
           "column": 3,
           "name": "dispatches at the next half-hour tick when the previous review finished late",
           "suite": [
@@ -42459,8 +42459,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:473:3",
-          "line": 473,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:494:3",
+          "line": 494,
           "column": 3,
           "name": "keeps an assignment in view when unrelated room messages arrive mid-check",
           "suite": [
@@ -42473,8 +42473,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:490:3",
-          "line": 490,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:511:3",
+          "line": 511,
           "column": 3,
           "name": "drops a stale choice when the agent reports new progress during the decision",
           "suite": [
@@ -42487,8 +42487,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:501:3",
-          "line": 501,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:522:3",
+          "line": 522,
           "column": 3,
           "name": "keeps a private clarification in the agent's full-access thread, including with a long history",
           "suite": [
@@ -42501,8 +42501,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:524:3",
-          "line": 524,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:545:3",
+          "line": 545,
           "column": 3,
           "name": "does not invent work or restart stopped work to %s",
           "suite": [
@@ -42515,8 +42515,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:532:3",
-          "line": 532,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:553:3",
+          "line": 553,
           "column": 3,
           "name": "releases a historical blocked delivery after its thread ends as %s",
           "suite": [
@@ -42529,8 +42529,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:560:3",
-          "line": 560,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:581:3",
+          "line": 581,
           "column": 3,
           "name": "keeps %s private for an owned open milestone",
           "suite": [
@@ -42543,8 +42543,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:593:3",
-          "line": 593,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:614:3",
+          "line": 614,
           "column": 3,
           "name": "uses the current profile in a separate private thread (%s)",
           "suite": [
@@ -42557,8 +42557,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/persona-self-check.test.ts:609:3",
-          "line": 609,
+          "id": "packages/gateway/src/services/persona-self-check.test.ts:630:3",
+          "line": 630,
           "column": 3,
           "name": "posts a direct chat error when a team self-check fails after dispatch",
           "suite": [
@@ -48164,7 +48164,7 @@
     },
     {
       "path": "packages/gateway/src/services/system-one.test.ts",
-      "fingerprint": "2a5455b086ba7104",
+      "fingerprint": "5a31660a6a1b70bb",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/routes/chat.ts",
@@ -48174,7 +48174,7 @@
         "packages/gateway/src/tools/prompts/index.ts",
         "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 15,
+      "declaration_count": 16,
       "cases": [
         {
           "id": "packages/gateway/src/services/system-one.test.ts:25:3",
@@ -48289,8 +48289,22 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:101:3",
-          "line": 101,
+          "id": "packages/gateway/src/services/system-one.test.ts:102:3",
+          "line": 102,
+          "column": 3,
+          "name": "reports a timed-out $protocol response body",
+          "suite": [
+            "System One Model"
+          ],
+          "declaration": "it.each([\n    { protocol: \"TypeSafe\", baseUrl: \"\" },\n    { protocol: \"OpenAI-compatible\", baseUrl: \"http://127.0.0.1:11434/v1\" },\n  ])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/services/system-one.test.ts:117:3",
+          "line": 117,
           "column": 3,
           "name": "returns the original order when a request is cancelled",
           "suite": [
@@ -48303,8 +48317,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:109:3",
-          "line": 109,
+          "id": "packages/gateway/src/services/system-one.test.ts:125:3",
+          "line": 125,
           "column": 3,
           "name": "batches explicit choice, score and yes/no questions through the tool",
           "suite": [
@@ -48317,8 +48331,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:123:3",
-          "line": 123,
+          "id": "packages/gateway/src/services/system-one.test.ts:139:3",
+          "line": 139,
           "column": 3,
           "name": "rejects unknown choices and out-of-range scores",
           "suite": [
@@ -48331,8 +48345,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:130:3",
-          "line": 130,
+          "id": "packages/gateway/src/services/system-one.test.ts:146:3",
+          "line": 146,
           "column": 3,
           "name": "advertises decision.evaluate in native and external prompts only when enabled",
           "suite": [
@@ -48345,8 +48359,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:138:3",
-          "line": 138,
+          "id": "packages/gateway/src/services/system-one.test.ts:154:3",
+          "line": 154,
           "column": 3,
           "name": "prefers the generic System One fields over the legacy JEV fields",
           "suite": [
@@ -48359,8 +48373,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:149:3",
-          "line": 149,
+          "id": "packages/gateway/src/services/system-one.test.ts:165:3",
+          "line": 165,
           "column": 3,
           "name": "routes to any OpenAI-compatible chat/completions endpoint",
           "suite": [
@@ -48373,8 +48387,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/services/system-one.test.ts:165:1",
-          "line": 165,
+          "id": "packages/gateway/src/services/system-one.test.ts:181:1",
+          "line": 181,
           "column": 1,
           "name": "excludes semantically irrelevant automatic memories instead of only reordering them",
           "suite": [],
@@ -62846,6 +62860,121 @@
       ]
     },
     {
+      "path": "packages/gateway/src/tools/code-mode.test.ts",
+      "fingerprint": "35fabc9677be0a5f",
+      "lane": "http-tools-config",
+      "direct_source_imports": [
+        "packages/gateway/src/config.ts",
+        "packages/gateway/src/routes/mcp-server.ts",
+        "packages/gateway/src/tools/agent-loop.ts",
+        "packages/gateway/src/tools/code-mode.ts",
+        "packages/gateway/src/tools/contracts.ts",
+        "packages/gateway/src/tools/registry.ts",
+        "packages/gateway/src/tools/work-ledger.ts"
+      ],
+      "declaration_count": 7,
+      "cases": [
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:39:3",
+          "line": 39,
+          "column": 3,
+          "name": "discovers exact names, composes results and returns only selected fields",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:53:3",
+          "line": 53,
+          "column": 3,
+          "name": "isolates globals and denies host APIs, recursion and invalid inputs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:67:3",
+          "line": 67,
+          "column": 3,
+          "name": "limits calls, cancels and terminates runaway jobs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:73:3",
+          "line": 73,
+          "column": 3,
+          "name": "only offers scripts over HTTP with a guarded executor (guarded=%s)",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it.each([true, false])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:112:3",
+          "line": 112,
+          "column": 3,
+          "name": "stops before the next MCP call when the request is cancelled",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:139:3",
+          "line": 139,
+          "column": 3,
+          "name": "retains MCP session, permission checks, tool sets and per-action IDs",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/code-mode.test.ts:182:3",
+          "line": 182,
+          "column": 3,
+          "name": "enforces Jait loop limits and history in %s",
+          "suite": [
+            "Code Mode"
+          ],
+          "declaration": "it.each([\"agent\", \"disabled\", \"restricted\", \"plan\", \"background\"])",
+          "parameterized": true,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        }
+      ]
+    },
+    {
       "path": "packages/gateway/src/tools/computer-tools.test.ts",
       "fingerprint": "d28193bc57669318",
       "lane": "http-tools-config",
@@ -63406,19 +63535,38 @@
     },
     {
       "path": "packages/gateway/src/tools/core/read.test.ts",
-      "fingerprint": "4097ee691267b975",
+      "fingerprint": "5e6ada78ae91adf9",
       "lane": "http-tools-config",
       "direct_source_imports": [
+        "packages/gateway/src/security/consent-executor.ts",
+        "packages/gateway/src/security/consent-manager.ts",
+        "packages/gateway/src/security/tool-profiles.ts",
+        "packages/gateway/src/security/trust-engine.ts",
         "packages/gateway/src/surfaces/filesystem.ts",
         "packages/gateway/src/surfaces/registry.ts",
         "packages/gateway/src/tools/contracts.ts",
-        "packages/gateway/src/tools/core/read.ts"
+        "packages/gateway/src/tools/core/read.ts",
+        "packages/gateway/src/tools/registry.ts"
       ],
-      "declaration_count": 4,
+      "declaration_count": 5,
       "cases": [
         {
-          "id": "packages/gateway/src/tools/core/read.test.ts:32:3",
-          "line": 32,
+          "id": "packages/gateway/src/tools/core/read.test.ts:37:3",
+          "line": 37,
+          "column": 3,
+          "name": "allows an unattended agent to read only within its project without creating an approval",
+          "suite": [
+            "read tool — line + byte caps"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/core/read.test.ts:66:3",
+          "line": 66,
           "column": 3,
           "name": "returns the whole file untouched when it's small",
           "suite": [
@@ -63426,20 +63574,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_core_read_test_ts_32_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: returns the whole file untouched when it's small.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 075988036737b3c9c4af54712e965e5ca70ec6642a5d6ebbc78d285386fb66f7.\n3 source assertion site(s); observed repetition counts by Rust slot: [1, 1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect(data.truncated).toBe(false)\n[2] expect(data.totalLines).toBe(3)\nSetup consists of 4 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_core_read_test_ts_32_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/core/read.test.ts:42:3",
-          "line": 42,
+          "id": "packages/gateway/src/tools/core/read.test.ts:76:3",
+          "line": 76,
           "column": 3,
           "name": "truncates a file under the line cap but over the byte cap",
           "suite": [
@@ -63447,20 +63588,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_core_read_test_ts_42_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: truncates a file under the line cap but over the byte cap.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 3efad1b8d3a2f2896e24531ecd5502927ab726b6fddd472498b60c42eae66fd4.\n6 source assertion site(s); observed repetition counts by Rust slot: [1, 1, 1, 1, 1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(result.ok).toBe(true)\n[1] expect(data.totalLines).toBe(2000)\n[2] expect(data.truncated).toBe(true)\n[3] expect(data.endLine).toBeLessThan(2000)\n[4] expect(data.content).toMatch(/KB limit/)\n[5] expect(Buffer.byteLength(data.content, \"utf-8\")).toBeLessThan(55 * 1024)\nSetup consists of 4 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands. Their complete original expressions, evaluation order and lexical bindings match the peer. Composite literal/asymmetric patterns retain their Rust-owned structure and bind indexed runtime leaves to exact original source selectors in order. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_core_read_test_ts_42_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/core/read.test.ts:62:3",
-          "line": 62,
+          "id": "packages/gateway/src/tools/core/read.test.ts:96:3",
+          "line": 96,
           "column": 3,
           "name": "does not falsely report truncation when an explicit endLine exceeds EOF",
           "suite": [
@@ -63468,20 +63602,13 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_core_read_test_ts_62_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: does not falsely report truncation when an explicit endLine exceeds EOF.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 2b3bbd62ae5a8061570cbf0e022032711a40c653136e9f7cd58ca0af9a86e4ca.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(data.truncated).toBe(false)\n[1] expect(data.endLine).toBe(3)\nSetup consists of 4 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_core_read_test_ts_62_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/core/read.test.ts:71:3",
-          "line": 71,
+          "id": "packages/gateway/src/tools/core/read.test.ts:105:3",
+          "line": 105,
           "column": 3,
           "name": "still applies the byte cap even with an explicit endLine within range",
           "suite": [
@@ -63489,16 +63616,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_core_read_test_ts_71_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: still applies the byte cap even with an explicit endLine within range.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 1d4a58dade1d798d811a7fa9002c49ae6eee68272a9c423022f9bb7fc2caba95.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(data.truncated).toBe(true)\n[1] expect(data.endLine).toBeLessThan(2000)\nSetup consists of 4 preserved lexical declaration/effect(s), in matched initialization order. 2 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_core_read_test_ts_71_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         }
       ]
     },
@@ -68087,7 +68207,7 @@
     },
     {
       "path": "packages/gateway/src/tools/remote-executor.test.ts",
-      "fingerprint": "cec335fb09602c28",
+      "fingerprint": "6d5eaa5a86236030",
       "lane": "http-tools-config",
       "direct_source_imports": [
         "packages/gateway/src/lib/command-timeout.ts",
@@ -68095,7 +68215,7 @@
         "packages/gateway/src/tools/remote-executor.ts",
         "packages/gateway/src/ws.ts"
       ],
-      "declaration_count": 20,
+      "declaration_count": 21,
       "cases": [
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:67:3",
@@ -68107,16 +68227,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_67_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: foreground terminal commands get the resolved command budget + grace.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: caf35008eeb79228d0c8dda5f63ee51f9bb953d5eb15ade36f4cc3191384ae7c.\n3 source assertion site(s); observed repetition counts by Rust slot: [1, 1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(proxyTimeoutMs(\"terminal.run\", {})).toBe(DEFAULT_COMMAND_TIMEOUT_MS + GRACE_MS)\n[1] expect(proxyTimeoutMs(\"execute\", { command: \"ls\" })).toBe(DEFAULT_COMMAND_TIMEOUT_MS + GRACE_MS)\n[2] expect(proxyTimeoutMs(\"jait.terminal\", { timeout: hourMs })).toBe(hourMs + GRACE_MS)\nSetup consists of 7 preserved lexical declaration/effect(s), in matched initialization order. 0 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 3 original runtime expected operand(s) are preserved verbatim in addition to actual operands. Their complete original expressions, evaluation order and lexical bindings match the peer. Composite literal/asymmetric patterns retain their Rust-owned structure and bind indexed runtime leaves to exact original source selectors in order. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-operands/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_67_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:73:3",
@@ -68128,16 +68241,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_73_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: timeout 0 cannot disable the wait — default budget applies.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 70b95ac51eecd98c6af130befd7fc6b0a9973963cb1168de6bb28cd39cd051ff.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(proxyTimeoutMs(\"terminal.run\", { timeout: 0 })).toBe(DEFAULT_COMMAND_TIMEOUT_MS + GRACE_MS)\n[1] expect(proxyTimeoutMs(\"terminal.run\", { timeout: -1 })).toBe(DEFAULT_COMMAND_TIMEOUT_MS + GRACE_MS)\nSetup consists of 7 preserved lexical declaration/effect(s), in matched initialization order. 0 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 2 original runtime expected operand(s) are preserved verbatim in addition to actual operands. Their complete original expressions, evaluation order and lexical bindings match the peer. Composite literal/asymmetric patterns retain their Rust-owned structure and bind indexed runtime leaves to exact original source selectors in order. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-operands/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_73_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:78:3",
@@ -68149,16 +68255,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_78_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: requests above the cap clamp to the cap + grace.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 3b3a7523bd006d6caea876a0b720019a18dc9e38df9817c4ffb5457f92ea4372.\n1 source assertion site(s); observed repetition counts by Rust slot: [1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(proxyTimeoutMs(\"terminal.run\", { timeout: Number.MAX_SAFE_INTEGER })).toBe(\n      MAX_COMMAND_TIMEOUT_MS + GRACE_MS,\n    )\nSetup consists of 7 preserved lexical declaration/effect(s), in matched initialization order. 0 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands. Their complete original expressions, evaluation order and lexical bindings match the peer. Composite literal/asymmetric patterns retain their Rust-owned structure and bind indexed runtime leaves to exact original source selectors in order. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-operands/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_78_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:84:3",
@@ -68170,16 +68269,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_84_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: background terminal commands fall back to the short default wait.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: bc1b6a4e1ebacdc56700b63f556d39ae9ead2e9b056a01efa0d19eccbc386e39.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(proxyTimeoutMs(\"terminal.run\", { isBackground: true })).toBe(120_000)\n[1] expect(proxyTimeoutMs(\"execute\", { isBackground: true, timeout: hourMs })).toBe(120_000)\nSetup consists of 7 preserved lexical declaration/effect(s), in matched initialization order. 0 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-next/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_84_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:89:3",
@@ -68191,16 +68283,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_89_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: non-terminal tools always use the short default wait.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 2d8af11864e2d3fbe28fad309d29e1603933ef57a3127edd080df1c4711776ec.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(proxyTimeoutMs(\"fs.read\", { path: \"/x\" })).toBe(120_000)\n[1] expect(proxyTimeoutMs(\"jait.terminal.list\", { terminalId: \"t\" })).toBe(120_000)\nSetup consists of 7 preserved lexical declaration/effect(s), in matched initialization order. 0 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-next/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_89_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:105:3",
@@ -68212,16 +68297,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_105_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: keeps existing gateway-local project paths on the gateway.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 3585c0fa4d138f39f3f15df711880aae6dff788e2e0c1b5fe89393d0989be1b6.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, cleanupPath)).toBeNull()\n[1] expect(ws.getFsNodes).not.toHaveBeenCalled()\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_105_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:113:3",
@@ -68233,16 +68311,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_113_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: selects a connected non-gateway node for missing POSIX paths.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 2d97b7d95aa783cd81a3b25465e0da66fb4156896a778ba6f0007516f7640dc8.\n1 source assertion site(s); observed repetition counts by Rust slot: [1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, \"/definitely/missing/jait/project\")).toBe(remoteNode.id)\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands; only simple original identifiers/property selectors are accepted. Their original expression and lexical bindings match the peer. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-dynamic/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_113_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:119:3",
@@ -68254,16 +68325,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_119_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: routes Windows paths only to Windows remote nodes.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: f7301dd5479f293cf982071c45d6b474b84e329caf5f5ae3a8c9158c4c691e02.\n1 source assertion site(s); observed repetition counts by Rust slot: [1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, \"C:\\\\Users\\\\test\\\\repo\")).toBe(windowsNode.id)\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands; only simple original identifiers/property selectors are accepted. Their original expression and lexical bindings match the peer. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-dynamic/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_119_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:125:3",
@@ -68275,16 +68339,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_125_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: uses explicit projectNodeId even when the path exists locally.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: fa163701d1f4fba6b317b706a5ab2fa7e1fd1b587fda9e2df0c6e930cd079d3b.\n2 source assertion site(s); observed repetition counts by Rust slot: [1, 1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, cleanupPath)).toBeNull()\n[1] expect(resolveRemoteNodeForSession(ws, cleanupPath, remoteNode.id)).toBe(remoteNode.id)\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands. Their complete original expressions, evaluation order and lexical bindings match the peer. Composite literal/asymmetric patterns retain their Rust-owned structure and bind indexed runtime leaves to exact original source selectors in order. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_125_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:135:3",
@@ -68296,16 +68353,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_135_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: falls back to heuristic when projectNodeId node is disconnected.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 817b8adc04b1c937a821c54a9eb0f2245757977c261178ff47a02acde35bab94.\n1 source assertion site(s); observed repetition counts by Rust slot: [1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, \"/definitely/missing/jait/project\", \"dead-node-id\")).toBe(remoteNode.id)\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. 1 original runtime expected operand(s) are preserved verbatim in addition to actual operands; only simple original identifiers/property selectors are accepted. Their original expression and lexical bindings match the peer. Expected values are not invented from observed results or a new formula.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic identity cases remain pending. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-dynamic/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_135_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:142:3",
@@ -68331,16 +68381,9 @@
           ],
           "declaration": "it",
           "parameterized": false,
-          "status": "verified",
-          "rust_cases": [
-            {
-              "id": "tailstatic_packages_gateway_src_tools_remote_executor_test_ts_142_3",
-              "source": "tests/contract/tests/tail_static.rs",
-              "report": ".jait/artifacts/contracts/26143582-1bfe-489e-8306-bab5b86776e3/report.json"
-            }
-          ],
-          "boundary": "public-behavior-or-isolated-protocol-fixture",
-          "parity_review": "Reviewed declaration: uses gateway for projectNodeId='gateway'.\nThe original execution body and referenced lexical helper/hook bodies match the fixture after replacing comparisons with semantic assertion signatures. Each original comparison is bound to the same matcher, negation, actual expression and literal/original expected expression. Normalized body SHA-256: 06f9ab39271502cadfede800675c2cca32f470f0366b249f92f44a60e507adc5.\n1 source assertion site(s); observed repetition counts by Rust slot: [1]. Every site executed at least once, every repeated comparison passed, and peer completion was observed. Repetitions follow unchanged original loops/callbacks; no new fixed repetition requirement replaces an original predicate.\nOriginal comparisons:\n[0] expect(resolveRemoteNodeForSession(ws, cleanupPath, \"gateway\")).toBeNull()\nSetup consists of 6 preserved lexical declaration/effect(s), in matched initialization order. 1 hook(s) retain their original callbacks, awaited setup order and finally cleanup. beforeAll/afterAll run once for this isolated declaration. Original setup text and hashes are in the structural review. Module imports and bindings match; bare package imports resolve from the original test workspace. Type-only imports are distinguished from runtime imports. Every expected operand is a source literal preserved in Rust; the peer captures actual operands only.\nTransport/domain review: structural comparisons are exercised on guarded plain data, ordered dense arrays and primitives; unsupported prototypes, getters, custom JSON, marker collisions and symbol keys are excluded. Dynamic object identity cases remain pending. Type-only declarations have no runtime execution. Temporary-root substitutions are allowed only for unshadowed node:os tmpdir() calls in unshadowed node:path join/resolve positions; the peer fixture root is verified to be the project artifact fixture directory. This review preserves filesystem behavior relative to the disposable root; it does not establish equivalence of distinct filesystems or host-wide temporary-directory permissions. Static object/array/string-containing and primitive-constructor predicates preserve their source asymmetric matcher expressions; constructors cannot be locally shadowed. Promise resolution/rejection mode and original module location are retained. Simple regex literals are separately checked against their finite ASCII text-pattern language, with flags preserved; broader regex operators remain pending. Exception comparisons in this batch are limited to observed throwing/message semantics; unsupported exception representations remain pending. Type/definedness-only captures retain only the information their source predicate needs.\nReal Vitest and the Rust comparator agree on every observation and reject an opposing counterexample per observation (wire-summary.json). Fixture mocks reuse @vitest/spy, clocks use the shared Sinon adapter, and no module mocks/hoisted factories receive blanket credit. The existing injected-response shim supplies Node-compatible Fastify writableEnded semantics.\nEvidence: .jait/artifacts/parity-temp-root/focused-runs/tailstatic_packages_gateway_src_tools_remote_executor_test_ts_142_3/result.json and fresh full source-bound translated report. This is reference-test predicate equivalence for reviewed fixture domains, not independent application correctness or a Rust gateway runtime port."
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
           "id": "packages/gateway/src/tools/remote-executor.test.ts:166:3",
@@ -68360,6 +68403,20 @@
           "id": "packages/gateway/src/tools/remote-executor.test.ts:181:3",
           "line": 181,
           "column": 3,
+          "name": "blocks scoped unattended reads on the unscoped remote tool relay",
+          "suite": [
+            "createRemoteToolExecutor"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:192:3",
+          "line": 192,
+          "column": 3,
           "name": "keeps gateway-local tools on the gateway even with a remote node",
           "suite": [
             "createRemoteToolExecutor"
@@ -68371,8 +68428,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:195:3",
-          "line": 195,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:206:3",
+          "line": 206,
           "column": 3,
           "name": "runs new/gateway-intrinsic tools locally by default (allow-list semantics)",
           "suite": [
@@ -68385,8 +68442,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:212:3",
-          "line": 212,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:223:3",
+          "line": 223,
           "column": 3,
           "name": "proxies file.read (canonical name) to the remote node",
           "suite": [
@@ -68399,8 +68456,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:228:3",
-          "line": 228,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:239:3",
+          "line": 239,
           "column": 3,
           "name": "reads an existing gateway-local skill path locally for a remote project",
           "suite": [
@@ -68413,8 +68470,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:245:3",
-          "line": 245,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:256:3",
+          "line": 256,
           "column": 3,
           "name": "routes jait.terminal from a Windows project to the node's visible terminal in the project directory",
           "suite": [
@@ -68427,8 +68484,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:266:3",
-          "line": 266,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:277:3",
+          "line": 277,
           "column": 3,
           "name": "keeps %s bound to a disconnected Windows project even when another Windows node is connected",
           "suite": [
@@ -68441,8 +68498,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/tools/remote-executor.test.ts:286:3",
-          "line": 286,
+          "id": "packages/gateway/src/tools/remote-executor.test.ts:297:3",
+          "line": 297,
           "column": 3,
           "name": "returns a failed tool result when remote execution rejects",
           "suite": [
@@ -75206,7 +75263,7 @@
     },
     {
       "path": "packages/gateway/src/ws.test.ts",
-      "fingerprint": "d9c140b29b850d39",
+      "fingerprint": "b8a13afbf6f18e42",
       "lane": "providers-streams-coordination",
       "direct_source_imports": [
         "packages/gateway/src/config.ts",
@@ -75215,11 +75272,25 @@
         "packages/gateway/src/services/node-permissions.ts",
         "packages/gateway/src/ws.ts"
       ],
-      "declaration_count": 52,
+      "declaration_count": 53,
       "cases": [
         {
-          "id": "packages/gateway/src/ws.test.ts:184:3",
-          "line": 184,
+          "id": "packages/gateway/src/ws.test.ts:168:3",
+          "line": 168,
+          "column": 3,
+          "name": "opens the Android sidebar's live connection with an explicit token",
+          "suite": [
+            "WsControlPlane shared HTTP port"
+          ],
+          "declaration": "it",
+          "parameterized": false,
+          "status": "pending",
+          "rust_cases": [],
+          "boundary": "public-behavior-or-isolated-protocol-fixture"
+        },
+        {
+          "id": "packages/gateway/src/ws.test.ts:252:3",
+          "line": 252,
           "column": 3,
           "name": "routes Messenger requests only to the enabled owner's browser and rejects forged results",
           "suite": [
@@ -75232,8 +75303,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:210:3",
-          "line": 210,
+          "id": "packages/gateway/src/ws.test.ts:278:3",
+          "line": 278,
           "column": 3,
           "name": "allows only the gateway owner to manage gateway permissions",
           "suite": [
@@ -75246,8 +75317,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:223:3",
-          "line": 223,
+          "id": "packages/gateway/src/ws.test.ts:291:3",
+          "line": 291,
           "column": 3,
           "name": "restores only the authenticated owner's halt state on subscription",
           "suite": [
@@ -75260,8 +75331,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:239:3",
-          "line": 239,
+          "id": "packages/gateway/src/ws.test.ts:307:3",
+          "line": 307,
           "column": 3,
           "name": "accepts connection and sends session.created on connect",
           "suite": [
@@ -75274,8 +75345,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:249:3",
-          "line": 249,
+          "id": "packages/gateway/src/ws.test.ts:317:3",
+          "line": 317,
           "column": 3,
           "name": "clientCount increments and decrements on connect/disconnect",
           "suite": [
@@ -75288,8 +75359,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:264:5",
-          "line": 264,
+          "id": "packages/gateway/src/ws.test.ts:332:5",
+          "line": 332,
           "column": 5,
           "name": "authenticates via query-string token (async — verified by subscribe)",
           "suite": [
@@ -75303,8 +75374,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:285:5",
-          "line": 285,
+          "id": "packages/gateway/src/ws.test.ts:353:5",
+          "line": 353,
           "column": 5,
           "name": "authenticates via Authorization header (async — verified by subscribe)",
           "suite": [
@@ -75318,8 +75389,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:303:5",
-          "line": 303,
+          "id": "packages/gateway/src/ws.test.ts:371:5",
+          "line": 371,
           "column": 5,
           "name": "authenticates via 'authenticate' message",
           "suite": [
@@ -75333,8 +75404,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:321:5",
-          "line": 321,
+          "id": "packages/gateway/src/ws.test.ts:389:5",
+          "line": 389,
           "column": 5,
           "name": "rejects invalid token in non-dev mode",
           "suite": [
@@ -75348,8 +75419,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:333:5",
-          "line": 333,
+          "id": "packages/gateway/src/ws.test.ts:401:5",
+          "line": 401,
           "column": 5,
           "name": "keeps development connections unauthenticated until login",
           "suite": [
@@ -75363,8 +75434,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:352:5",
-          "line": 352,
+          "id": "packages/gateway/src/ws.test.ts:420:5",
+          "line": 420,
           "column": 5,
           "name": "rejects subscribe when not authenticated (non-dev mode)",
           "suite": [
@@ -75378,8 +75449,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:364:5",
-          "line": 364,
+          "id": "packages/gateway/src/ws.test.ts:432:5",
+          "line": 432,
           "column": 5,
           "name": "allows subscribe after authentication",
           "suite": [
@@ -75393,8 +75464,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:389:5",
-          "line": 389,
+          "id": "packages/gateway/src/ws.test.ts:457:5",
+          "line": 457,
           "column": 5,
           "name": "broadcasts to subscribed clients only",
           "suite": [
@@ -75408,8 +75479,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:429:5",
-          "line": 429,
+          "id": "packages/gateway/src/ws.test.ts:497:5",
+          "line": 497,
           "column": 5,
           "name": "broadcastAll sends to all connected clients",
           "suite": [
@@ -75423,8 +75494,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:458:5",
-          "line": 458,
+          "id": "packages/gateway/src/ws.test.ts:526:5",
+          "line": 526,
           "column": 5,
           "name": "broadcasts streaming lifecycle updates to every client for the user",
           "suite": [
@@ -75438,8 +75509,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:495:5",
-          "line": 495,
+          "id": "packages/gateway/src/ws.test.ts:563:5",
+          "line": 563,
           "column": 5,
           "name": "routes consent.approve to onConsentApprove callback",
           "suite": [
@@ -75453,8 +75524,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:511:5",
-          "line": 511,
+          "id": "packages/gateway/src/ws.test.ts:579:5",
+          "line": 579,
           "column": 5,
           "name": "routes consent.reject to onConsentReject callback with reason",
           "suite": [
@@ -75468,8 +75539,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:529:5",
-          "line": 529,
+          "id": "packages/gateway/src/ws.test.ts:597:5",
+          "line": 597,
           "column": 5,
           "name": "requires a unique device name on both registration paths, including offline devices",
           "suite": [
@@ -75483,8 +75554,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:583:5",
-          "line": 583,
+          "id": "packages/gateway/src/ws.test.ts:651:5",
+          "line": 651,
           "column": 5,
           "name": "relays screen-share signals only between approved session participants",
           "suite": [
@@ -75498,8 +75569,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:630:5",
-          "line": 630,
+          "id": "packages/gateway/src/ws.test.ts:698:5",
+          "line": 698,
           "column": 5,
           "name": "binds legacy start and stop requests to the real share and host consent",
           "suite": [
@@ -75513,8 +75584,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:683:5",
-          "line": 683,
+          "id": "packages/gateway/src/ws.test.ts:751:5",
+          "line": 751,
           "column": 5,
           "name": "does not deliver chat-owned signaling to another user's matching device id",
           "suite": [
@@ -75528,8 +75599,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:725:5",
-          "line": 725,
+          "id": "packages/gateway/src/ws.test.ts:793:5",
+          "line": 793,
           "column": 5,
           "name": "routes each viewer's offer and ICE only to its peer",
           "suite": [
@@ -75543,8 +75614,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:766:5",
-          "line": 766,
+          "id": "packages/gateway/src/ws.test.ts:834:5",
+          "line": 834,
           "column": 5,
           "name": "reports UI state updates with fallback to subscribed session and sender client id",
           "suite": [
@@ -75558,8 +75629,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:801:5",
-          "line": 801,
+          "id": "packages/gateway/src/ws.test.ts:869:5",
+          "line": 869,
           "column": 5,
           "name": "rejects UI state writes outside the subscribed session",
           "suite": [
@@ -75573,8 +75644,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:830:5",
-          "line": 830,
+          "id": "packages/gateway/src/ws.test.ts:898:5",
+          "line": 898,
           "column": 5,
           "name": "authorizes session subscriptions before binding client state",
           "suite": [
@@ -75588,8 +75659,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:854:5",
-          "line": 854,
+          "id": "packages/gateway/src/ws.test.ts:922:5",
+          "line": 922,
           "column": 5,
           "name": "stops session broadcasts immediately when access is revoked",
           "suite": [
@@ -75603,8 +75674,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:874:5",
-          "line": 874,
+          "id": "packages/gateway/src/ws.test.ts:942:5",
+          "line": 942,
           "column": 5,
           "name": "replays terminal buffer on subscription and only streams to subscribed clients",
           "suite": [
@@ -75618,8 +75689,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:928:5",
-          "line": 928,
+          "id": "packages/gateway/src/ws.test.ts:996:5",
+          "line": 996,
           "column": 5,
           "name": "replays only terminal output produced after the requested command offset",
           "suite": [
@@ -75633,8 +75704,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:958:5",
-          "line": 958,
+          "id": "packages/gateway/src/ws.test.ts:1026:5",
+          "line": 1026,
           "column": 5,
           "name": "returns only authenticated device ids from connected clients",
           "suite": [
@@ -75648,8 +75719,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:980:5",
-          "line": 980,
+          "id": "packages/gateway/src/ws.test.ts:1048:5",
+          "line": 1048,
           "column": 5,
           "name": "increments terminal stream sequence numbers across output events",
           "suite": [
@@ -75663,8 +75734,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1007:5",
-          "line": 1007,
+          "id": "packages/gateway/src/ws.test.ts:1075:5",
+          "line": 1075,
           "column": 5,
           "name": "orders remote provider events per session",
           "suite": [
@@ -75678,8 +75749,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1037:5",
-          "line": 1037,
+          "id": "packages/gateway/src/ws.test.ts:1105:5",
+          "line": 1105,
           "column": 5,
           "name": "orders remote tool output chunks per request",
           "suite": [
@@ -75693,8 +75764,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1098:5",
-          "line": 1098,
+          "id": "packages/gateway/src/ws.test.ts:1166:5",
+          "line": 1166,
           "column": 5,
           "name": "proxies remote interactive terminal operations and forwards output",
           "suite": [
@@ -75708,8 +75779,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1174:5",
-          "line": 1174,
+          "id": "packages/gateway/src/ws.test.ts:1242:5",
+          "line": 1242,
           "column": 5,
           "name": "denies terminal ops by default on an unconfigured node (deny-all) and records to audit",
           "suite": [
@@ -75723,8 +75794,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1210:5",
-          "line": 1210,
+          "id": "packages/gateway/src/ws.test.ts:1278:5",
+          "line": 1278,
           "column": 5,
           "name": "denies agent-execution provider ops (CLI agent w/ full device access) by default",
           "suite": [
@@ -75738,8 +75809,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1262:5",
-          "line": 1262,
+          "id": "packages/gateway/src/ws.test.ts:1330:5",
+          "line": 1330,
           "column": 5,
           "name": "authorizes paired node updates and accepts responses only from the dispatched connection",
           "suite": [
@@ -75753,8 +75824,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1296:5",
-          "line": 1296,
+          "id": "packages/gateway/src/ws.test.ts:1364:5",
+          "line": 1364,
           "column": 5,
           "name": "round-trips node grants through nodes.list and nodes.update-permissions",
           "suite": [
@@ -75768,8 +75839,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1346:5",
-          "line": 1346,
+          "id": "packages/gateway/src/ws.test.ts:1414:5",
+          "line": 1414,
           "column": 5,
           "name": "refuses to forget a connected node and removes it after disconnect",
           "suite": [
@@ -75783,8 +75854,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1381:5",
-          "line": 1381,
+          "id": "packages/gateway/src/ws.test.ts:1449:5",
+          "line": 1449,
           "column": 5,
           "name": "accepts nodes.update-permissions with nodeId/grants at the message top level (web legacy shape)",
           "suite": [
@@ -75798,8 +75869,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1432:5",
-          "line": 1432,
+          "id": "packages/gateway/src/ws.test.ts:1500:5",
+          "line": 1500,
           "column": 5,
           "name": "fast-fails terminal.start on nodes that do not claim interactiveTerminal support",
           "suite": [
@@ -75813,8 +75884,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1471:5",
-          "line": 1471,
+          "id": "packages/gateway/src/ws.test.ts:1539:5",
+          "line": 1539,
           "column": 5,
           "name": "reconnects with same device id without creating duplicates",
           "suite": [
@@ -75828,8 +75899,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1496:5",
-          "line": 1496,
+          "id": "packages/gateway/src/ws.test.ts:1564:5",
+          "line": 1564,
           "column": 5,
           "name": "returns a surface registry snapshot for root:/surfaces subscriptions",
           "suite": [
@@ -75843,8 +75914,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1529:5",
-          "line": 1529,
+          "id": "packages/gateway/src/ws.test.ts:1597:5",
+          "line": 1597,
           "column": 5,
           "name": "scopes terminal lifecycle events to terminal access even outside a chat subscription",
           "suite": [
@@ -75858,8 +75929,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1551:5",
-          "line": 1551,
+          "id": "packages/gateway/src/ws.test.ts:1619:5",
+          "line": 1619,
           "column": 5,
           "name": "returns pending approval IDs only for accessible sessions and clears on reconnect",
           "suite": [
@@ -75873,8 +75944,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1570:5",
-          "line": 1570,
+          "id": "packages/gateway/src/ws.test.ts:1638:5",
+          "line": 1638,
           "column": 5,
           "name": "returns the authoritative streaming-session snapshot after reconnect",
           "suite": [
@@ -75888,8 +75959,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1591:5",
-          "line": 1591,
+          "id": "packages/gateway/src/ws.test.ts:1659:5",
+          "line": 1659,
           "column": 5,
           "name": "handles subscribe/auth race: rejects before auth and accepts after authenticate",
           "suite": [
@@ -75903,8 +75974,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1636:5",
-          "line": 1636,
+          "id": "packages/gateway/src/ws.test.ts:1704:5",
+          "line": 1704,
           "column": 5,
           "name": "routes a node-reported completion to the session that started it",
           "suite": [
@@ -75918,8 +75989,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1670:5",
-          "line": 1670,
+          "id": "packages/gateway/src/ws.test.ts:1738:5",
+          "line": 1738,
           "column": 5,
           "name": "ignores completions for unknown or already-completed ids",
           "suite": [
@@ -75933,8 +76004,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1707:5",
-          "line": 1707,
+          "id": "packages/gateway/src/ws.test.ts:1775:5",
+          "line": 1775,
           "column": 5,
           "name": "ignores a completion sent by a different node",
           "suite": [
@@ -75948,8 +76019,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1736:5",
-          "line": 1736,
+          "id": "packages/gateway/src/ws.test.ts:1804:5",
+          "line": 1804,
           "column": 5,
           "name": "drops pending completions when the node disconnects",
           "suite": [
@@ -75963,8 +76034,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1762:5",
-          "line": 1762,
+          "id": "packages/gateway/src/ws.test.ts:1830:5",
+          "line": 1830,
           "column": 5,
           "name": "returns error for invalid JSON",
           "suite": [
@@ -75978,8 +76049,8 @@
           "boundary": "public-behavior-or-isolated-protocol-fixture"
         },
         {
-          "id": "packages/gateway/src/ws.test.ts:1776:5",
-          "line": 1776,
+          "id": "packages/gateway/src/ws.test.ts:1844:5",
+          "line": 1844,
           "column": 5,
           "name": "returns error for unknown message type",
           "suite": [
@@ -77058,6 +77129,7 @@
         "packages/gateway/src/threads.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
         "packages/gateway/src/tools/chat-control-tool.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/project-chat-tool.test.ts",
         "packages/gateway/src/tools/secret-file-tool.test.ts",
         "packages/gateway/src/voice-assistant/handoff.test.ts",
@@ -79035,7 +79107,7 @@
     },
     {
       "path": "packages/gateway/src/providers/tool-surface.ts",
-      "fingerprint": "a287f94a5a396197",
+      "fingerprint": "2c8981e35e5f94f9",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/providers/tool-surface.test.ts"
@@ -79443,7 +79515,7 @@
     },
     {
       "path": "packages/gateway/src/routes/chat.ts",
-      "fingerprint": "2510d6094b85e82c",
+      "fingerprint": "a351e758e9879c9f",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/agent-runtime.test.ts",
@@ -79959,7 +80031,7 @@
     },
     {
       "path": "packages/gateway/src/routes/mcp-server.ts",
-      "fingerprint": "87bef96b6697ede2",
+      "fingerprint": "62450cdfca8577e7",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/routes/chat.external-providers.test.ts",
@@ -79969,6 +80041,7 @@
         "packages/gateway/src/services/messenger-service.test.ts",
         "packages/gateway/src/tools/catalog-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/context-overhead.test.ts",
         "packages/gateway/src/tools/diagram-tools.test.ts",
         "packages/gateway/src/tools/link-tools.test.ts"
@@ -80737,7 +80810,7 @@
     },
     {
       "path": "packages/gateway/src/security/consent-executor.ts",
-      "fingerprint": "60895f10f1f8e00d",
+      "fingerprint": "9fc33fe283989f6e",
       "lane": "security-execution",
       "direct_test_references": [
         "packages/gateway/src/routes/consent-tool-approvals.test.ts",
@@ -80753,7 +80826,8 @@
         "packages/gateway/src/sprint4.test.ts",
         "packages/gateway/src/tools/browser-fast-click.integration.test.ts",
         "packages/gateway/src/tools/browser-fast-click.test.ts",
-        "packages/gateway/src/tools/browser-stagehand.integration.test.ts"
+        "packages/gateway/src/tools/browser-stagehand.integration.test.ts",
+        "packages/gateway/src/tools/core/read.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -80788,6 +80862,7 @@
         "packages/gateway/src/tools/browser-fast-click.integration.test.ts",
         "packages/gateway/src/tools/browser-fast-click.test.ts",
         "packages/gateway/src/tools/browser-stagehand.integration.test.ts",
+        "packages/gateway/src/tools/core/read.test.ts",
         "packages/gateway/src/voice-assistant/handoff.test.ts"
       ],
       "status": "pending",
@@ -81134,7 +81209,8 @@
         "packages/gateway/src/security/security-results-consent.test.ts",
         "packages/gateway/src/security/tool-discovery-consent.test.ts",
         "packages/gateway/src/security/tool-profiles.test.ts",
-        "packages/gateway/src/sprint4.test.ts"
+        "packages/gateway/src/sprint4.test.ts",
+        "packages/gateway/src/tools/core/read.test.ts"
       ],
       "status": "pending",
       "rust_cases": [],
@@ -81158,7 +81234,8 @@
         "packages/gateway/src/sprint4.test.ts",
         "packages/gateway/src/tools/browser-fast-click.integration.test.ts",
         "packages/gateway/src/tools/browser-fast-click.test.ts",
-        "packages/gateway/src/tools/browser-stagehand.integration.test.ts"
+        "packages/gateway/src/tools/browser-stagehand.integration.test.ts",
+        "packages/gateway/src/tools/core/read.test.ts"
       ],
       "status": "verified",
       "rust_cases": [
@@ -81235,7 +81312,7 @@
     },
     {
       "path": "packages/gateway/src/server.ts",
-      "fingerprint": "8013557000fe911a",
+      "fingerprint": "cf75ed991b409572",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/parallel-sessions.test.ts",
@@ -83338,7 +83415,7 @@
     },
     {
       "path": "packages/gateway/src/services/persona-self-check.ts",
-      "fingerprint": "0ab029369e4240ed",
+      "fingerprint": "788f485d566325cb",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/services/persona-self-check.test.ts"
@@ -84241,7 +84318,7 @@
     },
     {
       "path": "packages/gateway/src/services/system-one.ts",
-      "fingerprint": "8971beb89554cd2a",
+      "fingerprint": "cc641b6274b37d0e",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-loops.test.ts",
@@ -85191,7 +85268,7 @@
     },
     {
       "path": "packages/gateway/src/tools/agent-loop.ts",
-      "fingerprint": "c0d0916fa16e238b",
+      "fingerprint": "88cccb7ca92caa81",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/channels/manager.test.ts",
@@ -85209,6 +85286,7 @@
         "packages/gateway/src/tools/agent-loop-rate-limit.test.ts",
         "packages/gateway/src/tools/agent-loop.test.ts",
         "packages/gateway/src/tools/agent-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/preview-tools.test.ts",
         "packages/gateway/src/tools/ssh-tools.test.ts",
         "packages/gateway/src/tools/stream-tool-call-slots.test.ts",
@@ -85233,7 +85311,7 @@
     },
     {
       "path": "packages/gateway/src/tools/agent-tools.ts",
-      "fingerprint": "0562963b6439cbfb",
+      "fingerprint": "dfaa4659b15bfdd4",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/tools/agent-tool-execution.test.ts",
@@ -85554,6 +85632,26 @@
       "parity_review": "Checks all five tool metadata/forwarding/messages, required trimmed root, index count fallback, sorted/capped top nodes, empty queries, path absence, ready/pending status and Error/primitive failure handling for every handler. Service is a spy; no indexing, query engine or model executes. Service limits and authorization remain separate. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
     },
     {
+      "path": "packages/gateway/src/tools/code-mode-worker.mts",
+      "fingerprint": "49fb2a16adb0c38f",
+      "lane": "http-tools-config",
+      "direct_test_references": [],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "No direct static import from inventoried test files; inspect indirect/integration coverage."
+    },
+    {
+      "path": "packages/gateway/src/tools/code-mode.ts",
+      "fingerprint": "e61a9070b381caaf",
+      "lane": "http-tools-config",
+      "direct_test_references": [
+        "packages/gateway/src/tools/code-mode.test.ts"
+      ],
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
+    },
+    {
       "path": "packages/gateway/src/tools/command-output-filters.ts",
       "fingerprint": "de40dbe0923f996b",
       "lane": "http-tools-config",
@@ -85588,7 +85686,7 @@
     },
     {
       "path": "packages/gateway/src/tools/contracts.ts",
-      "fingerprint": "9d198c88d8e82c0c",
+      "fingerprint": "0401eab7a2d197a7",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/providers/jait-provider.test.ts",
@@ -85618,6 +85716,7 @@
         "packages/gateway/src/tools/channel-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
         "packages/gateway/src/tools/code-graph-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/computer-tools.test.ts",
         "packages/gateway/src/tools/core/get-fs.test.ts",
         "packages/gateway/src/tools/core/read.test.ts",
@@ -85795,36 +85894,14 @@
     },
     {
       "path": "packages/gateway/src/tools/core/read.ts",
-      "fingerprint": "9b305cf19046e415",
+      "fingerprint": "7c6b90aeecc889c3",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/core/read.test.ts"
       ],
-      "status": "verified",
-      "rust_cases": [
-        {
-          "id": "internal.sourcereview.read-ranges-and-eof",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.read-directory-entry-shapes",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.read-stat-fallback-and-errors",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        },
-        {
-          "id": "internal.sourcereview.read-line-and-byte-limits",
-          "source": "tests/contract/tests/source_review.rs",
-          "report": ".jait/artifacts/source-review-authoring/goal-reference-validation/frozen-source/.jait/artifacts/source-review/1ca35bb8-14c8-4089-adb4-56a8cdbb9a65/report.json"
-        }
-      ],
-      "gap": "Existing direct imports do not establish Rust behavioral parity.",
-      "parity_review": "Checks line ranges and EOF, line numbering, directory entry shapes/empty directory, stat fallback and read failures, 6000-line and UTF-8 50KiB caps, explicit ranges, truncation continuation and one oversized first line. getFs is a boundary spy; underlying path isolation remains separate. Executable review: tests/contract/source-reviews.json; Rust-owned cases and assertion-failing source mutation with restored pass: tests/contract/tests/source_review.rs. Reference source runtime coverage only; native implementation and broader migration acceptance remain separate."
+      "status": "pending",
+      "rust_cases": [],
+      "gap": "Existing direct imports do not establish Rust behavioral parity."
     },
     {
       "path": "packages/gateway/src/tools/core/search.ts",
@@ -86037,7 +86114,7 @@
     },
     {
       "path": "packages/gateway/src/tools/index.ts",
-      "fingerprint": "026ef16c9e5341af",
+      "fingerprint": "a6475427499cf924",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/routes/chat-swarm-live-prose.test.ts",
@@ -86166,7 +86243,7 @@
     },
     {
       "path": "packages/gateway/src/tools/mcp-tool-names.ts",
-      "fingerprint": "47f88ee0f68fa28f",
+      "fingerprint": "d360c27eecc1b96f",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/providers/acp-provider.test.ts",
@@ -87034,7 +87111,7 @@
     },
     {
       "path": "packages/gateway/src/tools/prompts/shared-sections.ts",
-      "fingerprint": "3c045f30dc4f466d",
+      "fingerprint": "be1d4bde9b4b1c34",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/prompts/prompt-registry.test.ts",
@@ -87106,7 +87183,7 @@
     },
     {
       "path": "packages/gateway/src/tools/registry.ts",
-      "fingerprint": "eab0916999ce2cba",
+      "fingerprint": "bfb488eaa79877fc",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/channels/reminders.integration.test.ts",
@@ -87152,7 +87229,9 @@
         "packages/gateway/src/tools/browser-tools-integration.test.ts",
         "packages/gateway/src/tools/catalog-tools.test.ts",
         "packages/gateway/src/tools/chat-attachment-tools.test.ts",
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/context-overhead.test.ts",
+        "packages/gateway/src/tools/core/read.test.ts",
         "packages/gateway/src/tools/diagram-tools.test.ts",
         "packages/gateway/src/tools/link-tools.test.ts",
         "packages/gateway/src/tools/mcp-server-tools.test.ts",
@@ -87170,7 +87249,7 @@
     },
     {
       "path": "packages/gateway/src/tools/remote-executor.ts",
-      "fingerprint": "5f0725de08b8f4e6",
+      "fingerprint": "57da0096190a502a",
       "lane": "http-tools-config",
       "direct_test_references": [
         "packages/gateway/src/tools/remote-executor-routing.test.ts",
@@ -87847,6 +87926,7 @@
       "fingerprint": "5aab2cee5054808a",
       "lane": "http-tools-config",
       "direct_test_references": [
+        "packages/gateway/src/tools/code-mode.test.ts",
         "packages/gateway/src/tools/work-ledger.test.ts"
       ],
       "status": "pending",
@@ -87929,7 +88009,7 @@
     },
     {
       "path": "packages/gateway/src/ws.ts",
-      "fingerprint": "dc55ec6b4340dd4e",
+      "fingerprint": "a9fbc519b955c310",
       "lane": "providers-streams-coordination",
       "direct_test_references": [
         "packages/gateway/src/providers/remote-cli-provider.test.ts",

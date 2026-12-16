@@ -5,7 +5,9 @@ mod attachment;
 mod collage;
 mod reactions;
 mod room_state;
+mod teams_host;
 mod teams_invites;
+pub(crate) mod teams_login;
 mod typing;
 
 use room_state::RoomArtworkState;
@@ -724,16 +726,25 @@ pub struct TeamsReauthState {
     pub message: String,
     pub live_view_url: Option<String>,
     pub started_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_connected: Option<bool>,
     pub polls: u64,
 }
 
 impl TeamsReauthState {
+    fn running(&self) -> bool {
+        matches!(
+            self.phase.as_str(),
+            "starting" | "waiting_login" | "applying" | "calendar"
+        )
+    }
     fn idle() -> Self {
         Self {
             phase: "idle".into(),
             message: String::new(),
             live_view_url: None,
             started_at: None,
+            calendar_connected: None,
             polls: 0,
         }
     }
@@ -743,6 +754,7 @@ struct TeamsReauthEntry {
     id: uuid::Uuid,
     tenant: Option<(String, String)>,
     state: TeamsReauthState,
+    cancel: ProcessCancellation,
     task: Option<JoinHandle<()>>,
 }
 
@@ -757,6 +769,7 @@ pub struct NativeMessengerService {
     reauth: Mutex<HashMap<String, TeamsReauthEntry>>,
     bridge_cache: Mutex<Option<BridgeCache>>,
     bridge_probe: AsyncMutex<()>,
+    bridge_removal: AsyncMutex<()>,
     refresh_bridge_status: Notify,
     typing_updated: Notify,
     ws_hub: Weak<Mutex<Option<Arc<WsHub>>>>,
@@ -778,6 +791,7 @@ impl NativeMessengerService {
             reauth: Mutex::new(HashMap::new()),
             bridge_cache: Mutex::new(None),
             bridge_probe: AsyncMutex::new(()),
+            bridge_removal: AsyncMutex::new(()),
             refresh_bridge_status: Notify::new(),
             typing_updated: Notify::new(),
             ws_hub,
@@ -1245,6 +1259,7 @@ impl NativeMessengerService {
     pub fn stop_all_reauth(&self) {
         let mut guard = self.reauth.lock().unwrap_or_else(|e| e.into_inner());
         for entry in guard.values_mut() {
+            entry.cancel.cancel();
             if let Some(task) = entry.task.take() {
                 task.abort();
             }
@@ -2161,59 +2176,48 @@ impl NativeMessengerService {
         }
         let checked_at = now_iso();
         let status = match std::env::var("JAIT_TEAMS_STATUS_CMD") {
-            Ok(cmd) if !cmd.trim().is_empty() => {
-                let output = tokio::time::timeout(
-                    Duration::from_secs(10),
-                    tokio::process::Command::new("/bin/sh")
-                        .args(["-c", cmd.trim()])
-                        .stdin(std::process::Stdio::null())
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await;
-                match output {
-                    Ok(Ok(out)) if out.status.success() => {
-                        let parsed = serde_json::from_slice::<Value>(&out.stdout).ok();
-                        if let Some(mut val) = parsed {
-                            if val.is_object() {
-                                if val.get("platform").is_none() {
-                                    val["platform"] = json!("teams");
-                                }
-                                if val.get("label").is_none() {
-                                    val["label"] = json!("Microsoft Teams");
-                                }
-                                if val.get("checkedAt").is_none() {
-                                    val["checkedAt"] = json!(checked_at);
-                                }
-                                val
-                            } else {
-                                json!({
-                                    "platform": "teams",
-                                    "label": "Microsoft Teams",
-                                    "state": "unknown",
-                                    "checkedAt": checked_at,
-                                    "detail": "Bridge probe returned non-object payload."
-                                })
+            Ok(cmd) if !cmd.trim().is_empty() => match teams_host::probe(cmd.trim()).await {
+                Ok(stdout) => {
+                    let parsed = serde_json::from_slice::<Value>(&stdout).ok();
+                    if let Some(mut val) = parsed {
+                        if val.is_object() {
+                            if val.get("platform").is_none() {
+                                val["platform"] = json!("teams");
                             }
+                            if val.get("label").is_none() {
+                                val["label"] = json!("Microsoft Teams");
+                            }
+                            if val.get("checkedAt").is_none() {
+                                val["checkedAt"] = json!(checked_at);
+                            }
+                            val
                         } else {
                             json!({
                                 "platform": "teams",
                                 "label": "Microsoft Teams",
-                                "state": "error",
+                                "state": "unknown",
                                 "checkedAt": checked_at,
-                                "detail": "Bridge probe returned invalid JSON."
+                                "detail": "Bridge probe returned non-object payload."
                             })
                         }
+                    } else {
+                        json!({
+                            "platform": "teams",
+                            "label": "Microsoft Teams",
+                            "state": "error",
+                            "checkedAt": checked_at,
+                            "detail": "Bridge probe returned invalid JSON."
+                        })
                     }
-                    _ => json!({
-                        "platform": "teams",
-                        "label": "Microsoft Teams",
-                        "state": "error",
-                        "checkedAt": checked_at,
-                        "detail": "Teams bridge status probe failed."
-                    }),
                 }
-            }
+                _ => json!({
+                    "platform": "teams",
+                    "label": "Microsoft Teams",
+                    "state": "error",
+                    "checkedAt": checked_at,
+                    "detail": "Teams bridge status probe failed."
+                }),
+            },
             _ => json!({
                 "platform": "teams",
                 "label": "Microsoft Teams",
@@ -2684,6 +2688,8 @@ pub struct MessengerRoutes {
     pub service: Arc<NativeMessengerService>,
     pub vault: Option<crate::services::user_secrets::UserSecretService>,
     pub calendar: Option<Arc<crate::services::calendar::CalendarService>>,
+    pub(crate) sign_in: Option<Arc<crate::routes::browser_profiles::BrowserProfileState>>,
+    pub(crate) calendar_callback: Arc<OnceLock<String>>,
 }
 
 impl MessengerRoutes {
@@ -3182,6 +3188,7 @@ async fn start_teams_reauth(
         Err(_) => return no_store_json(400, json!({"error": "Invalid Teams login request."})),
     };
     let mut tenant = None;
+    let mut hint = None;
     if !raw_bytes.is_empty() {
         let Ok(val) = serde_json::from_slice::<Value>(&raw_bytes) else {
             return no_store_json(400, json!({"error": "Invalid Teams login request."}));
@@ -3199,20 +3206,20 @@ async fn start_teams_reauth(
             {
                 return no_store_json(400, json!({"error": "Invalid Teams login request."}));
             }
+            hint = obj
+                .get("signInEmail")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let has_account = obj.contains_key("accountId");
             let has_tenant = obj.contains_key("tenantId");
             if has_account != has_tenant {
                 return no_store_json(400, json!({"error": "Invalid Teams login request."}));
             }
             if has_account {
-                static ACC: OnceLock<Regex> = OnceLock::new();
                 static TEN: OnceLock<Regex> = OnceLock::new();
-                let account = obj["accountId"].as_str().filter(|s| {
-                    ACC.get_or_init(|| {
-                        Regex::new(r"^8:orgid:[0-9a-fA-F-]{36}$").expect("acc regex")
-                    })
-                    .is_match(s)
-                });
+                let account = obj["accountId"]
+                    .as_str()
+                    .filter(|s| teams_host::valid_login_id(s));
                 let organization = obj["tenantId"].as_str().filter(|s| {
                     TEN.get_or_init(|| {
                         Regex::new(
@@ -3230,101 +3237,8 @@ async fn start_teams_reauth(
         }
     }
 
-    let poll_ms = std::env::var("JAIT_TEAMS_REAUTH_POLL_INTERVAL_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&ms| ms >= 20)
-        .unwrap_or(2_500);
-    let initial = TeamsReauthState {
-        phase: "waiting_login".into(),
-        message: "Waiting for Microsoft Teams sign-in.".into(),
-        live_view_url: std::env::var("JAIT_LIVE_VIEW_PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .map(|p| format!("/noVNC/vnc_lite.html?path=api/live-view/{p}/websockify")),
-        started_at: Some(now_iso()),
-        polls: 0,
-    };
-    let mut guard = state
-        .service
-        .reauth
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(entry) = guard.get(&user.id)
-        && entry.state.phase == "waiting_login"
-    {
-        let current = if entry.tenant == tenant {
-            entry.state.clone()
-        } else {
-            TeamsReauthState {
-                phase: "error".into(),
-                message: "Another Teams sign-in is already in progress.".into(),
-                live_view_url: None,
-                started_at: entry.state.started_at.clone(),
-                polls: entry.state.polls,
-            }
-        };
-        return no_store_json(200, serde_json::to_value(current).unwrap());
-    }
-
-    let svc = state.service.clone();
-    let uid = user.id.clone();
-    let id = uuid::Uuid::new_v4();
-    // Guest organizations share the home mailbox.
-    let calendar = state.calendar.clone().filter(|_| tenant.is_none());
-    let callback_redirect = {
-        let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
-        let proto = h("x-forwarded-proto").unwrap_or("http");
-        let host = h("x-forwarded-host")
-            .or_else(|| h("host"))
-            .unwrap_or("127.0.0.1");
-        format!("{proto}://{host}/api/email/oauth/callback")
-    };
-    let task = tokio::spawn(async move {
-        let cal_cancel = crate::execution::process_runner::ProcessCancellation::default();
-        let _cal_auth = if let Some(ref cal) = calendar {
-            cal.start_teams_calendar_authorization(&uid, &callback_redirect, cal_cancel.clone())
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let mut interval = tokio::time::interval(Duration::from_millis(poll_ms));
-        interval.tick().await;
-        loop {
-            interval.tick().await;
-            let done_file = std::env::var("JAIT_TEAMS_REAUTH_SIGNAL_FILE").ok();
-            let completed = done_file
-                .as_deref()
-                .is_some_and(|p| std::path::Path::new(p).is_file());
-            let mut guard = svc.reauth.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = guard.get_mut(&uid).filter(|entry| entry.id == id) else {
-                cal_cancel.cancel();
-                break;
-            };
-            entry.state.polls = entry.state.polls.saturating_add(1);
-            if completed {
-                entry.state.phase = "done".into();
-                entry.state.message = "Microsoft Teams sign-in applied.".into();
-                entry.state.live_view_url = None;
-                svc.notify_owner(&uid, TEAMS_REAUTH_CHANGED);
-                svc.refresh_bridge_status.notify_one();
-                break;
-            }
-        }
-    });
-    guard.insert(
-        user.id.clone(),
-        TeamsReauthEntry {
-            id,
-            tenant,
-            state: initial.clone(),
-            task: Some(task),
-        },
-    );
-    state.service.notify_owner(&user.id, TEAMS_REAUTH_CHANGED);
-    no_store_json(200, serde_json::to_value(initial).unwrap())
+    let state = teams_login::start(&state, user.id, tenant, hint).await;
+    no_store_json(200, json!(state))
 }
 
 async fn teams_reauth_passkey(
@@ -3435,6 +3349,7 @@ async fn cancel_teams_reauth(State(state): State<MessengerRoutes>, headers: Head
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = guard.remove(&user.id) {
+            entry.cancel.cancel();
             if let Some(task) = entry.task {
                 task.abort();
             }
@@ -3452,29 +3367,19 @@ async fn delete_teams_account(
     if let Err(e) = auth::require_user(&state.auth, &headers).await {
         return *e;
     }
-    let Some(account_id) = raw
-        .as_deref()
-        .and_then(|q| query_param(q, "id"))
-        .filter(|id| !id.is_empty() && id.len() <= 100)
-    else {
-        return no_store_json(400, json!({"error": "Invalid account ID."}));
+    let Some(account_id) = teams_host::account_id(raw.as_deref()) else {
+        return no_store_json(400, json!({"error":"Invalid account ID."}));
     };
-    if let Ok(cmd) = std::env::var("JAIT_TEAMS_REMOVE_ACCOUNT_CMD")
-        && !cmd.trim().is_empty()
-    {
-        let out = tokio::time::timeout(
-            Duration::from_secs(10),
-            tokio::process::Command::new("/bin/sh")
-                .args(["-c", cmd.trim()])
-                .env("JAIT_TEAMS_ACCOUNT_ID", &account_id)
-                .stdin(std::process::Stdio::null())
-                .output(),
-        )
-        .await;
-        if !matches!(out, Ok(Ok(res)) if res.status.success()) {
-            return no_store_json(502, json!({"error": "Removing the account failed."}));
-        }
+    let Ok(_removal) = state.service.bridge_removal.try_lock() else {
+        return no_store_json(
+            409,
+            json!({"error":"A Teams account removal is already in progress."}),
+        );
+    };
+    if let Err(message) = teams_host::remove(&account_id).await {
+        return no_store_json(502, json!({"error":message}));
     }
+    state.service.refresh_bridge_status.notify_one();
     let bridges = state.service.probe_bridge_statuses(true).await;
     no_store_json(200, json!({ "bridges": bridges }))
 }

@@ -1780,6 +1780,17 @@ impl Application {
         );
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
+        #[cfg(unix)]
+        let managed_sign_in = managed_preview.is_some();
+        #[cfg(not(unix))]
+        let managed_sign_in = false;
+        let command_setup =
+            std::env::var("JAIT_BROWSER_PROFILE_SETUP_CMD").is_ok_and(|s| !s.trim().is_empty());
+        let sign_in_enabled = if command_setup {
+            std::env::var("JAIT_BROWSER_PROFILE_STOP_CMD").is_ok_and(|s| !s.trim().is_empty())
+        } else {
+            managed_sign_in
+        };
         let profile_launcher: Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> =
             Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher);
         // Keep explicit command overrides paired. Private setup shares the pinned
@@ -2348,6 +2359,7 @@ impl Application {
             consent_decisions = Some(Arc::new(routes.clone()));
             router = router.merge(routes.router());
         }
+        let calendar_callback = Arc::new(std::sync::OnceLock::new());
         router = router.merge(
             crate::routes::messenger::MessengerRoutes {
                 auth: auth.clone(),
@@ -2356,6 +2368,8 @@ impl Application {
                     &secrets_key,
                 )),
                 calendar: Some(calendar),
+                sign_in: sign_in_enabled.then(|| browser_profiles.clone()),
+                calendar_callback: calendar_callback.clone(),
             }
             .router(),
         );
@@ -2381,6 +2395,12 @@ impl Application {
             && let Ok(addr) = gateway.local_addr()
         {
             acp_mcp.set_endpoint(addr);
+            if let Some(uri) = crate::routes::messenger::teams_login::callback(
+                addr.port(),
+                std::env::var("JAIT_PUBLIC_URL").ok().as_deref(),
+            ) {
+                let _ = calendar_callback.set(uri);
+            }
         }
         match gateway {
             Ok(gateway) => Ok(Self {
@@ -2906,8 +2926,8 @@ impl Application {
             sandbox_maintenance_stop.cancel();
             persona_self_check_stop.cancel();
             shutdown_persona_self_check.close();
-            shutdown_browser_profiles.shutdown().await;
             shutdown_messenger.stop_all_reauth();
+            shutdown_browser_profiles.shutdown().await;
             shutdown_messenger_bridge.stop();
             let _ = messenger_conn_task.await;
             let _ = messenger_presence_task.await;

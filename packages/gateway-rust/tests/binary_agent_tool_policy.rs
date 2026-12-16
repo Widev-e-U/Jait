@@ -174,7 +174,10 @@ async fn exercise_agent_policy(check_direct: bool, reenable: bool) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|tool| tool["function"]["name"] == "file_read")
+            .any(|tool| matches!(
+                tool["function"]["name"].as_str(),
+                Some("file_read" | "read")
+            ))
     );
     assert!(calls[1].to_string().contains("not advertised"), "{calls:?}");
     assert!(!calls[1].to_string().contains("binary-policy-marker"));
@@ -182,6 +185,26 @@ async fn exercise_agent_policy(check_direct: bool, reenable: bool) {
         model_task.abort();
         return;
     }
+    let catalog: Value = client
+        .post(url("/mcp"))
+        .bearer_auth(token)
+        .header("x-jait-session-id", session_id)
+        .json(&json!({"jsonrpc":"2.0","id":"list","method":"tools/list"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tools = catalog["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "file_list"));
+    assert!(
+        !tools
+            .iter()
+            .any(|t| matches!(t["name"].as_str(), Some("file_read" | "read")))
+    );
     if reenable {
         let settings = client
             .patch(url("/api/auth/settings"))

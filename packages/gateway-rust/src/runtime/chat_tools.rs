@@ -161,6 +161,34 @@ async fn save_messenger_attachment(
     }}))
 }
 
+fn core_read_definition() -> &'static Value {
+    crate::tools::core_io::metadata("read").expect("core read metadata")
+}
+
+// The combined reader never opens a new filesystem scope. Apply both component
+// policies before advertising it, then apply the session tool allowlist as usual.
+fn configure_core_read(
+    persona_read: bool,
+    disabled: &mut HashSet<String>,
+    permissions: &mut HashMap<String, ToolPermission>,
+) {
+    if ["file.read", "file.list"].iter().any(|name| {
+        crate::tools::tool_names::is_tool_disabled(name, disabled)
+            || permissions.get(*name).is_none_or(|policy| {
+                policy.consent_level != ConsentLevel::None
+                    || policy.allowed_paths.as_ref().is_some_and(|p| !p.is_empty())
+                    || policy.denied_paths.as_ref().is_some_and(|p| !p.is_empty())
+            })
+    }) {
+        disabled.insert("read".into());
+    } else if persona_read && !permissions.contains_key("read") {
+        let mut policy = permissions["file.read"].clone();
+        policy.tool_name = "read".into();
+        policy.description = "Read files or list directories in the current project.".into();
+        permissions.insert(policy.tool_name.clone(), policy);
+    }
+}
+
 fn host_port() -> HostPort<Ctx> {
     Arc::new(|op, args, ctx| {
         Box::pin(async move {
@@ -453,6 +481,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         .clone();
     Ok([
         read,
+        core_read_definition().clone(),
         write,
         terminal,
         list,
@@ -689,6 +718,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
     pub consent_session_id: Option<String>,
     pub supervised_team_handoff: bool,
+    pub persona_read: bool,
 }
 
 pub(super) fn decision_engine() -> Option<&'static SystemOne> {
@@ -1116,6 +1146,7 @@ pub(crate) fn project_tools_with_terminals(
         allowed_tools,
         consent_session_id,
         supervised_team_handoff,
+        persona_read,
     } = options;
     let read_definition = metadata("read")
         .ok_or("file.read definition missing")?
@@ -1139,6 +1170,7 @@ pub(crate) fn project_tools_with_terminals(
         .clone();
     let mut turn_tools = vec![
         turn_tool(&read_definition, "file.read"),
+        turn_tool(core_read_definition(), "read"),
         turn_tool(&write_definition, "file.write"),
         turn_tool(&terminal_definition, "terminal.run"),
         turn_tool(&list_definition, "file.list"),
@@ -1326,6 +1358,10 @@ pub(crate) fn project_tools_with_terminals(
         );
         turn_tools.push(entry);
     }
+    configure_core_read(persona_read, &mut disabled_tools, &mut permissions);
+    if let Some(definition) = crate::tools::code_mode::definition() {
+        turn_tools.push(turn_tool(&definition, crate::tools::code_mode::NAME));
+    }
     if let Some(allowed) = allowed_tools {
         disabled_tools.extend(
             turn_tools
@@ -1368,6 +1404,19 @@ pub(crate) fn project_tools_with_terminals(
                     read_definition,
                     execute_port(Rc::new(create_file_read_tool(host_port()))),
                 );
+                registry.register(core_read_definition().clone(), Rc::new(|_, input, ctx| {
+                    let args = input.value();
+                    Box::pin(async move {
+                        if args.get("nodeId").is_some()
+                            || !ctx.capabilities.execution().project_root.is_absolute()
+                            || args["path"].as_str().is_none_or(|p| p.trim().is_empty())
+                        {
+                            return Ok(rendered_result(json!({"ok":false,"message":"Expected a local project path."})));
+                        }
+                        let reader = crate::tools::core_io::CoreIo::new(host_port());
+                        Ok(rendered_result(reader.read(&args, ctx).await))
+                    })
+                }));
                 registry.register(
                     write_definition,
                     execute_port(Rc::new(create_file_write_tool(host_port()))),
@@ -1803,6 +1852,98 @@ mod question_integration_tests {
     use crate::security::consent_executor::{
         ExecuteOptions, ExecutionOrigin, RuntimeMode, ToolExecutionContext,
     };
+
+    #[test]
+    fn combined_reader_respects_each_component_policy_and_explicit_rules() {
+        for name in ["file.read", "file.list"] {
+            let mut permissions = build_permissions(vec![]);
+            let mut disabled = HashSet::from([name.to_string()]);
+            configure_core_read(true, &mut disabled, &mut permissions);
+            assert!(disabled.contains("read"));
+            disabled.clear();
+            permissions.get_mut(name).unwrap().denied_paths = Some(vec!["secret".into()]);
+            configure_core_read(true, &mut disabled, &mut permissions);
+            assert!(disabled.contains("read"));
+        }
+        let mut permissions = build_permissions(vec![]);
+        let mut disabled = HashSet::new();
+        configure_core_read(false, &mut disabled, &mut permissions);
+        assert!(!permissions.contains_key("read"));
+        permissions.insert("read".into(), permissions["file.write"].clone());
+        configure_core_read(true, &mut disabled, &mut permissions);
+        assert_ne!(permissions["read"].consent_level, ConsentLevel::None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn persona_read_stays_in_project_without_prompts() {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("persona-read-{}", uuid::Uuid::new_v4()));
+        let root = base.join("project");
+        let notes = root.join(".jait/notes.txt");
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, "first\nsecond\nthird").unwrap();
+        let outside = base.join("outside.txt");
+        std::fs::write(&outside, "private").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let consent = ConsentManager::default();
+        let allowed = HashSet::from(["read".to_owned()]);
+        let (tools, executor) = project_tools_with_terminals(
+            "owner",
+            "session",
+            consent.clone(),
+            ProjectToolOptions {
+                persona_read: true,
+                allowed_tools: Some(&allowed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "read");
+        let context = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            action_id: "action".into(),
+            project_root: root,
+            origin: ExecutionOrigin::Agent,
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: Default::default(),
+            on_output: None,
+        };
+        let read = |input: Value| {
+            let context = &context;
+            let executor = &executor;
+            async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    executor.execute("read", &input, context, ExecuteOptions::default()),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            }
+        };
+        let listing = read(json!({"path":"."})).await;
+        assert!(listing.ok, "{}", listing.message);
+        assert_eq!(listing.data.unwrap()["entries"], json!([".jait/", "link"]));
+        let file = read(json!({"path":notes,"startLine":2,"endLine":2})).await;
+        assert!(file.ok, "{}", file.message);
+        assert_eq!(file.data.unwrap()["content"], "2\tsecond");
+        for input in [
+            json!({"path":outside}),
+            json!({"path":"../outside.txt"}),
+            json!({"path":"link"}),
+            json!({"path":""}),
+            json!({"path":".", "nodeId":"device"}),
+            json!({"path":".", "nodeId":"gateway"}),
+        ] {
+            assert!(!read(input.clone()).await.ok, "{input}");
+        }
+        assert_eq!(consent.pending_count(), 0);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[tokio::test]
     async fn disabled_tool_is_rejected_before_consent_or_dispatch() {

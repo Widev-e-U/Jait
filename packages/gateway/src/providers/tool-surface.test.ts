@@ -51,9 +51,10 @@ describe("coreCodeModeToolPaths", () => {
 });
 
 describe("formatProviderToolCallingInstructions", () => {
-  it("adds nothing for direct providers (canonical names already work)", () => {
-    expect(formatProviderToolCallingInstructions("codex")).toBe("");
-    expect(formatProviderToolCallingInstructions("claude-code")).toBe("");
+  it("offers scoped gateway Code Mode to direct and unclassified providers", () => {
+    for (const id of ["codex", "claude-code", "pi", "muse", "copilot", "future"]) {
+      expect(formatProviderToolCallingInstructions(id)).toContain("tools_execute for chaining calls");
+    }
   });
 
   it("teaches OpenCode models the execute/search() Code Mode path", () => {

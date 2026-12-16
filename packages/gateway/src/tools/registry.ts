@@ -61,6 +61,7 @@ export const MCP_EXPOSED_CORE_TOOL_NAMES = new Set([
   "user.ask",
   "tools.list",
   "tools.search",
+  "tools.execute",
   "jait.catalog",
   "jait.link",
 ]);

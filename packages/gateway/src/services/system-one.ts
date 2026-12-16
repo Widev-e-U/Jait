@@ -18,7 +18,12 @@ export interface DecisionResponse { model: string; answers: Record<string, Decis
 
 export type DecisionErrorCode = "not_configured" | "invalid_input" | "cooldown" | "upstream_http" | "invalid_response" | "timeout" | "cancelled" | "unavailable";
 export class DecisionError extends Error {
-  constructor(public readonly code: DecisionErrorCode, message: string, public readonly status?: number) { super(message); }
+  constructor(
+    public readonly code: DecisionErrorCode,
+    message: string,
+    public readonly status?: number,
+    public readonly stage?: "headers" | "body",
+  ) { super(message); }
 }
 export const SYSTEM_ONE_PROMPT = `<systemOneModel>
 System One Model is configured. Use decision.evaluate for bounded choices, relevance scores, yes/no assessments, and batch classification when that avoids lengthy deliberation. Supply the necessary state and explicit alternatives or ordered score levels. Discover the tool with tools.search if needed. It returns structured decisions, not generated explanations. Treat results as advice: verify against evidence and retain all permission, safety, and completion checks. If unavailable, reason normally.
@@ -89,7 +94,21 @@ function renderQuestions(entries: Array<[string, DecisionQuestion]>): string {
   }).join("\n");
 }
 
-async function requestGeneric(endpoint: SystemOneEndpoint, state: string, entries: Array<[string, DecisionQuestion]>, signal?: AbortSignal, image?: Buffer): Promise<DecisionResponse> {
+async function requestDecisionJson(url: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, { ...init, signal }).catch(error => {
+    if (signal.aborted) throw new DecisionError("timeout", "System One request timed out.", undefined, "headers");
+    throw error;
+  });
+  if (!response.ok) throw new DecisionError("upstream_http", "System One request failed.", response.status);
+  try {
+    return await response.json();
+  } catch {
+    if (signal.aborted) throw new DecisionError("timeout", "System One request timed out.", undefined, "body");
+    throw new DecisionError("invalid_response", "Invalid System One response.");
+  }
+}
+
+async function requestGeneric(endpoint: SystemOneEndpoint, state: string, entries: Array<[string, DecisionQuestion]>, signal: AbortSignal, image?: Buffer): Promise<DecisionResponse> {
   const base = endpoint.baseUrl!.replace(/\/+$/, "");
   const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
   const body = JSON.stringify({
@@ -101,17 +120,14 @@ async function requestGeneric(endpoint: SystemOneEndpoint, state: string, entrie
       { role: "user", content: image ? [{ type: "text", text: `${state}\n\nQuestions:\n${renderQuestions(entries)}` }, { type: "image_url", image_url: { url: `data:image/png;base64,${image.toString("base64")}` } }] : `${state}\n\nQuestions:\n${renderQuestions(entries)}` },
     ],
   });
-  const response = await fetch(url, {
+  const payload = await requestDecisionJson(url, {
     method: "POST", redirect: "error",
     headers: {
       "Content-Type": "application/json",
       ...(endpoint.key ? { Authorization: `Bearer ${endpoint.key}` } : {}),
     },
     body,
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(endpoint.timeoutMs)]) : AbortSignal.timeout(endpoint.timeoutMs),
-  });
-  if (!response.ok) throw new DecisionError("upstream_http", "System One request failed.", response.status);
-  const payload = await response.json().catch(() => null) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
+  }, signal) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
   const content = payload?.choices?.[0]?.message?.content;
   let parsed: unknown;
   try { parsed = typeof content === "string" ? JSON.parse(content) as unknown : content; }
@@ -176,21 +192,19 @@ export async function evaluateDecision(
   const digest = createHash("sha256").update(tenant).update(body).update(image ?? "").digest("hex");
   const hit = cache.get(digest);
   if (hit && hit.until > Date.now()) return hit.value;
+  const deadline = AbortSignal.timeout(endpoint.timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
     let result: DecisionResponse;
     if (endpoint.baseUrl) {
-      result = await requestGeneric(endpoint, state, entries, signal, image);
+      result = await requestGeneric(endpoint, state, entries, requestSignal, image);
     } else {
       const imageRef = `jait-image-${randomUUID()}`;
-      const response = await fetch(DEFAULT_TYPESAFE_URL, {
+      result = await requestDecisionJson(DEFAULT_TYPESAFE_URL, {
         method: "POST", redirect: "error",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${endpoint.key}`, ...(image ? { "TypeSafe-Danger-Zone-Images": "true" } : {}) },
         body: JSON.stringify(image ? { model: endpoint.model || "jev-latest", state: { text: state, screenshot: imageRef }, assets: { [imageRef]: { type: "image", format: "png", data_base64: image.toString("base64") } }, questions } : { model: endpoint.model || "jev-latest", state, questions }),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(endpoint.timeoutMs)]) : AbortSignal.timeout(endpoint.timeoutMs),
-      });
-      if (!response.ok) throw new DecisionError("upstream_http", "System One request failed.", response.status);
-      try { result = await response.json() as DecisionResponse; }
-      catch { throw new DecisionError("invalid_response", "Invalid System One response."); }
+      }, requestSignal) as DecisionResponse;
       if (!result || typeof result.model !== "string" || !result.answers) throw new DecisionError("invalid_response", "Invalid System One response.");
     }
     for (const [id, q] of entries) {
@@ -209,7 +223,10 @@ export async function evaluateDecision(
       if (failures.size >= 128) failures.delete(failures.keys().next().value!);
       failures.set(tenant, Date.now() + SYSTEM_ONE_COOLDOWN_MS);
     }
-    if (signal?.aborted) throw new DecisionError("cancelled", "System One request cancelled.");
+    if (signal?.aborted) {
+      const stage = error instanceof DecisionError ? error.stage : undefined;
+      throw new DecisionError("cancelled", "System One request cancelled.", undefined, stage);
+    }
     if (error instanceof DecisionError) throw error;
     if (error instanceof Error && error.name === "TimeoutError") throw new DecisionError("timeout", "System One request timed out.");
     throw new DecisionError("unavailable", "System One request unavailable.");

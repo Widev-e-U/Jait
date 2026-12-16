@@ -10,6 +10,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
+import { PathGuard } from "./path-guard.js";
 import { parseChannelSessionId, resolveChannelTarget } from "../tools/channel-tools.js";
 import { SETTINGS_UPDATE } from "../tools/settings-tools.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
@@ -150,7 +152,23 @@ export class ConsentAwareExecutor {
     if (settingsWrite && (!context.userId || (context.requestedBy === "mcp-client" && !context.settingsAccess))) {
       return { ok: false, message: "Settings require an authenticated account or a managed Jait chat." };
     }
-    const configuredPermission = resolveToolPermission(toolName, this.permissions);
+    let configuredPermission = resolveToolPermission(toolName, this.permissions);
+    // The core read tool also handles directory listings and can open a new
+    // filesystem scope for absolute paths. Only inherit the project read policy
+    // when dispatch can keep both operations inside the current project.
+    if (toolName === "read" && this.toolRegistry.get(toolName)?.source === "builtin"
+      && !configuredPermission.knownTool && options.suppressApprovalPrompt && !isFullAccess
+      && isAbsolute(context.projectRoot) && typeof args.path === "string" && args.path.length > 0 && args.nodeId === undefined
+      && new PathGuard({ projectRoot: context.projectRoot }).isAllowed(args.path)) {
+      const fileRead = resolveToolPermission("file.read", this.permissions);
+      const fileList = resolveToolPermission("file.list", this.permissions);
+      if ([fileRead, fileList].every(policy =>
+        policy.consentLevel === "none" && !policy.allowedPaths?.length && !policy.deniedPaths?.length)) {
+        input = { ...args };
+        context = { ...context, projectScopedRead: true };
+        configuredPermission = { ...fileRead, toolName, description: "Read files or list directories in the current project." };
+      }
+    }
     const permission = settingsWrite || requiresActionApproval ? { ...configuredPermission, consentLevel: "dangerous" as const, risk: "high" as const } : configuredPermission;
     const trustLevel = this.trustEngine.getLevel(toolName);
 

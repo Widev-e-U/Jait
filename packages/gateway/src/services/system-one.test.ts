@@ -94,8 +94,24 @@ describe("System One Model", () => {
     vi.stubGlobal("fetch", vi.fn((_url, init) => new Promise((_resolve, reject) => {
       init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
     })));
+    await expect(evaluateDecision(keys(), "request", questions)).rejects.toMatchObject({ code: "timeout", stage: "headers" });
     const items = ["memory one", "memory two"];
     expect(await rankSystemOne(keys(), "request", items, x => x, "memory")).toBe(items);
+  });
+
+  it.each([
+    { protocol: "TypeSafe", baseUrl: "" },
+    { protocol: "OpenAI-compatible", baseUrl: "http://127.0.0.1:11434/v1" },
+  ])("reports a timed-out $protocol response body", async ({ baseUrl }) => {
+    vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => {
+      const response = new Response("{");
+      vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
+        init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      }));
+      return Promise.resolve(response);
+    }));
+    const account = { ...keys(), SYSTEM_ONE_TIMEOUT_MS: "10", SYSTEM_ONE_BASE_URL: baseUrl };
+    await expect(evaluateDecision(account, "request", questions)).rejects.toMatchObject({ code: "timeout", stage: "body" });
   });
 
   it("returns the original order when a request is cancelled", async () => {

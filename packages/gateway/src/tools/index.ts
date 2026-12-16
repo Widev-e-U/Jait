@@ -293,6 +293,7 @@ import {
   createPreviewLogsTool,
   createPreviewInspectTool,
 } from "./preview-tools.js";
+import { codeModeTool } from "./code-mode.js";
 import { createToolsListTool, createToolsSearchTool } from "./meta-tools.js";
 import type { VoiceService } from "../voice/service.js";
 import { type AppConfig } from "../config.js";
@@ -728,6 +729,7 @@ export function createToolRegistry(
   tools.register(jaitLinkTool);
   tools.register(createToolsListTool(tools));
   tools.register(createToolsSearchTool(tools));
+  tools.register(codeModeTool);
   tools.register(createDecisionEvaluateTool());
 
   // Browser + web tools

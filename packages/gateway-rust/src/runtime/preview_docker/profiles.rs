@@ -50,11 +50,11 @@ impl DockerProfileLauncher {
         &self,
         args: &[&str],
         timeout_ms: u64,
-        token: Option<String>,
+        private: Option<(String, Option<String>)>,
     ) -> Result<String, HostError> {
         let mut argv = vec!["--host".into(), self.host.endpoint.clone()];
         argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-        self.host.run_local(argv, timeout_ms, token).await
+        self.host.run_local(argv, timeout_ms, private).await
     }
 
     async fn prepare(&self) -> Result<&'static str, String> {
@@ -126,7 +126,12 @@ impl DockerProfileLauncher {
     ) -> Result<StartedProfileBrowser, String> {
         if !is_full_container_id(&req.profile_key)
             || !is_full_container_id(&req.viewer_token)
-            || !matches!(req.setup, "settings" | "store")
+            || match &req.sign_in {
+                Some(page) => {
+                    page.mode != req.setup || !matches!(req.setup, "teams" | "teams-calendar")
+                }
+                None => req.ephemeral || !matches!(req.setup, "settings" | "store"),
+            }
         {
             return Err(unavailable());
         }
@@ -135,6 +140,14 @@ impl DockerProfileLauncher {
         let name = format!("{PREFIX}{}", req.profile_key);
         let attempt = uuid::Uuid::new_v4().simple().to_string();
         let created_at = chrono::Utc::now().timestamp_millis();
+        let mount = if req.ephemeral {
+            "type=tmpfs,target=/profile,tmpfs-size=536870912".to_owned()
+        } else {
+            format!(
+                "type=volume,source=jait-browser-{},target=/profile",
+                req.profile_key
+            )
+        };
         let create = self
             .run(
                 &[
@@ -150,14 +163,13 @@ impl DockerProfileLauncher {
                     "--label",
                     &format!("dev.jait.preview-attempt={attempt}"),
                     "--mount",
-                    &format!(
-                        "type=volume,source=jait-browser-{},target=/profile",
-                        req.profile_key
-                    ),
+                    &mount,
                     "--env",
                     &format!("JAIT_BROWSER_MODE={}", req.setup),
                     "--env",
                     "JAIT_VIEWER_TOKEN",
+                    "--env",
+                    "JAIT_SIGN_IN_URL",
                     "--publish",
                     "127.0.0.1::6080/tcp",
                     image,
@@ -166,7 +178,7 @@ impl DockerProfileLauncher {
                     SETUP_SCRIPT,
                 ],
                 30_000,
-                Some(req.viewer_token),
+                Some((req.viewer_token, req.sign_in.map(|s| s.url))),
             )
             .await;
         // A lost response can leave a created container. Reconcile by attempt

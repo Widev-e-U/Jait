@@ -84,7 +84,7 @@ impl LocalPreviewDockerHost {
         &self,
         args: Vec<String>,
         timeout_ms: u64,
-        viewer_token: Option<String>,
+        private: Option<(String, Option<String>)>,
     ) -> BoxFuture<'static, Result<String, HostError>> {
         let workdir = self.workdir.clone();
         let mut argv = vec![
@@ -109,8 +109,11 @@ impl LocalPreviewDockerHost {
                 .env_clear()
                 .current_dir(&workdir.0)
                 .stdin(Stdio::null());
-            if let Some(token) = viewer_token {
+            if let Some((token, url)) = private {
                 command.env("JAIT_VIEWER_TOKEN", token);
+                if let Some(url) = url {
+                    command.env("JAIT_SIGN_IN_URL", url);
+                }
             }
             run_command(&spec, command)
                 .await

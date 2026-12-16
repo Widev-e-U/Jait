@@ -143,11 +143,17 @@ async fn calendar_provider_reuses_one_refresh_orders_parallel_reads_and_stops_re
             .unwrap()
             .1
             .to_string();
-        let callback = url("calendar/oauth/callback");
+        let callback = |key: &str, value: &str| {
+            let mut target = url::Url::parse(&url("calendar/oauth/callback")).unwrap();
+            target
+                .query_pairs_mut()
+                .append_pair("state", &state)
+                .append_pair(key, value);
+            target
+        };
         if deny {
             let denied = http
-                .get(&callback)
-                .query(&[("state", state.as_str()), ("error", "access_denied")])
+                .get(callback("error", "access_denied"))
                 .send()
                 .await
                 .unwrap();
@@ -155,8 +161,7 @@ async fn calendar_provider_reuses_one_refresh_orders_parallel_reads_and_stops_re
         }
         for i in 0..2 {
             let body = http
-                .get(&callback)
-                .query(&[("state", state.as_str()), ("code", "fixture")])
+                .get(callback("code", "fixture"))
                 .send()
                 .await
                 .unwrap()

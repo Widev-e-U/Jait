@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 517,
+  "inventory_total": 519,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -101,14 +101,17 @@
     {
       "reference": "packages/gateway/bin/safe-update.mjs",
       "reference_sha256": "6d0eb24aefe019cff0e12d1f605a92ad89be53baadc047a8c6b8a7d344d25577",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/update/safe_update.rs",
+        "packages/gateway-rust/src/routes/update.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: Node-only staged update/atomic swap; no Rust rollback module.",
+      "review": "The native route uses the staging and package validation code. Activation and rollback functions have isolated unit tests.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "remaining": "The installed service controller must own restart and recovery. Confirm the whole activation and health rollback path on each supported platform before cutover."
     },
     {
       "reference": "packages/gateway/scripts/bundle-messenger-runtime.mjs",
@@ -2469,11 +2472,15 @@
     {
       "reference": "packages/gateway/src/routes/calendar.ts",
       "reference_sha256": "50ffb532cfddae9b653ae5ffa022ec950d4f01f85170e86be613c9ac5fc69046",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/calendar.rs",
         "packages/gateway-rust/src/runtime/server.rs",
-        "packages/gateway-rust/src/services/calendar/service.rs"
+        "packages/gateway-rust/src/services/calendar/service.rs",
+        "packages/gateway-rust/src/services/calendar/service/storage.rs",
+        "packages/gateway-rust/src/services/provider_http.rs",
+        "packages/gateway-rust/src/services/calendar/http.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_calendar_http.rs",
@@ -2483,10 +2490,10 @@
       "targets": [
         "gateway_rust_calendar_http"
       ],
-      "review": "Explicit native calendar HTTP API with real Fastify/native loopback comparisons, authenticated account isolation, credential and snapshot validation, callback HTML, OAuth and provider failures, persisted effects including native account rollback on snapshot write failure, parseInt coercion, fail-then-pass NaN regression and three restored mutations. Focused compatibility boundaries documented.",
+      "review": "Calendar configuration, connect, callback, accounts, Android snapshots, list and events are mounted. A denied Google callback consumes the pending state. The route and transport changed after the earlier comparison.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Recheck callback and provider failures through the binary and the calendar HTTP contracts."
     },
     {
       "reference": "packages/gateway/src/routes/channels.ts",
@@ -2832,7 +2839,13 @@
       "native": [
         "packages/gateway-rust/src/routes/messenger.rs",
         "packages/gateway-rust/src/runtime/application.rs",
-        "packages/gateway-rust/src/routes/messenger/reactions.rs"
+        "packages/gateway-rust/src/routes/messenger/reactions.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_login.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_host.rs",
+        "packages/gateway-rust/src/routes/browser_profiles.rs",
+        "packages/gateway-rust/src/routes/browser_profiles/login.rs",
+        "packages/gateway-rust/src/runtime/preview_docker/profiles.rs",
+        "packages/gateway-rust/src/runtime/preview_docker.rs"
       ],
       "contracts": [
         "packages/gateway-rust/tests/binary_coverage_100_batch4.rs"
@@ -2840,7 +2853,7 @@
       "targets": [
         "binary_coverage_100_batch4"
       ],
-      "review": "The mounted command endpoint sends Matrix annotation events and redactions for synced plaintext rooms. Session and membership checks guard acknowledgement processing.",
+      "review": "The mounted command endpoint sends Matrix annotation events and redactions for synced plaintext rooms. Session and membership checks guard acknowledgement processing. Teams sign-in and cancellation now run through the configured host with an optional private viewer. Guest sign-in skips the home calendar. The host can also remove an account using the validated ID on stdin.",
       "reviewed_at": null,
       "evidence": [
         "Tracked execution 01a25db6-ba6d-7eec-bd0c-1e75972d41d5 passed all four composed tests in binary_coverage_100_batch4 and both jobs tests, with matching Rust source hashes before and after the run."
@@ -4210,13 +4223,27 @@
       "reference": "packages/gateway/src/services/bridge-reauth.ts",
       "reference_sha256": "a0eacb4eb02d8f135c68e6d810958f23dcf16ea7b829d70ee1ccc54c5a6274fd",
       "status": "partial",
-      "native": [],
+      "native": [
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/routes/messenger.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_login.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_host.rs",
+        "packages/gateway-rust/src/routes/browser_profiles.rs",
+        "packages/gateway-rust/src/routes/browser_profiles/login.rs",
+        "packages/gateway-rust/src/runtime/preview_docker/profiles.rs",
+        "packages/gateway-rust/src/runtime/preview_docker.rs",
+        "packages/gateway-rust/src/services/calendar/microsoft.rs",
+        "packages/gateway-rust/src/services/calendar/types.rs",
+        "packages/gateway-rust/src/services/calendar/service/storage.rs",
+        "packages/gateway-rust/src/services/calendar/service.rs",
+        "packages/gateway-rust/src/routes/email.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Inventory rebaseline: newly inventoried bridge service; native implementation and parity have not been audited.",
+      "review": "Teams reauthentication waits for an explicit trusted host to confirm sign-in. A private profile viewer can host Teams and an optional independent calendar grant. The gateway checks guest account and tenant identity, accepts only the current owner flow and closes the viewers after completion. The local fixture exercised this sequence and verified removal by account ID.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Audit the current source and native behavior and run differential contracts before claiming verification."
+      "remaining": "The Rust host needs a configured sign-in command that confirms completion. Installations with only the Node apply scripts, passkey interaction and live host interoperability remain open. No sign-in tokens are obtained from browser storage or captured traffic."
     },
     {
       "reference": "packages/gateway/src/services/bridge-status.ts",
@@ -4350,7 +4377,17 @@
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/calendar/service.rs",
-        "packages/gateway-rust/src/services/calendar/mod.rs"
+        "packages/gateway-rust/src/services/calendar/mod.rs",
+        "packages/gateway-rust/src/services/provider_http.rs",
+        "packages/gateway-rust/src/services/calendar/http.rs",
+        "packages/gateway-rust/src/services/calendar/service/storage.rs",
+        "packages/gateway-rust/src/services/calendar/microsoft.rs",
+        "packages/gateway-rust/src/services/calendar/types.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/routes/messenger.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_login.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_host.rs",
+        "packages/gateway-rust/src/routes/email.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_calendar_service.rs",
@@ -4360,17 +4397,19 @@
       "targets": [
         "gateway_rust_calendar_service"
       ],
-      "review": "Opt-in bounded-worker calendar account service; real TypeScript differential checks for ownership, encrypted credentials, OAuth state, device snapshots, token refresh, event aggregation and partial failures. ISO date input boundary documented. Callback expiry without a later connection start, exact ten-minute boundary and rejected-state consumption now have independent Rust assertions and copied native pass/mutation/restore proof; full source-bound gate remains required.",
+      "review": "The service covers Google, Microsoft and device calendars. The gateway scopes credentials by owner and serializes refresh per account. The database worker replaces credentials in a transaction only if the expected record is still present. Google reads at most four selected calendars at a time.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
+      "remaining": "Run the focused storage, binary and reference comparisons and check delegated sign-in against a real host."
     },
     {
       "reference": "packages/gateway/src/services/calendar/types.ts",
       "reference_sha256": "f3b217bae2b14d34671ce6e923686f3c7ae1014501643c925b86f99afbd6141e",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/calendar/types.rs"
+        "packages/gateway-rust/src/services/calendar/types.rs",
+        "packages/gateway-rust/src/services/calendar/microsoft.rs",
+        "packages/gateway-rust/src/services/calendar/service.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_calendar_types.rs",
@@ -4380,10 +4419,10 @@
       "targets": [
         "gateway_rust_calendar_types"
       ],
-      "review": "Every declared calendar DTO/provider union, optional/null/error distinctions and exact JSON names/numbers. Three focused compiler/roundtrip/public-entry checks plus two native checks. Type-only source: no additional engine/production activation claim.",
+      "review": "The calendar account type includes google, microsoft and android. The binary returned a private Microsoft account for its authenticated owner.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
+      "remaining": "Extend the independent TypeScript record comparison to Microsoft fixtures."
     },
     {
       "reference": "packages/gateway/src/services/chat-loops.ts",
@@ -4988,7 +5027,9 @@
         "packages/gateway-rust/src/services/email/outlook/operations.rs",
         "packages/gateway-rust/src/services/email/outlook/attachments.rs",
         "packages/gateway-rust/src/services/email/service/outlook.rs",
-        "packages/gateway-rust/src/runtime/channels_mount.rs"
+        "packages/gateway-rust/src/runtime/channels_mount.rs",
+        "packages/gateway-rust/src/services/provider_http.rs",
+        "packages/gateway-rust/src/services/email/transport.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence.rs"
@@ -4996,7 +5037,7 @@
       "targets": [
         "gateway_rust_data_evidence"
       ],
-      "review": "The shared mailbox service resolves the account against its owner and rechecks it after credentials are prepared. Writes use a single effect permit. Send and draft use the same signature logic. Outlook actions share a single configured mailbox service and effect permits. The separate binary transport receives the same loopback test origin when configured.",
+      "review": "The shared mailbox service resolves the account against its owner and rechecks it after credentials are prepared. Writes use a single effect permit. Send and draft use the same signature logic. Outlook actions share a single configured mailbox service and effect permits. The separate binary transport receives the same loopback test origin when configured. Mail and calendar share bounded provider HTTP client construction. The local Gmail and Outlook binary checks covered mailbox ownership, exact approvals, provider writes and file transfers.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Check mail operations through the latest binary, including provider errors and advanced Outlook tools."
@@ -5105,7 +5146,7 @@
     {
       "reference": "packages/gateway/src/services/git-inventory.ts",
       "reference_sha256": "c19ae071a474d18122df2167d852bf1f324c8dab66768bed4fcaff897f7f8ce6",
-      "status": "unreviewed",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/git.rs",
         "packages/gateway-rust/src/routes/git_execution.rs",
@@ -5115,7 +5156,7 @@
       ],
       "contracts": [],
       "targets": [],
-      "review": "Source added to the inventory. These native references identify code for a future parity review.",
+      "review": "The Git route reads local repository metadata and routes paired project requests through the authenticated filesystem transport.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Local and Rust-paired projects have a native read path for branch and worktree metadata. Scoped inventory on legacy paired devices and platform-specific parity still require review."
@@ -5959,15 +6000,18 @@
     },
     {
       "reference": "packages/gateway/src/services/persona-self-check.ts",
-      "reference_sha256": "fcbcc23f39a60213fc9c8a0724a6479b5da2a258122e0e92ff6b48d793a9114f",
-      "status": "unreviewed",
-      "native": [],
+      "reference_sha256": "2d71fa2975e31a47b5bebdda8787abeef19facbfb8d181d9740fb5ffb7c98a77",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/persona_self_check.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "New reference service recorded for migration. No native parity review yet.",
+      "review": "Periodic checks read owner-scoped agent state, ask the configured decision service and recheck authority before recording the supervised thread.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Port startup and periodic persona decisions, scoped work and update dispatch, cancellation, and stale decision checks."
+      "remaining": "Compare dispatch of work and updates, decision-provider fallback, cancellation and profile changes against the live reference."
     },
     {
       "reference": "packages/gateway/src/services/plans.ts",
@@ -7414,7 +7458,13 @@
       "native": [
         "packages/gateway-rust/src/tools/calendar.rs",
         "packages/gateway-rust/src/tools/calendar-metadata.json",
-        "packages/gateway-rust/src/services/calendar/service.rs"
+        "packages/gateway-rust/src/services/calendar/service.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/services/calendar/service/storage.rs",
+        "packages/gateway-rust/src/services/calendar/microsoft.rs",
+        "packages/gateway-rust/src/services/calendar/types.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_calendar_tools.rs",
@@ -7424,10 +7474,10 @@
       "targets": [
         "gateway_rust_calendar_tools"
       ],
-      "review": "Native calendar list/events tools with exact metadata, context-owned identity, argument forwarding, previews, account projection, service errors, real native service integration and restored ownership/preview mutations.",
+      "review": "The mounted calendar_list and calendar_events tools share the configured service. Metadata describes Microsoft Teams alongside Google and Android. Responses include the provider and project the public account fields.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference changed after review. Recheck Teams calendar support before restoring credit."
+      "remaining": "Run tool contract comparisons and exercise both tools with a Microsoft account through the binary."
     },
     {
       "reference": "packages/gateway/src/tools/catalog-tools.ts",
@@ -7577,6 +7627,38 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": null
+    },
+    {
+      "reference": "packages/gateway/src/tools/code-mode-worker.mts",
+      "reference_sha256": "b62cefbdb96d751bf272b3183bf9a29d83fb67bb6ac8f10e3f155f30d606b198",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/code_mode/guest.rs",
+        "packages/gateway-rust/src/tools/code_mode.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "The build pins QuickJS WASM by SHA-256. A Wasmtime store limits guest memory and fuel and yields for cancellation. Host imports exclude files, network access and module loading.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Exercise guest interruption, allocation limits and isolation on the release platforms. Builds without the reactor omit this tool."
+    },
+    {
+      "reference": "packages/gateway/src/tools/code-mode.ts",
+      "reference_sha256": "7049e07e87de5d61bbff102a20b9bfb979400d6605acb4abc9fa4408c7584cf6",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/code_mode.rs",
+        "packages/gateway-rust/src/runtime/chat_turn.rs",
+        "packages/gateway-rust/src/routes/mcp_server.rs",
+        "packages/gateway-rust/src/runtime/channels_mount.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "The provider dispatcher filters the catalog, validates each JSON request and calls the existing executor. The MCP route filters by tool set, session and source.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Verify provider flows and cancellation on the final binary. ACP grants stay limited to their existing tool set. Nested batches, private prompts and image tools are excluded."
     },
     {
       "reference": "packages/gateway/src/tools/command-output-filters.ts",
@@ -7804,11 +7886,15 @@
     },
     {
       "reference": "packages/gateway/src/tools/core/read.ts",
-      "reference_sha256": "eabf952b5df001f2677073102b6348bf369bed06a846e21fd4db5a95b109c265",
-      "status": "verified",
+      "reference_sha256": "3bc4b5a9531c59e9282f98f0cc3cdb08acb01a481236df3fe6b37ca6fd86c3c9",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/tools/core_io.rs",
-        "packages/gateway-rust/src/tools/core-io-metadata.json"
+        "packages/gateway-rust/src/tools/core-io-metadata.json",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_core_io.rs",
@@ -7818,10 +7904,10 @@
       "targets": [
         "gateway_rust_core_io"
       ],
-      "review": "Actual-source metadata and dispatch/error/context contracts via explicit host ports; edit validation/UTF8, terminal projection, parallel web aggregation and read range/line/byte limits. Five caught/restored mutations, including independent byte-limit regression. JSON/schema and Unicode-scalar boundary; no inner engine credit. Full source-bound gate controls checkpoint credit.",
+      "review": "A resolved persona can use read within the project if file.read and file.list both permit unrestricted project access. The combined reader uses the descriptor-relative filesystem and refuses device targets.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Verify the current item against the read and remote-executor contracts. Self-checks without a resolved persona and remote project paths are not covered."
     },
     {
       "reference": "packages/gateway/src/tools/core/search.ts",
@@ -9735,14 +9821,16 @@
     {
       "reference": "packages/gateway/src/voice-assistant/router.ts",
       "reference_sha256": "da4bf51e0a8cd9fe44d121f0ee3e1345430d98ebbc15f0a2ef1cd27d63a4b00e",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/voice_assistant/router.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "Voice routing has a Rust module for explicit tiers, bounded model decisions and the offline fallback.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "remaining": "The current live voice WebSocket exposes workspace context and navigation. Connect and test the delegated provider path before treating this module as available to users."
     },
     {
       "reference": "packages/gateway/src/voice-assistant/service.ts",
@@ -9765,14 +9853,16 @@
     {
       "reference": "packages/gateway/src/voice-assistant/tier-catalog.ts",
       "reference_sha256": "04d27a2444f288f72b6af8219b44ef4983890ed5ed0b8c561a12db7d79e135d9",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/voice_assistant/tier_catalog.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "The native catalogue describes configured voice candidates and maps their supported reasoning effort.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "remaining": "The current live voice WebSocket exposes workspace context and navigation. Connect and test the delegated provider path before treating this module as available to users."
     },
     {
       "reference": "packages/gateway/src/voice-assistant/tools.ts",
@@ -9832,7 +9922,7 @@
     },
     {
       "reference": "packages/gateway/src/ws.ts",
-      "reference_sha256": "54ea2376b6072d98703ced046bf1bfcb49cde615f0f4e89f4f52b83477f150f2",
+      "reference_sha256": "fa954fa1d2d7cce3f483722b92be01814d108875f52b61612e78a9d5bf8686d2",
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/ws.rs",
@@ -9846,11 +9936,13 @@
         "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
         "packages/gateway-rust/src/runtime/primary_link/files.rs",
         "packages/gateway-rust/src/runtime/primary_link/commands.rs",
-        "packages/gateway-rust/src/runtime/terminal_ws.rs"
+        "packages/gateway-rust/src/runtime/terminal_ws.rs",
+        "packages/gateway-rust/src/runtime/ws_transport.rs",
+        "packages/gateway-rust/src/security/ws_verifier.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin. The composed Rust gateway now mounts the linked code. A new review is pending. Device terminal dispatch uses the registered connection and its grant. Revocation interrupts outstanding input and invalidates idle terminals before a later grant can reuse them. The binary exercised the post-bind subscription receipt and correlated background results, including duplicate, unknown, wrong-session and wrong-device reports and revocation. Test again with the current device command path.",
+      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin. The composed Rust gateway now mounts the linked code. A new review is pending. Device terminal dispatch uses the registered connection and its grant. Revocation interrupts outstanding input and invalidates idle terminals before a later grant can reuse them. The binary exercised the post-bind subscription receipt and correlated background results, including duplicate, unknown, wrong-session and wrong-device reports and revocation. Test again with the current device command path. Root upgrades from the Android WebView require an explicit account token and a current database identity when outside the ordinary origin policy.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
@@ -9861,16 +9953,19 @@
       "status": "implemented",
       "native": [
         "packages/gateway-rust/src/routes/browser_profiles.rs",
-        "packages/gateway-rust/src/runtime/application.rs"
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/routes/browser_profiles/login.rs",
+        "packages/gateway-rust/src/runtime/preview_docker/profiles.rs",
+        "packages/gateway-rust/src/runtime/preview_docker.rs"
       ],
       "contracts": [
         "packages/gateway-rust/tests/binary_profiles_and_services.rs"
       ],
       "targets": [],
-      "review": "Authenticated private setup, cancellation, viewer ownership, expiry and shutdown are exercised through the composed gateway and focused tests.",
+      "review": "Profile management and setup are mounted. The owner-bound Microsoft login viewer is separate from the settings setup response and uses either the selected Teams profile or ephemeral storage.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Independent comparison with the TypeScript reference is pending."
+      "remaining": "Rerun the private browser lifecycle tests and review the managed container and login paths independently."
     },
     {
       "reference": "packages/gateway/src/security/profile-browser.ts",
@@ -9908,14 +10003,25 @@
     {
       "reference": "packages/gateway/src/services/calendar/microsoft.ts",
       "reference_sha256": "1d8315b58ca8b65c6364747ee18ef1a0a046c8e3ee913fe4eef419fdd1eb13da",
-      "status": "unreviewed",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/provider_http.rs",
+        "packages/gateway-rust/src/services/calendar/http.rs",
+        "packages/gateway-rust/src/services/calendar/microsoft.rs",
+        "packages/gateway-rust/src/services/calendar/types.rs",
+        "packages/gateway-rust/src/services/calendar/service/storage.rs",
+        "packages/gateway-rust/src/services/calendar/service.rs",
+        "packages/gateway-rust/src/routes/messenger.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_login.rs",
+        "packages/gateway-rust/src/routes/messenger/teams_host.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "New source recorded pending native review.",
+      "review": "Teams sign-in can start read-only calendar access with Microsoft authorization code and PKCE. The Graph client validates the account and calendar, refreshes the session and follows only calendarView pages. An isolated gateway completed a synthetic sign-in, read an event and rejected duplicate, cancelled and denied callbacks.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Review native behavior against the new reference."
+      "remaining": "Compare Graph pagination, all-day dates, token rotation and failed sign-ins against the reference and an authorized Microsoft test environment. The local fixture does not establish live interoperability."
     },
     {
       "reference": "packages/gateway/src/services/chat-history-checkpoints.ts",
@@ -9967,5 +10073,5 @@
       "remaining": "Paired remote accounts and agent-created child threads need additional integration and evidence."
     }
   ],
-  "updated_at": "2026-12-15T22:54:21Z"
+  "updated_at": "2026-12-16T00:28:33Z"
 }

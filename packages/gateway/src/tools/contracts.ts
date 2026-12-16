@@ -29,6 +29,8 @@ export interface ToolContext {
   threadId?: string;
   actionId: string;
   projectRoot: string;
+  /** Consent granted to core read within the current local project only. */
+  projectScopedRead?: boolean;
   /** Machine that owns the active project and must execute host terminal commands. */
   executionNodeId?: string;
   requestedBy: string;

@@ -257,6 +257,10 @@ export function createRemoteToolExecutor(
       return localExecutor(toolName, input, context, execOptions);
     }
 
+    if (context.projectScopedRead) {
+      return { ok: false, message: "Unattended project reads require a filesystem that enforces the project boundary." };
+    }
+
     // Terminal tools are still executed by the gateway tool implementation,
     // but with the owning node attached to the context. That implementation
     // creates a RemoteTerminalSurface, so the command runs on the node while

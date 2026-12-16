@@ -17,7 +17,7 @@ struct Gateway {
 impl Gateway {
     fn start() -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-reminder-tests")
+            .join("../../.jait/artifacts/disposable/binary-reminder-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
@@ -628,4 +628,91 @@ async fn engine_memories_are_listed_and_forgotten_through_the_binary() {
         )
         .unwrap();
     assert_eq!(gone, 0);
+}
+
+#[tokio::test]
+async fn restart_preserves_memory_schedule_and_account_settings() {
+    async fn read(request: reqwest::RequestBuilder) -> Value {
+        request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let account = read(
+        client
+            .post(format!("{}/api/auth/register", gateway.base))
+            .json(&json!({"username":"owner","password":"owner-pass-123"})),
+    )
+    .await;
+    let token = account["access_token"].as_str().unwrap();
+    let url = |path: &str| format!("{}{path}", gateway.base);
+    read(
+        client
+            .patch(url("/api/auth/settings"))
+            .bearer_auth(token)
+            .json(&json!({"theme":"dark"})),
+    )
+    .await;
+    let reminder = read(
+        client
+            .post(url("/api/reminders"))
+            .bearer_auth(token)
+            .json(&json!({"content":"Review schedule"})),
+    )
+    .await;
+    let job = read(
+        client
+            .post(url("/api/jobs"))
+            .bearer_auth(token)
+            .json(&json!({"name":"weekly","cron_expression":"0 3 * * *","enabled":false})),
+    )
+    .await;
+    let path = format!("/api/jobs/{}", job["id"].as_str().unwrap());
+    read(
+        client
+            .patch(url(&path))
+            .bearer_auth(token)
+            .json(&json!({"cron_expression":"17 4 * * 2","enabled":true})),
+    )
+    .await;
+    // Engine entries are separate from user reminders. Close the fixture connection before restart.
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute("INSERT INTO memories(id,scope,content,source_type,source_id,source_surface,created_at,updated_at) VALUES('restart','project','Tuesday','tool','fixture','chat','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')", []).unwrap();
+    }
+    gateway.restart();
+    let get = |path: &str| {
+        read(
+            client
+                .get(format!("{}{path}", gateway.base))
+                .bearer_auth(token),
+        )
+    };
+    assert_eq!(get("/api/auth/settings").await["theme"], "dark");
+    let saved = get(&path).await;
+    assert_eq!(saved["id"], job["id"]);
+    assert_eq!(saved["name"], "weekly");
+    assert_eq!(saved["cron_expression"], "17 4 * * 2");
+    assert_eq!(saved["enabled"], true);
+    let list = get("/api/reminders").await;
+    let rows = list["reminders"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["id"] == reminder["reminder"]["id"] && r["content"] == "Review schedule")
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r["id"] == "restart" && r["kind"] == "engine" && r["content"] == "Tuesday")
+    );
 }

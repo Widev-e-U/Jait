@@ -729,6 +729,46 @@ async fn streamable_mcp_routes_advertise_the_same_server_metadata() {
             }
         }
 
+        #[cfg(jait_code_mode)]
+        for (scope, code, success) in [
+            (
+                "core",
+                "return (await call('file.read',{path:'notes.txt'})).data",
+                true,
+            ),
+            (
+                "deferred",
+                "return await call('file.read',{path:'notes.txt'})",
+                false,
+            ),
+            (
+                "core",
+                "return await call('tools.execute',{code:'return 1'})",
+                false,
+            ),
+        ] {
+            let response = client.post(format!("{url}?toolSet={scope}"))
+                .bearer_auth(token).header("x-jait-session-id",session_id)
+                .json(&json!({"jsonrpc":"2.0","id":"code","method":"tools/call","params":{"name":"tools_execute","arguments":{"code":code}}}))
+                .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+            assert_eq!(response["result"]["isError"], !success, "{response}");
+            assert_eq!(
+                response["result"]["content"]
+                    .to_string()
+                    .contains("binary-policy-marker"),
+                success,
+                "{response}"
+            );
+            if !success {
+                assert!(
+                    response["result"]["content"]
+                        .to_string()
+                        .contains("Unavailable tool"),
+                    "{response}"
+                );
+            }
+        }
+
         let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         let response = client.post(&url).json(&initialized).send().await.unwrap();
         assert_eq!(response.status(), 401, "{path}");

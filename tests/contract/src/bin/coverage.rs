@@ -37,8 +37,10 @@ fn inventory_files(root: &Path, directory: &Path, paths: &mut BTreeSet<String>) 
         if kind.is_dir() {
             inventory_files(root, &entry.path(), paths)?;
         } else if kind.is_file()
-            && !name.ends_with(".d.ts")
-            && ["ts", "tsx", "js", "cjs", "mjs"].contains(
+            && ![".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+            && ["ts", "tsx", "mts", "cts", "js", "cjs", "mjs"].contains(
                 &entry
                     .path()
                     .extension()
@@ -543,6 +545,21 @@ mod tests {
         file["retained_source"] = json!("tests/contract/tooling/sources/../../../../package.json");
         assert!(validate_inventory_file(&fixture, &file, &BTreeSet::new()).is_err());
         fs::remove_dir_all(fixture).unwrap();
+    }
+
+    #[test]
+    fn module_workers_are_inventoried_but_declarations_are_not() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("module-audit-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        for name in ["a.mts", "b.cts", "a.d.mts", "b.d.cts", "c.d.ts"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        let mut paths = BTreeSet::new();
+        inventory_files(&root, &root, &mut paths).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(paths, BTreeSet::from(["a.mts".into(), "b.cts".into()]));
     }
 
     #[test]

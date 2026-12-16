@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import WebSocket from "ws";
 import * as jose from "jose";
@@ -161,6 +163,72 @@ async function nextNodesPermissions(
     if (msg.type === "nodes.permissions") return msg;
   }
 }
+
+describe("WsControlPlane shared HTTP port", () => {
+  it("opens the Android sidebar's live connection with an explicit token", async () => {
+    const plane = new WsControlPlane(makeConfig());
+    const server = createServer();
+    const androidOrigin = "https://localhost";
+    const userId = "android-owner";
+    const token = await createToken(userId);
+    plane.isValidUser = (id) => id === userId;
+    plane.getStreamingSessionIds = (owner) => owner === userId ? ["background-chat"] : [];
+    plane.start(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    const base = `ws://127.0.0.1:${address.port}/?surface=mobile`;
+    const sockets: WebSocket[] = [];
+    const open = (origin: string, query = "", cookie?: string) => {
+      const ws = new WebSocket(`${base}${query}`, { origin, headers: cookie ? { Cookie: cookie } : undefined });
+      sockets.push(ws);
+      return ws;
+    };
+    try {
+      const ws = open(androidOrigin, `&token=${token}`);
+      const collector = createMessageCollector(ws);
+      await waitForOpen(ws);
+      ws.send(JSON.stringify({ type: "resource.subscribe", payload: { resource: "root:/streaming-sessions" } }));
+      expect(await collector.next()).toMatchObject({ type: "session.created", payload: { authenticated: true } });
+      expect(await collector.next()).toMatchObject({
+        type: "session.streaming-snapshot",
+        payload: { sessionIds: ["background-chat"] },
+      });
+      plane.broadcastToUser(userId, {
+        type: "session.streaming",
+        sessionId: "background-chat",
+        timestamp: new Date().toISOString(),
+        payload: { sessionId: "background-chat", streaming: false },
+      });
+      expect(await collector.next()).toMatchObject({ type: "session.streaming", payload: { streaming: false } });
+      const session = { id: "background-chat", title: "Updated from another device" };
+      plane.broadcastToUser(userId, {
+        type: "chat.updated",
+        sessionId: session.id,
+        timestamp: new Date().toISOString(),
+        payload: { session },
+      });
+      expect(await collector.next()).toMatchObject({ type: "chat.updated", payload: { session } });
+
+      const cookie = `jait_token=${token}`;
+      const deletedUserToken = await createToken("deleted-user");
+      for (const [origin, query] of [
+        [androidOrigin, ""],
+        [androidOrigin, "&token="],
+        [androidOrigin, "&token=invalid"],
+        [androidOrigin, `&token=${deletedUserToken}`],
+        ["https://other.example", `&token=${token}`],
+      ] as const) {
+        await expect(waitForOpen(open(origin, query, cookie))).rejects.toThrow("Unexpected server response: 403");
+      }
+    } finally {
+      for (const ws of sockets) ws.terminate();
+      plane.stop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
 
 describe("WsControlPlane", () => {
   let plane: WsControlPlane;

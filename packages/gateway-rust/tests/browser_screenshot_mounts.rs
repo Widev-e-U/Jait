@@ -5,7 +5,11 @@ use std::time::Duration;
 
 #[tokio::test]
 async fn screenshot_is_auth_gated_project_scoped_and_image_only() {
-    let dir = std::env::temp_dir().join(format!("jait-shot-{}", uuid::Uuid::new_v4()));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("jait-shot-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
     let project = dir.join("project");
     std::fs::create_dir_all(project.join(".jait/shots")).unwrap();
     std::fs::write(project.join(".jait/shots/a.png"), b"\x89PNG-bytes").unwrap();
@@ -96,6 +100,13 @@ async fn screenshot_is_auth_gated_project_scoped_and_image_only() {
         403
     );
     assert_eq!(get("notes.txt", &sid, true).await.unwrap().status(), 400);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("notes.txt", project.join("alias.png")).unwrap();
+        std::os::unix::fs::symlink(".jait/shots/a.png", project.join("valid.PNG")).unwrap();
+        assert_eq!(get("alias.png", &sid, true).await.unwrap().status(), 400);
+        assert_eq!(get("valid.PNG", &sid, true).await.unwrap().status(), 200);
+    }
     assert_eq!(get("missing.png", &sid, true).await.unwrap().status(), 404);
     assert_eq!(
         get(".jait/shots/a.png", "nosuchsession", true)

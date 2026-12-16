@@ -329,7 +329,7 @@ impl ToolSet {
         match self {
             ToolSet::All => true,
             ToolSet::Core => tool.core,
-            ToolSet::Deferred => !tool.core,
+            ToolSet::Deferred => !tool.core || tool.name == crate::tools::code_mode::NAME,
         }
     }
 }
@@ -633,6 +633,36 @@ x-jait-session-id.",
         );
     }
 
+    if tool.name == crate::tools::code_mode::NAME {
+        // Scope discovery and every nested invocation to this exact server.
+        // The source rechecks identity, revocation and tool policy on dispatch.
+        let catalog = descriptors
+            .iter()
+            .filter(|d| tool_set.admits(d))
+            .filter(|d| {
+                !ctx.session_id_inferred || (d.category != "browser" && d.name != "surfaces.start")
+            })
+            .map(|d| json!({"name":d.name,"parameters":d.parameters,"description":d.description}))
+            .collect();
+        let run = crate::tools::code_mode::run(&args, catalog, async |name, input| {
+            let mut nested = ctx.clone();
+            nested.action_id = uuid::Uuid::new_v4().to_string();
+            let result = source.execute(&name, input, nested).await?;
+            let text = result
+                .content
+                .first()
+                .and_then(|v| v["text"].as_str())
+                .ok_or("Expected a text tool result")?;
+            serde_json::from_str::<crate::security::consent_executor::ToolResult>(text)
+                .map_err(|_| "Invalid tool response".into())
+        });
+        let result = if let Some(token) = &ctx.acp_revoked {
+            tokio::select! {biased; _=token.wait_cancelled()=>return tool_error(id,"The ACP turn ended"), output=run=>output}
+        } else {
+            run.await
+        };
+        return json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":json!(result).to_string()}],"isError":!result.ok}});
+    }
     match source.execute(&tool.name, args, ctx.clone()).await {
         Ok(outcome) => json!({
             "jsonrpc": "2.0",

@@ -1,4 +1,6 @@
 import type { UserQuestionService } from "../services/user-questions.js";
+import { CODE_MODE, runCodeMode } from "../tools/code-mode.js";
+import { isToolDisabled } from "../tools/tool-names.js";
 import { projectToolEvidence } from "../tools/context-evidence.js";
 import { projectModelData, boundModelData } from "../tools/model-result.js";
 import { pruneToolSchemaDepth } from "../tools/tool-schema-depth.js";
@@ -65,6 +67,8 @@ interface McpResponse {
 }
 
 interface McpToolContextOverrides {
+  signal?: AbortSignal;
+  disabledTools?: Set<string>;
   sessionId?: string;
   /** Legacy unbound MCP clients may infer a chat; interactive browsers must not. */
   sessionIdInferred?: boolean;
@@ -248,8 +252,8 @@ async function resolveMcpToolContext(
 ): Promise<McpToolContextOverrides> {
   const resolved = await resolveMcpIdentityContext(request, config, sessionService, userService, sessionState, threadService, params);
   // Native chats load user API keys per request; MCP tools (System One, Home Assistant, ...) need the same.
-  const apiKeys = resolved.userId ? userService?.getSettings(resolved.userId).apiKeys : undefined;
-  return apiKeys ? { ...resolved, apiKeys } : resolved;
+  const settings = resolved.userId ? userService?.getSettings(resolved.userId) : undefined;
+  return settings ? { ...resolved, apiKeys: settings.apiKeys, disabledTools: new Set(settings.disabledTools) } : resolved;
 }
 
 async function resolveMcpIdentityContext(
@@ -481,6 +485,19 @@ function appendMcpContextQuery(baseUrl: string, query?: Record<string, unknown>)
 
 export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
   const { toolRegistry, config, sessionService, userService, sessionState, threadService } = deps;
+  async function requestContext(request: FastifyRequest, reply: FastifyReply, body: McpRequest) {
+    const context = await resolveMcpToolContext(request, config, sessionService, userService, sessionState, threadService, body.params);
+    // The fallback below can run direct tools in minimal embeddings. It must
+    // never stand in for the consent executor when running a script.
+    if (!deps.toolExecutor) (context.disabledTools ??= new Set()).add(CODE_MODE);
+    if (body.method === "tools/call") {
+      const controller = new AbortController();
+      if (reply.raw.destroyed) controller.abort();
+      else reply.raw.once("close", () => controller.abort());
+      context.signal = controller.signal;
+    }
+    return context;
+  }
   const toolExecutor: McpToolExecutor = async (name, input, context) => {
     if (name === SETTINGS_UPDATE && !deps.toolExecutor) {
       return { ok: false, message: "Settings updates require the gateway consent executor." };
@@ -586,7 +603,7 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
 
     const negotiatedVersion = requestedVersion ?? DEFAULT_MCP_PROTOCOL_VERSION;
     applyMcpProtocolVersionHeader(reply, negotiatedVersion);
-    const context = await resolveMcpToolContext(request, config, sessionService, userService, sessionState, threadService, body.params);
+    const context = await requestContext(request, reply, body);
     const toolSet = resolveMcpToolSet(request.query);
     const progressToken = resolveMcpProgressToken(body);
     const acceptsEventStream = String(request.headers.accept ?? "").includes("text/event-stream");
@@ -724,7 +741,7 @@ export function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): void {
       body,
       toolRegistry,
       DEFAULT_MCP_PROTOCOL_VERSION,
-      await resolveMcpToolContext(request, config, sessionService, userService, sessionState, threadService, body.params),
+      await requestContext(request, reply, body),
       onToolExecuted,
       progressToken != null && client?.alive
         ? (chunk) => {
@@ -787,7 +804,8 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id: request.id ?? null,
         result: {
-          tools: listToolsForMcp(toolRegistry, toolSet).map((tool) => {
+          tools: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools)
+            .map((tool) => {
               const hasProperties = Object.keys(tool.parameters.properties ?? {}).length > 0;
               const isReadOnly = tool.risk === "low" || tool.category === "gateway" || tool.name === "gateway.status";
               return {
@@ -817,7 +835,9 @@ export async function handleMcpRequest(
       let tool = resolved.tool;
       if (tool) {
         const isCoreTool = MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name);
-        if ((toolSet === "core" && !isCoreTool) || (toolSet === "deferred" && isCoreTool)) {
+        if (isToolDisabled(tool.name, contextOverrides.disabledTools)
+          || (toolSet === "core" && !isCoreTool)
+          || (toolSet === "deferred" && isCoreTool && tool.name !== CODE_MODE)) {
           tool = undefined;
         }
       }
@@ -840,9 +860,10 @@ export async function handleMcpRequest(
       // Browser control and handoff belong to a specific conversation. The
       // legacy last-active fallback can change whenever another chat is used,
       // so it cannot provide authority to open or control an interactive browser.
-      const startsBrowser = tool.name === "surfaces.start"
-        && (args as Record<string, unknown>)["type"] === "browser";
-      if (contextOverrides.sessionIdInferred && (tool.category === "browser" || startsBrowser)) {
+      const needsExplicitSession = (name: string, input: unknown) => contextOverrides.sessionIdInferred && (
+        toolRegistry.get(name)?.category === "browser" || (name === "surfaces.start" && isRecord(input) && input.type === "browser")
+      );
+      if (needsExplicitSession(tool.name, args)) {
         return {
           jsonrpc: "2.0",
           id: request.id ?? null,
@@ -887,9 +908,25 @@ export async function handleMcpRequest(
       };
 
       try {
-        const result = toolExecutor
-          ? await toolExecutor(tool.name, args, context)
-          : await tool.execute(args, context);
+        const result = tool.name === CODE_MODE
+          ? await runCodeMode(args, {
+              registry: toolRegistry,
+              signal: contextOverrides.signal,
+              candidates: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools),
+              async invoke(name, input) {
+                if (!toolExecutor) throw Error("Code Mode requires the gateway tool executor");
+                if (needsExplicitSession(name, input)) throw Error("Browser tools require an explicit sessionId");
+                const child = { ...context, signal: contextOverrides.signal, actionId: uuidv7() };
+                if (name === SETTINGS_UPDATE) child.runtimeMode = contextOverrides.settingsFullAccess ? "full-access" : "supervised";
+                onProgress?.(`Calling ${name}\n`);
+                const reply = await toolExecutor(name, input, child);
+                onToolExecuted?.(name, reply, child);
+                return reply;
+              },
+            })
+          : toolExecutor
+            ? await toolExecutor(tool.name, args, context)
+            : await tool.execute(args, context);
         onToolExecuted?.(tool.name, result, context);
         return {
           jsonrpc: "2.0",

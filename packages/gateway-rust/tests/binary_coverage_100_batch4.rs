@@ -3282,6 +3282,7 @@ async fn assert_messenger_event(socket: &mut MessengerSocket, kind: &str) {
 async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary() {
     let fixture = scratch_dir("batch4-teams-fixture");
     let signal_file = fixture.join("teams-reauth-done");
+    std::fs::write(&signal_file, "stale").unwrap();
     let removed_file = fixture.join("removed-account.txt");
     let status_file = fixture.join("bridge-status.json");
     let probe_log = fixture.join("bridge-probes");
@@ -3388,6 +3389,28 @@ async fn messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_th
         .await
         .unwrap();
     assert_eq!(idle["phase"], "idle");
+
+    // An unscoped marker cannot confirm the guest account or tenant.
+    let guest: Value = client
+        .post(format!(
+            "{}/api/messenger/bridge-reauth/teams",
+            gateway.base
+        ))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "accountId": "8:orgid:00000000-0000-4000-8000-000000000001",
+            "tenantId": "00000000-0000-4000-8000-000000000002",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(guest["phase"], "error");
+    assert!(guest["startedAt"].is_null());
 
     let started: Value = client
         .post(format!(

@@ -1598,6 +1598,7 @@ pub(crate) fn project_mcp_tool_definitions()
 -> Result<impl Iterator<Item = serde_json::Value>, String> {
     Ok(super::chat_tools::project_tool_definitions()?
         .into_iter()
+        .chain(crate::tools::code_mode::definition())
         .chain(super::account_tools::definitions())
         .chain(std::iter::once(crate::tools::user_ask::metadata().clone())))
 }
@@ -1610,11 +1611,19 @@ impl ProjectMcpTools {
         let settings_user = user_id.to_owned();
         self.auth
             .with_database(move |db| {
-                Ok(crate::services::users::UserService::new(db)
+                let mut disabled = crate::services::users::UserService::new(db)
                     .get_settings(&settings_user)?
                     .disabled_tools
                     .into_iter()
-                    .collect())
+                    .collect::<std::collections::HashSet<_>>();
+                // Match the chat executor when listing tools, including nested discovery.
+                if ["file.read", "file.list"]
+                    .iter()
+                    .any(|name| crate::tools::tool_names::is_tool_disabled(name, &disabled))
+                {
+                    disabled.insert("read".to_owned());
+                }
+                Ok(disabled)
             })
             .await
             .map_err(|_| "Could not load tool settings".to_string())

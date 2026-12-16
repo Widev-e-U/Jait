@@ -553,11 +553,15 @@ where
         target: request.uri().to_string(),
         headers,
     };
-    if !crate::security::request_origin::is_allowed_request_origin(
+    if request.headers().get_all(header::ORIGIN).iter().count() > 1 {
+        return response(StatusCode::FORBIDDEN, "forbidden request origin");
+    }
+    let allowed = crate::security::request_origin::is_allowed_request_origin(
         handshake.header("origin"),
         handshake.header("host"),
         &transport.0.cors_origin,
-    ) {
+    ) || (path == "/" && transport.0.hub.admits_mobile_origin(&handshake).await);
+    if !allowed {
         return response(StatusCode::FORBIDDEN, "forbidden request origin");
     }
     let accept = match negotiate_handshake(&handshake, path) {

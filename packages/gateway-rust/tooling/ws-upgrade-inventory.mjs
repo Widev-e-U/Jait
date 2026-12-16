@@ -36,7 +36,25 @@ const registrations = new Map([
 // All ws server constructors are reviewed too. The separate-port fallback in
 // WsControlPlane.start is unused by index.ts, which passes Fastify's HTTP server.
 const serverConstructions = new Set([
-  'ws.ts|new WebSocketServer({ noServer: true })',
+  `ws.ts|new WebSocketServer({
+        noServer: true,
+        verifyClient: ({ req }, done) => {
+          if (isAllowedRequestOrigin(req.headers, this.config)) {
+            done(true);
+            return;
+          }
+          // The bundled Android WebView loads from https://localhost. Verify its
+          // explicit account token before upgrading this cross-origin request.
+          const url = new URL(req.url ?? "/", "http://localhost");
+          const token = url.searchParams.get("token");
+          if (req.headers.origin !== "https://localhost" || url.pathname !== "/"
+              || url.searchParams.get("surface") !== "mobile" || !token) {
+            done(false, 403);
+            return;
+          }
+          void this.verifyAccountToken(token).then(() => done(true), () => done(false, 403));
+        },
+      })`,
   'ws.ts|new WebSocketServer({ port: this.config.wsPort })',
   'server.ts|new WebSocketServer({ noServer: true })',
   'voice-assistant/service.ts|new WebSocketServer({ noServer: true })',

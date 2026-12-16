@@ -214,7 +214,7 @@ async fn node_command_pairs_runs_scoped_pty_and_reconnects_without_bootstrap_tok
     let tid = idle["id"].as_str().unwrap();
     let write = post(
         &format!("/{tid}/write"),
-        json!({"data":"printf '%s\\n' \"$\" > .shell-id\n"}),
+        json!({"data":"printf '%s\\n' \"$BASHPID\" > .shell-id\n"}),
     )
     .await
     .unwrap();

@@ -1,4 +1,5 @@
 pub mod calendar;
+pub(crate) mod code_mode;
 pub mod command_output_filters;
 pub mod conversation;
 pub mod list_preview;

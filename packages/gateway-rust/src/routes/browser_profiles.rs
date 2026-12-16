@@ -1,5 +1,6 @@
 //! Authenticated HTTP routes for per-user browser profiles (`GET`/`POST /api/browser-profiles`).
 //! Mirrors `packages/gateway/src/routes/browser-profiles.ts`.
+pub(crate) mod login;
 use super::auth::{self, AuthState};
 use crate::services::browser_profiles::{
     BrowserProfiles, ProfileChange, ProfileError, ProfileLease, ProfileTarget, ProfileUse,
@@ -13,6 +14,7 @@ use axum::{
     routing::get,
 };
 use futures_util::future::BoxFuture;
+use login::MicrosoftPage;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -35,6 +37,8 @@ pub struct StartProfileBrowserRequest {
     pub profile_key: String,
     pub viewer_token: String,
     pub setup: &'static str,
+    pub(crate) sign_in: Option<MicrosoftPage>,
+    pub(crate) ephemeral: bool,
 }
 
 pub trait ProfileBrowserLauncher: Send + Sync {
@@ -68,6 +72,14 @@ impl ProfileBrowserLauncher for EnvOrUnavailableProfileLauncher {
                     .arg(&cmd)
                     .env("JAIT_PROFILE_KEY", &req.profile_key)
                     .env("JAIT_PROFILE_SETUP", req.setup)
+                    .env(
+                        "JAIT_PROFILE_EPHEMERAL",
+                        if req.ephemeral { "1" } else { "0" },
+                    )
+                    .env(
+                        "JAIT_SIGN_IN_URL",
+                        req.sign_in.as_ref().map_or("", |s| &s.url),
+                    )
                     .env("JAIT_VIEWER_TOKEN", &req.viewer_token)
                     .output(),
             )
@@ -131,7 +143,8 @@ struct ActiveSetupSession {
     token: String,
     container_name: String,
     stop_id: String,
-    lease: Arc<ProfileLease>,
+    lease: Option<ProfileLease>,
+    login: bool,
     timeout_handle: tokio::task::AbortHandle,
     closing: tokio::sync::Mutex<()>,
 }
@@ -212,7 +225,7 @@ impl BrowserProfileState {
             if *closed || send.is_closed() {
                 return;
             }
-            match state.start_session(&owner, id, store).await {
+            match state.start_session(&owner, id, store, None).await {
                 Err(error) => {
                     let _ = send.send(Err(error));
                 }
@@ -233,6 +246,7 @@ impl BrowserProfileState {
         owner: &str,
         id: String,
         store: bool,
+        sign_in: Option<MicrosoftPage>,
     ) -> Result<Arc<ActiveSetupSession>, ProfileError> {
         {
             let mut opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
@@ -252,19 +266,36 @@ impl BrowserProfileState {
             owners: &self.opening,
             owner,
         };
-        let lease = self
-            .profiles
-            .acquire(owner, ProfileUse::Private, Some(&id))?
-            .ok_or_else(|| ProfileError::Conflict("Profile not found.".into()))?;
+        let login = sign_in.is_some();
+        let lease = if login {
+            self.profiles.acquire(owner, ProfileUse::Teams, None)?
+        } else {
+            Some(
+                self.profiles
+                    .acquire(owner, ProfileUse::Private, Some(&id))?
+                    .ok_or_else(|| ProfileError::Conflict("Profile not found.".into()))?,
+            )
+        };
+        let profile_key = if let Some(lease) = &lease {
+            lease.key.clone()
+        } else {
+            let mut random = [0u8; 32];
+            getrandom::fill(&mut random).map_err(|e| ProfileError::Io(e.to_string()))?;
+            hex::encode(random)
+        };
         let mut token_bytes = [0u8; 32];
         getrandom::fill(&mut token_bytes).map_err(|e| ProfileError::Io(e.to_string()))?;
         let token = hex::encode(token_bytes);
         let started = self
             .launcher
             .start(StartProfileBrowserRequest {
-                profile_key: lease.key.clone(),
+                profile_key,
                 viewer_token: token.clone(),
-                setup: if store { "store" } else { "settings" },
+                setup: sign_in
+                    .as_ref()
+                    .map_or(if store { "store" } else { "settings" }, |s| s.mode),
+                sign_in,
+                ephemeral: lease.is_none(),
             })
             .await
             .map_err(ProfileError::Io)?;
@@ -291,7 +322,8 @@ impl BrowserProfileState {
                         token,
                         container_name: started.container_name,
                         stop_id: started.stop_id,
-                        lease: Arc::new(lease),
+                        lease,
+                        login,
                         timeout_handle,
                         closing: tokio::sync::Mutex::new(()),
                     }
@@ -316,7 +348,7 @@ impl BrowserProfileState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(owner)
-            .filter(|s| expected_id.is_none_or(|id| s.id == id))
+            .filter(|s| expected_id.is_none_or(|id| !s.login && s.id == id))
             .cloned();
         if let Some(session) = session {
             self.close_active(owner.to_owned(), session).await?;
@@ -350,7 +382,9 @@ impl BrowserProfileState {
             }
             let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
             sessions.remove(&owner);
-            session.lease.release();
+            if let Some(lease) = &session.lease {
+                lease.release();
+            }
             Ok(())
         })
         .await
@@ -426,6 +460,7 @@ fn build_response(state: &BrowserProfileState, owner: &str) -> Result<Value, Pro
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(owner)
+        .filter(|s| !s.login)
         .map(|s| {
             json!({
                 "id": s.id,
@@ -667,12 +702,10 @@ mod tests {
             )
             .unwrap();
         let id = profiles.read("alice").unwrap().profiles[0].id.clone();
-        let lease = Arc::new(
-            profiles
-                .acquire("alice", ProfileUse::Private, Some(&id))
-                .unwrap()
-                .unwrap(),
-        );
+        let lease = profiles
+            .acquire("alice", ProfileUse::Private, Some(&id))
+            .unwrap();
+        assert!(lease.is_some());
         let launcher = Arc::new(Launcher::default());
         let state = Arc::new(BrowserProfileState::new(profiles, launcher.clone()));
         let expiry = state.clone();
@@ -689,6 +722,7 @@ mod tests {
                 token: "test".into(),
                 container_name: "private".into(),
                 stop_id: "private".into(),
+                login: false,
                 lease,
                 timeout_handle: timer.abort_handle(),
                 closing: tokio::sync::Mutex::new(()),
@@ -740,12 +774,10 @@ mod tests {
             )
             .unwrap();
         let id = profiles.read("alice").unwrap().profiles[0].id.clone();
-        let lease = Arc::new(
-            profiles
-                .acquire("alice", ProfileUse::Private, Some(&id))
-                .unwrap()
-                .unwrap(),
-        );
+        let lease = profiles
+            .acquire("alice", ProfileUse::Private, Some(&id))
+            .unwrap();
+        assert!(lease.is_some());
         let launcher = Arc::new(FlakyStop {
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
@@ -759,6 +791,7 @@ mod tests {
                 token: "test".into(),
                 container_name: "private".into(),
                 stop_id: "private".into(),
+                login: false,
                 lease,
                 timeout_handle: timer.abort_handle(),
                 closing: tokio::sync::Mutex::new(()),

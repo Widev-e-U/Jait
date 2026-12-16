@@ -26,6 +26,9 @@ test('generated upgrade inventory includes actual client paths and opaque transp
 
 test('review requires new listeners and bound servers to be inventoried', () => {
   assert.equal(websocketUpgrades(gatewaySources).length, 6);
+  assert.throws(() => websocketUpgrades(gatewaySources.map((file) => ({
+    ...file, text: file.text.replace('this.verifyAccountToken(token).then', 'Promise.resolve().then'),
+  }))), /unreviewed WebSocket server constructor/);
   assert.throws(() => websocketUpgrades([...gatewaySources, {
     path: 'routes/new.ts', text: 'server.prependListener(`upgrade`, handler);',
   }]), /unreviewed WebSocket upgrade listener/);

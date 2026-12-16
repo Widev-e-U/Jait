@@ -388,6 +388,7 @@ impl SettingsChatFactory {
                 allowed_tools: None,
                 consent_session_id: None,
                 supervised_team_handoff: false,
+                persona_read: false,
                 question_resume: None,
             },
         )?;
@@ -818,6 +819,7 @@ impl ChatFactory for SettingsChatFactory {
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
                     supervised_team_handoff,
+                    persona_read: selection.persona.id().is_some(),
                     question_resume: None,
                 },
             )?;

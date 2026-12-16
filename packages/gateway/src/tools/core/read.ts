@@ -13,6 +13,7 @@
  */
 
 import type { ToolDefinition, ToolResult, ToolContext } from "../contracts.js";
+import { FileSystemSurface } from "../../surfaces/filesystem.js";
 import type { SurfaceRegistry } from "../../surfaces/registry.js";
 import { getFs } from "./get-fs.js";
 import { formatEllipsedList } from "../list-preview.js";
@@ -74,7 +75,9 @@ export function createReadTool(registry: SurfaceRegistry): ToolDefinition<ReadIn
     },
     async execute(input: ReadInput, context: ToolContext): Promise<ToolResult> {
       try {
-        const fs = await getFs(registry, context, input.path);
+        const projectFs = context.projectScopedRead ? new FileSystemSurface(`fs-${context.sessionId}-project-read`) : undefined;
+        await projectFs?.start({ sessionId: context.sessionId, projectRoot: context.projectRoot });
+        const fs = projectFs ?? await getFs(registry, context, input.path);
 
         // ── Directory path → list entries ──────────────────────────
         let isDir = false;

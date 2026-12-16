@@ -456,7 +456,7 @@ export function buildCliProviderSystemPrompt(
   // Providers present Jait's MCP tools differently (direct functions vs
   // OpenCode's Code Mode `execute`/`search()` sandbox vs not-yet-classified
   // future providers). Teach the model this provider's actual calling
-  // surface; direct providers need no extra section (see tool-surface.ts).
+  // surface and prefer its own sandbox when available (see tool-surface.ts).
   const toolCallingInstructions = formatProviderToolCallingInstructions(provider);
   const parts = [
     "Your name is Jait — Just Another Intelligent Tool. You are an AI coding assistant running through an external CLI provider. Do not introduce yourself by name unless the user asks who you are or what your name is: the interface already shows your name, so answer the request directly instead of opening with a self-introduction.",
@@ -6582,8 +6582,8 @@ export function registerChatRoutes(
     const loopAtCompletion = chatLoops?.get(sessionId) ?? null;
     const isGoalLoopTurn = loopAtTurnStart?.status === "running"
       || (loopAtCompletion !== null && (loopAtCompletion.id !== loopAtTurnStart?.id || loopAtCompletion.revision !== loopAtTurnStart?.revision));
-    if (personaProfile && teamChat?.isDirectProfileChat(authUser.id, sessionId)
-      && (ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
+    if ((ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage
+      && !turnCancelledOrErrored && !hitMaxRounds && !teamChat?.workForSession(authUser.id, sessionId)) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
       if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
         const cli = summaryProvider;
