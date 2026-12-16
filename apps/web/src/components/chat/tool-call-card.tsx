@@ -21,6 +21,7 @@ import { EditDiffView } from '@/components/chat/edit-diff-view'
 import { FileIcon } from '@/components/icons/file-icons'
 import { getChatImageSource, resolveChatImageUrl } from '@/lib/chat-image-url'
 import { useGatewayImage } from '@/hooks/useGatewayImage'
+import { providerRows, providerTool } from '@/lib/provider-tool'
 import { humanizeToolName, getMcpToolLabel, getToolCallBodyKind, getToolFilePath, getToolFilePaths, getToolImageDataUri, getToolImagePath, isAgentToolName, isMcpToolName, normalizeToolArgs, normalizeToolName, summarizeToolArguments, getCodeModeExecuteCode, isCodeModeExecute, summarizeCodeModeExecute } from '@/lib/tool-call-body'
 import { getApiUrl } from '@/lib/gateway-url'
 import { agentsApi } from '@/lib/agents-api'
@@ -1112,7 +1113,7 @@ export function summarizeCollapsedToolCalls(calls: ToolCallInfo[]): string {
 
   const counts = new Map<string, number>()
   for (const call of calls.map(canonicalizeExecuteCall)) {
-    const category = getCollapsedToolCategory(call.tool, call.args)
+    const category = providerTool(call.tool, call.args)?.service ?? getCollapsedToolCategory(call.tool, call.args)
     counts.set(category, (counts.get(category) ?? 0) + 1)
   }
 
@@ -1127,6 +1128,10 @@ export function getToolCallWrapperIconKind(calls: ToolCallInfo[]): 'terminal' | 
   let hasCodeMode = false
 
   for (const call of calls.map(canonicalizeExecuteCall)) {
+    if (providerTool(call.tool, call.args)) {
+      hasMcp = true
+      continue
+    }
     const normalized = normalizeTool(call.tool)
     const displayTool = getJaitMcpToolName(normalized, undefined, call.args) ?? normalized
     if (displayTool === 'execute' && isCodeModeExecute(displayTool, call.args)) {
@@ -1860,7 +1865,9 @@ export function formatOutput(result: ToolCallInfo['result'], tool?: string): str
     if (toolsOutput) return toolsOutput
   }
   const rawDataOutput = formatStructuredValue(result.data)
-  const mcpOutput = formatMcpResultEnvelope(data?.result) ?? formatMcpResultEnvelope(data) ?? formatMcpResultEnvelope(parseStructuredRecord(result.message))
+  const envelope = data ?? parseStructuredRecord(result.message)
+  const mcpOutput = formatMcpResultEnvelope(envelope?.result) ?? formatMcpResultEnvelope(envelope)
+    ?? (data && formatMcpResultEnvelope(parseStructuredRecord(result.message)))
   if (mcpOutput) return mcpOutput
   if (rawDataOutput && Array.isArray(result.data)) return rawDataOutput
 
@@ -2002,7 +2009,7 @@ export function getRunningHint(tool: string, args: Record<string, unknown>): str
 function isTerminalTool(tool: string, args?: Record<string, unknown>): boolean {
   const normalized = normalizeTool(tool)
   const displayTool = getJaitMcpToolName(normalized, undefined, args) ?? normalized
-  if (displayTool === 'execute' && args && isCodeModeExecute(displayTool, args)) return false
+  if (displayTool === 'execute' && args && (providerTool(tool, args) || isCodeModeExecute(displayTool, args))) return false
   return displayTool.startsWith('terminal.') || displayTool === 'jait.terminal' || displayTool === 'execute'
     || displayTool.startsWith('ssh.') || displayTool === 'run.ssh' || displayTool === 'elevated.run'
 }
@@ -3172,7 +3179,7 @@ export function isTerminalCreationCall(call: ToolCallInfo): boolean {
     return false
   }
 
-  if (displayTool === 'execute' && isCodeModeExecute(displayTool, call.args)) return false
+  if (displayTool === 'execute' && (providerTool(call.tool, call.args) || isCodeModeExecute(displayTool, call.args))) return false
   if (displayTool === 'execute' || displayTool === 'jait.terminal' || displayTool.startsWith('terminal.')) {
     return getStructuredTerminalId(call) !== null
   }
@@ -4143,7 +4150,9 @@ function ToolCallCardInner({
   const currentDetail = detail?.source === sourceCall && detail.loader === loadToolDetails ? detail : undefined
   const deferred = Boolean(sourceCall.detailsDeferred && loadToolDetails)
   const awaitingDetail = deferred && !currentDetail?.call
-  const call = canonicalizeExecuteCall(coalesceQuestionCalls([currentDetail?.call ?? sourceCall])[0])
+  const invocation = canonicalizeExecuteCall(coalesceQuestionCalls([currentDetail?.call ?? sourceCall])[0])
+  const provider = providerTool(invocation.tool, invocation.args)
+  const call = provider ? { ...invocation, tool: 'mcp-tool' } : invocation
   const initialInline = isInlineToolCall(call)
   const isCodexAgentCall = isCodexCollaboration(call.args)
   const codexSubAgent = codexSubAgentDetails?.agent
@@ -4187,14 +4196,16 @@ function ToolCallCardInner({
   // though it shares the `execute` name with Jait's builtin shell tool.
   const codeModeExecute = isCodeModeExecute(displayTool, normalizedArgs)
   const codeModeCode = codeModeExecute ? getCodeModeExecuteCode(normalizedArgs) : null
-  const Icon = codeModeExecute ? Code : (mcpMeta?.icon ?? meta.icon)
-  const effectiveColor = codeModeExecute ? 'text-violet-500' : (mcpMeta?.color ?? meta.color)
+  const Icon = provider ? Server : codeModeExecute ? Code : (mcpMeta?.icon ?? meta.icon)
+  const effectiveColor = provider ? 'text-purple-500' : codeModeExecute ? 'text-violet-500' : (mcpMeta?.color ?? meta.color)
   const summary = getCallSummary(displayTool, normalizedArgs, call.result?.data, call.result?.message)
   const editDiffCounts = getEditDiffCounts(displayTool, normalizedArgs)
   const finalOutput = formatOutput(call.result, displayTool)
   const displayOutput = (isGenericCompletion(finalOutput) && call.streamingOutput?.trim())
     ? call.streamingOutput
     : finalOutput || call.streamingOutput || ''
+  const listOutput = provider && call.status === 'success' ? displayOutput : ''
+  const rows = useMemo(() => providerRows(listOutput), [listOutput])
   const toolSearchItems = displayTool === 'tools.search'
     ? getToolSearchResultItems(call.result?.data, call.result?.message)
     : []
@@ -4523,6 +4534,14 @@ function ToolCallCardInner({
               <TooltipHint content={summary}><span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span></TooltipHint>
             ) : null}
           </span>
+        ) : provider ? (
+          <TooltipHint content={provider.identity}>
+            <span className="inline-flex max-w-full items-center gap-2">
+              <span className="max-w-[40%] truncate">{provider.service}</span>
+              <span className="truncate text-foreground">{provider.action}</span>
+              {rows && <span className="shrink-0 text-xs tabular-nums">{rows.length} {rows.length === 1 ? 'result' : 'results'}</span>}
+            </span>
+          </TooltipHint>
         ) : agentOperationLabels ? (
           <span className="inline-flex min-w-0 max-w-full items-center gap-2 text-foreground">
             <span className="truncate font-semibold">{invocationLabel}</span>
@@ -4739,7 +4758,23 @@ function ToolCallCardInner({
   ) : bodyKind === 'security' ? (
     <SecurityToolResult tool={displayTool} data={call.result?.data} message={call.result?.message} ok={call.result?.ok} />
   ) : bodyKind === 'output' ? (
-    searchEntries.length > 0 && normalizedTool === 'search' ? (
+    rows ? (
+      <div className="rounded-md border text-xs">
+        {rows.length === 0 && <p className="px-3 py-2 text-muted-foreground">No results</p>}
+        <ul className="max-h-64 divide-y overflow-y-auto">
+          {rows.map(({ name, description }, index) => (
+            <li key={index} className="break-words px-3 py-2">
+              <div className="font-medium text-foreground">{name}</div>
+              {description && <p className="mt-0.5 text-muted-foreground">{description}</p>}
+            </li>
+          ))}
+        </ul>
+        <details className="border-t">
+          <summary className="cursor-pointer px-3 py-2 text-muted-foreground hover:text-foreground">Full result</summary>
+          <ToolOutputView output={displayOutput} tool={displayTool} isError={false} isRunning={false} />
+        </details>
+      </div>
+    ) : searchEntries.length > 0 && normalizedTool === 'search' ? (
       <SearchResultsView entries={searchEntries} message={call.result?.message} />
     ) : toolSearchItems.length > 0 ? (
       <ToolSearchResultsView items={toolSearchItems} />

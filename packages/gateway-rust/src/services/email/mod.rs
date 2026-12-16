@@ -24,6 +24,13 @@ macro_rules! impl_mailbox_client {
             ) -> futures_util::future::BoxFuture<'a, Result<SentMessage, String>> {
                 Box::pin(<$client>::send_message(self, token, input))
             }
+            fn create_draft<'a>(
+                &'a self,
+                token: &'a str,
+                input: SendMessageInput,
+            ) -> futures_util::future::BoxFuture<'a, Result<SavedDraft, String>> {
+                Box::pin(<$client>::create_draft(self, token, input))
+            }
             fn tag_message<'a>(
                 &'a self,
                 token: &'a str,
@@ -63,6 +70,7 @@ pub mod oauth;
 pub mod remote_images;
 
 pub mod contracts;
+mod draft_mime;
 
 pub mod connection;
 pub mod gmail;

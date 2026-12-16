@@ -63,6 +63,7 @@ pub(crate) struct Grants(Arc<GrantState>);
 
 #[derive(Default)]
 struct GrantState {
+    settings_key: Option<Arc<String>>,
     endpoint: OnceLock<SocketAddr>,
     active: Mutex<HashMap<String, Grant>>,
 }
@@ -74,17 +75,25 @@ pub(crate) struct Grant {
     pub scope: QuestionResume,
     pub terminal: bool,
     pub attachments: bool,
+    pub settings: bool,
     pub revoked: ProcessCancellation,
 }
 
 pub(crate) struct Lease {
     grants: Grants,
     token: String,
+    settings_signature: Option<String>,
     endpoint: SocketAddr,
     revoked: ProcessCancellation,
 }
 
 impl Grants {
+    pub(crate) fn with_settings_key(key: Arc<String>) -> Self {
+        Self(Arc::new(GrantState {
+            settings_key: Some(key),
+            ..Default::default()
+        }))
+    }
     pub(crate) fn set_endpoint(&self, mut addr: SocketAddr) {
         if addr.ip().is_unspecified() {
             addr.set_ip(match addr.ip() {
@@ -105,9 +114,29 @@ impl Grants {
         let endpoint = *self.0.endpoint.get()?;
         let token = format!("{TOKEN_PREFIX}{}", uuid::Uuid::new_v4());
         let revoked = ProcessCancellation::default();
+        let settings_signature = self
+            .0
+            .settings_key
+            .as_ref()
+            .filter(|_| {
+                !question_branch
+                    && !scope.selection.ask_mode
+                    && scope.selection.handoff.is_none()
+                    && scope.selection.persona.id().is_none()
+                    && !session.starts_with("channel:")
+            })
+            .and_then(|key| {
+                crate::security::mcp_settings_access::sign(
+                    key,
+                    &owner,
+                    &session,
+                    &scope.project_root,
+                )
+            });
         self.0.active.lock().unwrap().insert(
             token.clone(),
             Grant {
+                settings: settings_signature.is_some(),
                 owner,
                 session,
                 attachments: !question_branch
@@ -124,6 +153,7 @@ impl Grants {
         );
         Some(Lease {
             grants: self.clone(),
+            settings_signature,
             token,
             endpoint,
             revoked,
@@ -136,14 +166,21 @@ impl Grants {
 }
 
 impl Lease {
+    pub(crate) fn instructions(&self, provider: &str) -> Option<String> {
+        let grant = self.grants.lookup(&self.token)?;
+        crate::providers::tool_surface::instructions(provider, grant.terminal)
+    }
     pub(crate) fn servers(&self) -> Vec<Value> {
         let base = format!("http://{}/mcp", self.endpoint);
         [("jait_core", "core"), ("jait", "deferred")]
             .into_iter()
-            .map(|(name, set)| json!({
-                "type": "http", "name": name, "url": format!("{base}?toolSet={set}"),
-                "headers": [{"name": "Authorization", "value": format!("Bearer {}", self.token)}],
-            }))
+            .map(|(name,set)|{
+                let mut headers=vec![json!({"name":"Authorization","value":format!("Bearer {}",self.token)})];
+                if set=="deferred" && let Some(signature)=&self.settings_signature{
+                    headers.push(json!({"name":crate::security::mcp_settings_access::HEADER,"value":signature}));
+                }
+                json!({"type":"http","name":name,"url":format!("{base}?toolSet={set}"),"headers":headers})
+            })
             .collect()
     }
 }

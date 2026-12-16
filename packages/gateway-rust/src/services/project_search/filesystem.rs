@@ -129,7 +129,12 @@ impl ProjectRoot {
     pub(crate) fn open_file(&self, relative: &str) -> Result<File> {
         self.validate(relative)?;
         let file = open_relative(&self.directory, relative, false)?;
-        if !file.metadata()?.is_file() {
+        let metadata = file.metadata()?;
+        #[cfg(unix)]
+        if self.access.is_some() && std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+            return Err(Error::Excluded);
+        }
+        if !metadata.is_file() {
             return Err(Error::Excluded);
         }
         Ok(file)
@@ -187,6 +192,10 @@ impl ProjectRoot {
         }
         operation.check()?;
         let after = file.metadata()?;
+        #[cfg(unix)]
+        if self.access.is_some() && std::os::unix::fs::MetadataExt::nlink(&after) != 1 {
+            return Err(Error::Excluded);
+        }
         if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
             return Err(Error::RootChanged);
         }

@@ -295,95 +295,98 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
                 return Err(HostError::Error("Operation is not available".into()));
             }
             let spec = args.first().cloned().unwrap_or(Value::Null);
-            let command = spec["command"].as_str().unwrap_or_default().to_owned();
-            if spec["sudo"].as_bool() == Some(true) {
-                return Err(HostError::Error(
-                    "sudo commands are not available in chat".into(),
-                ));
-            }
-            let execution = ctx.capabilities.execution();
-            let maximum = if execution.origin
-                == crate::security::consent_executor::ExecutionOrigin::Workflow
-            {
-                crate::tools::terminal_tools::MAX_COMMAND_TIMEOUT_MS as u64
-            } else {
-                120_000
-            };
-            let timeout = std::time::Duration::from_millis(
-                spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum),
-            );
-            use crate::security::consent_executor::ExecutionOrigin;
-            let can_yield = terminals.is_some()
-                && matches!(
-                    execution.origin,
-                    ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
-                );
-            let background = spec["background"] == true;
-            if background && !can_yield {
-                return Err(HostError::Error(
-                    "Background commands are not available in this runtime".into(),
-                ));
-            }
-            if let Some(terminals) = terminals {
-                let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());
-                let initial_wait = can_yield.then(|| {
-                    std::time::Duration::from_millis(spec["yieldMs"].as_u64().unwrap_or(10_000))
-                });
-                return terminals
-                    .run(
-                        execution,
-                        &command,
-                        preferred,
-                        timeout,
-                        initial_wait,
-                        background,
-                    )
-                    .await
-                    .map(Some)
-                    .map_err(HostError::Error);
-            }
-            let root = ctx.capabilities.execution().project_root.clone();
-            let cancellation = ctx.capabilities.execution().cancellation.clone();
-            let mut process = tokio::process::Command::new("sh");
-            process
-                .arg("-c")
-                .arg(&command)
-                .current_dir(&root)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                process.as_std_mut().process_group(0);
-            }
-            let child = process
-                .spawn()
-                .map_err(|e| HostError::Error(format!("Cannot run command: {e}")))?;
-            let mut group = ProcessGroupGuard(child.id());
-            let run = child.wait_with_output();
-            let outcome = tokio::select! {
-                biased;
-                _ = cancellation.wait_cancelled() => {
-                    return Err(HostError::Error("Command was cancelled".into()));
-                }
-                outcome = tokio::time::timeout(timeout, run) => outcome,
-            };
-            Ok(Some(match outcome {
-                Ok(Ok(output)) => {
-                    group.disarm();
-                    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                    text.push_str(&String::from_utf8_lossy(&output.stderr));
-                    json!({"output": text, "exitCode": output.status.code(), "timedOut": false})
-                }
-                Ok(Err(e)) => return Err(HostError::Error(format!("Cannot run command: {e}"))),
-                Err(_) => {
-                    json!({"error": format!("Command timed out after {}ms and was stopped", timeout.as_millis())})
-                }
-            }))
+            terminal_spec(terminals, spec, ctx.capabilities.execution()).await
         })
     })
+}
+
+pub(super) async fn terminal_spec(
+    terminals: Option<super::chat_terminal::ChatTerminals>,
+    spec: Value,
+    execution: &crate::security::consent_executor::ToolExecutionContext,
+) -> Result<Option<Value>, HostError> {
+    let command = spec["command"].as_str().unwrap_or_default().to_owned();
+    if spec["sudo"].as_bool() == Some(true) {
+        return Err(HostError::Error(
+            "sudo commands are not available in chat".into(),
+        ));
+    }
+    let maximum =
+        if execution.origin == crate::security::consent_executor::ExecutionOrigin::Workflow {
+            crate::tools::terminal_tools::MAX_COMMAND_TIMEOUT_MS as u64
+        } else {
+            120_000
+        };
+    let timeout =
+        std::time::Duration::from_millis(spec["timeoutMs"].as_u64().unwrap_or(60_000).min(maximum));
+    use crate::security::consent_executor::ExecutionOrigin;
+    let can_yield = terminals.is_some()
+        && matches!(
+            execution.origin,
+            ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
+        );
+    let background = spec["background"] == true;
+    if background && !can_yield {
+        return Err(HostError::Error(
+            "Background commands are not available in this runtime".into(),
+        ));
+    }
+    if let Some(terminals) = terminals {
+        let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());
+        let initial_wait = can_yield.then(|| super::chat_terminal::initial_wait(&spec));
+        return terminals
+            .run(
+                execution,
+                &command,
+                preferred,
+                timeout,
+                initial_wait,
+                background,
+            )
+            .await
+            .map(Some)
+            .map_err(HostError::Error);
+    }
+    let root = execution.project_root.clone();
+    let cancellation = execution.cancellation.clone();
+    let mut process = tokio::process::Command::new("sh");
+    process
+        .arg("-c")
+        .arg(&command)
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        process.as_std_mut().process_group(0);
+    }
+    let child = process
+        .spawn()
+        .map_err(|e| HostError::Error(format!("Cannot run command: {e}")))?;
+    let mut group = ProcessGroupGuard(child.id());
+    let run = child.wait_with_output();
+    let outcome = tokio::select! {
+        biased;
+        _ = cancellation.wait_cancelled() => {
+            return Err(HostError::Error("Command was cancelled".into()));
+        }
+        outcome = tokio::time::timeout(timeout, run) => outcome,
+    };
+    Ok(Some(match outcome {
+        Ok(Ok(output)) => {
+            group.disarm();
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+            json!({"output": text, "exitCode": output.status.code(), "timedOut": false})
+        }
+        Ok(Err(e)) => return Err(HostError::Error(format!("Cannot run command: {e}"))),
+        Err(_) => {
+            json!({"error": format!("Command timed out after {}ms and was stopped", timeout.as_millis())})
+        }
+    }))
 }
 
 pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
@@ -418,7 +421,7 @@ fn calendar_definitions() -> &'static [Value] {
         .expect("calendar tool definitions must be an array")
 }
 
-fn rendered_result(out: Value) -> RegistryResult {
+pub(super) fn rendered_result(out: Value) -> RegistryResult {
     RegistryResult {
         ok: out["ok"].clone(),
         message: Utf16Text::from(out["message"].as_str().unwrap_or_default().to_owned()),
@@ -456,6 +459,7 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
         patch,
         stat,
         links::metadata().clone(),
+        crate::tools::session_todos::metadata().clone(),
         catalog::metadata().clone(),
         meta_tools::list_metadata().clone(),
         meta_tools::search_metadata().clone(),
@@ -470,6 +474,8 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(messenger_definitions().cloned())
     .chain(calendar_definitions().iter().cloned())
     .chain(super::browser_tools::definitions())
+    .chain(super::query_tools::definitions())
+    .chain(cfg!(unix).then(|| crate::tools::core_search::metadata().clone()))
     .chain(super::chat_attachments::definitions())
     .collect())
 }
@@ -501,36 +507,73 @@ pub(crate) fn enforce_project_authority(
         let owner = ctx.user_id.clone();
         let id = ctx.session_id.clone();
         Box::pin(async move {
-            auth.with_database(move |db| {
-                let session = crate::services::sessions::SessionService::new(db)
-                    .get(&id, Some(&owner))?
-                    .filter(|s| s.status.as_deref() == Some("active"));
-                // Missing authority cannot opt an outgoing action out of review.
-                // The independent effect check also rejects it before dispatch.
-                let Some(session) = session else {
-                    return Ok(true);
-                };
-                if let Some(raw) = session.metadata.as_deref() {
-                    let Ok(metadata) = serde_json::from_str::<Value>(raw) else {
-                        return Ok(true);
-                    };
-                    if !metadata["chatPersonaAgentId"].is_null() || !metadata["teamWork"].is_null()
-                    {
-                        return Ok(true);
-                    }
-                }
-                Ok(db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM agent_threads WHERE user_id=?1 AND session_id=?2)
-                        OR EXISTS(SELECT 1 FROM persona_agents WHERE user_id=?1
-                            AND json_extract(data, '$.chatSessionId')=?2)",
-                    rusqlite::params![owner, id],
-                    |row| row.get::<_, bool>(0),
-                )?)
-            })
-            .await
-            .map_err(|_| "Could not verify agent execution scope".to_owned())
+            auth.with_database(move |db| execution_actor(db, &owner, &id))
+                .await
+                .map_err(|_| "Could not verify agent execution scope".to_owned())
         })
     }));
+}
+
+/// Derive approval scope from the owned session, never tool arguments. Refuse
+/// ambiguous links instead of borrowing another actor's saved approval.
+pub(crate) fn execution_actor(
+    db: &rusqlite::Connection,
+    owner: &str,
+    session_id: &str,
+) -> Result<Option<crate::security::consent_executor::AgentActor>, crate::routes::auth::Error> {
+    use crate::security::consent_executor::AgentActor;
+    let session = crate::services::sessions::SessionService::new(db)
+        .get(session_id, Some(owner))?
+        .filter(|s| s.status.as_deref() == Some("active"))
+        .ok_or("Chat is no longer active")?;
+    let metadata = serde_json::from_str::<Value>(session.metadata.as_deref().unwrap_or("{}"))?;
+    let mut stmt = db.prepare(
+        "SELECT id,persona_agent_id FROM agent_threads WHERE user_id=?1 AND session_id=?2 LIMIT 2",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![owner, session_id])?;
+    if let Some(thread) = rows.next()? {
+        let actor = AgentActor {
+            thread: Some(thread.get(0)?),
+            persona: thread.get(1)?,
+        };
+        if rows.next()?.is_some() {
+            return Err("Ambiguous agent thread".into());
+        }
+        return Ok(Some(actor));
+    }
+    let persona = if !metadata["teamWork"].is_null() {
+        Some(
+            metadata["teamWork"]["agentId"]
+                .as_str()
+                .ok_or("Invalid team actor")?
+                .to_owned(),
+        )
+    } else {
+        match metadata.get("chatPersonaAgentId") {
+            Some(Value::String(id)) if !id.trim().is_empty() => Some(id.clone()),
+            Some(Value::Null) => None,
+            Some(_) => return Err("Invalid chat actor".into()),
+            None => {
+                let mut stmt = db.prepare(
+                    "SELECT id FROM persona_agents WHERE user_id=?1 AND json_valid(data)
+                    AND json_extract(data, '$.chatSessionId')=?2 LIMIT 2",
+                )?;
+                let mut rows = stmt.query(rusqlite::params![owner, session_id])?;
+                let profile = rows
+                    .next()?
+                    .map(|row| row.get::<_, String>(0))
+                    .transpose()?;
+                if rows.next()?.is_some() {
+                    return Err("Ambiguous chat actor".into());
+                }
+                profile
+            }
+        }
+    };
+    Ok(persona.map(|id| AgentActor {
+        persona: Some(id),
+        thread: None,
+    }))
 }
 
 pub(crate) fn session_effect_authority(
@@ -623,6 +666,12 @@ pub fn project_tools_with_policy(
 
 #[derive(Default)]
 pub(crate) struct ProjectToolOptions<'a> {
+    #[cfg(target_os = "linux")]
+    pub secret_files: Option<super::secret_files::SecretFiles>,
+    pub mcp_manager: Option<super::external_mcp::Hub>,
+    pub chat_reviewer: Option<crate::security::consent_executor::ActionReviewer>,
+    pub personal_tools: Option<super::tools_mount::PersonalTools>,
+    pub external: Vec<super::external_mcp::BoundTool>,
     pub questions: Option<crate::services::input_requests::UserQuestionService>,
     pub question_resume: Option<crate::services::input_requests::QuestionResume>,
     pub disabled_tools: HashSet<String>,
@@ -634,11 +683,23 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
     pub browser_tools: Option<super::browser_tools::BrowserTools>,
+    pub query_tools: Option<super::query_tools::QueryTools>,
     pub allowed_tools: Option<&'a HashSet<String>>,
     /// Origin session of a stored team handoff: consent prompts and approve-all
     /// lookups are keyed to it, and supervised handoffs suppress approve-all.
     pub consent_session_id: Option<String>,
     pub supervised_team_handoff: bool,
+}
+
+pub(super) fn decision_engine() -> Option<&'static SystemOne> {
+    static ENGINE: std::sync::OnceLock<Option<SystemOne>> = std::sync::OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            HttpDecisionTransport::new(1 << 20)
+                .ok()
+                .map(|http| SystemOne::new(Arc::new(http)))
+        })
+        .as_ref()
 }
 
 pub(super) async fn run_decision(
@@ -647,12 +708,7 @@ pub(super) async fn run_decision(
     input: Value,
     screenshot: Option<Vec<u8>>,
 ) -> Value {
-    static ENGINE: std::sync::OnceLock<Option<SystemOne>> = std::sync::OnceLock::new();
-    let Some(engine) = ENGINE.get_or_init(|| {
-        HttpDecisionTransport::new(1 << 20)
-            .ok()
-            .map(|http| SystemOne::new(Arc::new(http)))
-    }) else {
+    let Some(engine) = decision_engine() else {
         return decision::failure("unavailable", None);
     };
     let Ok(keys) = database
@@ -714,6 +770,13 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             Risk::Low,
             "Ask the user a question",
         ),
+        #[cfg(unix)]
+        permission(
+            "search",
+            ConsentLevel::None,
+            Risk::Low,
+            "Search files within the project",
+        ),
         permission(
             "file.read",
             ConsentLevel::None,
@@ -725,6 +788,12 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             ConsentLevel::Once,
             Risk::High,
             "Run a shell command in the project root",
+        ),
+        permission(
+            "todo",
+            ConsentLevel::None,
+            Risk::Low,
+            "Track a temporary plan for this conversation",
         ),
         permission(
             "terminal.execution",
@@ -946,6 +1015,23 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             definition["description"].as_str().unwrap_or_default(),
         )
     }));
+    for def in super::query_tools::definitions() {
+        let name = def["name"].as_str().expect("query name");
+        let read = matches!(
+            name,
+            "codegraph.status" | "codegraph.path" | "codegraph.query"
+        );
+        permissions.push(permission(
+            name,
+            if read {
+                ConsentLevel::None
+            } else {
+                ConsentLevel::Always
+            },
+            if read { Risk::Low } else { Risk::High },
+            def["description"].as_str().unwrap_or_default(),
+        ));
+    }
     permissions
 }
 
@@ -1009,6 +1095,12 @@ pub(crate) fn project_tools_with_terminals(
     options: ProjectToolOptions<'_>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let ProjectToolOptions {
+        #[cfg(target_os = "linux")]
+        secret_files,
+        mcp_manager,
+        chat_reviewer,
+        personal_tools,
+        external,
         questions,
         question_resume,
         mut disabled_tools,
@@ -1019,6 +1111,7 @@ pub(crate) fn project_tools_with_terminals(
         messenger,
         calendar,
         browser_tools,
+        query_tools,
         team_tools,
         allowed_tools,
         consent_session_id,
@@ -1051,7 +1144,10 @@ pub(crate) fn project_tools_with_terminals(
         turn_tool(&list_definition, "file.list"),
         turn_tool(&patch_definition, "file.patch"),
         turn_tool(&stat_definition, "file.stat"),
+        #[cfg(unix)]
+        turn_tool(crate::tools::core_search::metadata(), "search"),
         turn_tool(links::metadata(), "jait.link"),
+        turn_tool(crate::tools::session_todos::metadata(), "todo"),
         turn_tool(catalog::metadata(), "jait.catalog"),
         turn_tool(meta_tools::list_metadata(), "tools.list"),
         turn_tool(meta_tools::search_metadata(), "tools.search"),
@@ -1062,6 +1158,19 @@ pub(crate) fn project_tools_with_terminals(
             crate::tools::terminal_execution::metadata(),
             "terminal.execution",
         ));
+    }
+    let device_reviewer = terminals
+        .as_ref()
+        .map(super::chat_terminal::ChatTerminals::device_reviewer);
+    let web_reviewer = query_tools
+        .as_ref()
+        .map(super::query_tools::QueryTools::web_reviewer);
+    if query_tools.is_some() {
+        turn_tools.extend(
+            super::query_tools::definitions()
+                .iter()
+                .map(|d| turn_tool(d, "")),
+        );
     }
     if decision_db.is_some() {
         turn_tools.push(turn_tool(decision::metadata(), "decision.evaluate"));
@@ -1123,6 +1232,100 @@ pub(crate) fn project_tools_with_terminals(
             .iter()
             .map(|definition| turn_tool(definition, "")),
     );
+    let mut external_names = external_tool_names()?;
+    let mut permissions =
+        build_permissions(messenger_definitions.iter().cloned().cloned().collect());
+    let management = mcp_manager
+        .as_ref()
+        .map(|_| super::external_mcp::Hub::management_definitions());
+    let mcp_reviewer = mcp_manager.map(|hub| hub.reviewer());
+    let chat_actions = chat_reviewer
+        .as_ref()
+        .map(|_| crate::routes::chat::actions::definitions());
+    external_names.extend(
+        external
+            .iter()
+            .filter_map(|tool| tool.definition["name"].as_str().map(str::to_owned)),
+    );
+    #[cfg(target_os = "linux")]
+    let private = secret_files
+        .as_ref()
+        .map(|_| super::secret_files::definition());
+    #[cfg(not(target_os = "linux"))]
+    let private: Option<Value> = None;
+    let mail_defs = personal_tools
+        .as_ref()
+        .map(|_| crate::tools::email_tools::definitions());
+    let plan_defs = personal_tools
+        .as_ref()
+        .map(|_| crate::tools::plan::definitions());
+    let account_defs = personal_tools
+        .as_ref()
+        .map(|_| super::account_tools::definitions());
+    let personal_reviewer = if let Some(service) = &personal_tools {
+        let definitions = project_tool_definitions()?;
+        let toggleable = definitions
+            .iter()
+            .chain(management.iter().flatten())
+            .chain(chat_actions.iter().flatten())
+            .chain(private.iter())
+            .chain(account_defs.iter().flatten())
+            .chain(plan_defs.iter().flatten())
+            .chain(mail_defs.iter().flatten())
+            .chain(external.iter().map(|tool| &tool.definition))
+            .filter(|d| d["tier"] != "core")
+            .filter_map(|d| d["name"].as_str().map(str::to_owned))
+            .collect();
+        let account = service.account.clone().reviewer(toggleable);
+        let plans = service.plans.clone().reviewer();
+        let mail = service.mail.clone().reviewer();
+        let reviewer: crate::security::consent_executor::ActionReviewer =
+            Arc::new(move |name, input, ctx| {
+                if name == super::account_tools::UPDATE {
+                    account(name, input, ctx)
+                } else if crate::tools::email_tools::is_change(name) {
+                    mail(name, input, ctx)
+                } else {
+                    plans(name, input, ctx)
+                }
+            });
+        Some(reviewer)
+    } else {
+        None
+    };
+    for definition in management
+        .iter()
+        .flatten()
+        .chain(chat_actions.iter().flatten())
+        .chain(account_defs.iter().flatten())
+        .chain(plan_defs.iter().flatten())
+        .chain(mail_defs.iter().flatten())
+        .chain(private.iter())
+        .chain(external.iter().map(|tool| &tool.definition))
+    {
+        let entry = turn_tool(definition, "");
+        let read = entry.name == super::account_tools::GET
+            || crate::tools::email_tools::is_read(&entry.name)
+            || crate::tools::plan::READS.contains(&entry.name.as_str());
+        permissions.insert(
+            entry.name.clone(),
+            ToolPermission {
+                tool_name: entry.name.clone(),
+                consent_level: if read {
+                    ConsentLevel::None
+                } else {
+                    ConsentLevel::Dangerous
+                },
+                risk: if read { Risk::Low } else { Risk::High },
+                allowed_commands: None,
+                denied_commands: None,
+                allowed_paths: None,
+                denied_paths: None,
+                description: entry.description.clone(),
+            },
+        );
+        turn_tools.push(entry);
+    }
     if let Some(allowed) = allowed_tools {
         disabled_tools.extend(
             turn_tools
@@ -1181,6 +1384,17 @@ pub(crate) fn project_tools_with_terminals(
                     stat_definition,
                     execute_port(Rc::new(create_file_stat_tool(host_port()))),
                 );
+                // Each registry belongs to one run. The durable tool result
+                // supplies the next turn's list after owner-checked history load.
+                let todos=crate::tools::session_todos::SessionTodos::default();
+                registry.register(
+                    crate::tools::session_todos::metadata().clone(),
+                    Rc::new(move |_,input,ctx|{
+                        let session=&ctx.capabilities.execution().session_id;
+                        let out=json!(todos.execute(&input.value(),session));
+                        Box::pin(async move {Ok(rendered_result(out))})
+                    }),
+                );
                 registry.register(
                     links::metadata().clone(),
                     Rc::new(|_definition, input, _ctx| {
@@ -1197,6 +1411,15 @@ pub(crate) fn project_tools_with_terminals(
                         }),
                     );
                 }
+                #[cfg(unix)]
+                registry.register(crate::tools::core_search::metadata().clone(),Rc::new(|_,input,ctx|{
+                    let args=input.value();
+                    Box::pin(async move{
+                        let exec=ctx.capabilities.execution();
+                        let result=super::project_search_tool::execute(exec.project_root.clone(),&args,&exec.cancellation).await;
+                        Ok(rendered_result(result))
+                    })
+                }));
                 let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
                     terminal_definition_for_registry,
@@ -1256,6 +1479,7 @@ pub(crate) fn project_tools_with_terminals(
                         }));
                     }
                 }
+                if let Some(tools)=query_tools{tools.register(&mut registry);}
                 if let Some(database) = decision_db {
                     registry.register(
                         decision::metadata().clone(),
@@ -1317,6 +1541,69 @@ pub(crate) fn project_tools_with_terminals(
                             })
                         }));
                     }
+                }
+                if let (Some(personal),Some([read,update]),Some(plan_defs))=(personal_tools,account_defs,plan_defs){
+                    for definition in mail_defs.into_iter().flatten(){
+                        let mail=personal.mail.clone();
+                        let name=definition["name"].as_str().unwrap_or_default().to_owned();
+                        registry.register(definition,Rc::new(move|_,input,ctx|{
+                            let name=name.clone();
+                            let mail=mail.clone();
+                            let args=input.value();
+                            Box::pin(async move{
+                                if !crate::tools::email_tools::is_read(&name){
+                                    return Ok(rendered_result(json!({"ok":false,"message":"Mail changes require individual approval."})));
+                                }
+                                Ok(rendered_result(json!(mail.read(&name,&args,ctx.capabilities.execution()).await)))
+                            })
+                        }));
+                    }
+                    for definition in plan_defs{
+                        let plans=personal.plans.clone();
+                        let name=definition["name"].as_str().unwrap_or_default().to_owned();
+                        registry.register(definition,Rc::new(move|_,input,ctx|{
+                            let name=name.clone();
+                            let plans=plans.clone();
+                            let args=input.value();
+                            Box::pin(async move{
+                                if !crate::tools::plan::READS.contains(&name.as_str()){
+                                    return Ok(rendered_result(json!({"ok":false,"message":"Changing a plan requires individual approval."})));
+                                }
+                                Ok(rendered_result(json!(plans.read(name,args,ctx.capabilities.execution()).await)))
+                            })
+                        }));
+                    }
+                    let service=personal.account;
+                    registry.register(read,Rc::new(move |_,input,ctx|{
+                        let service=service.clone();
+                        let args=input.value();
+                        Box::pin(async move{Ok(rendered_result(json!(service.read(&args,ctx.capabilities.execution()).await)))})
+                    }));
+                    registry.register(update,Rc::new(|_,_,_|Box::pin(async{
+                        Ok(rendered_result(json!({"ok":false,"message":"Saving settings requires individual approval."})))
+                    })));
+                }
+                // Discovery uses the registry. Only the consent executor can
+                // bind a management action to the exact reviewed configuration.
+                for definition in management.into_iter().flatten().chain(chat_actions.into_iter().flatten()){
+                    registry.register(definition,Rc::new(|_,_,_|Box::pin(async{
+                        Ok(rendered_result(json!({"ok":false,"message":"This tool needs an individually reviewed action."})))
+                    })));
+                }
+                #[cfg(target_os="linux")]
+                if let (Some(service),Some(definition))=(secret_files,private){
+                    registry.register(definition,Rc::new(move |_,input,ctx|{
+                        let service=service.clone();
+                        let args=input.value();
+                        Box::pin(async move{Ok(rendered_result(service.execute(args,ctx.capabilities.execution()).await))})
+                    }));
+                }
+                for tool in external {
+                    registry.register(tool.definition.clone(),Rc::new(move |_,input,ctx|{
+                        let tool=tool.clone();
+                        let args=input.value();
+                        Box::pin(async move {Ok(rendered_result(tool.execute(args,ctx.capabilities.execution()).await))})
+                    }));
                 }
                 if let Some(team_tools) = team_tools {
                     let notifications=team_tools.clone();
@@ -1480,7 +1767,6 @@ pub(crate) fn project_tools_with_terminals(
         .recv()
         .map_err(|_| "tool registry failed to start")?;
     let delegate: ToolDelegate = consent_delegate(handle);
-    let permissions = build_permissions(messenger_definitions.into_iter().cloned().collect());
     let executor = ConsentAwareExecutor::new(
         ConsentExecutorOptions {
             user_id: user_id.into(),
@@ -1494,7 +1780,12 @@ pub(crate) fn project_tools_with_terminals(
         Arc::new(NoTrust),
         delegate,
     )
-    .with_external_tools(external_tool_names()?)
+    .with_mcp_reviewer(mcp_reviewer)
+    .with_chat_reviewer(chat_reviewer)
+    .with_personal_reviewer(personal_reviewer)
+    .with_web_reviewer(web_reviewer)
+    .with_device_reviewer(device_reviewer)
+    .with_external_tools(external_names)
     .with_disabled_tools(disabled_tools)
     .with_allowed_tools(allowed_tools.cloned())
     .with_consent_session(consent_session_id.clone())

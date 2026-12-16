@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod command_output_filters;
 pub mod conversation;
 pub mod list_preview;
+pub(crate) mod plan;
 
 pub mod user_ask;
 

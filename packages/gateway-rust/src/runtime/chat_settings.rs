@@ -69,6 +69,10 @@ pub struct SettingsChatFactory {
     project_root: std::path::PathBuf,
     acp: Option<AcpProviderConfig>,
     acp_mcp: Option<super::acp_mcp::Grants>,
+    external_mcp: Option<super::external_mcp::Hub>,
+    personal_tools: Option<super::tools_mount::PersonalTools>,
+    #[cfg(target_os = "linux")]
+    secret_files: Option<super::secret_files::SecretFiles>,
     questions: Option<crate::services::input_requests::UserQuestionService>,
     providers: Option<ProviderRegistry>,
     model_fetchers: Option<ModelFetchers>,
@@ -77,7 +81,29 @@ pub struct SettingsChatFactory {
     calendar: Option<Arc<crate::tools::calendar::CalendarTools>>,
     team_tools: Option<super::team_chat_mount::TeamTools>,
     browser_tools: Option<super::browser_tools::BrowserTools>,
+    query_tools: Option<super::query_tools::QueryTools>,
     loops: Option<Arc<MonitoredLoopTools>>,
+}
+
+struct MonitoredChatTools {
+    tools: Arc<dyn TurnTools>,
+    terminals: super::chat_terminal::ChatTerminals,
+}
+impl TurnTools for MonitoredChatTools {
+    fn execution_snapshots(
+        &self,
+        context: &ToolExecutionContext,
+    ) -> Vec<crate::services::background_command_monitor::ExecutionSnapshot> {
+        self.terminals.scheduler_views(context)
+    }
+    fn execute<'a>(
+        &'a self,
+        name: &'a str,
+        input: &'a Value,
+        context: &'a ToolExecutionContext,
+    ) -> BoxFuture<'a, Result<ToolResult, String>> {
+        self.tools.execute(name, input, context)
+    }
 }
 
 struct SavedLoopTools {
@@ -158,6 +184,21 @@ impl TurnTools for SavedLoopTools {
 }
 
 impl SettingsChatFactory {
+    pub(crate) fn with_gateway_tools(
+        mut self,
+        hub: super::external_mcp::Hub,
+        personal_tools: super::tools_mount::PersonalTools,
+        #[cfg(target_os = "linux")] secret_files: super::secret_files::SecretFiles,
+    ) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            self.secret_files = Some(secret_files);
+        }
+        self.external_mcp = Some(hub);
+        self.personal_tools = Some(personal_tools);
+        self
+    }
+
     /// Run `terminal.run` in the session's terminal instead of a hidden one-shot shell. `None`
     /// keeps the one-shot runner, for builds without a local terminal runtime.
     pub(crate) fn with_terminals(
@@ -176,6 +217,10 @@ impl SettingsChatFactory {
             project_root,
             acp: None,
             acp_mcp: None,
+            external_mcp: None,
+            personal_tools: None,
+            #[cfg(target_os = "linux")]
+            secret_files: None,
             questions: None,
             providers: None,
             model_fetchers: None,
@@ -184,6 +229,7 @@ impl SettingsChatFactory {
             calendar: None,
             team_tools: None,
             browser_tools: None,
+            query_tools: None,
             loops: None,
         }
     }
@@ -241,6 +287,11 @@ impl SettingsChatFactory {
 
     pub(crate) fn with_browser_tools(mut self, store: super::browser_tools::BrowserTools) -> Self {
         self.browser_tools = Some(store);
+        self
+    }
+
+    pub(crate) fn with_query_tools(mut self, tools: super::query_tools::QueryTools) -> Self {
+        self.query_tools = Some(tools);
         self
     }
 
@@ -317,6 +368,12 @@ impl SettingsChatFactory {
             &session.id,
             self.consent.clone(),
             super::chat_tools::ProjectToolOptions {
+                #[cfg(target_os = "linux")]
+                secret_files: None,
+                mcp_manager: None,
+                chat_reviewer: None,
+                personal_tools: None,
+                external: Vec::new(),
                 questions: self.questions.clone(),
                 disabled_tools,
                 terminals: self.terminals.clone(),
@@ -326,6 +383,7 @@ impl SettingsChatFactory {
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 team_tools: self.team_tools.clone(),
+                query_tools: self.query_tools.clone(),
                 browser_tools: self.browser_tools.clone(),
                 allowed_tools: None,
                 consent_session_id: None,
@@ -365,6 +423,8 @@ impl SettingsChatFactory {
                 timeout: Duration::from_secs(600),
             },
             provider: Arc::new(super::chat_acp::AcpModel {
+                text_only: None,
+                workflow: None,
                 account: launch.account,
                 config: launch.config,
                 env: launch.env,
@@ -374,6 +434,7 @@ impl SettingsChatFactory {
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
+                persona: selection.persona.instructions().map(str::to_owned),
                 question_branch,
                 mcp,
                 steering: std::sync::Mutex::new(Some(steering_input)),
@@ -425,6 +486,19 @@ struct Model {
     system: String,
 }
 impl TurnProvider for Model {
+    fn input_token_budget(&self) -> usize {
+        let observed = MODEL_CONTEXT_LIMITS.observed(
+            &self.context_identity,
+            chrono::Utc::now().timestamp_millis(),
+        );
+        let window = effective_context_window(self.context_window, observed.map(|o| o.window));
+        if window <= 0.0 {
+            return usize::MAX;
+        }
+        let scale = observed.map_or(1.0, |o| o.scale.max(1.0));
+        let total = ((window * 0.85).floor() / scale).floor() as usize;
+        total.saturating_sub(4 + crate::tools::token_estimator::estimate_tokens(&self.system))
+    }
     fn stream<'a>(
         &'a self,
         mut body: Value,
@@ -569,7 +643,9 @@ impl ChatFactory for SettingsChatFactory {
                     allowed
                 });
             let llm_defaults = JaitLlmConfig::from_environment();
-            let jait_backend = JaitBackend::parse(&settings.jait_backend);
+            let jait_backend = selection
+                .routed_backend
+                .or_else(|| JaitBackend::parse(&settings.jait_backend));
             let with_acp_summary = |mut prepared: PreparedChat| {
                 // A CLI model choice belongs to the ACP agent. Summaries use the owner's
                 // configured Jait backend defaults, like other one-shot model utilities.
@@ -697,11 +773,37 @@ impl ChatFactory for SettingsChatFactory {
                 Some(&resolved.openai_api_key),
                 Some(&user.id),
             );
+            let interactive = !read_only
+                && handoff.is_none()
+                && todo_delivery.is_none()
+                && team_delivery.is_none();
             let (mut tools, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user.id,
                 &session.id,
                 self.consent.clone(),
                 super::chat_tools::ProjectToolOptions {
+                    #[cfg(target_os = "linux")]
+                    secret_files: self.secret_files.clone().filter(|_| interactive),
+                    personal_tools: self.personal_tools.clone().filter(|_| {
+                        interactive && allowed_tools.is_none() && selection.persona.id().is_none()
+                    }),
+                    chat_reviewer: self
+                        .team_tools
+                        .as_ref()
+                        .filter(|_| {
+                            interactive
+                                && allowed_tools.is_none()
+                                && selection.persona.id().is_none()
+                        })
+                        .and_then(|tools| tools.chat_reviewer()),
+                    mcp_manager: match &self.external_mcp {
+                        Some(hub) if interactive => hub.manager(&user.id).await,
+                        _ => None,
+                    },
+                    external: match &self.external_mcp {
+                        Some(hub) if interactive => hub.tools(&user.id).await,
+                        _ => Vec::new(),
+                    },
                     questions: self.questions.clone(),
                     disabled_tools: disabled_tools.clone(),
                     terminals: self.terminals.clone(),
@@ -711,6 +813,7 @@ impl ChatFactory for SettingsChatFactory {
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     team_tools: self.team_tools.clone(),
+                    query_tools: self.query_tools.clone(),
                     browser_tools: self.browser_tools.clone(),
                     allowed_tools: allowed_tools.as_ref(),
                     consent_session_id,
@@ -726,13 +829,19 @@ impl ChatFactory for SettingsChatFactory {
             // Loop tools are mounted for every chat, as in the reference registry,
             // so a fresh chat can create its first goal (with checks) by tool call.
             let mut system = system_prompt(selection.response_style.as_deref(), read_only);
+            if let Some(instructions) = selection.persona.instructions() {
+                system.push_str("\n\n");
+                system.push_str(instructions);
+            }
             if tools.iter().any(|tool| tool.name == "decision.evaluate")
                 && crate::services::system_one::resolve_system_one(Some(&api_keys)).is_some()
             {
                 system.push_str("\n\n");
                 system.push_str(crate::services::system_one::SYSTEM_ONE_PROMPT);
             }
-            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops {
+            let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
+                && selection.persona.id().is_none()
+            {
                 tools.extend(
                     loop_tools::metadata()
                         .as_array()
@@ -789,7 +898,14 @@ impl ChatFactory for SettingsChatFactory {
                         .flatten(),
                     system,
                 }),
-                tools: turn_tools,
+                tools: if let Some(terminals) = self.terminals.clone() {
+                    Arc::new(MonitoredChatTools {
+                        tools: turn_tools,
+                        terminals,
+                    })
+                } else {
+                    turn_tools
+                },
                 notification_model: Some(resolved),
             })
         })

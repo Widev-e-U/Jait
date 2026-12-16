@@ -139,8 +139,11 @@ impl Model {
             .find(|message| message["role"] == "user")
             .is_some_and(|message| message["content"] == "exhaust the tool rounds");
         let call_id = format!("call_round_{}", messages.len());
+        let scheduled = ledger::answer(messages);
         self.requests.lock().unwrap().push(body);
-        let event = if exhaust_rounds {
+        let event = if let Some(event) = scheduled {
+            event
+        } else if exhaust_rounds {
             tool_call_for(&call_id, "fixture_unavailable_tool", json!({}))
         } else if last["role"] == "tool" {
             text_event("Note written.")
@@ -287,6 +290,9 @@ async fn serve_model(model: Model) -> (String, tokio::task::JoinHandle<()>) {
                     } else {
                         axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_GATEWAY)
                     };
+                }
+                if let Some(response) = context::reply(&model, &body) {
+                    return response;
                 }
                 if let Some(gate) = &model.turn_gate
                     && body["messages"].as_array().and_then(|messages| messages.last())
@@ -869,7 +875,7 @@ async fn yielded_terminal_receipts_reach_only_the_owning_chat_and_survive_reconn
                     &token,
                     "/api/tools/execute",
                     json!({
-                        "tool":"terminal.run", "sessionId":session, "input":{"command":command,"yieldMs":100}
+                        "tool":"terminal.run", "sessionId":session, "input":{"command":command,"yieldTimeMs":100,"timeout":30000}
                     }),
                 );
                 let ((status, started), ()) = tokio::join!(request, async {
@@ -988,6 +994,11 @@ async fn yielded_terminal_receipts_reach_only_the_owning_chat_and_survive_reconn
     assert!(!other.contains("Background terminal result"), "{other}");
     model_task.abort();
 }
+
+#[path = "thread/context.rs"]
+mod context;
+#[path = "thread/ledger.rs"]
+mod ledger;
 
 #[tokio::test]
 async fn yielded_terminal_exits_resume_the_owning_chat_with_its_saved_selection() {
@@ -5296,9 +5307,16 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
     assert_eq!(prompts.len(), 5);
     let text = prompts[4]["params"]["prompt"][0]["text"].as_str().unwrap();
     for expected in [
-        "user: Finish the recovery fixture task",
-        "user: Keep the original response format",
-        "user: Only update the fixture assertion",
+        "<chat-recovery-context>",
+        r#"Original task: "Finish the recovery fixture task""#,
+        r#"Earlier user instruction: "Keep the original response format""#,
+        r#"Earlier user instruction: "Only update the fixture assertion""#,
+        r#"Latest prior instruction: "Resume the recovery fixture now""#,
+        "Last recorded verification:",
+        "exit code 1",
+        "outcome unknown",
+        "Remaining plan (not-started):",
+        "</chat-recovery-context>",
         "Saved provider tool evidence",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in {text}");
@@ -5333,6 +5351,71 @@ async fn acp_crash_replacement_receives_task_corrections_and_tool_evidence() {
         "{records:?}"
     );
     assert!(text.ends_with(&format!("Current request:\n{follow_up}")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn acp_opencode_tool_surface_restricts_the_child_and_describes_the_actual_mcp_paths() {
+    let mut definition = fake_acp_providers("advertised");
+    definition[0]["providerType"] = json!("opencode-local");
+    let child =
+        format!("printf '%s' \"$OPENCODE_CONFIG_CONTENT\" > overlay.json\n{FAKE_ACP_AGENT}");
+    definition[0]["args"][1] = json!(child);
+    definition[0]["env"] = json!({"OPENCODE_CONFIG_CONTENT":json!({
+        "model":"configured-model","permission":{"bash":"allow","fixture_tool":"ask"},
+        "permissions":[{"action":"*","resource":"*","effect":"allow"}]
+    }).to_string()});
+    let gateway = Gateway::start_with(&[("JAIT_ACP_PROVIDERS", definition.to_string())]);
+    let client = client();
+    let owner = register(&client, &gateway.base).await;
+    let session = new_chat_session(&client, &gateway.base, &owner, &gateway.directory).await;
+    let (status, events) = acp_turn(
+        &client,
+        &gateway.base,
+        &owner,
+        &session,
+        "plain turn",
+        "user-oc-surface-1",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{events:?}");
+    assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
+    let overlay: Value =
+        serde_json::from_slice(&std::fs::read(gateway.directory.join("overlay.json")).unwrap())
+            .unwrap();
+    assert_eq!(overlay["model"], "configured-model");
+    assert_eq!(overlay["permission"]["fixture_tool"], "ask");
+    let rules = overlay["permissions"].as_array().unwrap();
+    assert_eq!(rules[0]["action"], "*");
+    for name in [
+        "shell",
+        "bash",
+        "read",
+        "write",
+        "question",
+        "task",
+        "websearch",
+        "edit",
+        "subagent",
+    ] {
+        assert_eq!(overlay["permission"][name], "deny");
+        assert_eq!(
+            rules.iter().rev().find(|r| r["action"] == name).unwrap()["effect"],
+            "deny"
+        );
+    }
+    assert!(overlay["permission"].get("execute").is_none());
+    let requests = acp_requests(&gateway.directory);
+    let prompt = requests
+        .iter()
+        .find(|r| r["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("tools.jait_core") && prompt.contains("search({ query:"));
+    assert!(!prompt.contains("terminal_run"));
+    assert!(prompt.ends_with("plain turn"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

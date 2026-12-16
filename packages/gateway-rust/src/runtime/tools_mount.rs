@@ -3,7 +3,8 @@
 //! Execution goes through the same `ConsentAwareExecutor` the chat uses, so consent, path
 //! confinement and cancellation are unchanged. Unlike the Node route, the caller cannot pick the
 //! project root or run on the shared "default" session: the session must be owned by the caller and
-//! its stored project path (or the gateway project root) is the only root. Remote nodes are refused.
+//! its stored project path (or the gateway project root) is the only root. A direct, explicitly
+//! addressed operator request additionally needs the paired device's matching capability grant.
 use crate::services::messenger_bridge::MessengerBridge;
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -35,10 +36,22 @@ struct ToolsState {
     services: InteractiveTools,
 }
 
+#[derive(Clone)]
+pub(crate) struct PersonalTools {
+    pub account: super::account_tools::AccountTools,
+    pub plans: super::plan_tools::PlanTools,
+    pub mail: super::mail_tools::MailTools,
+}
+
 /// Tools advertised to interactive HTTP and MCP clients use the same services.
 /// Scheduled jobs and scoped ACP calls retain separate authority checks.
 #[derive(Clone)]
 pub(crate) struct InteractiveTools {
+    pub personal_tools: PersonalTools,
+    pub query_tools: super::query_tools::QueryTools,
+    #[cfg(target_os = "linux")]
+    pub secret_files: super::secret_files::SecretFiles,
+    pub external_mcp: super::external_mcp::Hub,
     pub messenger: Arc<MessengerBridge>,
     pub calendar: Arc<crate::tools::calendar::CalendarTools>,
     pub browser_tools: super::browser_tools::BrowserTools,
@@ -54,6 +67,7 @@ impl InteractiveTools {
             messenger: Some(self.messenger.clone()),
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
+            query_tools: Some(self.query_tools.clone()),
             team_tools: Some(self.team_tools.clone()),
             terminals: self.chat_terminals.clone(),
             ..Default::default()
@@ -248,13 +262,40 @@ pub fn scheduled_tool_executor(
 }
 
 async fn list_tools(State(state): State<ToolsState>, request: Request) -> Response {
-    if let Err(response) = auth::require_user(&state.auth, request.headers()).await {
-        return *response;
-    }
-    let definitions = match chat_tools::project_tool_definitions() {
+    let user = match auth::require_user(&state.auth, request.headers()).await {
+        Ok(user) => user,
+        Err(response) => return *response,
+    };
+    let mut definitions = match chat_tools::project_tool_definitions() {
         Ok(definitions) => definitions,
         Err(_) => return auth::internal_error(),
     };
+    definitions.extend(
+        state
+            .services
+            .external_mcp
+            .tools(&user.id)
+            .await
+            .into_iter()
+            .map(|t| t.definition),
+    );
+    if state
+        .services
+        .external_mcp
+        .manager(&user.id)
+        .await
+        .is_some()
+    {
+        definitions.extend(super::external_mcp::Hub::management_definitions());
+    }
+    #[cfg(target_os = "linux")]
+    definitions.push(super::secret_files::definition());
+    if state.services.team_tools.chat_reviewer().is_some() {
+        definitions.extend(crate::routes::chat::actions::definitions());
+    }
+    definitions.extend(super::account_tools::definitions());
+    definitions.extend(crate::tools::plan::definitions());
+    definitions.extend(crate::tools::email_tools::definitions());
     let tools: Vec<Value> = definitions
         .iter()
         .map(|d| {
@@ -276,6 +317,55 @@ async fn list_tools(State(state): State<ToolsState>, request: Request) -> Respon
         })
         .collect();
     auth::response(200, json!({ "tools": tools }))
+}
+
+/// The device and its grant are checked at the WS boundary. Recheck the
+/// account, session and exact project binding again when the frame leaves
+/// the queue, not just when the HTTP request was admitted.
+pub(super) fn device_authority(
+    auth: AuthState,
+    owner: String,
+    session: crate::services::sessions::SessionRecord,
+    tool: String,
+) -> crate::ws::ProviderDispatchCheck {
+    Arc::new(move || {
+        let auth = auth.clone();
+        let owner = owner.clone();
+        let session = session.clone();
+        let tool = tool.clone();
+        Box::pin(async move {
+            auth.with_database(move |db| {
+                let Some(live) = SessionService::new(db).get(&session.id, Some(&owner))? else {
+                    return Ok(false);
+                };
+                if live.status.as_deref() != Some("active")
+                    || live.user_id.as_deref() != Some(owner.as_str())
+                    || live.project_id != session.project_id
+                    || live.project_path != session.project_path
+                    || live.metadata != session.metadata
+                {
+                    return Ok(false);
+                }
+                let users = UserService::new(db);
+                let exists: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM users WHERE id=?1)",
+                    [&owner],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Ok(false);
+                }
+                let disabled = users
+                    .get_settings(&owner)?
+                    .disabled_tools
+                    .into_iter()
+                    .collect();
+                Ok(!crate::tools::remote_executor::disabled(&tool, &disabled))
+            })
+            .await
+            .unwrap_or(false)
+        })
+    })
 }
 
 async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Response {
@@ -322,6 +412,12 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 json!({"error": "REMOTE_NODE_UNAVAILABLE", "details": "Remote node execution is not available"}),
             );
         }
+        if !crate::tools::remote_executor::supports_target(&tool) {
+            return auth::response(
+                400,
+                json!({"error":"VALIDATION_ERROR","details":"This tool cannot run on another device"}),
+            );
+        }
         let (owner, lookup) = (user.id.clone(), session_id.clone());
         let owned_session = state
             .auth
@@ -342,6 +438,37 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             .or_else(|| body.get("args"))
             .cloned()
             .unwrap_or_else(|| json!({}));
+        if !args.is_object()
+            || args
+                .get("sessionId")
+                .is_some_and(|id| id != &session_id && id != "default")
+            || args.get("nodeId").is_some_and(|id| id != &node_id)
+            || args
+                .get("projectRoot")
+                .is_some_and(|root| root.as_str() != session.project_path.as_deref())
+            || args.get("terminalId").is_some_and(|id| !id.is_null())
+        {
+            return auth::response(404, json!({"error":"Resource not found"}));
+        }
+        let authority = device_authority(
+            state.auth.clone(),
+            user.id.clone(),
+            session.clone(),
+            tool.clone(),
+        );
+        if !authority().await {
+            return auth::response(
+                403,
+                json!({"error":"PERMISSION_DENIED","details":"Device tool access is unavailable"}),
+            );
+        }
+        if body["dryRun"] == true {
+            return auth::response(
+                200,
+                json!({"ok":true,"message":"Dry-run: showing plan without executing",
+                "data":{"dryRun":true,"toolName":tool,"input":args,"nodeId":node_id}}),
+            );
+        }
         return match hub
             .request_tool_op(
                 &user.id,
@@ -350,9 +477,14 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                 args,
                 &session_id,
                 session.project_path.as_deref(),
+                authority,
             )
             .await
         {
+            Ok(result) if result["ok"].is_boolean() && result["message"].is_string() => {
+                auth::response(200, result)
+            }
+            // Older clients acknowledge a command with only its raw execution result.
             Ok(result) => auth::response(200, json!({"ok": true, "result": result})),
             Err(crate::ws::FilesystemRequestError::Permission) => auth::response(
                 403,
@@ -420,6 +552,12 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         chat_tools::ProjectToolOptions {
             disabled_tools,
             proposal_db: session.project_id.as_ref().map(|_| state.auth.worker()),
+            #[cfg(target_os = "linux")]
+            secret_files: Some(state.services.secret_files.clone()),
+            mcp_manager: state.services.external_mcp.manager(&user.id).await,
+            chat_reviewer: state.services.team_tools.chat_reviewer(),
+            personal_tools: Some(state.services.personal_tools.clone()),
+            external: state.services.external_mcp.tools(&user.id).await,
             ..state.services.options(&state.auth)
         },
     ) {

@@ -43,7 +43,6 @@ public class WearDashboardRenderTest {
         @Override public void onSettings() { }
         @Override public void onRecord() { }
         @Override public void onLiveTalk() { }
-        @Override public void onOpenProject(WearSnapshotStore.ProjectGroup project) { }
         @Override public void onThemeMode(String mode) { }
     };
 
@@ -77,8 +76,17 @@ public class WearDashboardRenderTest {
     }
 
     private static WearSnapshotStore.Snapshot sampleSnapshot() throws Exception {
+        JSONObject deploy = recentEntry("deploy", "agent", "Deploy McDuck", "Sage", "idle", false, 960, null);
+        JSONObject watch = recentEntry("watch", "chat", "Redesign Jait Watch and Fix Chat Sync", "", "idle", false, 3, null)
+            .put("providerId", "codex");
+        JSONObject unread = recentEntry("auth", "chat", "Evaluate Pocket ID alongside authentik", "", "error", false, 0, null)
+            .put("providerId", "codex").put("unread", true);
+        JSONObject running = recentEntry("build", "chat", "Verify Whether Agents Run Self-Checks", "", "running", true, 5, null)
+            .put("providerId", "codex");
+        JSONObject loop = recentEntry("fork", "chat", "Fork · Investigate Slow Terminal Commands", "", "running", true, 60, null)
+            .put("providerId", "codex").put("loopRunning", true);
         JSONArray recent = new JSONArray()
-            .put(recentEntry("sir-chat", "agent", "Sir Push-a-Lot", "Atlas", "running", true, 5, null))
+            .put(deploy).put(watch).put(unread).put(running).put(loop)
             .put(recentEntry("james-chat", "agent", "James", "Bolt", "blocked", false, 62, null))
             .put(recentEntry(
                 "room-1", "room", "Release crew", "", "idle", false, 180,
@@ -88,14 +96,14 @@ public class WearDashboardRenderTest {
         JSONObject raw = new JSONObject();
         raw.put("connected", true);
         raw.put("syncedAt", System.currentTimeMillis());
-        raw.put("threads", new JSONArray());
+        raw.put("threads", new JSONArray().put(running).put(watch).put(unread).put(loop).put(deploy));
         raw.put("recent", recent);
-        JSONObject project = new JSONObject();
-        project.put("id", "proj-jait");
-        project.put("title", "Jait mobile");
-        project.put("sessions", new JSONArray()
-            .put(recentEntry("proj-chat-1", "agent", "Mobile release", "Atlas", "running", true, 12, null)));
-        raw.put("projects", new JSONArray().put(project));
+        JSONObject project = new JSONObject().put("id", "proj-jait").put("title", "Jait")
+            .put("sessions", new JSONArray().put(watch).put(running).put(loop));
+        raw.put("projects", new JSONArray()
+            .put(new JSONObject().put("id", "auth").put("title", "authentik jait")
+                .put("sessions", new JSONArray().put(unread)))
+            .put(project));
         raw.put("personal", new JSONArray()
             .put(recentEntry("personal-1", "chat", "Daily briefing", "", "idle", false, 45, null)));
         return WearSnapshotStore.parse(raw);
@@ -119,48 +127,91 @@ public class WearDashboardRenderTest {
         }
     }
 
+    private static View find(View view, String label) {
+        if (label.contentEquals(String.valueOf(view.getContentDescription()))
+                || view instanceof TextView && label.contentEquals(((TextView) view).getText())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = find(group.getChildAt(i), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static View rowFor(View home, String title) {
+        return (View) find(home, title).getParent();
+    }
+
     @Test
-    public void homeRendersDec8LayoutWithRecentRowsAndAgentIcons() throws Exception {
+    public void searchFiltersAndProjectExpansionSurviveSync() throws Exception {
+        WearDashboardView dashboard = new WearDashboardView(RuntimeEnvironment.getApplication());
+        WearSnapshotStore.Snapshot snapshot = sampleSnapshot();
+        android.widget.ScrollView home = (android.widget.ScrollView) dashboard.buildHome(snapshot, new ArrayList<>(), NOOP);
+        String running = snapshot.chats.get(0).title;
+        String unread = snapshot.chats.get(2).title;
+        find(home, "Unread").performClick();
+        assertTrue(find(home, unread) != null && find(home, running) == null);
+        find(home, "Running").performClick();
+        assertTrue(find(home, unread) == null && find(home, running) != null && find(home, snapshot.chats.get(3).title) != null);
+        find(home, "Needs attention").performClick();
+        assertTrue(find(home, unread) != null && find(home, "James") != null && find(home, running) == null);
+        find(home, "All chats").performClick();
+        android.widget.EditText search = (android.widget.EditText) find(home, "Search chats and projects");
+        search.setText("SELF-checks");
+        dashboard.refreshHome(home, sampleSnapshot(), new ArrayList<>());
+        assertTrue(find(home, running) != null && find(home, unread) == null);
+        search.setText("");
+        rowFor(home, "Jait").performClick();
+        dashboard.refreshHome(home, sampleSnapshot(), new ArrayList<>());
+        assertTrue(rowFor(home, "Jait").isSelected());
+        assertTrue(find(home, "2 running") != null);
+        rowFor(home, "Jait").performClick();
+        assertTrue(!rowFor(home, "Jait").isSelected());
+    }
+
+    @Test
+    public void homeRendersChatStatesAndAgentIcons() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         DisplayMetrics metrics = context.getResources().getDisplayMetrics();
         metrics.density = 2f;
         metrics.scaledDensity = 2f;
         metrics.densityDpi = 320;
 
+        WearTheme.setMode(context, WearTheme.MODE_DARK);
         WearSnapshotStore.Snapshot snapshot = sampleSnapshot();
-        View home = new WearDashboardView(context).buildHome(
+        WearDashboardView dashboard = new WearDashboardView(context);
+        View initial = dashboard.buildHome(snapshot, new ArrayList<>(), NOOP);
+        rowFor(initial, snapshot.chats.get(1).title).performClick();
+        View home = dashboard.buildHome(
             snapshot, new ArrayList<WearRequestStore.Entry>(), NOOP
         );
 
         List<String> texts = new ArrayList<>();
         collectText(home, texts);
-        // Dec 8 home order: tools, Recent, Projects, Personal chats, Settings.
-        assertTrue(texts.contains("Record"));
-        assertTrue(texts.contains("Live talk"));
+        assertTrue(find(home, "Record") != null && find(home, "Talk") != null);
         assertTrue(texts.contains("Recent"));
-        assertTrue(texts.contains("Sir Push-a-Lot"));
-        assertTrue(texts.contains("Working"));
+        assertTrue(texts.contains("Deploy McDuck"));
+        assertTrue(rowFor(home, snapshot.chats.get(1).title).isSelected());
+        assertTrue(((TextView) find(home, snapshot.chats.get(2).title)).getTypeface().isBold());
         assertTrue(texts.contains("James"));
-        assertTrue(texts.contains("Blocked"));
         assertTrue(texts.contains("Release crew"));
         assertTrue(texts.contains("Personal project chat"));
         assertTrue(texts.contains("Projects"));
-        assertTrue(texts.contains("Jait mobile"));
+        assertTrue(texts.contains("Jait"));
         assertTrue(texts.contains("Personal chats"));
         assertTrue(texts.contains("Daily briefing"));
         assertTrue(texts.contains("Agent inbox"));
         assertTrue(texts.contains("All chats"));
         assertTrue(texts.contains("Settings"));
 
-        // True watch geometry: 450px round face at density 2 (~225dp), not a phone
-        // canvas. Robolectric does not apply BoxInsetLayout round insets, so the
-        // harness pads by the inscribed-square inset Wear OS applies for BOX_ALL:
-        // (450 - 450/sqrt(2)) / 2 = 66px on every side.
+        assertTrue(WearDashboardView.matches(snapshot.chats.get(0), "running"));
+        assertTrue(WearDashboardView.matches(snapshot.chats.get(2), "unread"));
+        assertTrue(!WearDashboardView.matches(snapshot.chats.get(1), "unread"));
         int width = 450;
         int height = 450;
-        int inset = (int) Math.round(width * (1 - 1 / Math.sqrt(2)) / 2);
         FrameLayout frame = new FrameLayout(context);
-        frame.setPadding(inset, inset, inset, inset);
         frame.addView(home, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -192,13 +243,63 @@ public class WearDashboardRenderTest {
             roundCanvas.clipPath(circle);
             roundCanvas.drawBitmap(bitmap, 0, 0, null);
             writePng(round, roundPath);
+            int small = View.MeasureSpec.makeMeasureSpec(384, View.MeasureSpec.EXACTLY);
+            frame.measure(small, small);
+            frame.layout(0, 0, 384, 384);
+            home.scrollTo(0, 120);
+            Bitmap compact = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888);
+            Canvas compactCanvas = new Canvas(compact);
+            circle.reset();
+            circle.addCircle(192, 192, 192, Path.Direction.CW);
+            compactCanvas.clipPath(circle);
+            frame.draw(compactCanvas);
+            writePng(compact, roundPath + ".small.png");
+            home.scrollTo(0, 0);
         }
 
+        WearSnapshotStore.Chat chat = snapshot.chats.get(1);
+        chat.messages.add(new WearSnapshotStore.Message("user", "What did we decide?", ""));
+        chat.messages.add(new WearSnapshotStore.Message("assistant", "We’ll test on Friday and ship on Monday.", ""));
+        View chatView = dashboard.buildChat(chat, 0, NOOP, "");
+        View recording = dashboard.buildRecording(NOOP, () -> {}, () -> {});
+        View talk = dashboard.buildTalk("New chat", "Read my notes", "", false, () -> {}, () -> {}, value -> {});
+        texts.clear();
+        collectText(recording, texts);
+        collectText(talk, texts);
+        collectText(chatView, texts);
+        assertTrue(texts.contains("Start recording"));
+        assertTrue(texts.contains("Send"));
+        assertTrue(texts.contains("Reply"));
+        assertTrue(texts.contains("What did we decide?"));
+        assertTrue(texts.contains("We’ll test on Friday and ship on Monday."));
+        String preview = System.getenv("JAIT_RENDER_PREVIEW");
+        if (preview != null) {
+            View[] screens = {home, dashboard.buildChats(snapshot, 0, NOOP), chatView, talk, recording};
+            Bitmap sheet = Bitmap.createBitmap(3 * width + 80, 2 * height + 60, Bitmap.Config.ARGB_8888);
+            Canvas output = new Canvas(sheet);
+            output.drawColor(android.graphics.Color.rgb(32, 35, 40));
+            for (int i = 0; i < screens.length; i++) {
+                View screen = screens[i];
+                screen.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                screen.layout(0, 0, width, height);
+                output.save();
+                output.translate(20 + (i % 3) * (width + 20) + (i >= 3 ? 235 : 0), 20 + i / 3 * (height + 20));
+                Path circle = new Path();
+                circle.addCircle(width / 2f, height / 2f, width / 2f, Path.Direction.CW);
+                output.clipPath(circle);
+                screen.draw(output);
+                output.restore();
+            }
+            writePng(sheet, preview);
+        }
+
+        rowFor(home, "Jait").performClick();
         // Tall strip at the same watch width shows the full scrollable content;
         // the on-watch viewport above is only the first screenful of it.
         String tallPath = System.getProperty("jait.render.tall", System.getenv("JAIT_RENDER_TALL"));
         if (tallPath != null) {
-            int tallHeight = 1600;
+            int tallHeight = 1560;
             frame.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(tallHeight, View.MeasureSpec.EXACTLY)

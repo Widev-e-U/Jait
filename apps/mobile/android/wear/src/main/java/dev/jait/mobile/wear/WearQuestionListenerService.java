@@ -72,7 +72,14 @@ public class WearQuestionListenerService extends WearableListenerService {
     @Override
     public void onMessageReceived(MessageEvent event) {
         String payload = new String(event.getData(), StandardCharsets.UTF_8);
-        if ("/jait/answer/result".equals(event.getPath())) {
+        if ("/jait/chat/result".equals(event.getPath())) {
+            sendBroadcast(new Intent(WearQuestionActivity.CHAT_RESULT).setPackage(getPackageName()).putExtra("result", payload));
+        } else if ("/jait/meeting/result".equals(event.getPath())) {
+            try {
+                JSONObject result = new JSONObject(payload);
+                WearRecording.result(this, result.getString("id"), result.optBoolean("accepted"));
+            } catch (JSONException ignored) { }
+        } else if ("/jait/answer/result".equals(event.getPath())) {
             try {
                 JSONObject result = new JSONObject(payload);
                 String id = result.optString("requestId", "");

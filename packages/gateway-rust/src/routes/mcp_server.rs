@@ -209,6 +209,9 @@ pub struct McpToolContext {
     pub api_keys: Option<HashMap<String, String>>,
     pub action_id: String,
     pub progress: Option<ProgressSink>,
+    /// Established exclusively by bearer authentication and the owned-session
+    /// check. ACP additionally requires a live grant and the deferred signature.
+    pub(crate) settings_access: bool,
     pub(crate) acp_terminal: bool,
     pub(crate) acp_attachments: bool,
     pub(crate) acp_revoked: Option<crate::execution::process_runner::ProcessCancellation>,
@@ -229,6 +232,7 @@ impl Default for McpToolContext {
             api_keys: None,
             action_id: uuid::Uuid::new_v4().to_string(),
             progress: None,
+            settings_access: false,
             acp_terminal: false,
             acp_attachments: false,
             acp_revoked: None,

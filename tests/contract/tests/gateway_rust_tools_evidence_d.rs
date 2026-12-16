@@ -308,7 +308,7 @@ mod email_tools {
     use jait_gateway::tools::email_tools as em;
 
     #[test]
-    fn ui_variant_declares_seven_email_tools_in_ts_order() {
+    fn ui_variant_declares_eight_standard_email_tools_in_ts_order() {
         let md = em::metadata(true);
         assert_eq!(
             names(&md),
@@ -317,6 +317,7 @@ mod email_tools {
                 "email_list",
                 "email_read",
                 "email_send",
+                "email_draft",
                 "email_tag",
                 "email_delete",
                 "email_view",
@@ -326,15 +327,16 @@ mod email_tools {
         assert_eq!(required(&md[1]), Vec::<&str>::new());
         assert_eq!(required(&md[2]), vec!["id"]);
         assert_eq!(required(&md[3]), vec!["body"]);
-        assert_eq!(required(&md[4]), vec!["id"]);
+        assert_eq!(required(&md[4]), vec!["body"]);
         assert_eq!(required(&md[5]), vec!["id"]);
-        assert_eq!(required(&md[6]), vec!["action"]);
+        assert_eq!(required(&md[6]), vec!["id"]);
+        assert_eq!(required(&md[7]), vec!["action"]);
     }
 
     #[test]
     fn headless_variant_drops_the_ui_only_email_view_tool() {
         let md = em::metadata(false);
-        assert_eq!(names(&md).len(), 6);
+        assert_eq!(names(&md).len(), 7);
         assert!(
             !names(&md).contains(&"email_view"),
             "email_view is gated on has_ui"
@@ -353,7 +355,9 @@ mod email_tools {
             .collect();
         assert_eq!(
             risks,
-            vec!["low", "low", "low", "medium", "medium", "high", "low"],
+            vec![
+                "low", "low", "low", "medium", "medium", "medium", "high", "low"
+            ],
             "destructive email ops must be escalated"
         );
         for tool in md.as_array().unwrap() {
@@ -381,7 +385,20 @@ mod email_tools {
             ]
         );
         assert_eq!(
-            md[6]["parameters"]["properties"]["action"]["enum"],
+            prop_keys(&md[4]),
+            vec![
+                "accountId",
+                "bcc",
+                "body",
+                "cc",
+                "html",
+                "includeSignature",
+                "subject",
+                "to"
+            ],
+        );
+        assert_eq!(
+            md[7]["parameters"]["properties"]["action"]["enum"],
             json!(["navigate", "open", "compose", "refresh"])
         );
         assert_eq!(

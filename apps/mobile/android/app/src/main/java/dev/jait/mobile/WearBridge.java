@@ -91,13 +91,17 @@ final class WearBridge {
     }
 
     static void relaySnapshot(Context context, String nodeId, JSONObject snapshot) {
+        relay(context, nodeId, SNAPSHOT_PATH, snapshot);
+    }
+
+    static void relay(Context context, String nodeId, String path, JSONObject snapshot) {
         if (nodeId == null || nodeId.isEmpty()) return;
         Context appContext = context.getApplicationContext();
         new Thread(() -> {
             try {
                 byte[] data = snapshot.toString().getBytes(StandardCharsets.UTF_8);
                 Tasks.await(
-                    Wearable.getMessageClient(appContext).sendMessage(nodeId, SNAPSHOT_PATH, data),
+                    Wearable.getMessageClient(appContext).sendMessage(nodeId, path, data),
                     5,
                     TimeUnit.SECONDS
                 );

@@ -379,6 +379,91 @@ async fn owner_index_builds_the_graph_through_the_binary() {
     let path = path.json::<Value>().await.unwrap();
     assert!(!path["result"].is_null(), "{path}");
 
+    // The operator's registered project is the only authority for tool
+    // calls. A model cannot supply its own projectRoot in the arguments.
+    let project = project.json::<Value>().await.unwrap();
+    let session = client
+        .post(url("/api/sessions"))
+        .bearer_auth(token)
+        .json(&json!({"projectId":project["id"],"projectPath":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let tool = |name: &str, input: Value| {
+        let request = client
+            .post(url("/api/tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({"sessionId":session["id"],"tool":name,"input":input}));
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let status = tool("codegraph.status", json!({})).await;
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["data"]["status"], "ready", "{status}");
+    let query_result = tool("codegraph.query", json!({"query":"main"})).await;
+    assert_eq!(query_result["ok"], true, "{query_result}");
+    assert_eq!(query_result["data"]["nodes"], found["result"]["nodes"]);
+    let steps = tool("codegraph.path", json!({"source":"main","target":"helper"})).await;
+    assert_eq!(steps["ok"], true, "{steps}");
+    assert_eq!(steps["data"]["edges"], path["result"]["edges"]);
+    for name in ["codegraph.index", "codegraph.prepare_graphrag"] {
+        let pending = tokio::spawn(tool(name, json!({})));
+        let req = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let page = client
+                    .get(url("/api/consent/pending"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(req) = page["requests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["sessionId"] == session["id"] && r["toolName"] == name)
+                {
+                    break req.clone();
+                }
+                assert!(!pending.is_finished(), "missing consent for {name}");
+                tokio::time::sleep(Duration::from_millis(32)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(req["individualApproval"], true, "{req}");
+        client
+            .post(url(&format!(
+                "/api/consent/{}/approve",
+                req["id"].as_str().unwrap()
+            )))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let response = pending.await.unwrap();
+        assert_eq!(response["ok"], true, "{response}");
+    }
+
     let prepared = client
         .post(url("/api/code-graph/graphrag/prepare"))
         .bearer_auth(token)

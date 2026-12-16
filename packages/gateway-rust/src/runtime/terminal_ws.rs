@@ -166,6 +166,7 @@ impl WsTerminalReplay for TerminalStreams {
         client_id: &str,
         terminal_id: &str,
         range: TerminalReplayRange,
+        acknowledgement: serde_json::Value,
     ) -> bool {
         let handle = self.handle(terminal_id);
         let Ok(mut streams) = self.streams.lock() else {
@@ -178,7 +179,7 @@ impl WsTerminalReplay for TerminalStreams {
             advance(hub, terminal_id, handle.as_ref(), stream);
         }
         // The hub consults the terminal authority; a refused client gets no replay.
-        if !hub.subscribe_terminal(client_id, terminal_id) {
+        if !hub.subscribe_terminal_with_ack(client_id, terminal_id, acknowledgement) {
             return false;
         }
         let (Some(handle), Some(stream)) = (handle, streams.get(terminal_id)) else {
@@ -369,12 +370,12 @@ impl Stream {
 /// Turns a PTY byte stream into text, holding a trailing partial sequence until the next
 /// chunk completes it. Invalid bytes become U+FFFD.
 #[derive(Default)]
-struct Utf8Carry {
+pub(crate) struct Utf8Carry {
     pending: Vec<u8>,
 }
 
 impl Utf8Carry {
-    fn push(&mut self, bytes: &[u8]) -> String {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> String {
         self.pending.extend_from_slice(bytes);
         let mut out = String::new();
         loop {
@@ -404,7 +405,7 @@ impl Utf8Carry {
     }
 
     /// Flushes whatever is still pending, lossily, when the stream ends.
-    fn finish(&mut self) -> String {
+    pub(crate) fn finish(&mut self) -> String {
         let rest = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
         rest

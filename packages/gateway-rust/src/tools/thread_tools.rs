@@ -132,13 +132,12 @@ fn stored_selection(thread: &Value) -> StoredTurnSelection<'_> {
         provider_id: thread["providerId"].as_str(),
         model: thread["model"].as_str(),
         reasoning_effort: thread["reasoningEffort"].as_str(),
-        runtime_mode: thread["runtimeMode"].as_str(),
     }
 }
 
 // -- Per-turn selection (session-turn fields, same as chat/thread HTTP) --
 // Chat and thread are both sessions: a start/send turn may carry
-// providerId/model/reasoningEffort/runtimeMode. Absent fields keep the
+// providerId/model/reasoningEffort. Absent fields keep the
 // thread's stored selection; a different selection continues the SAME
 // thread on a fresh provider session (saved history replayed by the run
 // engine's start path), preserving its persona agent link, working
@@ -163,12 +162,6 @@ fn turn_selection_from_input(input: &Value) -> SessionTurnSelection {
         .is_some_and(|object| object.contains_key("reasoningEffort"))
     {
         selection.reasoning_effort = Some(normalize_reasoning_effort(&input["reasoningEffort"]));
-    }
-    if let Some(mode) = input["runtimeMode"]
-        .as_str()
-        .filter(|mode| ["supervised", "full-access"].contains(mode))
-    {
-        selection.runtime_mode = Some(mode.into());
     }
     selection
 }
@@ -513,17 +506,6 @@ impl<C: Send + Sync> ThreadTools<C> {
                 }
             }
         };
-        let runtime_mode = match spec["runtimeMode"].as_str().unwrap_or_default().to_string() {
-            mode if !mode.is_empty() => mode,
-            _ => match defaults["runtimeMode"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string()
-            {
-                mode if !mode.is_empty() => mode,
-                _ => "full-access".to_string(),
-            },
-        };
         let model = if spec["model"].is_null() {
             defaults["model"].clone()
         } else {
@@ -539,7 +521,6 @@ impl<C: Send + Sync> ThreadTools<C> {
                 "providerId": provider_id,
                 "model": model,
                 "reasoningEffort": defaults["reasoningEffort"],
-                "runtimeMode": runtime_mode,
                 // Anything other than an explicit delivery thread is a
                 // delegation thread.
                 "kind": if str_of(&spec["kind"]) == "delivery" { "delivery" } else { "delegation" },
@@ -687,7 +668,6 @@ impl<C: Send + Sync> ThreadTools<C> {
                 "model",
                 "providerId",
                 "sessionId",
-                "runtimeMode",
                 "kind",
                 "workingDirectory",
                 "branch",
@@ -820,7 +800,6 @@ impl<C: Send + Sync> ThreadTools<C> {
                 json!({
                     "title": input["title"],
                     "model": input["model"],
-                    "runtimeMode": input["runtimeMode"],
                     "kind": match str_of(&input["kind"]).as_str() {
                         "delegation" => json!("delegation"),
                         "delivery" => json!("delivery"),
@@ -959,18 +938,12 @@ impl<C: Send + Sync> ThreadTools<C> {
                 )
                 .await;
         }
-        let mut patch = json!({
+        let patch = json!({
             "providerId": provider_id,
             "model": model,
             "reasoningEffort": reasoning_effort,
             "providerSessionId": null,
         });
-        if str_of(&thread["personaAgentId"]).is_empty()
-            && let Some(mode) = &selection.runtime_mode
-            && let Some(object) = patch.as_object_mut()
-        {
-            object.insert("runtimeMode".into(), json!(mode));
-        }
         let updated = self
             .call(
                 &self.threads,
@@ -1903,7 +1876,7 @@ mod batch_validation_tests {
         let created: Value =
             serde_json::from_str(calls.iter().find(|s| s.starts_with('{')).unwrap()).unwrap();
         assert_eq!(created["title"], "Generated");
-        assert_eq!(created["runtimeMode"], "full-access");
+        assert!(created.get("runtimeMode").is_none());
     }
 
     #[tokio::test]

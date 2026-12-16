@@ -1,5 +1,5 @@
 // Translated fixture from packages/gateway/src/services/thread-defaults.test.ts; expected literals are in tail_static.rs.
-import { normalizeReasoningEffort, resolveThreadSelectionDefaults } from "../../../../packages/gateway/src/services/thread-defaults.js";
+import { normalizeReasoningEffort, resolveChatSelection, resolveThreadSelectionDefaults } from "../../../../packages/gateway/src/services/thread-defaults.js";
 import type { SessionStateService } from "../../../../packages/gateway/src/services/session-state.js";
 import type { UserService, UserSettingsRecord } from "../../../../packages/gateway/src/services/users.js";
 import { vi } from '../tailmock.ts';
@@ -404,7 +404,58 @@ function makeSessionState(state: Record<string, unknown>): SessionStateService {
 try {
 await (async()=>{
 
-    const result = resolveThreadSelectionDefaults({
+    const sessionState = makeSessionState({ "chat.provider": "codex", "chat.providerRuntimeMode": "supervised" });
+    const defaults = resolveThreadSelectionDefaults({ sessionId: "origin", sessionState });
+    __jait_capture(0, (defaults.providerId));
+    __jait_capture(1, (defaults));
+
+})();
+
+} finally {
+
+}
+}
+
+break;
+}
+case "tailstatic_packages_gateway_src_services_thread_defaults_test_ts_117_3": {
+
+
+function makeUserService(chatProvider: UserSettingsRecord["chatProvider"]): UserService {
+  return {
+    getSettings: vi.fn((_userId: string): UserSettingsRecord => ({
+      userId: _userId,
+      theme: "system",
+      apiKeys: {},
+      disabledTools: [],
+      sttProvider: "whisper",
+      chatProvider,
+      jaitBackend: "openai",
+      recentModels: [],
+      workspacePickerPath: null,
+      workspacePickerNodeId: null,
+      updatedAt: new Date().toISOString(),
+    })),
+  } as unknown as UserService;
+}
+function makeSessionState(state: Record<string, unknown>): SessionStateService {
+  return {
+    get: (_sessionId: string, keys?: string[]) => {
+      if (!keys?.length) return { ...state };
+      const out: Record<string, unknown> = {};
+      for (const key of keys) {
+        if (key in state) out[key] = state[key];
+      }
+      return out;
+    },
+  } as unknown as SessionStateService;
+}
+/*__jait_scope_open__*/{
+
+try {
+await (async()=>{
+
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({
@@ -516,7 +567,7 @@ function makeSessionState(state: Record<string, unknown>): SessionStateService {
 try {
 await (async()=>{
 
-    const result = resolveThreadSelectionDefaults({
+    const result = resolveChatSelection({
       userId: "user-1",
       sessionId: "session-1",
       sessionState: makeSessionState({

@@ -1,4 +1,7 @@
 //! Microsoft Graph mailbox implementation.
+#[cfg(target_os = "linux")]
+pub(crate) mod attachments;
+mod operations;
 use super::{
     contracts::*,
     inline_images::{embed_inline_images, inline_image_data},
@@ -48,6 +51,10 @@ fn summary(m: &Value) -> Result<EmailMessageSummary, String> {
         snippet: text(m, "bodyPreview"),
         date: text(m, "receivedDateTime"),
         unread: m["isRead"] == false,
+        is_draft: m["isDraft"].as_bool(),
+        importance: m["importance"].as_str().map(str::to_owned),
+        folder_id: m["parentFolderId"].as_str().map(str::to_owned),
+        flag_status: m["flag"]["flagStatus"].as_str().map(str::to_owned),
         labels: array(m, "categories")?
             .iter()
             .map(|c| {
@@ -129,12 +136,30 @@ impl OutlookClient {
         Ok(EmailMessageFull {
             summary,
             cc: recipients(&m["ccRecipients"]),
+            bcc: (m["isDraft"] == true).then(|| recipients(&m["bccRecipients"])),
             body_text: if is_html {
                 String::new()
             } else {
                 text(&m["body"], "content")
             },
             body_html: html,
+        })
+    }
+    fn compose(input: &SendMessageInput) -> Value {
+        json!({"subject":input.subject,"body":{"contentType":if input.html==Some(true){"HTML"}else{"Text"},"content":input.body},"toRecipients":to_recipients(&input.to),"ccRecipients":to_recipients(input.cc.as_deref().unwrap_or("")),"bccRecipients":to_recipients(input.bcc.as_deref().unwrap_or(""))})
+    }
+    pub async fn create_draft(
+        &self,
+        token: &str,
+        input: SendMessageInput,
+    ) -> Result<SavedDraft, String> {
+        let input = super::connection::provider_draft(input)?;
+        let draft = self
+            .request(token, "/me/messages", "POST", Some(Self::compose(&input)))
+            .await?;
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id: Some(required(&draft, "id")?),
         })
     }
     pub async fn send_message(
@@ -158,7 +183,13 @@ impl OutlookClient {
             .await?;
             return Ok(SentMessage { id });
         }
-        self.request(token,"/me/sendMail","POST",Some(json!({"message":{"subject":input.subject,"body":{"contentType":if input.html==Some(true){"HTML"}else{"Text"},"content":input.body},"toRecipients":to_recipients(&input.to),"ccRecipients":to_recipients(input.cc.as_deref().unwrap_or("")),"bccRecipients":to_recipients(input.bcc.as_deref().unwrap_or(""))},"saveToSentItems":true}))).await?;
+        self.request(
+            token,
+            "/me/sendMail",
+            "POST",
+            Some(json!({"message":Self::compose(&input),"saveToSentItems":true})),
+        )
+        .await?;
         Ok(SentMessage { id: String::new() })
     }
     pub async fn tag_message(
@@ -204,25 +235,9 @@ impl OutlookClient {
         Ok(())
     }
     pub async fn list_folders(&self, token: &str) -> Result<Vec<EmailFolder>, String> {
-        let data = self
-            .request(
-                token,
-                "/me/mailFolders?$top=50&$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount",
-                "GET",
-                None,
-            )
-            .await?;
-        array(&data, "value")?
-            .iter()
-            .take(50)
-            .map(|f| {
-                Ok(EmailFolder {
-                    id: required(f, "id")?,
-                    name: required(f, "displayName")?,
-                    unread_count: f["unreadItemCount"].as_f64(),
-                })
-            })
-            .collect()
+        let page = self.folder_page(token, None, None).await?;
+        serde_json::from_value(page["folders"].clone())
+            .map_err(|_| "Invalid Outlook folder collection".into())
     }
     pub async fn get_profile_email(&self, token: &str) -> Result<String, String> {
         let m = self

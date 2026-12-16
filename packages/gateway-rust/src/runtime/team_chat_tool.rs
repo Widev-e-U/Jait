@@ -56,6 +56,13 @@ impl TeamTools {
         }
     }
 
+    pub(crate) fn chat_reviewer(
+        &self,
+    ) -> Option<crate::security::consent_executor::ActionReviewer> {
+        self.chat
+            .get()
+            .map(|weak| crate::routes::chat::actions::reviewer(weak.clone(), self.gateway.clone()))
+    }
     pub(crate) fn bind(&self, chat: &Arc<ChatRoutes>) {
         assert!(self.chat.set(Arc::downgrade(chat)).is_ok());
     }

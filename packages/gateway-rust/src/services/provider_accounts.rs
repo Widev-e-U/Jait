@@ -36,6 +36,7 @@ pub struct ProviderAccountRecord {
 }
 #[derive(Clone)]
 pub struct AccountDefinition {
+    pub modes: Vec<String>,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -47,6 +48,7 @@ pub struct AccountDefinition {
 }
 // No Debug or Serialize: environments can contain credentials.
 pub struct AccountLaunch {
+    pub modes: Vec<String>,
     pub account: ProviderAccountRecord,
     pub name: String,
     pub command: String,
@@ -446,6 +448,7 @@ impl ProviderAccountService {
             }
         }
         Ok(Some(AccountLaunch {
+            modes: d.modes,
             account: account.clone(),
             name: format!("{}: {}", d.name, account.label),
             command: d.command,
@@ -2458,6 +2461,7 @@ mod private_storage {
                 db.clone(),
                 ProviderRegistry::default(),
                 vec![AccountDefinition {
+                    modes: vec!["supervised".into()],
                     id: "opencode".into(),
                     name: "OpenCode".into(),
                     description: String::new(),

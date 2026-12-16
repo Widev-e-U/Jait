@@ -721,15 +721,55 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "chat.attachment.list",
             "chat.attachment.read",
             "chat.attachment.save",
+            "chat.control",
+            "codegraph.index",
+            "codegraph.path",
+            "codegraph.prepare_graphrag",
+            "codegraph.query",
+            "codegraph.status",
             "decision.evaluate",
+            "email_accounts",
+            #[cfg(target_os = "linux")]
+            "email_attachment_save",
+            "email_attachments",
+            "email_conversation_draft",
+            "email_delete",
+            "email_draft",
+            #[cfg(target_os = "linux")]
+            "email_draft_attachment_add",
+            "email_draft_attachment_remove",
+            "email_draft_send",
+            "email_draft_update",
+            "email_folder_copy",
+            "email_folder_create",
+            "email_folder_delete",
+            "email_folder_move",
+            "email_folder_rename",
+            "email_folders",
+            "email_list",
+            "email_message_state",
+            "email_message_transfer",
+            "email_message_transfer_many",
+            "email_read",
+            "email_rule_create",
+            "email_rule_delete",
+            "email_rule_update",
+            "email_rules",
+            "email_send",
+            "email_tag",
+            "email_view",
             "file.batch",
             "file.list",
             "file.patch",
             "file.read",
             "file.stat",
             "file.write",
+            #[cfg(target_os = "linux")]
+            "file.write_secret",
             "jait.catalog",
             "jait.link",
+            "mcp.add_server",
+            "mcp.review_tools",
             "messenger.attachment",
             "messenger.connect",
             "messenger.messages",
@@ -737,14 +777,33 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "messenger.rooms",
             "messenger.search",
             "messenger.status",
+            "plan.create",
+            "plan.run.apply",
+            "plan.run.attempts",
+            "plan.run.cancel",
+            "plan.run.cleanup",
+            "plan.run.integration",
+            "plan.run.list",
+            "plan.run.resume",
+            "plan.run.start",
+            "plan.run.status",
+            "plan.template.list",
+            "project.chat.create",
+            #[cfg(unix)]
+            "search",
+            "settings.get",
+            "settings.update",
             "skills.propose",
             "team.chat",
             #[cfg(unix)]
             "terminal.execution",
             "terminal.run",
+            "todo",
             "tools.list",
             "tools.search",
-            "user.notify"
+            "user.notify",
+            "web.fetch",
+            "web.search"
         ],
         "{catalogue}"
     );
@@ -755,6 +814,239 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
                 .is_some_and(|text| !text.is_empty()),
             "{tool}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tool_catalogue_lists_the_runnable_search_and_enforces_scope() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let account = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = account["access_token"].as_str().unwrap();
+    let root = gateway.directory.join("source");
+    std::fs::create_dir_all(root.join("module")).unwrap();
+    let target = root.join("module/one.rs");
+    std::fs::write(&target, "first\nfn marker_only() {}\n").unwrap();
+    std::fs::write(root.join("module/other.rs"), "marker_sibling").unwrap();
+    std::fs::write(root.join("module/.env"), "marker_private").unwrap();
+    std::fs::hard_link(
+        gateway.directory.join("notes.txt"),
+        root.join("module/hard"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(gateway.directory.join("notes.txt"), root.join("module/sym"))
+        .unwrap();
+    let session = client
+        .post(url("sessions"))
+        .bearer_auth(token)
+        .json(&json!({"projectPath":root}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let search = |input: Value| {
+        let request = client
+            .post(url("tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({"tool":"search","sessionId":session["id"],"input":input}));
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let single = search(json!({"path":"module/one.rs","pattern":"marker"})).await;
+    assert_eq!(single["ok"], true, "{single}");
+    assert_eq!(
+        single["data"]["matches"].as_array().unwrap().len(),
+        1,
+        "{single}"
+    );
+    assert_eq!(single["data"]["matches"][0]["line"], 2);
+    assert!(!single.to_string().contains("marker_sibling"));
+    let nested =
+        search(json!({"path":"module","pattern":"marker","includeIgnoredFiles":true})).await;
+    assert_eq!(
+        nested["data"]["matches"].as_array().unwrap().len(),
+        2,
+        "{nested}"
+    );
+    assert!(!nested.to_string().contains("marker_private"));
+    assert!(!nested.to_string().contains("binary-policy-marker"));
+    let files = search(json!({"path":"module","pattern":"one.rs","mode":"files"})).await;
+    assert_eq!(files["data"]["files"], json!([target]), "{files}");
+    for path in ["../notes.txt", "module/sym", "module/.env"] {
+        let refused = search(json!({"path":path,"pattern":"marker"})).await;
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn tool_catalogue_lists_the_runnable_web_calls_but_consent_never_survives_a_key_change() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let account = client
+        .post(url("auth/register"))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = account["access_token"].as_str().unwrap();
+    let session = client
+        .post(url("sessions"))
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let settings = |key: &str| {
+        let request=client.patch(url("auth/settings")).bearer_auth(token)
+            .json(&json!({"api_keys":{"OPENAI_API_KEY":key,"OPENAI_BASE_URL":"https://search.invalid/v1"}}));
+        async move {
+            request.send().await.unwrap().error_for_status().unwrap();
+        }
+    };
+    let tool = |name: &str, input: Value| {
+        let request = client
+            .post(url("tools/execute"))
+            .bearer_auth(token)
+            .json(&json!({"tool":name,"sessionId":session["id"],"input":input}));
+        async move {
+            request
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    for args in [
+        json!({"url":"http://127.0.0.1/"}),
+        json!({"url":"https://name:secret@example.invalid/"}),
+        json!({"url":"https://example.invalid/","headers":{"Authorization":"private"}}),
+    ] {
+        let result = tool("web.fetch", args).await;
+        assert_eq!(result["ok"], false, "{result}");
+        assert!(!result.to_string().contains("secret") && !result.to_string().contains("private"));
+    }
+    settings("fixture-private-one").await;
+    for (name, args, decision) in [
+        (
+            "web.fetch",
+            json!({"url":"https://example.invalid/","method":"GET"}),
+            "reject",
+        ),
+        (
+            "web.search",
+            json!({"query":"fixture phrase","provider":"openai"}),
+            "approve",
+        ),
+    ] {
+        let pending = tokio::spawn(tool(name, args));
+        let req = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let page = client
+                    .get(url("consent/pending"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(req) = page["requests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["sessionId"] == session["id"] && r["toolName"] == name)
+                {
+                    break req.clone();
+                }
+                assert!(!pending.is_finished(), "missing consent for {name}");
+                tokio::time::sleep(Duration::from_millis(32)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(req["individualApproval"], true, "{req}");
+        assert!(!req.to_string().contains("fixture-private"));
+        let consent = format!("consent/{}", req["id"].as_str().unwrap());
+        let denied = client
+            .post(url(&format!("{consent}/approve-all")))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), 409);
+        if name == "web.search" {
+            assert_eq!(req["preview"]["provider"], "openai");
+            assert_eq!(req["preview"]["destination"], "https://search.invalid/v1");
+            settings("fixture-private-two").await;
+        }
+        client
+            .post(url(&format!("{consent}/{decision}")))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let response = pending.await.unwrap();
+        assert_eq!(response["ok"], false, "{response}");
+        assert!(!response.to_string().contains("fixture-private"));
+        if name == "web.search" {
+            assert!(
+                response["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("changed during approval"),
+                "{response}"
+            );
+        }
     }
 }
 
@@ -1394,6 +1686,10 @@ async fn tool_discovery_respects_visibility_over_http_and_mcp() {
     );
 }
 
+#[cfg(unix)]
+#[path = "tools/mcp_settings.rs"]
+mod mcp_settings;
+
 #[tokio::test]
 #[cfg(unix)]
 async fn acp_question_grant_is_bound_to_the_turn_and_session() {
@@ -1564,6 +1860,16 @@ sys.stdin.readline()
     assert_eq!(first["model"], "original-model");
     let refs = first["servers"].as_array().unwrap();
     assert_eq!(refs.len(), 2);
+    if scenario == AcpQuestion::Attached {
+        mcp_settings::check(
+            &client,
+            &gateway.base,
+            token,
+            session["id"].as_str().unwrap(),
+            refs,
+        )
+        .await;
+    }
     let mut callable = None;
     for server in refs {
         assert_eq!(server["type"], "http");

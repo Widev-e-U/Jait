@@ -12,6 +12,7 @@ import '@/index.css'
 setAuthToken('footer-fixture-token')
 
 const mobile = new URLSearchParams(location.search).has('mobile')
+const personal = new URLSearchParams(location.search).has('personal')
 const noop = () => {}
 
 function Harness() {
@@ -25,7 +26,7 @@ function Harness() {
       providerRuntimeMode={mobile ? 'full-access' : undefined} onProviderRuntimeModeChange={noop}
       onVoiceInput={mobile ? noop : undefined} isLoading={mobile} onStop={noop}
       provider={provider} onProviderChange={setProvider} cliModel={model} onCliModelChange={setModel}
-      reasoningEffort={effort} onReasoningEffortChange={setEffort} allowPersonalChatNode={false} /></div>
+      reasoningEffort={effort} onReasoningEffortChange={setEffort} allowPersonalChatNode={personal} onDraftChatNodeChange={personal ? noop : undefined} /></div>
     {mobile ? (
       <DeveloperComposerControlRow compact activeSessionId="fixture" provider={provider} model={model}
         sendTarget="agent" onSendTargetChange={noop} disableSendTargetSelector={false} onToggleDebug={noop}

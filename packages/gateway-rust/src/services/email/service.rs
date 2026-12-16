@@ -1,4 +1,5 @@
 //! Owned account orchestration on the canonical bounded SQLite worker and secret store.
+mod outlook;
 use super::{
     contracts::*,
     gmail::GmailClient,
@@ -97,7 +98,40 @@ fn settings(
     account.signature_enabled = Some(value["signatureEnabled"] != false);
     Ok(account)
 }
-fn get(
+pub(crate) fn list_settings(
+    db: &Connection,
+    s: &UserSecretService,
+    user: Option<&str>,
+) -> Result<Vec<EmailAccount>, Error> {
+    let mut stmt=db.prepare(&format!("SELECT {COLUMNS} FROM email_accounts WHERE user_id IS ? ORDER BY updated_at DESC LIMIT 1001"))?;
+    let rows = stmt
+        .query_map([user.filter(|u| !u.is_empty())], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 1000 {
+        return Err(fail("Email account limit exceeded"));
+    }
+    rows.into_iter().map(|a| settings(db, s, a)).collect()
+}
+
+pub(crate) fn patch_settings(
+    db: &Connection,
+    s: &UserSecretService,
+    user: Option<&str>,
+    id: &str,
+    patch: EmailAccountSettings,
+) -> Result<EmailAccount, Error> {
+    let a = get(db, s, user, id)?.ok_or("Account not found")?;
+    save(db,s,user.map(str::to_owned),SETTINGS,id,"Email signature",json!({"signature":patch.signature.or(a.signature).unwrap_or_default(),"signatureEnabled":patch.signature_enabled.or(a.signature_enabled).unwrap_or(true)}).to_string())?;
+    if let Some(display) = patch.display_name {
+        db.execute(
+            "UPDATE email_accounts SET display_name=? WHERE id=? AND user_id IS ?",
+            params![display, id, user],
+        )?;
+    }
+    get(db, s, user, id)?.ok_or_else(|| fail("Account not found"))
+}
+
+pub(crate) fn get(
     db: &Connection,
     secrets: &UserSecretService,
     user: Option<&str>,
@@ -179,6 +213,46 @@ struct InboxEntry {
     messages: Option<Vec<EmailMessageSummary>>,
 }
 
+/// A single use of an owned, freshly prepared mailbox. The effect permit
+/// covers provider I/O through completion. Credentials never enter the tool layer.
+pub(crate) struct MailboxWrite<'a> {
+    service: &'a EmailService,
+    account: EmailAccount,
+    client: Client,
+    token: String,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl MailboxWrite<'_> {
+    pub(crate) async fn send(self, input: SendMessageInput) -> Result<SentMessage, Error> {
+        let input = EmailService::with_signature(&self.account, input);
+        Ok(self.client.send_message(&self.token, input).await?)
+    }
+    pub(crate) async fn draft(self, input: SendMessageInput) -> Result<Value, Error> {
+        let input = EmailService::with_signature(&self.account, input);
+        let saved = self.client.create_draft(&self.token, input).await?;
+        let mut result = serde_json::to_value(saved)?;
+        result["accountId"] = json!(self.account.id);
+        Ok(result)
+    }
+    pub(crate) async fn tag(
+        self,
+        id: &str,
+        add: Vec<String>,
+        remove: Vec<String>,
+    ) -> Result<(), Error> {
+        self.client
+            .tag_message(&self.token, id, add, remove)
+            .await?;
+        self.service.invalidate_inbox(&self.account.id);
+        Ok(())
+    }
+    pub(crate) async fn delete(self, id: &str) -> Result<(), Error> {
+        self.client.delete_message(&self.token, id).await?;
+        self.service.invalidate_inbox(&self.account.id);
+        Ok(())
+    }
+}
 pub struct EmailService {
     db: DatabaseWorker,
     secrets: UserSecretService,
@@ -187,7 +261,9 @@ pub struct EmailService {
     env: CredentialsSource,
     pending: Mutex<HashMap<String, Pending>>,
     gmail: Client,
-    outlook: Client,
+    outlook: Arc<OutlookClient>,
+    #[cfg(target_os = "linux")]
+    attachments: Option<super::outlook::attachments::Transfers>,
     host: Arc<dyn MailProtocolHost>,
     resolver: ImageResolver,
     loopback_test_host: Option<String>,
@@ -228,6 +304,8 @@ impl EmailService {
             secrets,
             gmail: Arc::new(GmailClient::new(http.clone())),
             outlook: Arc::new(OutlookClient::new(http.clone())),
+            #[cfg(target_os = "linux")]
+            attachments: None,
             http,
             clock,
             env,
@@ -415,9 +493,9 @@ impl EmailService {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("OAuth response missing access token")?;
-        let client = match pending.provider {
-            OAuthEmailProvider::Gmail => &self.gmail,
-            OAuthEmailProvider::Outlook => &self.outlook,
+        let client: &(dyn MailboxClient<Error = String> + Send + Sync) = match pending.provider {
+            OAuthEmailProvider::Gmail => self.gmail.as_ref(),
+            OAuthEmailProvider::Outlook => self.outlook.as_ref(),
         };
         let email = client.get_profile_email(access).await?;
         if email.is_empty() {
@@ -451,11 +529,8 @@ impl EmailService {
     }
     pub async fn list_accounts(&self, user: Option<&str>) -> Result<Vec<EmailAccount>, Error> {
         let user = user.map(String::from);
-        self.sql(move|db,s|{
-        let mut stmt=db.prepare(&format!("SELECT {COLUMNS} FROM email_accounts WHERE user_id IS ? ORDER BY updated_at DESC LIMIT 1001"))?;
-        let rows=stmt.query_map([user.as_deref().filter(|u|!u.is_empty())],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if rows.len()>1000{return Err(fail("Email account limit exceeded"));}rows.into_iter().map(|a|settings(db,s,a)).collect()
-    }).await
+        self.sql(move |db, s| list_settings(db, s, user.as_deref()))
+            .await
     }
     pub async fn get_account(
         &self,
@@ -572,12 +647,13 @@ impl EmailService {
         let patch = super::connection::account_settings(input)?;
         let user = user.map(String::from);
         let id = id.to_string();
-        self.sql(move|db,s|{
-        let tx=db.unchecked_transaction()?;let a=get(&tx,s,user.as_deref(),&id)?.ok_or("Account not found")?;
-        save(&tx,s,user.clone(),SETTINGS,&id,"Email signature",json!({"signature":patch.signature.or(a.signature).unwrap_or_default(),"signatureEnabled":patch.signature_enabled.or(a.signature_enabled).unwrap_or(true)}).to_string())?;
-        if let Some(display)=patch.display_name{tx.execute("UPDATE email_accounts SET display_name=? WHERE id=? AND user_id IS ?",params![display,id,user])?;}
-        let a=get(&tx,s,user.as_deref(),&id)?.ok_or("Account not found")?;tx.commit()?;Ok(a)
-    }).await
+        self.sql(move |db, s| {
+            let tx = db.unchecked_transaction()?;
+            let a = patch_settings(&tx, s, user.as_deref(), &id, patch)?;
+            tx.commit()?;
+            Ok(a)
+        })
+        .await
     }
     async fn mailbox(&self, a: &EmailAccount) -> Result<(Client, String), Error> {
         let _refresh_guard = if a.provider != EmailProvider::Imap {
@@ -683,8 +759,12 @@ impl EmailService {
     ) -> Result<(Client, String), Error> {
         let (client, token) = self.mailbox(account).await?;
         // Recheck ownership after asynchronous token/protocol preparation, at the effect boundary.
-        if self.get_account(user, &account.id).await?.is_none() {
-            return Err(fail("Account not found"));
+        let current = self
+            .get_account(user, &account.id)
+            .await?
+            .ok_or_else(|| fail("Account not found"))?;
+        if &current != account {
+            return Err(fail("Mailbox changed while connecting. Try again."));
         }
         Ok((client, token))
     }
@@ -792,14 +872,52 @@ impl EmailService {
         let (_, c, t, _permit) = self.effect(user, account).await?;
         Ok(c.get_message(&t, id).await?)
     }
+    pub(crate) async fn write_target(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        expected: Option<&EmailAccount>,
+    ) -> Result<MailboxWrite<'_>, Error> {
+        let permit = self.operation_permit()?;
+        let account = self.resolve_account(user, id).await?;
+        if expected.is_some_and(|approved| approved != &account) {
+            return Err(fail(
+                "The mailbox changed during approval. Review the current account and try again.",
+            ));
+        }
+        let (client, token) = self.prepare_mailbox(user, &account).await?;
+        Ok(MailboxWrite {
+            service: self,
+            account,
+            client,
+            token,
+            _permit: permit,
+        })
+    }
     pub async fn send_message(
         &self,
         user: Option<&str>,
         id: Option<&str>,
         input: Value,
     ) -> Result<SentMessage, Error> {
-        let mut input = super::connection::send_email(input)?;
-        let (a, c, t, _permit) = self.effect(user, id).await?;
+        let input = super::connection::send_email(input)?;
+        self.write_target(user, id, None).await?.send(input).await
+    }
+
+    pub async fn create_draft(
+        &self,
+        user: Option<&str>,
+        id: Option<&str>,
+        input: Value,
+    ) -> Result<Value, Error> {
+        let input = super::connection::draft_email(input)?;
+        self.write_target(user, id, None).await?.draft(input).await
+    }
+
+    pub(crate) fn with_signature(
+        a: &EmailAccount,
+        mut input: SendMessageInput,
+    ) -> SendMessageInput {
         if input.include_signature != Some(false)
             && a.signature_enabled != Some(false)
             && let Some(signature) = a
@@ -824,7 +942,7 @@ impl EmailService {
                 input.body.push_str(signature);
             }
         }
-        Ok(c.send_message(&t, input).await?)
+        input
     }
     pub async fn tag_message(
         &self,
@@ -834,10 +952,10 @@ impl EmailService {
         add: Vec<String>,
         remove: Vec<String>,
     ) -> Result<(), Error> {
-        let (account, client, token, _permit) = self.effect(user, account).await?;
-        client.tag_message(&token, id, add, remove).await?;
-        self.invalidate_inbox(&account.id);
-        Ok(())
+        self.write_target(user, account, None)
+            .await?
+            .tag(id, add, remove)
+            .await
     }
     pub async fn delete_message(
         &self,
@@ -845,10 +963,10 @@ impl EmailService {
         account: Option<&str>,
         id: &str,
     ) -> Result<(), Error> {
-        let (account, client, token, _permit) = self.effect(user, account).await?;
-        client.delete_message(&token, id).await?;
-        self.invalidate_inbox(&account.id);
-        Ok(())
+        self.write_target(user, account, None)
+            .await?
+            .delete(id)
+            .await
     }
     pub async fn list_folders(
         &self,

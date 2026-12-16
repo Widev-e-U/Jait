@@ -1,14 +1,15 @@
-//! Supervised dispatch for saved Jait tasks that have no workspace or tools.
+//! Supervised dispatch for saved workflow tasks and verification gates.
+mod agent;
 use super::{
-    jait_llm::{JaitLlmConfig, ResolveJaitLlmOptions, resolve_jait_llm_config},
-    jait_models::JaitBackend,
-    plan_runs::{PlanRunStore, TextAttempt, TextOutcome, VerificationCheck, normalize_gate_path},
+    plan_runs::{
+        NativeWorker, PlanRunStore, TextAttempt, TextOutcome, VerificationCheck,
+        normalize_gate_path,
+    },
     users::UserService,
 };
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
     execution::process_runner::ProcessCancellation,
-    providers::openai_stream::{EventSink, OpenAiHttp},
     routes::providers::redact_text,
     runtime::chat_tools,
     security::{
@@ -29,8 +30,7 @@ use std::{
 use tokio::{sync::Notify, task::JoinHandle};
 
 const GLOBAL_WORKERS: usize = 4;
-// The text queue uses one configured Jait provider per owner.
-const OWNER_PROVIDER_WORKERS: i64 = 2;
+const QUOTA_RETRY: Duration = Duration::from_secs(60);
 
 const WORKER_FAILED: &str =
     "executor failed: the configured Jait model did not complete the task; outcome unknown";
@@ -38,6 +38,7 @@ const WORKER_STOPPED: &str = "attempt halted; outcome unknown";
 const WORKER_TIMED_OUT: &str = "attempt timed out; outcome unknown";
 
 struct ActiveAttempt {
+    provider_key: String,
     owner: String,
     run: String,
     stopped: ProcessCancellation,
@@ -50,6 +51,9 @@ pub struct PlanWorker {
     database: DatabaseWorker,
     events: PlanRunEvents,
     consent: ConsentManager,
+    integration: crate::runtime::plan_integration::PlanIntegration,
+    query_tools: crate::runtime::query_tools::QueryTools,
+    pub(crate) providers: crate::providers::registry::ProviderRegistry,
     ready: Arc<Notify>,
     active: Arc<Mutex<HashMap<String, ActiveAttempt>>>,
     stop: ProcessCancellation,
@@ -60,11 +64,17 @@ impl PlanWorker {
         database: DatabaseWorker,
         events: PlanRunEvents,
         consent: ConsentManager,
+        integration: crate::runtime::plan_integration::PlanIntegration,
+        query_tools: crate::runtime::query_tools::QueryTools,
+        providers: crate::providers::registry::ProviderRegistry,
     ) -> Self {
         Self {
             database,
             events,
             consent,
+            integration,
+            query_tools,
+            providers,
             ready: Arc::new(Notify::new()),
             active: Arc::new(Mutex::new(HashMap::new())),
             stop: ProcessCancellation::default(),
@@ -77,6 +87,14 @@ impl PlanWorker {
 
     pub fn wake(&self) {
         self.ready.notify_one();
+    }
+
+    pub(crate) fn has_active_attempt(&self, owner: &str, run: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .any(|a| a.owner == owner && a.run == run)
     }
 
     pub fn cancel_run(&self, owner: &str, run: &str) {
@@ -114,14 +132,15 @@ impl PlanWorker {
             let mut work = FuturesUnordered::new();
             while worker.accepting() {
                 let mut retry = false;
+                let mut quota_wait = false;
                 if work.len() < GLOBAL_WORKERS {
                     match worker.claim().await {
-                        Ok(Some(attempt)) => {
+                        Ok((Some(attempt), _)) => {
                             let cancelled = worker.register_attempt(&attempt);
                             work.push(worker.run_attempt(Arc::new(attempt), cancelled));
                             continue;
                         }
-                        Ok(None) => {}
+                        Ok((None, waiting)) => quota_wait = waiting,
                         Err(_) => {
                             eprintln!("Plan worker could not claim a database checkpoint");
                             retry = true;
@@ -133,6 +152,7 @@ impl PlanWorker {
                     _ = worker.ready.notified(), if !retry => {},
                     _ = work.next(), if !work.is_empty() => {},
                     _ = tokio::time::sleep(Duration::from_secs(1)), if retry => {},
+                    _ = tokio::time::sleep(QUOTA_RETRY), if quota_wait => {},
                 }
             }
             while work.next().await.is_some() {}
@@ -140,32 +160,26 @@ impl PlanWorker {
         PlanWorkerTask { worker: self, task }
     }
 
-    async fn claim(&self) -> Result<Option<TextAttempt>, DatabaseError> {
-        let active_owners = {
-            let active = self
-                .active
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            json!(
-                active
-                    .values()
-                    .map(|attempt| &attempt.owner)
-                    .collect::<Vec<_>>()
-            )
-            .to_string()
-        };
+    async fn claim(&self) -> Result<(Option<TextAttempt>, bool), DatabaseError> {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .values()
+            .map(|a| (a.owner.clone(), a.provider_key.clone()))
+            .collect();
         let worker = self.clone();
         self.database
             .run(move |db| {
                 if !worker.accepting() {
-                    return Ok(None);
+                    return Ok((None, false));
                 }
-                let attempt =
-                    PlanRunStore(db).claim_text_attempt(&active_owners, OWNER_PROVIDER_WORKERS)?;
+                let mut budget = super::plan_runs::quota::DispatchBudget::new(active);
+                let attempt = PlanRunStore(db).claim_text_attempt(&mut budget)?;
                 if let Some(attempt) = &attempt {
                     (worker.events)(&attempt.owner, &attempt.run, attempt.plan_id.as_deref());
                 }
-                Ok(attempt)
+                Ok((attempt, budget.waiting))
             })
             .await
     }
@@ -179,6 +193,7 @@ impl PlanWorker {
         active.insert(
             attempt.id.clone(),
             ActiveAttempt {
+                provider_key: attempt.provider_key.clone(),
                 owner: attempt.owner.clone(),
                 run: attempt.run.clone(),
                 stopped: cancelled.clone(),
@@ -191,7 +206,11 @@ impl PlanWorker {
     }
 
     async fn run_attempt(&self, attempt: Arc<TextAttempt>, cancelled: ProcessCancellation) {
-        let outcome = self.execute(attempt.clone(), &cancelled).await;
+        let mut attempt = attempt;
+        let outcome = match self.prepare_workspace(&mut attempt, &cancelled).await {
+            Ok(()) => self.execute(attempt.clone(), &cancelled).await,
+            Err(reason) => TextOutcome::Interrupted(reason),
+        };
         let events = self.events.clone();
         let attempt_id = attempt.id.clone();
         let saved = self
@@ -217,102 +236,191 @@ impl PlanWorker {
         }
     }
 
+    async fn prepare_workspace(
+        &self,
+        attempt: &mut Arc<TextAttempt>,
+        cancel: &ProcessCancellation,
+    ) -> Result<(), &'static str> {
+        if !attempt.task.worktree {
+            return Ok(());
+        }
+        let bound = attempt.clone();
+        let path = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&bound)?))
+            .await
+            .map_err(|_| WORKER_FAILED)?
+            .ok_or(WORKER_STOPPED)?;
+        let workspace = self
+            .integration
+            .prepare(
+                path,
+                &attempt.run,
+                &attempt.task.id,
+                attempt
+                    .task
+                    .claims
+                    .has_writes()
+                    .then(|| attempt.task.claims.clone()),
+                cancel.clone(),
+            )
+            .await?;
+        let path = workspace.path.clone();
+        let bound = attempt.clone();
+        let recorded = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).record_workspace(&bound, &path)?))
+            .await
+            .map_err(|_| WORKER_FAILED)?;
+        if !recorded || cancel.is_cancelled() {
+            return Err(WORKER_STOPPED);
+        }
+        Arc::get_mut(attempt).ok_or(WORKER_STOPPED)?.workspace = Some(workspace);
+        Ok(())
+    }
+
     async fn execute(
         &self,
         attempt: Arc<TextAttempt>,
         cancelled: &ProcessCancellation,
     ) -> TextOutcome {
-        // Recheck durable control after publishing the active cancellation handle.
-        // This covers a cancel or halt between claiming and publishing that handle.
         let owned = attempt.clone();
-        let configured = self
+        let admitted = self
             .database
-            .run(move |db| {
-                if !PlanRunStore(db).text_attempt_admitted(&owned)? {
-                    return Ok(None);
-                }
-                Ok(Some(UserService::new(db).get_settings(&owned.owner)?))
-            })
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_admitted(&owned)?))
             .await;
-        let settings = match configured {
-            Ok(Some(settings)) if !cancelled.is_cancelled() => settings,
-            Ok(_) => return TextOutcome::Interrupted(WORKER_STOPPED),
-            Err(_) => return TextOutcome::Interrupted(WORKER_FAILED),
-        };
-        if settings.chat_provider != "jait"
-            || settings
-                .api_keys
-                .get("JAIT_CHAT_PROVIDER")
-                .is_some_and(|provider| provider == "acp")
-        {
+        if !matches!(admitted, Ok(true)) || cancelled.is_cancelled() {
+            return TextOutcome::Interrupted(WORKER_STOPPED);
+        }
+        if !attempt.task.supported_by_queue() {
             return TextOutcome::Interrupted(WORKER_FAILED);
         }
-        let api_keys = settings.api_keys.into_iter().collect();
-        let Ok(model) = resolve_jait_llm_config(ResolveJaitLlmOptions {
-            config: &JaitLlmConfig::from_environment(),
-            api_keys: &api_keys,
-            requested_model: settings.selected_model.as_deref(),
-            jait_backend: JaitBackend::parse(&settings.jait_backend),
-            strict_model: true,
-        }) else {
-            return TextOutcome::Interrupted(WORKER_FAILED);
-        };
-        let session = format!("workflow:{}", attempt.run);
-        let Ok(http) =
-            OpenAiHttp::configured(&model.openai_base_url, &model.openai_api_key, &session)
-        else {
-            return TextOutcome::Interrupted(WORKER_FAILED);
-        };
-        let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
-        let body = json!({
-            "model":model.openai_model, "stream":true, "max_tokens":4096,
-            "messages":[
-                {"role":"system", "content":"Complete the approved text-only workflow task. You have no workspace or tools. Return one JSON object with taskId, attemptId, status (completed, failed, or blocked), summary, empty changedFiles and artifacts arrays, optional followUps, and an error only when failed or blocked."},
-                {"role":"user", "content":json!({"taskId":attempt.task.id,"attemptId":attempt.id,"title":attempt.task.title,"description":attempt.task.description}).to_string()},
-            ],
-        });
-        let response = tokio::time::timeout(
-            Duration::from_secs(attempt.task.timeout_seconds),
-            http.stream(body, cancelled, sink),
-        )
-        .await;
-        match response {
-            Ok(Ok(result))
-                if !result.interrupted
-                    && result.tool_calls.is_empty()
-                    && result.finish_reason.as_deref() == Some("stop") =>
-            {
-                let parsed = report(&attempt, &result.content_text, &model.openai_api_key);
-                match parsed {
-                    TextOutcome::Passed { report, .. } => {
-                        self.run_verification_gates(
-                            attempt,
-                            report,
-                            cancelled,
-                            &model.openai_api_key,
-                        )
-                        .await
-                    }
-                    other => other,
-                }
+        let worker = attempt.task.worker.selection();
+        if matches!(worker, NativeWorker::None) {
+            if attempt.task.verification.is_empty() || !attempt.task.claims.writes.is_empty() {
+                return TextOutcome::Interrupted(WORKER_FAILED);
             }
-            Ok(_) => TextOutcome::Interrupted(WORKER_FAILED),
-            Err(_) => TextOutcome::Interrupted(WORKER_TIMED_OUT),
+            let report = json!({"taskId":attempt.task.id,"attemptId":attempt.id,"status":"completed",
+                "summary":"Check-only task. No agent ran. The verification results determine the outcome.",
+                "changedFiles":[],"artifacts":[],"followUps":[]});
+            return self
+                .run_verification_gates(attempt, report, cancelled, "")
+                .await;
+        };
+        let result = match worker {
+            NativeWorker::Jait { model, backend } => {
+                self.turn(
+                    attempt.clone(),
+                    agent::Role::Worker {
+                        requested: model.as_deref(),
+                        backend: *backend,
+                    },
+                    cancelled,
+                )
+                .await
+            }
+            NativeWorker::Acp { provider_id, model } => {
+                self.acp_turn(attempt.clone(), provider_id, model.clone(), cancelled)
+                    .await
+            }
+            _ => Err(WORKER_FAILED),
+        };
+        let (text, key) = match result {
+            Ok(result) => result,
+            Err(reason) => return TextOutcome::Interrupted(reason),
+        };
+        match report(&attempt, &text, &key) {
+            TextOutcome::Passed { report, .. } => {
+                self.run_verification_gates(attempt, report, cancelled, &key)
+                    .await
+            }
+            other => other,
         }
     }
 
     async fn run_verification_gates(
         &self,
-        attempt: Arc<TextAttempt>,
+        mut attempt: Arc<TextAttempt>,
         report: Value,
         cancelled: &ProcessCancellation,
         api_key: &str,
     ) -> TextOutcome {
         let mut results = Vec::with_capacity(attempt.task.verification.len());
         let mut failed_required = Vec::new();
-        for gate in &attempt.task.verification {
+        let mut snapshot = None;
+        let reported: Vec<String> = report["changedFiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(str::to_owned))
+            .collect();
+        let mut verifying = None;
+        if let Some(workspace) = attempt.workspace.as_ref().filter(|w| w.writing).cloned() {
+            let owned = attempt.clone();
+            let root = self
+                .database
+                .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&owned)?))
+                .await;
+            if !matches!(root,Ok(Some(path)) if path==workspace.path) || cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            let lease = match self
+                .integration
+                .before_checks(
+                    workspace,
+                    attempt.task.claims.clone(),
+                    reported.clone(),
+                    cancelled.clone(),
+                )
+                .await
+            {
+                Ok(lease) => lease,
+                Err(reason) => return TextOutcome::Interrupted(reason),
+            };
+            // All gates, including the reviewer, now see the combined tree.
+            Arc::make_mut(&mut attempt).workspace = Some(lease.workspace.clone());
+            let result = lease
+                .workspace
+                .snapshot(attempt.task.claims.clone(), reported.clone())
+                .await;
+            let detail = match result.as_ref() {
+                Ok(scope) => format!(
+                    "{} changed files in scope. Deleted files: {}",
+                    scope.changed.len(),
+                    scope.deleted.join(", ")
+                ),
+                Err(reason) => reason.to_string(),
+            };
+            results.push(json!({"gateId":"system:scope","label":"Changes stay within declared writes","required":true,"passed":result.is_ok(),"detail":clean(&detail,2000,api_key)}));
+            match result {
+                Err(reason) => {
+                    return TextOutcome::Failed {
+                        error: reason.into(),
+                        report: Some(report),
+                        verification: Some(results),
+                        retryable: false,
+                    };
+                }
+                Ok(scope) => {
+                    snapshot = Some(scope);
+                    verifying = Some(lease);
+                }
+            }
+        }
+        // Required deterministic failures avoid spending any reviewer tokens.
+        let mut gates = attempt.task.verification.iter().collect::<Vec<_>>();
+        gates.sort_by_key(|gate| matches!(gate.check, VerificationCheck::Review { .. }));
+        let mut deterministic_failed = false;
+        for gate in gates {
             if cancelled.is_cancelled() {
                 return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            if let Some(workspace) = &attempt.workspace
+                && !workspace.current().await
+            {
+                return TextOutcome::Interrupted(
+                    "The workflow branch changed during verification.",
+                );
             }
             let result = match &gate.check {
                 VerificationCheck::Command {
@@ -326,6 +434,24 @@ impl PlanWorker {
                         cancelled,
                     )
                     .await
+                }
+                VerificationCheck::Review { .. } if deterministic_failed => {
+                    Err("not run: a required deterministic gate failed first".into())
+                }
+                VerificationCheck::Review { review } => {
+                    let role = agent::Role::Reviewer {
+                        check: review,
+                        report: &report,
+                    };
+                    match self.turn(attempt.clone(), role, cancelled).await {
+                        Ok((text, key)) => Ok(agent::verdict(&text, &key)),
+                        Err(WORKER_STOPPED) => return TextOutcome::Interrupted(WORKER_STOPPED),
+                        Err(_) => Err("reviewer could not finish".into()),
+                    }
+                }
+                VerificationCheck::File { file_check } => {
+                    self.run_file_check(attempt.clone(), file_check.clone(), cancelled)
+                        .await
                 }
                 VerificationCheck::Artifact { artifact_path } => {
                     self.run_verification_artifact(attempt.clone(), artifact_path)
@@ -365,6 +491,9 @@ impl PlanWorker {
                     "detail": detail,
                 }));
                 if gate.required && !passed {
+                    if !matches!(gate.check, VerificationCheck::Review { .. }) {
+                        deterministic_failed = true;
+                    }
                     failed_required.push(gate.label.as_str());
                 }
             } else if let VerificationCheck::Command { command, .. } = &gate.check {
@@ -393,10 +522,54 @@ impl PlanWorker {
                 retryable: true,
             };
         }
+        if let (Some(lease), Some(snapshot)) = (verifying, snapshot) {
+            let workspace = &lease.workspace;
+            let owned = attempt.clone();
+            let root = self
+                .database
+                .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&owned)?))
+                .await;
+            if !matches!(root,Ok(Some(path)) if path==workspace.path) || cancelled.is_cancelled() {
+                return TextOutcome::Interrupted(WORKER_STOPPED);
+            }
+            match self.integration.integrate(lease,attempt.task.claims.clone(),reported,snapshot,cancelled.clone()).await{
+                Ok(head)=>results.push(json!({"gateId":"system:integration","label":"Merged into the review branch","required":true,"passed":true,"detail":format!("integration head {head}")})),
+                Err(reason)=>return TextOutcome::Interrupted(reason)
+            }
+        }
         TextOutcome::Passed {
             report,
             verification: results,
         }
+    }
+
+    async fn run_file_check(
+        &self,
+        attempt: Arc<TextAttempt>,
+        check: super::plan_file_checks::FileCheck,
+        cancelled: &ProcessCancellation,
+    ) -> Result<ToolResult, String> {
+        let admitted = attempt.clone();
+        let root = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&admitted)?))
+            .await
+            .map_err(|_| "could not check repository ownership")?
+            .ok_or("an owned gateway-local repository is required")?;
+        let expected = root.clone();
+        let result = tokio::select! {biased;
+            ()=cancelled.wait_cancelled()=>return Err("verification cancelled".into()),
+            result=tokio::task::spawn_blocking(move||check.run(&root))=>result.map_err(|_|"verification did not finish")?,
+        };
+        let current = self
+            .database
+            .run(move |db| Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?))
+            .await
+            .map_err(|_| "could not recheck repository ownership")?;
+        if current.as_ref() != Some(&expected) {
+            return Err("verification attempt or repository changed".into());
+        }
+        result
     }
 
     async fn run_verification_artifact(
@@ -474,6 +647,14 @@ impl PlanWorker {
                 let database = database.clone();
                 let attempt = authority_attempt.clone();
                 Box::pin(async move {
+                    if let Some(workspace) = &attempt.workspace
+                        && !workspace.current().await
+                    {
+                        return Err(
+                            "The workflow branch changed while waiting for command approval."
+                                .into(),
+                        );
+                    }
                     let root = database
                         .run(move |db| {
                             Ok(PlanRunStore(db).text_attempt_verification_root(&attempt)?)
@@ -516,15 +697,22 @@ impl PlanWorker {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReportArtifact {
+    path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModelReport {
     task_id: String,
     attempt_id: String,
     status: String,
     summary: String,
     #[serde(default)]
-    changed_files: [Value; 0],
+    changed_files: Vec<String>,
     #[serde(default)]
-    artifacts: [Value; 0],
+    artifacts: Vec<ReportArtifact>,
     #[serde(default)]
     follow_ups: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -551,7 +739,7 @@ fn clean(value: &str, maximum: usize, key: &str) -> String {
 
 fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
     let rejected = || TextOutcome::Failed {
-        error: "invalid agent report: expected a text-only report for this attempt".into(),
+        error: "invalid agent report: expected a bounded report for this task and attempt".into(),
         report: None,
         verification: None,
         retryable: true,
@@ -573,6 +761,43 @@ fn report(attempt: &TextAttempt, text: &str, key: &str) -> TextOutcome {
         || report.follow_ups.len() > 20
     {
         return rejected();
+    }
+    if report.changed_files.len() > 500 || report.artifacts.len() > 50 {
+        return rejected();
+    }
+    let writable = attempt
+        .workspace
+        .as_ref()
+        .is_some_and(|workspace| workspace.writing);
+    if !writable && !report.changed_files.is_empty() {
+        return rejected();
+    }
+    let normalized = |path: &str| {
+        super::plan_runs::workflow_path(path).filter(|s| s != "." && clean(s, 240, key) == *s)
+    };
+    let mut changes = Vec::new();
+    for file in report.changed_files {
+        let Some(path) = normalized(&file) else {
+            return rejected();
+        };
+        if !attempt.task.claims.permits_write(&path) {
+            return rejected();
+        }
+        if !changes.contains(&path) {
+            changes.push(path);
+        }
+    }
+    report.changed_files = changes;
+    for artifact in &mut report.artifacts {
+        let Some(path) = normalized(&artifact.path) else {
+            return rejected();
+        };
+        artifact.path = path;
+        artifact.kind = artifact
+            .kind
+            .take()
+            .map(|kind| clean(&kind, 64, key))
+            .filter(|kind| !kind.is_empty());
     }
     report.summary = clean(&report.summary, 4000, key);
     if report.summary.is_empty() {

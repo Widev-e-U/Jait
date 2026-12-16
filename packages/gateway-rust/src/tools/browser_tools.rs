@@ -501,7 +501,10 @@ async fn execute_reqwest(request: HttpRequest) -> Result<HttpResponse, String> {
     drain(response, request.max_bytes).await
 }
 
-async fn drain(mut response: reqwest::Response, max_bytes: usize) -> Result<HttpResponse, String> {
+pub(crate) async fn drain(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<HttpResponse, String> {
     let status = response.status().as_u16();
     let content_type = response
         .headers()
@@ -1257,14 +1260,18 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation =
-            match validate_tool_input(definition("web.fetch").expect("fetch schema"), &mut typed) {
+        {
+            let mut typed = ToolInput::new(input);
+            let validation = match validate_tool_input(
+                definition("web.fetch").expect("fetch schema"),
+                &mut typed,
+            ) {
                 Ok(result) => result,
                 Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
             };
-        if !validation.valid {
-            return Ok(validation_failure("web.fetch", &validation.errors));
+            if !validation.valid {
+                return Ok(validation_failure("web.fetch", &validation.errors));
+            }
         }
         if let Some(denial) = permission_denied("web.fetch", ctx) {
             return Ok(fail(denial));
@@ -1417,15 +1424,18 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
-        let mut typed = ToolInput::new(input);
-        let validation =
-            match validate_tool_input(definition("web.search").expect("search schema"), &mut typed)
-            {
+        {
+            let mut typed = ToolInput::new(input);
+            let validation = match validate_tool_input(
+                definition("web.search").expect("search schema"),
+                &mut typed,
+            ) {
                 Ok(result) => result,
                 Err(err) => return Ok(fail(format!("Invalid input: {}", err.name))),
             };
-        if !validation.valid {
-            return Ok(validation_failure("web.search", &validation.errors));
+            if !validation.valid {
+                return Ok(validation_failure("web.search", &validation.errors));
+            }
         }
         if let Some(denial) = permission_denied("web.search", ctx) {
             return Ok(fail(denial));

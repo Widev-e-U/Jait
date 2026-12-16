@@ -211,8 +211,25 @@ impl SessionTurnManager {
                 user,
                 request.context,
                 request.sink,
-                skill_card,
-                steering,
+                super::chat_turn::TurnInputs {
+                    skill_card,
+                    steering,
+                    todos: events
+                        .iter()
+                        .rev()
+                        .find_map(|event| match event {
+                            TurnEvent::Tool { name, result, .. } if name == "todo" && result.ok => {
+                                result
+                                    .data
+                                    .as_ref()?
+                                    .get("items")?
+                                    .as_array()
+                                    .map(Vec::as_slice)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_default(),
+                },
             )
             .await
             .map_err(SessionTurnError::Turn)

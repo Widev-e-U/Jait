@@ -268,6 +268,9 @@ pub struct SqliteTurnStore {
     database_owner: Option<Arc<dyn Send + Sync>>,
     client_message_id: Option<String>,
     display_segments: Option<String>,
+    persona: crate::routes::chat::persona::Choice,
+    attached_skills: bool,
+    submission: Option<crate::routes::chat::actions::Submission>,
     thread_activity: Option<ThreadActivity>,
     project_activity: Option<crate::services::projects::ProjectActivitySink>,
 }
@@ -286,9 +289,30 @@ impl SqliteTurnStore {
             database_owner: None,
             client_message_id: None,
             display_segments: None,
+            persona: Default::default(),
+            attached_skills: false,
+            submission: None,
             thread_activity: None,
             project_activity: None,
         })
+    }
+
+    pub(crate) fn with_persona(mut self, persona: crate::routes::chat::persona::Choice) -> Self {
+        self.persona = persona;
+        self
+    }
+
+    pub(crate) fn with_submission(
+        mut self,
+        submission: Option<crate::routes::chat::actions::Submission>,
+    ) -> Self {
+        self.submission = submission;
+        self
+    }
+
+    pub(crate) fn with_skill_context(mut self) -> Self {
+        self.attached_skills = true;
+        self
     }
 
     /// Persist this ID as the user message ID of the turn's request. Callers validate the format.
@@ -662,16 +686,19 @@ impl SqliteTurnStore {
 
     async fn append_event(&self, event: TurnEvent) -> Result<(), String> {
         let start = match &event {
-            TurnEvent::User { content } => Some(
-                serde_json::to_string(&json!({"type":"request","content":content}))
-                    .map_err(|_| "Stream event could not be encoded")?,
-            ),
+            TurnEvent::User { content } => Some(json!({"type":"request","content":content})),
             // Preserve the turn boundary and reconnect cursor without exposing model-only text.
             TurnEvent::SyntheticUser { notice, .. } => {
-                Some(synthetic_request_frame(notice.as_deref()).to_string())
+                Some(synthetic_request_frame(notice.as_deref()))
             }
             _ => None,
-        };
+        }
+        .map(|mut frame| {
+            if let Some(persona) = self.persona.snapshot() {
+                frame["persona"] = persona.clone();
+            }
+            frame.to_string()
+        });
         let steering = match &event {
             TurnEvent::Steering { receipt, .. } => Some(receipt.to_string()),
             _ => None,
@@ -683,8 +710,14 @@ impl SqliteTurnStore {
         {
             return Err("Stream event exceeds persistence limit".into());
         }
-        let payload =
-            encode_event_envelope(&event).map_err(|_| "Turn event could not be encoded")?;
+        let submission = start.as_ref().and(self.submission.clone());
+        let persona = start.as_ref().map(|_| self.persona.clone());
+        let attached_skills = self.attached_skills;
+        let payload = if let Some(public) = persona.as_ref().and_then(|p| p.snapshot()) {
+            json!({"version":1,"event":event,"persona":public}).to_string()
+        } else {
+            encode_event_envelope(&event).map_err(|_| "Turn event could not be encoded")?
+        };
         if payload.len() > MAX_EVENT_BYTES {
             return Err("Turn event exceeds persistence limit".into());
         }
@@ -713,6 +746,12 @@ impl SqliteTurnStore {
             let tx = db.unchecked_transaction()?;
             require_owner(&tx, &owner, &session)?;
             require_native_history(&tx, &session)?;
+            if submission.as_ref().is_some_and(|guard|!guard.current(&tx,&owner,&session)) {
+                return Err("Chat changed before submission".into());
+            }
+            if let Some(profile)=persona && !profile.bind(&tx,&owner,&session,attached_skills)? {
+                return Err("Chat profile changed before admission".into());
+            }
             if start.is_none() && let Some(ref turn_id) = turn_id {
                 ensure_lifecycle_schema(&tx)?;
                 let active: bool = tx.query_row(
@@ -765,6 +804,7 @@ impl SqliteTurnStore {
             tx.execute("UPDATE sessions SET last_active_at=? WHERE id=? AND user_id=?", params![now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),session,owner])?;
             super::chat_projection::project_log(&tx,&session)?;
             tx.commit()?;
+            if let Some(guard)=submission {guard.confirm_commit();}
             if let Some(sink) = project_activity.as_ref() {
                 record_project_activity(db, &owner, &session, sink);
             }
@@ -854,6 +894,7 @@ impl TurnPersistence for SqliteTurnStore {
 // Runtime-private metadata: no production schema version is claimed by this opt-in runtime.
 fn ensure_lifecycle_schema(db: &rusqlite::Connection) -> Result<(), crate::routes::auth::Error> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS rust_chat_turns (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, owner_id TEXT NOT NULL, state TEXT NOT NULL, request_log_id INTEGER NOT NULL, terminal_log_id INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS rust_chat_turns_active ON rust_chat_turns(session_id) WHERE state='started';
+        CREATE INDEX IF NOT EXISTS rust_chat_turns_recent ON rust_chat_turns(session_id,owner_id,request_log_id DESC);
         CREATE TABLE IF NOT EXISTS rust_chat_recovery (
             session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
             turn_id TEXT NOT NULL REFERENCES rust_chat_turns(turn_id),
@@ -861,6 +902,41 @@ fn ensure_lifecycle_schema(db: &rusqlite::Connection) -> Result<(), crate::route
             attempts INTEGER NOT NULL
         );")?;
     Ok(())
+}
+
+/// Read only the last owner-bound lifecycle row and its terminal event.
+/// Older databases may have no native turns yet. A half-recorded turn is
+/// interrupted unless a live stream supersedes this durable snapshot.
+pub(crate) fn latest_turn_state(
+    db: &Connection,
+    owner: &str,
+    session: &str,
+) -> rusqlite::Result<Option<&'static str>> {
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='rust_chat_turns' AND type='table')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(None);
+    }
+    let latest:Option<(String,Option<String>)>=db.query_row(
+        "SELECT t.state, e.payload FROM rust_chat_turns t LEFT JOIN session_events e ON e.session_id=t.session_id AND e.log_id=t.terminal_log_id AND e.type=?3
+          WHERE t.session_id=?1 AND t.owner_id=?2 ORDER BY t.request_log_id DESC LIMIT 1",
+        params![session,owner,STREAM_EVENT_TYPE],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+    Ok(latest.map(|(state, event)| match state.as_str() {
+        "started" => "started",
+        "finished" => {
+            let value = event
+                .and_then(|payload| serde_json::from_str::<Value>(&payload).ok())
+                .unwrap_or_default();
+            match value["type"].as_str() {
+                Some("error") => "failed",
+                Some("done") if value["cancelled"] != true => "completed",
+                _ => "interrupted",
+            }
+        }
+        _ => "interrupted",
+    }))
 }
 
 pub(crate) struct RestartCandidate {

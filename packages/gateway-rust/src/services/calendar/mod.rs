@@ -21,30 +21,9 @@ pub struct Response {
 }
 pub type Transport =
     Arc<dyn Fn(Request) -> BoxFuture<'static, Result<Response, String>> + Send + Sync>;
-pub fn native_transport() -> Result<Transport, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(Arc::new(move |request| {
-        let client = client.clone();
-        Box::pin(async move {
-            let method = reqwest::Method::from_bytes(request.method.as_bytes())
-                .map_err(|e| e.to_string())?;
-            let mut builder = client.request(method, &request.url);
-            for (key, value) in request.headers {
-                builder = builder.header(key, value.as_str().ok_or("header must be a string")?);
-            }
-            if let Some(body) = request.body {
-                builder = builder.body(body);
-            }
-            let response = builder.send().await.map_err(|e| e.to_string())?;
-            let status = response.status().as_u16();
-            let data = response.json::<Value>().await.map_err(|e| e.to_string());
-            Ok(Response { status, data })
-        })
-    }))
-}
+mod http;
+pub(crate) use http::configured_transport;
+pub use http::native_transport;
 pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,

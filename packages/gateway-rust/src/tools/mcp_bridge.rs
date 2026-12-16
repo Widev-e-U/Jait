@@ -5,25 +5,9 @@
 //! serializes `CallToolResult`s into Jait tool results, and tracks per-server
 //! connection state including the connect/disconnect handshake race.
 //!
-//! ## Host port (unavailable natively)
-//!
-//! The TS module imports the MCP SDK (`@modelcontextprotocol/sdk`): `Client`,
-//! `StdioClientTransport`, `SSEClientTransport`,
-//! `StreamableHTTPClientTransport`. None of that exists in this crate and no
-//! dependency may be added offline, so every SDK touch sits behind the
-//! object-safe [`McpHost`] port: opening a transport/session, listing tools,
-//! calling a tool, and closing. The bridge itself is transport-agnostic; a host
-//! implementation supplies the wire.
-//!
-//! ## What is *not* ported
-//!
-//! `registerMcpTools`/`unregisterMcpTools` mirror the TS registry calls, but the
-//! TS `execute` closure (`callMcpTool(serverId, descriptor.name, input)`) cannot
-//! be attached to a `Value` definition: the executor is supplied by the caller
-//! as an [`ExecutePort`] factory (see [`register_mcp_tools`]) because a native
-//! executor needs the registry's context type `C`. [`McpManager`] does not own
-//! a `ToolRegistry<C>`; its registered lifecycle methods accept a caller-owned
-//! registry and executor. Production wiring and an actual transport are absent.
+//! The composed `runtime::external_mcp` uses the official Rust MCP SDK and
+//! the naming and result helpers here. The synchronous host port below also
+//! supports deterministic contract tests of connection replacement.
 //!
 //! ## Call order (mirrors TS exactly)
 //!

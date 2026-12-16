@@ -50,7 +50,7 @@ const MAX_ACTIVITY_SUMMARY_BYTES: usize = 2000;
 
 /// Mirrors the drizzle select order of `agentThreads`.
 const THREAD_COLUMNS: &str = "id, user_id, session_id, persona_agent_id, title, provider_id, model, \
-reasoning_effort, runtime_mode, kind, skill_ids, working_directory, branch, status, \
+reasoning_effort, kind, skill_ids, working_directory, branch, status, \
 provider_session_id, error, pr_url, pr_number, pr_title, pr_base_branch, pr_state, \
 execution_node_id, execution_node_name, routing_plan, change_files, change_insertions, \
 change_deletions, created_at, updated_at, completed_at";
@@ -431,28 +431,27 @@ fn thread_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "providerId": row.get::<_, Option<ThreadText>>(5)?.map(|text| text.0),
         "model": row.get::<_, Option<ThreadText>>(6)?.map(|text| text.0),
         "reasoningEffort": row.get::<_, Option<ThreadText>>(7)?.map(|text| text.0),
-        "runtimeMode": row.get::<_, Option<ThreadText>>(8)?.map(|text| text.0),
-        "kind": row.get::<_, Option<ThreadText>>(9)?.map(|text| text.0),
-        "skillIds": parse_json_text(row.get::<_, Option<ThreadText>>(10)?.map(|text| text.0)),
-        "workingDirectory": row.get::<_, Option<ThreadText>>(11)?.map(|text| text.0),
-        "branch": row.get::<_, Option<ThreadText>>(12)?.map(|text| text.0),
-        "status": row.get::<_, Option<ThreadText>>(13)?.map(|text| text.0),
-        "providerSessionId": row.get::<_, Option<ThreadText>>(14)?.map(|text| text.0),
-        "error": row.get::<_, Option<ThreadText>>(15)?.map(|text| text.0),
-        "prUrl": row.get::<_, Option<ThreadText>>(16)?.map(|text| text.0),
-        "prNumber": row.get::<_, Option<i64>>(17)?,
-        "prTitle": row.get::<_, Option<ThreadText>>(18)?.map(|text| text.0),
-        "prBaseBranch": row.get::<_, Option<ThreadText>>(19)?.map(|text| text.0),
-        "prState": row.get::<_, Option<ThreadText>>(20)?.map(|text| text.0),
-        "executionNodeId": row.get::<_, Option<ThreadText>>(21)?.map(|text| text.0),
-        "executionNodeName": row.get::<_, Option<ThreadText>>(22)?.map(|text| text.0),
-        "routingPlan": parse_json_text(row.get::<_, Option<ThreadText>>(23)?.map(|text| text.0)),
-        "changeFiles": row.get::<_, Option<i64>>(24)?,
-        "changeInsertions": row.get::<_, Option<i64>>(25)?,
-        "changeDeletions": row.get::<_, Option<i64>>(26)?,
-        "createdAt": row.get::<_, Option<ThreadText>>(27)?.map(|text| text.0),
-        "updatedAt": row.get::<_, Option<ThreadText>>(28)?.map(|text| text.0),
-        "completedAt": row.get::<_, Option<ThreadText>>(29)?.map(|text| text.0),
+        "kind": row.get::<_, Option<ThreadText>>(8)?.map(|text| text.0),
+        "skillIds": parse_json_text(row.get::<_, Option<ThreadText>>(9)?.map(|text| text.0)),
+        "workingDirectory": row.get::<_, Option<ThreadText>>(10)?.map(|text| text.0),
+        "branch": row.get::<_, Option<ThreadText>>(11)?.map(|text| text.0),
+        "status": row.get::<_, Option<ThreadText>>(12)?.map(|text| text.0),
+        "providerSessionId": row.get::<_, Option<ThreadText>>(13)?.map(|text| text.0),
+        "error": row.get::<_, Option<ThreadText>>(14)?.map(|text| text.0),
+        "prUrl": row.get::<_, Option<ThreadText>>(15)?.map(|text| text.0),
+        "prNumber": row.get::<_, Option<i64>>(16)?,
+        "prTitle": row.get::<_, Option<ThreadText>>(17)?.map(|text| text.0),
+        "prBaseBranch": row.get::<_, Option<ThreadText>>(18)?.map(|text| text.0),
+        "prState": row.get::<_, Option<ThreadText>>(19)?.map(|text| text.0),
+        "executionNodeId": row.get::<_, Option<ThreadText>>(20)?.map(|text| text.0),
+        "executionNodeName": row.get::<_, Option<ThreadText>>(21)?.map(|text| text.0),
+        "routingPlan": parse_json_text(row.get::<_, Option<ThreadText>>(22)?.map(|text| text.0)),
+        "changeFiles": row.get::<_, Option<i64>>(23)?,
+        "changeInsertions": row.get::<_, Option<i64>>(24)?,
+        "changeDeletions": row.get::<_, Option<i64>>(25)?,
+        "createdAt": row.get::<_, Option<ThreadText>>(26)?.map(|text| text.0),
+        "updatedAt": row.get::<_, Option<ThreadText>>(27)?.map(|text| text.0),
+        "completedAt": row.get::<_, Option<ThreadText>>(28)?.map(|text| text.0),
     }))
 }
 
@@ -1261,15 +1260,8 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
             .or(defaults.reasoning_effort.clone()),
         None => defaults.reasoning_effort.clone(),
     };
-    let runtime_mode = match body.get("runtimeMode").and_then(Value::as_str) {
-        _ if persona.is_some() => "full-access".to_owned(),
-        Some("supervised") => "supervised".to_owned(),
-        Some("full-access") => "full-access".to_owned(),
-        _ => defaults
-            .runtime_mode
-            .clone()
-            .unwrap_or_else(|| "full-access".into()),
-    };
+    // Keep the database's supervised default for legacy consumers. The
+    // normal thread API cannot write the mode of an agent or team handoff.
     let kind = if body.get("kind").and_then(Value::as_str) == Some("delegation") {
         "delegation"
     } else {
@@ -1304,7 +1296,6 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
         SqlValue::Text(provider_id),
         opt(text("model").or(defaults.model.clone())),
         opt(reasoning),
-        SqlValue::Text(runtime_mode),
         SqlValue::Text(kind.into()),
         skill_ids,
         opt(text("workingDirectory")),
@@ -1324,9 +1315,9 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
         }
         tx.execute(
             "INSERT INTO agent_threads (id, user_id, session_id, persona_agent_id, title, provider_id, \
-             model, reasoning_effort, runtime_mode, kind, skill_ids, working_directory, branch, \
+             model, reasoning_effort, kind, skill_ids, working_directory, branch, \
              pr_base_branch, status, created_at, updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,'idle',?15,?16)",
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'idle',?14,?15)",
             params_from_iter(row.iter()),
         )?;
         let thread = tx.query_row(
@@ -1916,15 +1907,6 @@ async fn patch_thread(
         && let Some(effort) = normalize_reasoning_effort(value)
     {
         assignments.push(("reasoning_effort", effort));
-    }
-
-    if let Some(value) = body.get("runtimeMode") {
-        match value {
-            Value::String(mode) if mode == "supervised" || mode == "full-access" => {
-                assignments.push(("runtime_mode", SqlValue::Text(mode.clone())))
-            }
-            _ => {}
-        }
     }
 
     if let Some(value) = body.get("kind") {

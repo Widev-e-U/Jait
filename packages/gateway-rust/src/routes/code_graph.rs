@@ -214,7 +214,7 @@ fn integer_prefix(value: &Value) -> Option<Value> {
     // or chooses a different exponent form from JSON.stringify.
     serde_json::from_str(ryu_js::Buffer::new().format(n)).ok()
 }
-fn repository_id(project: &Value) -> Value {
+pub(crate) fn repository_id(project: &Value) -> Value {
     let metadata = project["metadata"]
         .as_str()
         .and_then(|s| serde_json::from_str::<Value>(s).ok())

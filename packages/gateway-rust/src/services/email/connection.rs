@@ -101,16 +101,35 @@ pub fn account_settings(value: Value) -> Result<EmailAccountSettings, String> {
     Ok(c)
 }
 pub fn send_email(value: Value) -> Result<SendMessageInput, String> {
-    send_with_limit(value, 2 * 1024 * 1024)
+    send_with_limit(value, 2 * 1024 * 1024, false)
+}
+pub(crate) fn draft_email(mut value: Value) -> Result<SendMessageInput, String> {
+    let obj = value.as_object_mut().ok_or("Expected a draft object")?;
+    for key in ["to", "subject"] {
+        obj.entry(key).or_insert(Value::String(String::new()));
+    }
+    send_with_limit(value, 2 * 1024 * 1024, true)
+}
+pub(crate) fn provider_draft(input: SendMessageInput) -> Result<SendMessageInput, String> {
+    send_with_limit(
+        serde_json::to_value(input).map_err(|e| e.to_string())?,
+        2 * 1024 * 1024 + 70_000,
+        true,
+    )
 }
 pub(crate) fn provider_send_email(input: SendMessageInput) -> Result<SendMessageInput, String> {
     // Service signatures are appended after validating the user's 2 MiB body.
     send_with_limit(
         serde_json::to_value(input).map_err(|e| e.to_string())?,
         2 * 1024 * 1024 + 70_000,
+        false,
     )
 }
-fn send_with_limit(value: Value, max_body_units: usize) -> Result<SendMessageInput, String> {
+fn send_with_limit(
+    value: Value,
+    max_body_units: usize,
+    draft: bool,
+) -> Result<SendMessageInput, String> {
     strict(
         &value,
         &[
@@ -147,7 +166,10 @@ fn send_with_limit(value: Value, max_body_units: usize) -> Result<SendMessageInp
     {
         return Err("Invalid reply message id".into());
     }
-    if js_trim(&c.to).is_empty() && c.reply_to_message_id.is_none() {
+    if draft && c.reply_to_message_id.is_some() {
+        return Err("Drafts do not accept a reply message id".into());
+    }
+    if !draft && js_trim(&c.to).is_empty() && c.reply_to_message_id.is_none() {
         return Err("A recipient or reply message is required".into());
     }
     Ok(c)

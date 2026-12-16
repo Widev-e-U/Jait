@@ -3,6 +3,9 @@
 //! Gmail APIs (`JAIT_EMAIL_API_BASE`); the test never lists messages itself, so a warm
 //! `cached=true` read proves the gateway's own refresh loaded the inbox.
 
+#[path = "email/outlook.rs"]
+mod outlook;
+
 use axum::{
     Json, Router,
     extract::State,
@@ -35,12 +38,13 @@ impl Gateway {
             .join(format!("binary-email-refresh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
+        std::fs::create_dir(directory.join("state")).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
+            .env("JAIT_RUST_DB", directory.join("state/gateway.sqlite"))
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JWT_SECRET", "binary-email-refresh-secret")
             .env("JAIT_EMAIL_API_BASE", email_api_base)
@@ -89,6 +93,7 @@ impl Drop for Gateway {
 struct Mock {
     inbox_lists: Arc<AtomicUsize>,
     unauthorized: Arc<AtomicUsize>,
+    writes: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
 }
 
 async fn mock_google(
@@ -96,6 +101,7 @@ async fn mock_google(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
     let path = uri.path();
     if method == Method::POST && path == "/oauth2.googleapis.com/token" {
@@ -116,6 +122,21 @@ async fn mock_google(
     {
         mock.unauthorized.fetch_add(1, Ordering::SeqCst);
         return (StatusCode::UNAUTHORIZED, Json(json!({})));
+    }
+    if method == Method::POST {
+        let parsed = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        };
+        mock.writes.lock().unwrap().push((rest.to_owned(), parsed));
+        let reply = match rest {
+            "/drafts" => json!({"message":{"id":"draft-message"}}),
+            "/messages/send" => json!({"id":"sent-message"}),
+            "/messages/msg-refreshed/modify" | "/messages/msg-refreshed/trash" => json!({}),
+            _ => return (StatusCode::NOT_FOUND, Json(json!({}))),
+        };
+        return (StatusCode::OK, Json(reply));
     }
     match rest {
         "/profile" => (
@@ -192,6 +213,77 @@ async fn register(
     body["access_token"].as_str().unwrap().to_owned()
 }
 
+async fn connect_google(http: &reqwest::Client, gw: &Gateway, owner: &str) -> String {
+    connect_via_oauth(
+        http,
+        gw,
+        owner,
+        "gmail",
+        "refresh-client.apps.googleusercontent.com",
+        "refresh-owner@gmail.example",
+    )
+    .await
+}
+async fn connect_via_oauth(
+    http: &reqwest::Client,
+    gw: &Gateway,
+    owner: &str,
+    provider: &str,
+    client: &str,
+    email: &str,
+) -> String {
+    // Use real OAuth callback handling with loopback credentials and no external network.
+    let res = http
+        .post(format!("{}/api/email/config/{provider}", gw.base))
+        .bearer_auth(owner)
+        .json(&json!({
+            "clientId": client,
+            "clientSecret": "refresh-client-secret"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let connect: Value = http
+        .get(format!("{}/api/email/connect/{provider}", gw.base))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let auth_url = url::Url::parse(connect["authUrl"].as_str().unwrap()).unwrap();
+    let state = auth_url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let mut callback = url::Url::parse(&format!("{}/api/email/oauth/callback", gw.base)).unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "mock-code")
+        .append_pair("state", &state);
+    let res = http.get(callback).send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let html = res.text().await.unwrap();
+    assert!(!html.contains("Connection failed"), "{html}");
+
+    let accounts: Value = http
+        .get(format!("{}/api/email/accounts", gw.base))
+        .bearer_auth(owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let account_id = accounts["accounts"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(accounts["accounts"][0]["email"], json!(email));
+
+    account_id
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
     let (mock_base, mock) = start_mock().await;
@@ -220,57 +312,7 @@ async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
     )
     .await;
 
-    // Connect a Gmail mailbox through the real OAuth callback against the loopback mock.
-    let res = http
-        .post(format!("{}/api/email/config/gmail", gw.base))
-        .bearer_auth(&owner)
-        .json(&json!({
-            "clientId": "refresh-client.apps.googleusercontent.com",
-            "clientSecret": "refresh-client-secret"
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status().as_u16(), 200);
-    let connect: Value = http
-        .get(format!("{}/api/email/connect/gmail", gw.base))
-        .bearer_auth(&owner)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let auth_url = url::Url::parse(connect["authUrl"].as_str().unwrap()).unwrap();
-    let state = auth_url
-        .query_pairs()
-        .find(|(k, _)| k == "state")
-        .map(|(_, v)| v.into_owned())
-        .unwrap();
-    let mut callback = url::Url::parse(&format!("{}/api/email/oauth/callback", gw.base)).unwrap();
-    callback
-        .query_pairs_mut()
-        .append_pair("code", "mock-code")
-        .append_pair("state", &state);
-    let res = http.get(callback).send().await.unwrap();
-    assert_eq!(res.status().as_u16(), 200);
-    let html = res.text().await.unwrap();
-    assert!(!html.contains("Connection failed"), "{html}");
-
-    let accounts: Value = http
-        .get(format!("{}/api/email/accounts", gw.base))
-        .bearer_auth(&owner)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let account_id = accounts["accounts"][0]["id"].as_str().unwrap().to_owned();
-    assert_eq!(
-        accounts["accounts"][0]["email"],
-        json!("refresh-owner@gmail.example")
-    );
+    let account_id = connect_google(&http, &gw, &owner).await;
 
     // The test never issues an uncached list: only the gateway's refresh can warm the cache.
     let cached = format!(
@@ -319,4 +361,266 @@ async fn email_inbox_refresh_warms_owner_cache_through_the_binary() {
     // The warmed cache stays owner-scoped.
     let res = http.get(&cached).bearer_auth(&other).send().await.unwrap();
     assert_eq!(res.status().as_u16(), 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_tools_require_exact_account_and_individual_change_approval() {
+    let (api, mock) = start_mock().await;
+    let gw = Gateway::spawn(&api);
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(17))
+        .build()
+        .unwrap();
+    let owner = register(&http, &gw.base, "mail-owner", None).await;
+    let account_id = connect_google(&http, &gw, &owner).await;
+    let addr = |path: &str| format!("{}/api/{path}", gw.base);
+    let post = |path: &str| http.post(addr(path)).bearer_auth(&owner);
+    let get = |path: &str| http.get(addr(path)).bearer_auth(&owner);
+    let session = post("sessions")
+        .json(&json!({"projectPath":gw.directory}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = session["id"].as_str().unwrap();
+    let tool = |name: &str, input: Value| {
+        post("tools/execute").json(&json!({"sessionId":id,"tool":name,"input":input}))
+    };
+    let invitation: Value = post("auth/invitations")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other = register(
+        &http,
+        &gw.base,
+        "mail-other",
+        invitation["invitation"].as_str(),
+    )
+    .await;
+    let other_session = http
+        .post(addr("sessions"))
+        .bearer_auth(&other)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let foreign=http.post(addr("tools/execute")).bearer_auth(&other).json(&json!({"sessionId":other_session["id"],"tool":"email_read","input":{"accountId":account_id,"id":"msg-refreshed"}})).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(foreign["ok"], false);
+    assert!(!foreign.to_string().contains("refresh-owner"));
+    for (name, input) in [
+        ("email_accounts", json!({})),
+        ("email_list", json!({"folder":"inbox","limit":30})),
+        ("email_read", json!({"id":"msg-refreshed"})),
+        (
+            "email_view",
+            json!({"action":"open","messageId":"msg-refreshed"}),
+        ),
+        (
+            "email_view",
+            json!({"action":"compose","subject":"For review"}),
+        ),
+    ] {
+        let reply = tool(name, input)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(reply["ok"], true, "{name} {reply}");
+        assert!(!reply.to_string().contains("mock-access-token"));
+        match name {
+            "email_accounts" => assert_eq!(reply["data"]["accounts"][0]["id"], account_id),
+            "email_list" => assert_eq!(reply["data"]["messages"][0]["id"], "msg-refreshed"),
+            "email_read" => assert_eq!(reply["data"]["subject"], "Refreshed inbox"),
+            _ => {}
+        }
+    }
+
+    let body = "Hello\n\nLocal fixture";
+    for (name, args) in [
+        (
+            "email_send",
+            json!({"to":"a@example.test","body":"one line"}),
+        ),
+        (
+            "email_draft",
+            json!({"html":true,"body":"one<br><script>hidden</script>"}),
+        ),
+        ("email_draft", json!({"accountId":false,"body":body})),
+        (
+            "email_send",
+            json!({"to":"a@example.test\nBcc: other","body":body}),
+        ),
+        ("email_tag", json!({"id":"..","add":["INBOX"]})),
+        (
+            "email_delete",
+            json!({"id":"msg-refreshed","userId":"someone-else"}),
+        ),
+    ] {
+        let rejected = tool(name, args)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(rejected["ok"], false, "{name} {rejected}");
+    }
+    let dry=post("tools/execute").json(&json!({"sessionId":id,"tool":"email_send","dryRun":true,"input":{"to":"test@example.test","body":body}}))
+        .send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(dry["data"]["requiresConsent"], true);
+    assert!(mock.writes.lock().unwrap().is_empty());
+
+    for (name, input, decision) in [
+        (
+            "email_send",
+            json!({"to":"test@example.test","body":body}),
+            "reject",
+        ),
+        ("email_draft", json!({"body":body}), "change"),
+        ("email_draft", json!({"body":body}), "approve"),
+        (
+            "email_send",
+            json!({"to":"test@example.test","body":body,"includeSignature":false}),
+            "approve",
+        ),
+        (
+            "email_tag",
+            json!({"id":"msg-refreshed","add":["STARRED"]}),
+            "approve",
+        ),
+        ("email_delete", json!({"id":"msg-refreshed"}), "approve"),
+    ] {
+        let request = tool(name, input.clone());
+        let before = mock.writes.lock().unwrap().len();
+        let running =
+            tokio::spawn(
+                async move { request.send().await.unwrap().json::<Value>().await.unwrap() },
+            );
+        let Some(prompt) = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let pending = get("consent/pending")
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap();
+                if let Some(p) = pending["requests"].as_array().and_then(|p| p.first()) {
+                    break Some(p.clone());
+                }
+                if running.is_finished() {
+                    break None;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap() else {
+            panic!("No review for {name}: {}", running.await.unwrap());
+        };
+        assert_eq!(prompt["sessionId"], id);
+        assert_eq!(prompt["individualApproval"], true);
+        assert_ne!(prompt["canApproveForever"], true);
+        assert_eq!(prompt["toolName"], name);
+        assert_eq!(prompt["preview"]["accountId"], account_id);
+        assert_eq!(
+            prompt["preview"]["mailbox"]["email"],
+            "refresh-owner@gmail.example"
+        );
+        if name == "email_draft" && decision == "approve" {
+            assert_eq!(
+                prompt["preview"]["body"],
+                format!("{body}\n\n-- \nFixture signature")
+            );
+        }
+        if name == "email_send" {
+            assert_eq!(prompt["preview"]["to"], input["to"]);
+            assert_eq!(prompt["preview"]["body"], body);
+        }
+        let target = format!("consent/{}", prompt["id"].as_str().unwrap());
+        assert_eq!(
+            post(&format!("{target}/approve-all"))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            409
+        );
+        if decision == "change" {
+            let update = http
+                .patch(addr(&format!("email/accounts/{account_id}")))
+                .bearer_auth(&owner)
+                .json(&json!({"signature":"Fixture signature","signatureEnabled":true}))
+                .send()
+                .await
+                .unwrap();
+            assert!(update.status().is_success());
+        }
+        assert_eq!(mock.writes.lock().unwrap().len(), before);
+        let verb = if decision == "reject" {
+            "reject"
+        } else {
+            "approve"
+        };
+        assert_eq!(
+            post(&format!("{target}/{verb}"))
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        let reply = running.await.unwrap();
+        assert_eq!(reply["ok"], decision == "approve", "{name} {reply}");
+        if decision == "change" {
+            assert!(
+                reply["message"].as_str().unwrap().contains("changed"),
+                "{reply}"
+            );
+        }
+        if name == "email_draft" && decision == "approve" {
+            assert_eq!(reply["data"]["accountId"], account_id);
+            assert_eq!(reply["data"]["messageId"], "draft-message");
+        }
+        assert_eq!(
+            mock.writes.lock().unwrap().len(),
+            before + usize::from(decision == "approve")
+        );
+    }
+    let writes = mock.writes.lock().unwrap();
+    assert_eq!(
+        writes.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        vec![
+            "/drafts",
+            "/messages/send",
+            "/messages/msg-refreshed/modify",
+            "/messages/msg-refreshed/trash"
+        ]
+    );
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let raw = URL_SAFE_NO_PAD
+        .decode(writes[0].1["message"]["raw"].as_str().unwrap())
+        .unwrap();
+    let message = mail_parser::MessageParser::new().parse(&raw).unwrap();
+    assert!(message.body_text(0).unwrap().contains("Fixture signature"));
+    let sent = URL_SAFE_NO_PAD
+        .decode(writes[1].1["raw"].as_str().unwrap())
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&sent).contains("Fixture signature"));
+    assert_eq!(writes[2].1["addLabelIds"], json!(["STARRED"]));
+    assert_eq!(mock.unauthorized.load(Ordering::SeqCst), 0);
 }

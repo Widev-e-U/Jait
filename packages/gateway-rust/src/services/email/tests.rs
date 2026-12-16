@@ -1,4 +1,5 @@
 //! Focused source tests only; no real mail servers/accounts.
+mod graph_actions;
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -187,6 +188,13 @@ impl Drop for TestSession {
     }
 }
 impl imap::ImapSession for TestSession {
+    fn append_draft<'a>(
+        &'a mut self,
+        _folder: &'a str,
+        _message: Vec<u8>,
+    ) -> futures_util::future::BoxFuture<'a, Result<Option<(u32, u32)>, String>> {
+        Box::pin(async { panic!("no advertised drafts folder") })
+    }
     fn select<'a>(
         &'a mut self,
         folder: &'a str,
@@ -539,4 +547,47 @@ async fn gmail_full_preserves_padded_bodies_and_embeds_existing_inline_helper() 
     assert_eq!(message.body_text, "Hello");
     assert!(message.body_html.contains("data:image/png;base64,AA=="));
     assert!(message.summary.has_attachments);
+}
+
+#[tokio::test]
+async fn draft_apis_never_send_or_require_a_recipient() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let (http, requests) = fixture(vec![
+        json!({"id":"draft-id","message":{"id":"g-message"}}),
+        json!({"id":"ms-message"}),
+    ]);
+    let input =
+        connection::draft_email(json!({"body":"<p>First</p><p>Second</p>","html":true})).unwrap();
+    let google = gmail::GmailClient::new(http.clone())
+        .create_draft("token", input.clone())
+        .await
+        .unwrap();
+    let microsoft = outlook::OutlookClient::new(http)
+        .create_draft("token", input)
+        .await
+        .unwrap();
+    assert_eq!(google.message_id.as_deref(), Some("g-message"));
+    assert_eq!(microsoft.message_id.as_deref(), Some("ms-message"));
+    let calls = requests.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|r| r.method == "POST"));
+    assert_eq!(
+        calls[0].url,
+        "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+    );
+    let g: Value = serde_json::from_str(calls[0].body.as_ref().unwrap()).unwrap();
+    let bytes = URL_SAFE_NO_PAD
+        .decode(g["message"]["raw"].as_str().unwrap())
+        .unwrap();
+    let email = mail_parser::MessageParser::new().parse(&bytes).unwrap();
+    assert!(email.to().is_none());
+    assert_eq!(
+        email.body_html(0).unwrap().trim(),
+        "<p>First</p><p>Second</p>"
+    );
+    assert_eq!(calls[1].url, "https://graph.microsoft.com/v1.0/me/messages");
+    let ms: Value = serde_json::from_str(calls[1].body.as_ref().unwrap()).unwrap();
+    assert_eq!(ms["toRecipients"], json!([]));
+    assert_eq!(ms["body"]["contentType"], "HTML");
+    assert_eq!(ms["body"]["content"], "<p>First</p><p>Second</p>");
 }

@@ -41,6 +41,7 @@ const AVAILABILITY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Display metadata and probe command that `AcpProviderConfig` does not carry.
 #[derive(Clone)]
 pub struct AcpDefinition {
+    pub(crate) modes: Vec<String>,
     // Operator-supplied variables can contain credentials. Never serialize or log them.
     pub(crate) env: Vec<(String, String)>,
     pub config: AcpProviderConfig,
@@ -59,6 +60,7 @@ fn definition(
     auth_enabled: bool,
 ) -> AcpDefinition {
     AcpDefinition {
+        modes: vec!["full-access".into(), "supervised".into()],
         env: Vec::new(),
         config: AcpProviderConfig {
             id: id.into(),
@@ -139,7 +141,23 @@ pub fn definitions_from_env(raw: Option<&str>) -> Vec<AcpDefinition> {
             }) {
                 return None;
             }
+            let modes = match item.get("modes") {
+                None => vec!["full-access".into(), "supervised".into()],
+                Some(Value::Array(entries))
+                    if !entries.is_empty()
+                        && entries
+                            .iter()
+                            .all(|v| matches!(v.as_str(), Some("supervised" | "full-access"))) =>
+                {
+                    entries
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                }
+                _ => return None,
+            };
             Some(AcpDefinition {
+                modes,
                 env,
                 config: AcpProviderConfig {
                     id: id.into(),
@@ -175,6 +193,7 @@ pub struct AcpLaunch {
 
 #[derive(Clone)]
 pub struct AcpAdapter {
+    modes: Vec<String>,
     account: Option<super::account_process::AccountScope>,
     provider: Arc<AcpProvider>,
     models: Arc<models::Catalogue>,
@@ -375,6 +394,7 @@ impl AcpAdapter {
         Self {
             account: None,
             provider: Arc::new(AcpProvider::new(definition.config)),
+            modes: definition.modes,
             models: Arc::default(),
             env: definition.env,
             name: definition.name,
@@ -427,6 +447,7 @@ impl AcpAdapter {
             ".",
             &self.env,
             self.account.as_ref(),
+            None,
         )
         .map_err(|e| e.to_string())?;
         let initialized = with_timeout(
@@ -775,7 +796,7 @@ impl AcpAdapter {
             "description": self.description,
             "available": available,
             "unavailableReason": reason,
-            "modes": ["full-access", "supervised"],
+            "modes": self.modes,
         })
     }
 }

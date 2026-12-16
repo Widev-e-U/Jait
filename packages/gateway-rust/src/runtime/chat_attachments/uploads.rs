@@ -4,7 +4,7 @@ use crate::text::js_trim;
 use base64::Engine as _;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Uploads(Vec<Attachment>);
+pub(crate) struct Uploads(std::sync::Arc<[Attachment]>);
 
 impl Uploads {
     pub(crate) fn parse(value: &Value) -> Option<Self> {
@@ -58,7 +58,10 @@ impl Uploads {
             file.decode()?;
             files.push(file);
         }
-        Some(Self(files))
+        if files.iter().map(|file| file.data.len()).sum::<usize>() > super::MAX_ENCODED {
+            return None;
+        }
+        Some(Self(files.into()))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -66,7 +69,7 @@ impl Uploads {
     }
 
     pub(crate) fn originals(&self) -> Value {
-        json!(self.0)
+        json!(self.0.as_ref())
     }
 
     pub(crate) fn add_display_segments(
@@ -79,7 +82,7 @@ impl Uploads {
             None if content.is_empty() => Vec::new(),
             None => vec![json!({"type":"text","text":content})],
         };
-        for file in &self.0 {
+        for file in self.0.iter() {
             if rows.iter().any(|r| {
                 matches!(r["type"].as_str(), Some("image" | "attachment"))
                     && r["name"] == file.name
@@ -99,9 +102,23 @@ impl Uploads {
         if rows.len() > 64 {
             return None;
         }
-        serde_json::to_string(&rows)
-            .ok()
-            .filter(|s| s.len() <= 256 * 1024)
+        Self::encode_display(&rows)
+    }
+
+    pub(crate) fn large(&self) -> bool {
+        self.0.iter().map(|f| f.data.len()).sum::<usize>() > 64 * 1024
+    }
+
+    pub(crate) fn encode_display(rows: &[Value]) -> Option<String> {
+        let data = rows
+            .iter()
+            .filter(|row| matches!(row["type"].as_str(), Some("attachment" | "image")))
+            .filter_map(|row| row["data"].as_str())
+            .map(str::len)
+            .sum::<usize>();
+        let encoded = serde_json::to_string(rows).ok()?;
+        (encoded.len() <= super::MAX_ENCODED && encoded.len().saturating_sub(data) <= 256 * 1024)
+            .then_some(encoded)
     }
 
     /// The display text and saved file segments stay separate from the
@@ -117,11 +134,15 @@ impl Uploads {
             parts.push(json!({"type":"text","text":content}));
         }
         let mut display = content.to_owned();
-        for file in &self.0 {
+        // Keep the multimodal request below the history envelope. The
+        // attachment tools always read the untouched original.
+        let mut budget = 384 * 1024;
+        for file in self.0.iter() {
             let bytes = file.decode().expect("upload decoded at admission");
             display.push_str(&format!(" [attached: {}]", file.name));
-            if file.mime_type.starts_with("image/") {
-                let url = format!("data:{};base64,{}", file.mime_type, STANDARD.encode(bytes));
+            if file.mime_type.starts_with("image/")
+                && let Some(url) = image_url(&bytes, &file.mime_type, &mut budget)
+            {
                 parts.push(json!({"type":"image_url","image_url":{"url":url,"detail":"auto"}}));
             } else {
                 let label = format!(
@@ -130,7 +151,10 @@ impl Uploads {
                     json!(file.mime_type),
                     bytes.len()
                 );
-                let preview = if bytes.len() <= 4000 && !bytes.contains(&0) {
+                let preview = if !file.mime_type.starts_with("image/")
+                    && bytes.len() <= 4000
+                    && !bytes.contains(&0)
+                {
                     std::str::from_utf8(&bytes)
                         .ok()
                         .map(|text| text.strip_prefix('\u{feff}').unwrap_or(text))
@@ -148,9 +172,77 @@ impl Uploads {
     }
 }
 
+fn image_url(bytes: &[u8], mime: &str, budget: &mut usize) -> Option<String> {
+    use image::{ImageReader, codecs::jpeg::JpegEncoder};
+    use std::io::Cursor;
+    if bytes.len() <= *budget {
+        *budget -= bytes.len();
+        return Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
+    }
+    if *budget < 16 * 1024 {
+        return None;
+    }
+    let reader = || {
+        ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 32_000_000 {
+        return None;
+    }
+    let mut decoder = reader()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    decoder.limits(limits);
+    let image = decoder.decode().ok()?;
+    for side in [1280, 768, 384, 192] {
+        let preview = image.thumbnail(side, side).to_rgb8();
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 84)
+            .encode_image(&preview)
+            .ok()?;
+        if jpeg.len() <= *budget {
+            *budget -= jpeg.len();
+            return Some(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn oversized_image_gets_a_bounded_preview_without_changing_original() {
+        use image::{ImageFormat, Rgb, RgbImage};
+        let rgb = RgbImage::from_pixel(600, 400, Rgb([21, 111, 200]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        rgb.write_to(&mut bytes, ImageFormat::Png).unwrap();
+        let mut bytes = bytes.into_inner();
+        // Padding after the PNG is preserved in the saved upload.
+        bytes.resize(512 * 1024, 0);
+        let original = STANDARD.encode(&bytes);
+        let files = Uploads::parse(
+            &json!({"attachments":[{"name":"large.png","mimeType":"image/png","data":original}]}),
+        )
+        .unwrap();
+        assert!(files.large());
+        let TurnEvent::UploadedUser { parts, .. } = files.user_event("") else {
+            panic!("missing image")
+        };
+        let preview = parts[0]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("data:image/jpeg;base64,")
+            .unwrap();
+        assert!(preview.len() < 512 * 1024);
+        assert!(image::load_from_memory(&STANDARD.decode(preview).unwrap()).is_ok());
+        assert!(files.originals()[0]["data"] == original);
+    }
+
     #[test]
     fn exact_originals_are_deduplicated_and_never_used_as_paths() {
         let text = json!({"name":"../../test.txt","mimeType":"text/plain","data":"SGk="});

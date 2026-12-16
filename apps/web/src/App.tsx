@@ -736,6 +736,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   // at chat creation — because a brand-new chat is exactly where the provider
   // selector still changes; see createDraftPrewarmTrigger.
   prewarmDraftRef.current = (draft: string) => {
+    if (chatProvider === 'auto') return
     // Until the session's saved selection has arrived, `chatProvider` is still
     // the default rather than this chat's provider — warming that would spawn
     // the wrong process. The trigger only records a chat as warmed when it

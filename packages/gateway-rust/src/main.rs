@@ -221,6 +221,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command.as_deref().is_some_and(|arg| arg == "node") {
+        tokio::select! {
+            _ = shutdown => {},
+            result = jait_gateway::runtime::primary_link::node(args) => result?,
+        }
+        return Ok(());
+    }
     if let Some(mode @ ("--check-node-history" | "--import-node-history")) =
         command.as_deref().and_then(std::ffi::OsStr::to_str)
     {

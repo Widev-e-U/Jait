@@ -2,7 +2,7 @@
 use super::{json_state::SessionStateService, users::UserService};
 use serde::Serialize;
 use serde_json::Value;
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSelectionDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,6 +47,23 @@ pub fn resolve_thread_selection_defaults(
     _users: Option<&UserService<'_>>,
     state: Option<&SessionStateService<'_>>,
 ) -> rusqlite::Result<ThreadSelectionDefaults> {
+    read_selection(session_id, state, false)
+}
+
+/// An existing chat can carry its owner's runtime choice into another chat
+/// or a continuation. A thread provider change cannot set permissions.
+pub fn resolve_chat_selection(
+    session_id: Option<&str>,
+    state: Option<&SessionStateService<'_>>,
+) -> rusqlite::Result<ThreadSelectionDefaults> {
+    read_selection(session_id, state, true)
+}
+
+fn read_selection(
+    session_id: Option<&str>,
+    state: Option<&SessionStateService<'_>>,
+    chat: bool,
+) -> rusqlite::Result<ThreadSelectionDefaults> {
     let mut result = ThreadSelectionDefaults::default();
     let session_id = session_id
         .map(crate::text::js_trim)
@@ -54,13 +71,14 @@ pub fn resolve_thread_selection_defaults(
     let (Some(session_id), Some(state)) = (session_id, state) else {
         return Ok(result);
     };
-    let keys = [
-        "chat.provider",
-        "chat.providerRuntimeMode",
-        "chat.cliModels",
-        "chat.reasoningEffort",
-    ]
-    .map(String::from);
+    let mut keys = vec![
+        "chat.provider".into(),
+        "chat.cliModels".into(),
+        "chat.reasoningEffort".into(),
+    ];
+    if chat {
+        keys.push("chat.providerRuntimeMode".into())
+    }
     let values = state.get(session_id, Some(&keys))?;
     result.provider_id = values
         .get("chat.provider")
@@ -91,7 +109,7 @@ pub fn resolve_thread_selection_defaults(
 
 /// A per-turn execution selection carried by a session turn request. Chat and
 /// thread are both sessions, so both turn paths accept exactly these fields:
-/// 'providerId', 'model', 'reasoningEffort', 'runtimeMode'. A field that is
+/// 'providerId', 'model', 'reasoningEffort'. A field that is
 /// absent stays absent, meaning "keep the session's stored selection"; an
 /// explicit 'null' model/effort means "that provider's default".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,7 +117,6 @@ pub struct SessionTurnSelection {
     pub provider_id: Option<String>,
     pub model: Option<Option<String>>,
     pub reasoning_effort: Option<Option<String>>,
-    pub runtime_mode: Option<String>,
 }
 
 /// The selection a thread was started with, as stored on the thread row.
@@ -108,7 +125,6 @@ pub struct StoredTurnSelection<'a> {
     pub provider_id: Option<&'a str>,
     pub model: Option<&'a str>,
     pub reasoning_effort: Option<&'a str>,
-    pub runtime_mode: Option<&'a str>,
 }
 
 /// The native provider is stored as 'jait' on the thread row and carried
@@ -125,7 +141,7 @@ pub fn parse_session_turn_selection(body: &Value) -> SessionTurnSelection {
     };
     if let Some(provider_id) = object.get("providerId").and_then(Value::as_str) {
         let provider_id = crate::text::js_trim(provider_id);
-        if !provider_id.is_empty() && provider_id.chars().count() <= 100 {
+        if !provider_id.is_empty() && provider_id.encode_utf16().count() <= 100 {
             selection.provider_id = Some(provider_id.into());
         }
     }
@@ -135,25 +151,18 @@ pub fn parse_session_turn_selection(body: &Value) -> SessionTurnSelection {
                 .as_str()
                 .map(crate::text::js_trim)
                 .filter(|model| !model.is_empty())
-                .map(|model| model.chars().take(200).collect()),
+                .map(|model| crate::text::utf16_truncate(model, 200)),
         );
     }
     if let Some(effort) = object.get("reasoningEffort") {
         selection.reasoning_effort = Some(normalize_reasoning_effort(effort));
-    }
-    if let Some(mode) = object
-        .get("runtimeMode")
-        .and_then(Value::as_str)
-        .filter(|mode| ["supervised", "full-access"].contains(mode))
-    {
-        selection.runtime_mode = Some(mode.into());
     }
     selection
 }
 
 /// Whether a turn request asks to run on a different selection than the one
 /// the session was started with. A native provider session cannot change
-/// provider, model, effort, or runtime mode mid-session, so a difference
+/// provider, model or effort mid-session, so a difference
 /// means the turn must restart the underlying provider session (replaying
 /// the saved history) instead of reusing it. Bindings on the session itself
 /// -- persona agent, working directory, origin chat -- are not part of the
@@ -174,11 +183,6 @@ pub fn session_turn_selection_differs(
     }
     if let Some(effort) = &selection.reasoning_effort
         && effort.as_deref() != stored.reasoning_effort
-    {
-        return true;
-    }
-    if let Some(mode) = selection.runtime_mode.as_deref()
-        && Some(mode) != stored.runtime_mode
     {
         return true;
     }
@@ -241,7 +245,6 @@ mod session_turn_selection_tests {
             provider_id: Some("codex"),
             model: Some("gpt-5-codex"),
             reasoning_effort: Some("high"),
-            runtime_mode: Some("supervised"),
         }
     }
 
@@ -282,7 +285,7 @@ mod session_turn_selection_tests {
     }
 
     #[test]
-    fn provider_model_effort_and_runtime_changes_are_detected_and_malformed_values_dropped() {
+    fn model_and_effort_can_change_but_a_turn_cannot_change_runtime_permissions() {
         assert!(session_turn_selection_differs(
             &stored(),
             &SessionTurnSelection {
@@ -297,13 +300,11 @@ mod session_turn_selection_tests {
                 ..SessionTurnSelection::default()
             }
         ));
-        assert!(session_turn_selection_differs(
-            &stored(),
-            &SessionTurnSelection {
-                runtime_mode: Some("full-access".into()),
-                ..SessionTurnSelection::default()
-            }
-        ));
+        for mode in ["supervised", "full-access"] {
+            let pick = parse_session_turn_selection(&json!({"runtimeMode":mode}));
+            assert_eq!(pick, SessionTurnSelection::default());
+            assert!(!session_turn_selection_differs(&stored(), &pick));
+        }
         // A malformed effort normalizes to the provider-default marker (null);
         // a blank provider and an unknown runtime mode are dropped entirely.
         assert_eq!(

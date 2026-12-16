@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Toaster, useSonner } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { LoadingIndicator } from '@/components/ui/loading-state'
 import { NotificationCornerControls } from '@/components/ui/notification-center'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useNotifications } from '@/lib/notification-center'
@@ -56,6 +57,7 @@ export function NotificationToaster() {
     <Toaster
       position={isWeb ? 'top-right' : 'bottom-right'}
       theme={theme}
+      icons={{ loading: <LoadingIndicator /> }}
       closeButton
       gap={8}
       visibleToasts={4}
@@ -66,6 +68,7 @@ export function NotificationToaster() {
       mobileOffset={{ top: `calc(${isWeb ? 56 : top}px + env(safe-area-inset-top))`, bottom: bottomOffset, right: 16, left: 16 }}
       toastOptions={{
         classNames: {
+          loader: 'flex',
           toast: '!rounded-lg !border !border-border !bg-popover !text-popover-foreground !shadow-lg',
           title: '!text-xs !font-medium !text-foreground',
           description: '!text-xs !text-muted-foreground',

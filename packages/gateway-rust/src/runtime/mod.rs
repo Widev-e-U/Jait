@@ -1,6 +1,9 @@
 //! Process lifecycle and bounded work. Domain services do not own the runtime.
 pub mod blocking;
 pub mod boot_services;
+pub(crate) mod external_mcp;
+#[cfg(target_os = "linux")]
+pub(crate) mod secret_files;
 mod server;
 
 pub use server::Gateway;
@@ -21,7 +24,9 @@ pub mod git_network;
 pub mod team_chat_mount;
 pub mod tools_mount;
 
+pub(crate) mod account_tools;
 mod acp_mcp;
+pub(crate) mod auto_provider;
 mod browser_tools;
 #[cfg(unix)]
 mod browser_workflows;
@@ -41,10 +46,12 @@ pub mod chat_terminal;
 pub mod chat_tools;
 pub mod consent_mount;
 pub mod consent_ws;
+pub(crate) mod mail_tools;
 pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
 pub(crate) mod plan_integration;
+pub(crate) mod plan_tools;
 #[cfg(unix)]
 pub mod preview_authority;
 #[cfg(unix)]
@@ -57,9 +64,13 @@ mod preview_network;
 #[cfg(unix)]
 pub mod preview_origin_relay;
 pub mod primary_link;
+#[cfg(unix)]
+mod project_search_tool;
 mod project_watch;
+pub(crate) mod query_tools;
 mod repository_generation;
 /// Per-chat waiting state (`session-wait.updated` / `session-wait.snapshot`).
+mod session_title;
 pub mod session_waits_host;
 pub mod terminal_ws;
 

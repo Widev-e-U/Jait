@@ -2710,4 +2710,35 @@ describe("thread routes", () => {
       sqlite.close();
     }
   });
+
+  it("refuses to upgrade a legacy supervised handoff on start, send or steer", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    const app = Fastify();
+    try {
+      migrateDatabase(sqlite);
+      const config = { ...loadConfig(), jwtSecret: "test-jwt-secret" };
+      const threadService = new ThreadService(db);
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("jait");
+      providerRegistry.register(provider);
+      const thread = threadService.create({ userId: "user-1", title: "Legacy", providerId: "jait" });
+      vi.spyOn(threadService, "handoffAuthority").mockReturnValue({
+        runtimeMode: "supervised", allowedTools: null, consentSessionId: "original-chat",
+      });
+      registerThreadRoutes(app, config, { threadService, providerRegistry });
+      const headers = await authHeader(config.jwtSecret, "user-1");
+      for (const action of ["start", "send", "steer"]) {
+        const response = await app.inject({
+          method: "POST", url: `/api/threads/${thread.id}/${action}`, headers, payload: { message: "Continue" },
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json().error).toContain("Start a new assignment");
+      }
+      expect(provider.startSessionCalls).toHaveLength(0);
+      expect(provider.sendTurn).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
 });

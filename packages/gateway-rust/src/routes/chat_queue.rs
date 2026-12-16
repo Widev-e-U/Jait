@@ -62,14 +62,19 @@ pub(crate) fn same_send(
     entry: &Value,
     content: &str,
     uploads: &crate::runtime::chat_attachments::Uploads,
+    persona: Option<&str>,
 ) -> bool {
-    if uploads.is_empty() {
+    if entry["personaAgentId"].as_str() != persona
+        || !(entry["personaAgentId"].is_null() || entry["personaAgentId"].is_string())
+    {
+        return false;
+    }
+    if persona.is_none() && uploads.is_empty() {
         return same_text(entry, content);
     }
-    entry["personaAgentId"].as_str().is_none()
-        && entry["content"]
-            .as_str()
-            .is_some_and(|text| js_trim(text) == js_trim(content))
+    entry["content"]
+        .as_str()
+        .is_some_and(|text| js_trim(text) == js_trim(content))
         && crate::runtime::chat_attachments::Uploads::parse(entry).as_ref() == Some(uploads)
 }
 
@@ -141,6 +146,7 @@ pub(crate) fn new_entry(
     );
     entry.insert("content".into(), json!(content));
     entry.insert("queuedAt".into(), json!(queued_at));
+    entry.insert("personaAgentId".into(), json!(selection.persona.id()));
     if let Some(provider) = &selection.provider {
         entry.insert("provider".into(), json!(provider));
     }
@@ -191,6 +197,17 @@ pub(crate) fn store(
     queue: &[Value],
     consumed: &[String],
 ) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    write(&tx, session, queue, consumed)?;
+    tx.commit()
+}
+
+pub(crate) fn write(
+    tx: &rusqlite::Transaction<'_>,
+    session: &str,
+    queue: &[Value],
+    consumed: &[String],
+) -> rusqlite::Result<()> {
     let mut entries = Map::new();
     entries.insert(
         QUEUE_KEY.to_owned(),
@@ -201,9 +218,9 @@ pub(crate) fn store(
         },
     );
     entries.insert(CONSUMED_QUEUE_IDS_KEY.to_owned(), json!(consumed));
-    let tx = db.unchecked_transaction()?;
-    SessionStateService::new(&tx).set(session, &entries)?;
-    tx.commit()
+    SessionStateService::new(tx)
+        .set(session, &entries)
+        .map(|_| ())
 }
 
 #[cfg(test)]
@@ -296,6 +313,8 @@ mod tests {
             response_style: Some("caveman".into()),
             ask_mode: true,
             operator_acp: false,
+            routed_backend: None,
+            persona: Default::default(),
             handoff: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);

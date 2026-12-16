@@ -79,25 +79,74 @@ pub struct NodePermissionRecord {
     pub last_seen_at: String,
     pub permissions: NodePermissions,
 }
-pub(crate) enum PairedNodeReservation {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PairedNodeReservation {
     Registered,
     Forbidden,
     NameTaken,
 }
 
-fn device_name_taken(db: &Connection, hello: &NodeHello, user_id: &str) -> rusqlite::Result<bool> {
+fn device_name_taken(
+    db: &Connection,
+    hello: &NodeHello,
+    user_id: Option<&str>,
+) -> rusqlite::Result<bool> {
     let Some(name) = &hello.name else {
         return Ok(false);
     };
-    let key = name.to_lowercase();
+    let key = normalize_device_name(name).to_lowercase();
     let mut query =
-        db.prepare("SELECT name FROM nodes WHERE user_id=? AND node_id<>? AND name IS NOT NULL")?;
+        db.prepare("SELECT name FROM nodes WHERE user_id IS ? AND node_id<>? AND name IS NOT NULL AND name<>''")?;
     for name in query.query_map(params![user_id, hello.id], |row| row.get::<_, String>(0))? {
         if normalize_device_name(&name?).to_lowercase() == key {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The caller holds an immediate transaction and has checked admission. Never
+/// adopt a row with an unknown owner: it could carry someone else's grants.
+fn reserve_identity(
+    tx: &rusqlite::Transaction<'_>,
+    hello: &NodeHello,
+    user_id: Option<&str>,
+    now: &str,
+    allow_insert: bool,
+) -> rusqlite::Result<PairedNodeReservation> {
+    let owner: Option<Option<String>> = tx
+        .query_row(
+            "SELECT user_id FROM nodes WHERE node_id=?",
+            [&hello.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if owner.as_ref().is_some_and(|id| id.as_deref() != user_id)
+        || (owner.is_none() && !allow_insert)
+    {
+        return Ok(PairedNodeReservation::Forbidden);
+    }
+    if device_name_taken(tx, hello, user_id)? {
+        return Ok(PairedNodeReservation::NameTaken);
+    }
+    if owner.is_none() {
+        tx.execute(
+            "INSERT INTO nodes(node_id,user_id,name,platform,role,first_seen_at,last_seen_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            params![hello.id,user_id,hello.name,hello.platform,hello.role.as_deref().unwrap_or("remote"),now,now,now,now],
+        )?;
+        for capability in NODE_CAPABILITIES {
+            tx.execute("INSERT INTO node_permissions(node_id,capability,granted,updated_at) VALUES(?,?,0,?)", params![hello.id,capability.as_str(),now])?;
+        }
+    } else {
+        let changed = tx.execute(
+            "UPDATE nodes SET name=coalesce(?,name),platform=coalesce(?,platform),role=coalesce(?,role),last_seen_at=?,updated_at=? WHERE node_id=? AND user_id IS ?",
+            params![hello.name, hello.platform, hello.role, now, now, hello.id, user_id],
+        )?;
+        if changed != 1 {
+            return Ok(PairedNodeReservation::Forbidden);
+        }
+    }
+    Ok(PairedNodeReservation::Registered)
 }
 
 pub(crate) fn normalize_device_name(value: &str) -> String {
@@ -122,7 +171,9 @@ pub(crate) fn is_allowed_device_name(name: &str) -> bool {
         && !DISALLOWED.is_match(&name.to_lowercase())
 }
 
+type MemoryNames = std::cell::RefCell<BTreeMap<String, (Option<String>, String)>>;
 pub struct NodePermissionsService<'a> {
+    memory_names: MemoryNames,
     storage: Option<Storage<'a>>,
 }
 fn truthy(value: &Value) -> bool {
@@ -137,44 +188,53 @@ fn truthy(value: &Value) -> bool {
 impl<'a> NodePermissionsService<'a> {
     pub fn new(db: Option<&'a Connection>) -> Self {
         Self {
+            memory_names: MemoryNames::default(),
             storage: db.map(|db| Storage { db, time: None }),
         }
     }
     pub fn with_time(db: Option<&'a Connection>, now: &'a str) -> Self {
         Self {
+            memory_names: MemoryNames::default(),
             storage: db.map(|db| Storage {
                 db,
                 time: Some(now),
             }),
         }
     }
-    pub fn ensure_node_seen(&self, hello: &NodeHello, now: Option<&str>) -> rusqlite::Result<()> {
-        let storage = self.storage.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+    /// Persist the hello without issuing a credential. The network entrypoints
+    /// authorize the socket separately and use the same transaction primitive.
+    pub fn ensure_node_seen(
+        &self,
+        hello: &NodeHello,
+        user_id: Option<&str>,
+        now: Option<&str>,
+    ) -> rusqlite::Result<PairedNodeReservation> {
+        let name = hello
+            .name
+            .as_deref()
+            .ok_or_else(|| rusqlite::Error::InvalidParameterName("name".into()))?;
+        let Some(storage) = &self.storage else {
+            let key = normalize_device_name(name).to_lowercase();
+            let mut names = self.memory_names.borrow_mut();
+            if names.iter().any(|(id, (owner, existing))| {
+                id != &hello.id && owner.as_deref() == user_id && *existing == key
+            }) {
+                return Ok(PairedNodeReservation::NameTaken);
+            }
+            names.insert(hello.id.clone(), (user_id.map(str::to_owned), key));
+            return Ok(PairedNodeReservation::Registered);
+        };
         let now = now
-            .map(String::from)
+            .map(str::to_owned)
             .map(Ok)
             .unwrap_or_else(|| storage.now())?;
-        let transaction = storage.db.unchecked_transaction()?;
-        let exists = transaction
-            .query_row(
-                "SELECT node_id FROM nodes WHERE node_id=?",
-                [&hello.id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-            .is_some();
-        if !exists {
-            transaction.execute("INSERT INTO nodes(node_id,name,platform,role,first_seen_at,last_seen_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)", params![hello.id,hello.name,hello.platform,hello.role.as_deref().unwrap_or("remote"),now,now,now,now])?;
-            for capability in NODE_CAPABILITIES {
-                transaction.execute("INSERT INTO node_permissions(node_id,capability,granted,updated_at) VALUES(?,?,0,?)", params![hello.id,capability.as_str(),now])?;
-            }
-        } else {
-            transaction.execute(
-                "UPDATE nodes SET last_seen_at=?,updated_at=? WHERE node_id=?",
-                params![now, now, hello.id],
-            )?;
-        }
-        transaction.commit()
+        let tx = rusqlite::Transaction::new_unchecked(
+            storage.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let result = reserve_identity(&tx, hello, user_id, &now, true)?;
+        tx.commit()?;
+        Ok(result)
     }
     /// Refreshes only an existing paired node. Authorization, name reservation
     /// and the metadata write share an immediate transaction. Grants are independent.
@@ -195,16 +255,9 @@ impl<'a> NodePermissionsService<'a> {
         {
             return Ok(PairedNodeReservation::Forbidden);
         }
-        if device_name_taken(&transaction, hello, user_id)? {
-            return Ok(PairedNodeReservation::NameTaken);
-        }
-        let now = storage.now()?;
-        transaction.execute(
-            "UPDATE nodes SET name=?,platform=?,role=?,last_seen_at=?,updated_at=? WHERE node_id=? AND user_id=?",
-            params![hello.name, hello.platform, hello.role, now, now, hello.id, user_id],
-        )?;
+        let outcome = reserve_identity(&transaction, hello, Some(user_id), &storage.now()?, false)?;
         transaction.commit()?;
-        Ok(PairedNodeReservation::Registered)
+        Ok(outcome)
     }
 
     /// Claim a new node or refresh an owned node and issue its credential atomically.
@@ -225,37 +278,10 @@ impl<'a> NodePermissionsService<'a> {
         {
             return Ok(Err("NODE_FORBIDDEN"));
         }
-        let owner: Option<Option<String>> = tx
-            .query_row(
-                "SELECT user_id FROM nodes WHERE node_id=?",
-                [&hello.id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        // Existing unowned records may carry pre-existing grants. Require an explicit binding.
-        if owner
-            .as_ref()
-            .is_some_and(|owner| owner.as_deref() != Some(user_id))
-        {
-            return Ok(Err("NODE_FORBIDDEN"));
-        }
-        if device_name_taken(&tx, hello, user_id)? {
-            return Ok(Err("DEVICE_NAME_TAKEN"));
-        }
-        let now = storage.now()?;
-        if owner.is_none() {
-            tx.execute(
-                "INSERT INTO nodes(node_id,user_id,name,platform,role,first_seen_at,last_seen_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                params![hello.id,user_id,hello.name,hello.platform,hello.role,now,now,now,now],
-            )?;
-            for capability in NODE_CAPABILITIES {
-                tx.execute("INSERT INTO node_permissions(node_id,capability,granted,updated_at) VALUES(?,?,0,?)", params![hello.id,capability.as_str(),now])?;
-            }
-        } else {
-            tx.execute(
-                "UPDATE nodes SET name=?,platform=?,role=?,last_seen_at=?,updated_at=? WHERE node_id=? AND user_id=?",
-                params![hello.name, hello.platform, hello.role, now, now, hello.id, user_id],
-            )?;
+        match reserve_identity(&tx, hello, Some(user_id), &storage.now()?, true)? {
+            PairedNodeReservation::Forbidden => return Ok(Err("NODE_FORBIDDEN")),
+            PairedNodeReservation::NameTaken => return Ok(Err("DEVICE_NAME_TAKEN")),
+            PairedNodeReservation::Registered => {}
         }
         let Some(credential) = NodeCredentialsService::issue_for_owner(&tx, &hello.id, user_id)?
         else {
@@ -363,16 +389,16 @@ mod registration_tests {
     #[test]
     fn node_creation_rolls_back_when_default_grants_fail() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE nodes(node_id TEXT PRIMARY KEY, name TEXT, platform TEXT, role TEXT, first_seen_at TEXT, last_seen_at TEXT, created_at TEXT, updated_at TEXT); CREATE TABLE node_permissions(node_id TEXT, capability TEXT, granted INTEGER, updated_at TEXT); CREATE TRIGGER fail_grant BEFORE INSERT ON node_permissions BEGIN SELECT RAISE(ABORT, 'failure'); END;").unwrap();
+        db.execute_batch("CREATE TABLE nodes(node_id TEXT PRIMARY KEY, user_id TEXT, name TEXT, platform TEXT, role TEXT, first_seen_at TEXT, last_seen_at TEXT, created_at TEXT, updated_at TEXT); CREATE TABLE node_permissions(node_id TEXT, capability TEXT, granted INTEGER, updated_at TEXT); CREATE TRIGGER fail_grant BEFORE INSERT ON node_permissions BEGIN SELECT RAISE(ABORT, 'failure'); END;").unwrap();
         let hello = NodeHello {
             id: "n".into(),
-            name: None,
+            name: Some("Test".into()),
             platform: None,
             role: None,
         };
         assert!(
             NodePermissionsService::new(Some(&db))
-                .ensure_node_seen(&hello, Some("now"))
+                .ensure_node_seen(&hello, None, Some("now"))
                 .is_err()
         );
         assert_eq!(
@@ -382,7 +408,7 @@ mod registration_tests {
         );
         db.execute_batch("DROP TRIGGER fail_grant").unwrap();
         NodePermissionsService::new(Some(&db))
-            .ensure_node_seen(&hello, Some("now"))
+            .ensure_node_seen(&hello, None, Some("now"))
             .unwrap();
         assert_eq!(
             db.query_row(

@@ -1,4 +1,8 @@
 //! Durable orchestration state and owner-scoped run history.
+mod claims;
+pub(super) mod quota;
+mod scope;
+pub(crate) mod workers;
 use super::{
     agent_control::{AgentControlService, DEFAULT_HALTED_MESSAGE},
     plans::PlanService,
@@ -117,7 +121,7 @@ struct Claims {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct TaskClaims {
+pub(crate) struct TaskClaims {
     #[serde(default)]
     pub reads: Vec<String>,
     #[serde(default)]
@@ -149,6 +153,59 @@ pub(super) enum VerificationCheck {
     Artifact {
         artifact_path: String,
     },
+    File {
+        file_check: super::plan_file_checks::FileCheck,
+    },
+    Review {
+        review: ReviewCheck,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReviewCheck {
+    pub criteria: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<super::jait_models::JaitBackend>,
+}
+
+impl ReviewCheck {
+    fn parse(raw: &serde_json::Map<String, Value>) -> Result<Self, String> {
+        let mut fields = raw.clone();
+        fields.remove("kind");
+        if fields.values().any(Value::is_null) {
+            return Err("invalid review fields".into());
+        }
+        let mut check: Self =
+            serde_json::from_value(Value::Object(fields)).map_err(|_| "invalid review fields")?;
+        check.criteria = crate::text::js_trim(&check.criteria).to_owned();
+        if !(1..=2000).contains(&check.criteria.encode_utf16().count()) {
+            return Err("review criteria must be 1-2000 characters".into());
+        }
+        if check.backend.is_some() && check.model.is_none()
+            || check.model.as_deref().is_some_and(|s| !valid_model(s))
+        {
+            return Err("invalid model or missing model for review backend".into());
+        }
+        if let Some(paths) = &mut check.paths {
+            if !(1..=20).contains(&paths.len()) {
+                return Err("review paths must list 1-20 paths".into());
+            }
+            let mut out = Vec::new();
+            for entry in paths.iter() {
+                let key = workflow_path(entry).ok_or("invalid review path")?;
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+            *paths = out;
+        }
+        Ok(check)
+    }
 }
 
 fn required_gate() -> bool {
@@ -166,6 +223,8 @@ pub(super) struct TextTask {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub worker: NativeWorker,
     #[serde(default = "default_task_timeout")]
     pub timeout_seconds: u64,
     #[serde(default = "default_task_attempts")]
@@ -175,7 +234,58 @@ pub(super) struct TextTask {
     #[serde(default)]
     pub claims: TaskClaims,
     #[serde(default)]
+    pub worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_stamp: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    #[serde(default)]
     pub verification: Vec<VerificationGate>,
+}
+
+/// Drafts preserve the exact worker selection. Admission separately checks
+/// whether the queue can dispatch it. A missing worker uses the account selection.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(super) enum NativeWorker {
+    Jait {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<super::jait_models::JaitBackend>,
+    },
+    None,
+    Agent {
+        agent_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowed_tools: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Box<NativeWorker>>,
+    },
+    Acp {
+        provider_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+}
+impl Default for NativeWorker {
+    fn default() -> Self {
+        Self::Jait {
+            model: None,
+            backend: None,
+        }
+    }
 }
 
 fn default_task_timeout() -> u64 {
@@ -212,7 +322,8 @@ enum InspectionAction {
 
 impl InspectionDecision {
     pub fn valid(&self) -> bool {
-        !self.task_id.is_empty() && (1..=500).contains(&self.note.chars().count())
+        (1..=200).contains(&self.task_id.encode_utf16().count())
+            && (1..=500).contains(&self.note.encode_utf16().count())
     }
 }
 
@@ -225,7 +336,9 @@ pub enum ResumeRun {
     Conflict(String),
 }
 
+#[derive(Clone)]
 pub(super) struct TextAttempt {
+    pub provider_key: String,
     pub run: String,
     pub plan_id: Option<String>,
     pub owner: String,
@@ -234,6 +347,7 @@ pub(super) struct TextAttempt {
     pub number: u32,
     pub repo_id: Option<String>,
     pub repo_path: Option<std::path::PathBuf>,
+    pub workspace: Option<crate::runtime::plan_integration::workspace::Workspace>,
 }
 
 pub(super) enum TextOutcome {
@@ -268,48 +382,6 @@ fn integer(value: Option<&Value>, default: u64, maximum: u64) -> Option<u64> {
         Some(value) => value.as_u64()?,
     };
     (1..=maximum).contains(&number).then_some(number)
-}
-
-fn parse_claim_list(
-    raw: Option<&Value>,
-    task_id: &str,
-    field: &str,
-) -> Result<Vec<String>, CreateRun> {
-    let invalid = |message: String| {
-        CreateRun::Invalid(vec![issue("invalid_resources", Some(task_id), message)])
-    };
-    let Some(value) = raw else {
-        return Ok(Vec::new());
-    };
-    let Some(items) = value.as_array() else {
-        return Err(invalid(format!(
-            "resources.{field} must be an array of strings"
-        )));
-    };
-    if items.len() > 64 {
-        return Err(invalid(format!(
-            "resources.{field} may list at most 64 entries"
-        )));
-    }
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let Some(text) = item.as_str().map(crate::text::js_trim) else {
-            return Err(invalid(format!(
-                "resources.{field} entries must be strings"
-            )));
-        };
-        if text.is_empty()
-            || text.len() > 512
-            || text.contains('\0')
-            || text.split('/').any(|seg| seg == "..")
-        {
-            return Err(invalid(format!(
-                "invalid resource claim in resources.{field}"
-            )));
-        }
-        out.push(text.to_owned());
-    }
-    Ok(out)
 }
 
 fn parse_verification(
@@ -421,6 +493,13 @@ fn parse_nested_gate(
         .ok_or_else(|| format!("gate {id:?}: check must be an object"))?;
     let check = match check.get("kind").and_then(Value::as_str) {
         Some("command") => parse_command_check(check, id)?,
+        Some("review") => VerificationCheck::Review {
+            review: ReviewCheck::parse(check).map_err(|reason| format!("gate {id:?}: {reason}"))?,
+        },
+        Some("content" | "json") => VerificationCheck::File {
+            file_check: super::plan_file_checks::FileCheck::parse(&Value::Object(check.clone()))
+                .map_err(|reason| format!("gate {id:?}: {reason}"))?,
+        },
         Some("artifact") => VerificationCheck::Artifact {
             artifact_path: check
                 .get("path")
@@ -431,9 +510,7 @@ fn parse_nested_gate(
                 })?,
         },
         _ => {
-            return Err(format!(
-                "gate {id:?}: only command and artifact checks are supported"
-            ));
+            return Err(format!("gate {id:?}: unknown verification check"));
         }
     };
     Ok(VerificationGate {
@@ -460,6 +537,15 @@ pub(super) fn normalize_gate_path(raw: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("/");
     (!normalized.is_empty()).then_some(normalized)
+}
+
+pub(crate) fn workflow_path(raw: &str) -> Option<String> {
+    let key = claims::path_key(raw)?;
+    if key == "." {
+        Some(key)
+    } else {
+        super::plan_file_checks::verification_path(&key)
+    }
 }
 
 fn parse_command_check(
@@ -496,6 +582,10 @@ fn valid_task_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+fn valid_model(model: &str) -> bool {
+    (1..=200).contains(&model.len()) && model.bytes().all(|b| b.is_ascii_graphic())
 }
 
 fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
@@ -560,11 +650,70 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             "timeoutSeconds must be an integer from 1 to 86400".into(),
         ));
     };
-    if !task
-        .get("worker")
-        .is_none_or(|worker| worker["kind"] == "jait")
-    {
-        return Err(CreateRun::Unsupported);
+    let worker = match task.get("worker") {
+        None => NativeWorker::default(),
+        Some(raw)
+            if matches!(
+                raw["kind"].as_str(),
+                Some("none" | "jait" | "agent" | "acp")
+            ) =>
+        {
+            if raw
+                .as_object()
+                .is_none_or(|o| o.values().any(Value::is_null))
+            {
+                return Err(invalid(
+                    "invalid_worker",
+                    Some(id),
+                    "invalid worker fields".into(),
+                ));
+            }
+            if raw["kind"] == "agent"
+                && raw
+                    .as_object()
+                    .is_none_or(|o| o.keys().any(|k| !matches!(k.as_str(), "kind" | "agentId")))
+            {
+                return Err(invalid(
+                    "invalid_worker",
+                    Some(id),
+                    "Only the server can resolve an agent profile.".into(),
+                ));
+            }
+            serde_json::from_value::<NativeWorker>(raw.clone()).map_err(|_| {
+                invalid(
+                    "invalid_worker",
+                    Some(id),
+                    "invalid worker model or backend".into(),
+                )
+            })?
+        }
+        _ => return Err(CreateRun::Unsupported),
+    };
+    let worker_valid = match &worker {
+        NativeWorker::Jait { model, backend } => {
+            (backend.is_none() || model.is_some()) && model.as_deref().is_none_or(valid_model)
+        }
+        NativeWorker::Acp { provider_id, model } => {
+            valid_task_id(provider_id) && model.as_deref().is_none_or(valid_model)
+        }
+        NativeWorker::Agent { agent_id, .. } => {
+            agent_id.len() <= 100
+                && agent_id
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && agent_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+        }
+        NativeWorker::None => true,
+    };
+    if !worker_valid {
+        return Err(invalid(
+            "invalid_worker",
+            Some(id),
+            "Invalid worker id, model or backend".into(),
+        ));
     }
     let priority = match task.get("priority") {
         None => 0,
@@ -579,41 +728,23 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             }
         },
     };
-    let claims = match task.get("resources") {
-        None => TaskClaims::default(),
-        Some(Value::Object(obj)) => {
-            if !obj
-                .keys()
-                .all(|key| ["reads", "writes", "protects"].contains(&key.as_str()))
-            {
-                return Err(invalid(
-                    "invalid_resources",
-                    Some(id),
-                    "resources may only contain reads, writes, and protects".into(),
-                ));
-            }
-            TaskClaims {
-                reads: parse_claim_list(obj.get("reads"), id, "reads")?,
-                writes: parse_claim_list(obj.get("writes"), id, "writes")?,
-                protects: parse_claim_list(obj.get("protects"), id, "protects")?,
-            }
-        }
-        Some(_) => {
-            return Err(invalid(
-                "invalid_resources",
-                Some(id),
-                "resources must be an object".into(),
-            ));
-        }
-    };
+    let claims = claims::parse(task.get("resources"), id)?;
+    let tools = claims::tools(task.get("tools"), id, &claims, &worker)?;
+    if matches!(worker, NativeWorker::Acp { .. }) && claims.writes.is_empty() {
+        return Err(invalid(
+            "invalid_worker",
+            Some(id),
+            "ACP workers need declared writes for their isolated worktree".into(),
+        ));
+    }
     let depends_on = match task.get("dependsOn") {
         None => Vec::new(),
         Some(Value::Array(items)) => {
-            if items.len() > 64 {
+            if items.len() > 200 {
                 return Err(invalid(
                     "invalid_depends_on",
                     Some(id),
-                    "dependsOn may list at most 64 tasks".into(),
+                    "dependsOn may list at most 200 tasks".into(),
                 ));
             }
             let mut deps = Vec::with_capacity(items.len());
@@ -632,9 +763,14 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
                         format!("task \"{id}\" cannot depend on itself"),
                     ));
                 }
-                if !deps.iter().any(|existing: &String| existing == dep) {
-                    deps.push(dep.to_owned());
+                if deps.iter().any(|existing: &String| existing == dep) {
+                    return Err(invalid(
+                        "duplicate_dependency",
+                        Some(id),
+                        format!("task {id:?} lists a dependency more than once"),
+                    ));
                 }
+                deps.push(dep.to_owned());
             }
             deps
         }
@@ -647,15 +783,35 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         }
     };
     let verification = parse_verification(task.get("verification"), id)?;
+    if matches!(worker, NativeWorker::None) {
+        if task.get("resources").is_none() || !claims.writes.is_empty() {
+            return Err(invalid(
+                "invalid_worker",
+                Some(id),
+                "none cannot declare writes. Declare reads for the files its gates check".into(),
+            ));
+        }
+        if verification.is_empty() {
+            return Err(invalid(
+                "missing_verification",
+                Some(id),
+                "every task needs at least one verification gate".into(),
+            ));
+        }
+    }
     Ok((
         TextTask {
             id: id.into(),
             title: title.into(),
             description: description.into(),
+            worker,
             timeout_seconds,
             max_attempts: max_attempts as u32,
             depends_on,
             claims,
+            worktree: false,
+            provider_stamp: None,
+            tools,
             verification,
         },
         priority,
@@ -663,6 +819,65 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
 }
 
 type ParsedPlanTasks = (Vec<String>, Vec<(TextTask, i64)>);
+
+pub(crate) fn draft_order(raw: &[Value]) -> Result<Vec<String>, Vec<Value>> {
+    match parse_plan_tasks(raw) {
+        Ok((order, parsed)) => {
+            for (task, _) in &parsed {
+                if task.verification.is_empty()
+                    || task.verification.iter().any(|gate| gate.id.is_none())
+                {
+                    return Err(vec![issue(
+                        "missing_verification",
+                        Some(&task.id),
+                        "every task needs at least one labeled verification gate with an id and check",
+                    )]);
+                }
+            }
+            Ok(order)
+        }
+        Err(CreateRun::Invalid(issues)) => Err(issues),
+        Err(_) => Err(vec![issue("invalid_worker", None, "unknown worker")]),
+    }
+}
+
+impl TextTask {
+    pub(super) fn supported_by_queue(&self) -> bool {
+        (match self.worker.selection() {
+            NativeWorker::None | NativeWorker::Jait { .. } => true,
+            NativeWorker::Acp { .. } => {
+                self.provider_stamp.is_some()
+                    && self.claims.has_writes()
+                    && self.tools.as_ref().is_some_and(Vec::is_empty)
+            }
+            NativeWorker::Agent { .. } => false,
+        }) && self.tools.as_ref().is_none_or(|tools| {
+            tools.iter().all(|tool| {
+                matches!(
+                    tool.as_str(),
+                    "file.read"
+                        | "file.list"
+                        | "file.stat"
+                        | "file.write"
+                        | "file.patch"
+                        | "terminal.run"
+                        | "web.fetch"
+                        | "web.search"
+                        | "codegraph.query"
+                        | "codegraph.path"
+                ) || (cfg!(unix) && tool == "search")
+            })
+        })
+    }
+    fn needs_worktree(&self) -> bool {
+        self.claims.has_writes()
+            && (self.tools.as_ref().is_some_and(|tools| {
+                tools.iter().any(|name| {
+                    matches!(name.as_str(), "file.write" | "file.patch" | "terminal.run")
+                })
+            }) || self.verification.iter().any(|gate| gate.id.is_some()))
+    }
+}
 
 fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
     if raw_tasks.is_empty() {
@@ -672,11 +887,11 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
             "a plan needs at least one task",
         )]));
     }
-    if raw_tasks.len() > 64 {
+    if raw_tasks.len() > 200 {
         return Err(CreateRun::Invalid(vec![issue(
             "too_many_tasks",
             None,
-            "a plan may have at most 64 tasks",
+            "a plan may have at most 200 tasks",
         )]));
     }
     let mut parsed = Vec::with_capacity(raw_tasks.len());
@@ -764,12 +979,27 @@ fn find_dependency_cycle<'a>(
         .unwrap_or_default()
 }
 
+fn keys_overlap(a: &str, b: &str) -> bool {
+    if a.starts_with("name:") || b.starts_with("name:") {
+        return a == b;
+    }
+    a == "."
+        || b == "."
+        || a == b
+        || a.strip_prefix(b)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+        || b.strip_prefix(a)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
 fn claims_conflict(a: &TaskClaims, b: &TaskClaims) -> bool {
     let touches = |writes: &[String], other: &TaskClaims| {
         writes.iter().any(|w| {
-            other.writes.iter().any(|x| x == w)
-                || other.reads.iter().any(|x| x == w)
-                || other.protects.iter().any(|x| x == w)
+            other
+                .writes
+                .iter()
+                .chain(&other.reads)
+                .any(|x| keys_overlap(w, x))
         })
     };
     touches(&a.writes, b) || touches(&b.writes, a)
@@ -869,16 +1099,30 @@ fn text_queue_full(db: &Connection, owner: &str) -> rusqlite::Result<bool> {
 impl PlanRunStore<'_> {
     pub fn create_text_run(
         &self,
+        providers: &crate::providers::registry::ProviderRegistry,
         owner: &str,
         plan: &str,
         max_workers: Option<u8>,
     ) -> rusqlite::Result<CreateRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let result = Self::create_text_run_in(&tx, providers, owner, plan, max_workers, None)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub(crate) fn create_text_run_in(
+        tx: &Transaction<'_>,
+        providers: &crate::providers::registry::ProviderRegistry,
+        owner: &str,
+        plan: &str,
+        max_workers: Option<u8>,
+        origin_session_id: Option<&str>,
+    ) -> rusqlite::Result<CreateRun> {
         let now = now();
-        if AgentControlService::new(&tx, &|| now.clone()).is_halted(owner)? {
+        if AgentControlService::new(tx, &|| now.clone()).is_halted(owner)? {
             return Ok(CreateRun::Halted);
         }
-        let Some(plan) = PlanService::new(&tx)
+        let Some(plan) = PlanService::new(tx)
             .get(plan)?
             .filter(|plan| plan.user_id.as_deref() == Some(owner))
         else {
@@ -904,32 +1148,52 @@ impl PlanRunStore<'_> {
         if !unapproved.is_empty() {
             return Ok(CreateRun::Invalid(unapproved));
         }
-        let (order, parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
+        let (order, mut parsed_tasks) = match parse_plan_tasks(&plan.tasks) {
             Ok(parsed) => parsed,
             Err(result) => return Ok(result),
         };
-        let Some(max_workers) = max_workers else {
+        for (task, _) in &mut parsed_tasks {
+            if let Err(why) = task.resolve(tx, owner, providers)? {
+                return Ok(why);
+            }
+        }
+        if parsed_tasks
+            .iter()
+            .any(|(task, _)| !task.supported_by_queue())
+        {
+            return Ok(CreateRun::Unsupported);
+        }
+        let Some(max_workers) = max_workers.filter(|n| (1..=8).contains(n)) else {
             return Ok(CreateRun::Invalid(vec![issue(
                 "invalid_workers",
                 None,
                 "maxWorkers must be an integer from 1 to 8",
             )]));
         };
-        if text_queue_full(&tx, owner)? {
+        if text_queue_full(tx, owner)? {
             return Ok(CreateRun::Full);
         }
         let run = crate::db::identifiers::uuidv7().to_string();
+        let isolated = parsed_tasks.iter().any(|(task, _)| task.needs_worktree());
+        if isolated && !cfg!(target_os = "linux") {
+            return Ok(CreateRun::Unsupported);
+        }
         let task_defs: Vec<Value> = parsed_tasks
             .iter()
             .map(|(task, priority)| {
                 let mut definition = json!(task);
-                definition["worker"] = json!({"kind":"jait"});
                 definition["priority"] = json!(priority);
+                definition["worktree"] = json!(isolated && task.claims.has_files());
+                // Native text-only plans with flat command gates predate the
+                // workspace dispatcher. They must not acquire file writes.
+                if !isolated && task.claims.has_writes() && task.tools.is_none() {
+                    definition["tools"] = json!([]);
+                }
                 definition
             })
             .collect();
         let definition =
-            json!({"order": order, "tasks": task_defs, "rustQueue": TEXT_QUEUE}).to_string();
+            json!({"order": order, "tasks": task_defs, "rustQueue": TEXT_QUEUE, "originSessionId": origin_session_id}).to_string();
         tx.execute(
             "INSERT INTO orchestration_runs (id, plan_id, user_id, repo_id, title, status, max_workers, definition, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?8)",
@@ -946,10 +1210,9 @@ impl PlanRunStore<'_> {
                 params![run, task.id, initial, now],
             )?;
         }
-        let view = PlanRunStore(&tx)
+        let view = PlanRunStore(tx)
             .get(owner, &run)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-        tx.commit()?;
         Ok(CreateRun::Created(view))
     }
 
@@ -960,6 +1223,17 @@ impl PlanRunStore<'_> {
         decisions: &[InspectionDecision],
     ) -> rusqlite::Result<ResumeRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let result = Self::resume_text_run_in(&tx, owner, run, decisions)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub(crate) fn resume_text_run_in(
+        tx: &Transaction<'_>,
+        owner: &str,
+        run: &str,
+        decisions: &[InspectionDecision],
+    ) -> rusqlite::Result<ResumeRun> {
         let saved = tx.query_row(
             "SELECT status, paused, definition FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
             params![run, owner],
@@ -969,7 +1243,7 @@ impl PlanRunStore<'_> {
             return Ok(ResumeRun::Missing);
         };
         let now = now();
-        if AgentControlService::new(&tx, &|| now.clone()).is_halted(owner)? {
+        if AgentControlService::new(tx, &|| now.clone()).is_halted(owner)? {
             return Ok(ResumeRun::Halted);
         }
         let conflict = |message| Ok(ResumeRun::Conflict(message));
@@ -1046,7 +1320,7 @@ impl PlanRunStore<'_> {
         let will_run = inspections.values().any(|(retry, _)| *retry)
             || rows.values().any(|(state, _)| state == "ready");
         // Interrupted runs are outside the dispatch queue even without an explicit pause.
-        if (paused || status == "interrupted") && will_run && text_queue_full(&tx, owner)? {
+        if (paused || status == "interrupted") && will_run && text_queue_full(tx, owner)? {
             return Ok(ResumeRun::Full);
         }
         for (task_id, (retry, note)) in &inspections {
@@ -1061,27 +1335,25 @@ impl PlanRunStore<'_> {
                 params![run, task_id, next, format!("{action} after inspection: {note}"), finished, now],
             )?;
             if !*retry {
-                propagate_blocked(&tx, run, task_id, &tasks, &now)?;
+                propagate_blocked(tx, run, task_id, &tasks, &now)?;
             }
         }
         if paused || !inspections.is_empty() {
-            recompute_run_status(&tx, run, &now)?;
+            recompute_run_status(tx, run, &now)?;
             tx.execute(
                 "UPDATE orchestration_runs SET paused = 0 WHERE id = ?1",
                 [run],
             )?;
         }
-        let view = PlanRunStore(&tx)
+        let view = PlanRunStore(tx)
             .get(owner, run)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-        tx.commit()?;
         Ok(ResumeRun::Resumed(view))
     }
 
     pub(super) fn claim_text_attempt(
         &self,
-        active_owners: &str,
-        owner_provider_workers: i64,
+        budget: &mut quota::DispatchBudget,
     ) -> rusqlite::Result<Option<TextAttempt>> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
         let mut stmt = tx.prepare(
@@ -1093,9 +1365,6 @@ impl PlanRunStore<'_> {
                  WHERE r.status = 'running' AND r.paused = 0 AND t.state = 'ready'
                    AND json_valid(r.definition) AND json_extract(r.definition, '$.rustQueue') = ?1
                    AND NOT EXISTS (SELECT 1 FROM agent_control a WHERE a.user_id = r.user_id AND a.halted = 1)
-                   AND r.user_id NOT IN (
-                       SELECT value FROM json_each(?2) GROUP BY value HAVING count(*) >= ?3
-                   )
              )
              SELECT ready.id, ready.user_id, ready.repo_id, ready.max_workers,
                     ready.definition, ready.attempt_count, ready.task_id
@@ -1106,8 +1375,7 @@ impl PlanRunStore<'_> {
              ORDER BY ready.ready_since, ready.id,
                       coalesce(json_extract(task.value, '$.priority'), 0) DESC, position.key",
         )?;
-        let mut candidates =
-            stmt.query(params![TEXT_QUEUE, active_owners, owner_provider_workers])?;
+        let mut candidates = stmt.query([TEXT_QUEUE])?;
         let mut selected = None;
         while let Some(row) = candidates.next()? {
             let run: String = row.get(0)?;
@@ -1146,25 +1414,33 @@ impl PlanRunStore<'_> {
             if conflicts {
                 continue;
             }
-            selected = Some((run, owner, repo_id, previous, task));
+            let Some(provider_key) = budget.admit(&tx, &owner, &task.worker)? else {
+                continue;
+            };
+            selected = Some((run, owner, repo_id, previous, task, provider_key));
             break;
         }
         drop(candidates);
         drop(stmt);
-        let Some((run, owner, repo_id, previous, task)) = selected else {
+        let Some((run, owner, repo_id, previous, task, provider_key)) = selected else {
             return Ok(None);
         };
         let repo_path = PlanRunStore(&tx).owned_local_root(&owner, repo_id.as_deref())?;
         let id = crate::db::identifiers::uuidv7().to_string();
         let number = previous + 1;
         let now = now();
-        tx.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at)
-                    VALUES (?1, ?2, ?3, ?4, 'running', ?5)", params![id, run, task.id, number, now])?;
+        let agent_ref = match task.worker.selection() {
+            NativeWorker::Acp { provider_id, .. } => Some(format!("acp:{provider_id}:{id}")),
+            NativeWorker::Jait { .. } => Some(format!("jait:{id}")),
+            _ => None,
+        };
+        tx.execute("INSERT INTO orchestration_attempts (id, run_id, task_id, attempt_no, state, started_at,agent_ref)
+                    VALUES (?1, ?2, ?3, ?4, 'running', ?5,?6)", params![id, run, task.id, number, now,agent_ref])?;
         tx.execute(
             "UPDATE orchestration_task_runs SET state = 'running', attempt_count = ?3,
-                    current_attempt_id = ?4, started_at = coalesce(started_at, ?5), updated_at = ?5
+                    current_attempt_id = ?4, started_at = coalesce(started_at, ?5), updated_at = ?5, agent_ref=?6
                     WHERE run_id = ?1 AND task_id = ?2",
-            params![run, task.id, number, id, now],
+            params![run, task.id, number, id, now,agent_ref],
         )?;
         let plan_id = tx.query_row(
             "UPDATE orchestration_runs SET updated_at = ?2 WHERE id = ?1 RETURNING plan_id",
@@ -1173,6 +1449,7 @@ impl PlanRunStore<'_> {
         )?;
         tx.commit()?;
         Ok(Some(TextAttempt {
+            provider_key,
             run,
             plan_id,
             owner,
@@ -1181,6 +1458,7 @@ impl PlanRunStore<'_> {
             number,
             repo_id,
             repo_path,
+            workspace: None,
         }))
     }
 
@@ -1215,10 +1493,47 @@ impl PlanRunStore<'_> {
             return Ok(None);
         }
         let root = self.owned_local_root(&attempt.owner, repo_id.as_deref())?;
-        Ok(root.filter(|root| attempt.repo_path.as_ref() == Some(root)))
+        if root.is_none() || root != attempt.repo_path {
+            return Ok(None);
+        }
+        let Some(workspace) = &attempt.workspace else {
+            return Ok(root);
+        };
+        let recorded:Option<String>=self.0.query_row(
+            "SELECT worktree_ref FROM orchestration_attempts WHERE id=?1 AND run_id=?2 AND task_id=?3 AND state='running'",
+            params![attempt.id,attempt.run,attempt.task.id],|r|r.get(0)).optional()?.flatten();
+        Ok(recorded
+            .map(std::path::PathBuf::from)
+            .filter(|path| *path == workspace.path))
+    }
+
+    pub(super) fn record_workspace(
+        &self,
+        attempt: &TextAttempt,
+        path: &std::path::Path,
+    ) -> rusqlite::Result<bool> {
+        let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        if PlanRunStore(&tx)
+            .text_attempt_verification_root(attempt)?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let Some(path) = path.to_str() else {
+            return Ok(false);
+        };
+        if tx.execute("UPDATE orchestration_attempts SET worktree_ref=?1 WHERE id=?2 AND run_id=?3 AND task_id=?4 AND state='running'",params![path,attempt.id,attempt.run,attempt.task.id])?!=1 ||
+            tx.execute("UPDATE orchestration_task_runs SET worktree_ref=?1 WHERE run_id=?2 AND task_id=?3 AND current_attempt_id=?4 AND state='running'",params![path,attempt.run,attempt.task.id,attempt.id])?!=1{
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub(super) fn text_attempt_admitted(&self, attempt: &TextAttempt) -> rusqlite::Result<bool> {
+        if !attempt.task.worker.live(self.0, &attempt.owner)? {
+            return Ok(false);
+        }
         self.0.query_row(
             "SELECT EXISTS (SELECT 1 FROM orchestration_runs r JOIN orchestration_task_runs t ON t.run_id = r.id
              WHERE r.id = ?1 AND r.user_id = ?2 AND r.status = 'running' AND r.paused = 0
@@ -1384,6 +1699,18 @@ impl PlanRunStore<'_> {
 
     pub fn cancel(&self, owner: &str, run: &str, now: &str) -> rusqlite::Result<CancelRun> {
         let tx = Transaction::new_unchecked(self.0, TransactionBehavior::Immediate)?;
+        let result = Self::cancel_in(&tx, owner, run, now, CANCEL_REASON)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub(crate) fn cancel_in(
+        tx: &Transaction<'_>,
+        owner: &str,
+        run: &str,
+        now: &str,
+        reason: &str,
+    ) -> rusqlite::Result<CancelRun> {
         let status: Option<String> = tx
             .query_row(
                 "SELECT status FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
@@ -1401,7 +1728,7 @@ impl PlanRunStore<'_> {
                          WHERE t.run_id = a.run_id AND t.task_id = a.task_id
                            AND t.current_attempt_id = a.id AND t.state IN ('running', 'verifying')
                      )",
-                    params![run, CANCEL_REASON, now],
+                    params![run, reason, now],
                 )?;
                 tx.execute(
                     "UPDATE orchestration_task_runs
@@ -1412,16 +1739,15 @@ impl PlanRunStore<'_> {
                 tx.execute(
                     "UPDATE orchestration_runs SET status = 'cancelled', error = ?3, finished_at = ?4, updated_at = ?4
                      WHERE user_id = ?1 AND id = ?2",
-                    params![owner, run, CANCEL_REASON, now],
+                    params![owner, run, reason, now],
                 )?;
             }
             Some("cancelled") => {}
             Some(final_state) => return Ok(CancelRun::Final(final_state.to_owned())),
         }
-        let view = PlanRunStore(&tx)
+        let view = PlanRunStore(tx)
             .get(owner, run)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-        tx.commit()?;
         Ok(CancelRun::Found {
             run: view,
             changed: status.as_deref() != Some("cancelled"),
@@ -1599,5 +1925,123 @@ impl PlanRunStore<'_> {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(AttemptHistory::Found(attempts))
+    }
+}
+
+#[cfg(test)]
+mod plan_worker_selection_tests {
+    use super::*;
+    fn checks() -> Value {
+        json!({"id":"verify","title":"Verify","worker":{"kind":"none"},"resources":{"reads":["out"]},
+            "verification":[{"id":"gate","label":"Output","check":{"kind":"artifact","path":"out"}}]})
+    }
+    #[test]
+    fn checks_cannot_decline_all_gates_claim_writes_or_acquire_tools() {
+        assert!(parse_task(&checks(), 0).is_ok());
+        for patch in [
+            json!({"resources":{"writes":["out"]}}),
+            json!({"tools":[]}),
+            json!({"resources":{"reads":["/private"]}}),
+            json!({"verification":[]}),
+        ] {
+            let mut task = checks();
+            task.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(parse_task(&task, 0).is_err());
+        }
+        let mut omitted = checks();
+        omitted.as_object_mut().unwrap().remove("resources");
+        assert!(parse_task(&omitted, 0).is_err());
+    }
+    #[test]
+    fn stored_worker_does_not_silently_discard_the_selected_backend_and_model() {
+        let mut task = checks();
+        task["worker"] = json!({"kind":"jait","model":"user-model","backend":"openai"});
+        let Ok((parsed, _)) = parse_task(&task, 0) else {
+            panic!("explicit choice rejected")
+        };
+        let saved = json!(parsed);
+        assert_eq!(saved["worker"], task["worker"]);
+        assert_eq!(
+            json!(serde_json::from_value::<TextTask>(saved).unwrap())["worker"],
+            task["worker"]
+        );
+        for invalid in [
+            json!({"kind":"jait","backend":"openai"}),
+            json!({"kind":"jait","model":"a b"}),
+            json!({"kind":"jait","model":""}),
+            json!({"kind":"jait","model":"model","backend":"missing"}),
+        ] {
+            task["worker"] = invalid;
+            assert!(parse_task(&task, 0).is_err());
+        }
+    }
+    #[test]
+    fn draft_graph_validates_future_workers_tools_and_review_before_admission() {
+        let mut first = checks();
+        first["id"] = json!("first");
+        first["resources"] = json!({"writes":["src"],"protectTests":true});
+        first["worker"] = json!({"kind":"acp","providerId":"user-choice","model":"small"});
+        let mut second = checks();
+        second["worker"] = json!({"kind":"agent","agentId":"agent:fixture"});
+        second["dependsOn"] = json!(["first"]);
+        second["tools"] = json!(["file.read", "search"]);
+        second["verification"][0]["check"] =
+            json!({"kind":"review","criteria":"Review output","paths":["out","out"]});
+        assert_eq!(
+            draft_order(&[second.clone(), first.clone()]).unwrap(),
+            ["first", "verify"]
+        );
+        for key in ["agentId", "providerId"] {
+            let mut bad = if key == "agentId" {
+                second.clone()
+            } else {
+                first.clone()
+            };
+            bad["worker"][key] = json!("../outside");
+            assert!(draft_order(&[bad, first.clone()]).is_err());
+        }
+        let mut duplicate = second.clone();
+        duplicate["dependsOn"] = json!(["first", "first"]);
+        assert!(draft_order(&[duplicate, first.clone()]).is_err());
+        for patch in [
+            json!({"criteria":""}),
+            json!({"paths":["../out"]}),
+            json!({"paths":["*.env"]}),
+            json!({"backend":"openai"}),
+        ] {
+            let mut task = second.clone();
+            task["verification"][0]["check"]
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(draft_order(&[task, first.clone()]).is_err());
+        }
+        let mut old = second.clone();
+        old["verification"] = json!([{"command":"exit 0"}]);
+        assert!(draft_order(&[old, first]).is_err());
+    }
+    #[test]
+    fn directory_claims_serialize_descendants_and_leave_siblings_free() {
+        for (a, b, overlap) in [
+            (".", "src/file", true),
+            ("src", "src/file", true),
+            ("src", "src2", false),
+            ("name:db", ".", false),
+            ("name:db", "name:db", true),
+            ("name:db", "name:db2", false),
+        ] {
+            let writer = TaskClaims {
+                writes: vec![a.into()],
+                ..Default::default()
+            };
+            let reader = TaskClaims {
+                reads: vec![b.into()],
+                ..Default::default()
+            };
+            assert_eq!(claims_conflict(&writer, &reader), overlap);
+            assert_eq!(claims_conflict(&reader, &writer), overlap);
+        }
     }
 }

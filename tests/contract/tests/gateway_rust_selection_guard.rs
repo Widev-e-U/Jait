@@ -22,7 +22,9 @@ use jait_gateway::{
             build_background_command_continuation_payload,
         },
         json_state::SessionStateService,
-        thread_defaults::{ThreadSelectionDefaults, resolve_thread_selection_defaults},
+        thread_defaults::{
+            ThreadSelectionDefaults, resolve_chat_selection, resolve_thread_selection_defaults,
+        },
         users::UserService,
     },
 };
@@ -136,7 +138,12 @@ fn recorded_user_choice_is_used_verbatim() {
     assert_eq!(resolved.provider_id.as_deref(), Some("codex"));
     assert_eq!(resolved.model.as_deref(), Some("gpt-5"));
     assert_eq!(resolved.reasoning_effort.as_deref(), Some("high"));
-    assert_eq!(resolved.runtime_mode.as_deref(), Some("supervised"));
+    assert!(resolved.runtime_mode.is_none());
+    let chat = resolve_chat_selection(Some(SESSION), Some(&state)).unwrap();
+    assert_eq!(chat.runtime_mode.as_deref(), Some("supervised"));
+    assert_eq!(chat.provider_id, resolved.provider_id);
+    assert_eq!(chat.model, resolved.model);
+    assert_eq!(chat.reasoning_effort, resolved.reasoning_effort);
 }
 
 #[test]

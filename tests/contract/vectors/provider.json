@@ -229,7 +229,7 @@
       { "op": "provider.thread", "userId": "user-1", "sessionId": "session-1", "chatProvider": "codex", "state": { "chat.provider": "codex", "chat.providerRuntimeMode": "supervised" } }
     ],
     "assertions": [
-      { "path": "/0/result", "kind": "eq", "value": { "providerId": "codex", "runtimeMode": "supervised" } },
+      { "path": "/0/result", "kind": "eq", "value": { "providerId": "codex" } },
       { "path": "/0/reads", "kind": "eq", "value": ["session-1"] }
     ]
   },
@@ -248,7 +248,7 @@
       { "op": "provider.thread", "userId": "user-1", "sessionId": "session-1", "chatProvider": "claude-code", "state": { "chat.provider": "claude-code", "chat.providerRuntimeMode": "full-access", "chat.cliModels": { "claude-code": "  claude-sonnet-4-6  ", "codex": "gpt-5-codex" } } }
     ],
     "assertions": [
-      { "path": "/0/result", "kind": "eq", "value": { "providerId": "claude-code", "model": "claude-sonnet-4-6", "runtimeMode": "full-access" } }
+      { "path": "/0/result", "kind": "eq", "value": { "providerId": "claude-code", "model": "claude-sonnet-4-6" } }
     ]
   },
   {

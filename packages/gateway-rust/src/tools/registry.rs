@@ -749,8 +749,17 @@ impl<C: Clone> ToolRegistry<C> {
             .filter(|v| truthy(v))
             .cloned()
             .unwrap_or_else(|| json!((self.ids)()));
-        let validation = validate_tool_input(&tool.definition["parameters"], input)
-            .map_err(RegistryError::Validation)?;
+        // A remote schema must never coerce approved arguments into another
+        // payload. Reject malformed schemas here without contacting the peer.
+        let reviewed = (tool.definition["source"] == "mcp").then(|| input.value());
+        let validation = match validate_tool_input(&tool.definition["parameters"], input) {
+            Ok(valid) => valid,
+            Err(_) if reviewed.is_some() => return Ok(fail("Unsupported MCP input schema")),
+            Err(error) => return Err(RegistryError::Validation(error)),
+        };
+        if reviewed.is_some_and(|approved| approved != input.value()) {
+            return Ok(fail("MCP arguments must match the reviewed input types"));
+        }
         let base = |kind: &str, status: &str, action_id: Value, parent: Option<&Value>| {
             let mut b =
                 json!({"actionId":action_id,"actionType":kind,"toolName":name,"status":status});

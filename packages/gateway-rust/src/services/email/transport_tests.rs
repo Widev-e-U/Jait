@@ -794,3 +794,64 @@ async fn destination_policy_cannot_authorize_a_normalized_different_identity() {
     config.config.user = " fixture-user ".into();
     assert!(host.effect(&config, "imap", "connect").is_err());
 }
+
+#[tokio::test]
+async fn draft_append_waits_for_continuation_and_accepts_optional_uidplus() {
+    for (response, id) in [
+        ("J1 OK [APPENDUID 12 81] stored\r\n", Some((12, 81))),
+        ("J1 OK stored\r\n", None),
+        ("J1 OK [APPENDUID 0 42] stored\r\n", None),
+    ] {
+        let (wire, mut server, _cancel) = pair();
+        let mut client = session(wire);
+        let fixture = tokio::spawn(async move {
+            assert_eq!(read_line(&mut server).await, "J1 LIST \"\" \"*\"\r\n");
+            server.write_all(b"* LIST (\\Drafts \\Noselect) \"/\" \"Hidden\"\r\n* LIST (\\Drafts) \"/\" \"My Drafts\"\r\nJ1 OK done\r\n").await.unwrap();
+            let line = read_line(&mut server).await;
+            assert_eq!(line, "J1 APPEND \"My Drafts\" (\\Draft \\Seen) {5}\r\n");
+            server.write_all(b"+ ready\r\n").await.unwrap();
+            assert_eq!(read_line(&mut server).await, "hello\r\n");
+            server.write_all(response.as_bytes()).await.unwrap();
+        });
+        let folders = client.folders(200).await.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].special_use.as_deref(), Some("\\Drafts"));
+        assert_eq!(
+            client
+                .append_draft(&folders[0].path, b"hello".to_vec())
+                .await
+                .unwrap(),
+            id
+        );
+        fixture.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn draft_append_does_not_send_literal_on_rejection_or_authorization_loss() {
+    for response in ["J1 NO mailbox full\r\n", "+ continue\r\n"] {
+        let (wire, mut server, _cancel) = pair();
+        let mut client = session(wire);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        client.authorize = Arc::new(move |effect| {
+            assert_eq!(effect.operation, "write");
+            let first = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Box::pin(async move { if first { Ok(()) } else { Err("revoked".into()) } })
+        });
+        let fixture = tokio::spawn(async move {
+            assert!(read_line(&mut server).await.starts_with("J1 APPEND "));
+            server.write_all(response.as_bytes()).await.unwrap();
+            let mut rest = Vec::new();
+            server.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty());
+        });
+        assert!(
+            client
+                .append_draft("Drafts", b"private".to_vec())
+                .await
+                .is_err()
+        );
+        assert!(client.wire.is_none());
+        fixture.await.unwrap();
+    }
+}

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import { messages } from "../db/schema.js";
+import { ConsentManager } from "../security/consent-manager.js";
 import { SessionService } from "../services/sessions.js";
 import { SessionStateService } from "../services/session-state.js";
 import { ThreadService } from "../services/threads.js";
@@ -198,6 +199,7 @@ describe("Realtime voice gateway", () => {
       const providerId = scenario === "completed delegation" ? "delegate-provider" : "workspace-provider";
       const providerSessionId = "title-only-session";
       const delegationSessionId = "delegation-session";
+      const consentManager = new ConsentManager();
       const startSession = vi.fn<CliProviderAdapter["startSession"]>(async (options) => ({
         id: options.mcpServers?.length ? delegationSessionId : providerSessionId,
         providerId, threadId: options.threadId, status: "running", runtimeMode: options.mode,
@@ -220,7 +222,7 @@ describe("Realtime voice gateway", () => {
       const service = new VoiceAssistantService({
         config: { ...loadConfig(), openaiApiKey: "test-key" },
         verifyToken: async () => user,
-        sessionService, sessionState, threadService, providerRegistry,
+        sessionService, sessionState, threadService, providerRegistry, consentManager,
       });
       const client = new (WebSocket as any)();
       await (service as any).handleConnection(client, {
@@ -241,6 +243,11 @@ describe("Realtime voice gateway", () => {
           call_id: "delegate",
           arguments: JSON.stringify({ provider: providerId, model: "delegate-model", tier: "fast", question: "How do I prune apple trees?" }),
         }));
+        await vi.waitFor(() => expect(consentManager.listPending(chat.id)).toHaveLength(1));
+        const [request] = consentManager.listPending(chat.id);
+        expect(request).toMatchObject({ toolName: "ask_agent_about_request", individualApproval: true });
+        expect(startSession).not.toHaveBeenCalled();
+        expect(consentManager.approve(request!.id, "click")).toBe(true);
         await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledWith(delegationSessionId, expect.stringContaining("How do I prune apple trees?")));
         emitProviderEvent?.({ type: "message", sessionId: delegationSessionId, role: "assistant", content: "Prune dormant branches." });
         emitProviderEvent?.({ type: "turn.completed", sessionId: delegationSessionId });

@@ -532,7 +532,10 @@ pub struct NativeChannelHost {
     msteams: Arc<MsTeamsWebhookConnector>,
 }
 
-fn load_config(db: &Connection, id: &str) -> rusqlite::Result<ChannelResult<ChannelFields>> {
+pub(super) fn load_config(
+    db: &Connection,
+    id: &str,
+) -> rusqlite::Result<ChannelResult<ChannelFields>> {
     let row: Option<(i64, String)> = db
         .query_row(
             "SELECT enabled, config FROM channels WHERE id = ?1",
@@ -552,7 +555,7 @@ fn load_config(db: &Connection, id: &str) -> rusqlite::Result<ChannelResult<Chan
     Ok(fields)
 }
 
-fn apply_config_patch(
+pub(super) fn apply_config_patch(
     db: &Connection,
     id: &str,
     patch: ChannelFields,
@@ -589,6 +592,44 @@ fn config_enabled(fields: &ChannelFields) -> bool {
 }
 
 impl NativeChannelHost {
+    /// Account tool snapshot. Exclude pairing codes, error detail, tokens
+    /// and connector-private fields even if a future connector adds them.
+    pub(super) fn account_settings(&self, db: &Connection) -> rusqlite::Result<Vec<Value>> {
+        let mut rows = Vec::new();
+        for entry in self.channels.values() {
+            let config = load_config(db, &entry.id)?.map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let mut config =
+                serde_json::to_value(config).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let has = config["token"].as_str().is_some_and(|s| !s.is_empty());
+            if let Some(fields) = config.as_object_mut() {
+                fields.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "enabled"
+                            | "allowedSenders"
+                            | "respondToAll"
+                            | "tools"
+                            | "autoApprove"
+                            | "progress"
+                            | "notifications"
+                            | "model"
+                            | "modelProvider"
+                            | "fallbackModel"
+                            | "fallbackModelProvider"
+                            | "timeZone"
+                    )
+                });
+            }
+            let status = entry
+                .record
+                .try_lock()
+                .map(|state| serde_json::json!(state.status))
+                .unwrap_or_default();
+            rows.push(serde_json::json!({"id":entry.id,"label":entry.label,"status":status,"config":config,"hasCredential":has}));
+        }
+        Ok(rows)
+    }
+
     fn read_config_sync(&self, id: &str) -> ChannelResult<ChannelFields> {
         let id = id.to_owned();
         self.db

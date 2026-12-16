@@ -16,6 +16,8 @@
 //! A command that stops at a password, passphrase or verification-code prompt asks the owner
 //! through the secret prompt, and the answer is typed into the terminal without reaching the
 //! model. A cancelled or expired prompt interrupts the command.
+mod device;
+
 use crate::{
     execution::process_runner::ProcessCancellation,
     routes::terminals::{
@@ -114,7 +116,7 @@ impl PromptTail {
 }
 
 /// Owner, session and project root of one session terminal.
-type SessionKey = (String, String, String);
+type SessionKey = (String, String, String, Option<String>);
 
 #[derive(Default)]
 struct State {
@@ -124,6 +126,7 @@ struct State {
 #[derive(Clone)]
 pub struct ChatTerminals {
     routes: TerminalRoutes,
+    device: Option<device::Device>,
     hub: HubSlot,
     state: Arc<Mutex<State>>,
     secrets: Option<SecretInputService>,
@@ -150,6 +153,14 @@ impl Drop for CancelUnyielded {
     }
 }
 
+pub(super) fn initial_wait(spec: &Value) -> Duration {
+    if spec["background"] == true {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(spec["yieldMs"].as_u64().unwrap_or(10_000))
+    }
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -165,6 +176,7 @@ impl ChatTerminals {
             routes,
             hub,
             state: Arc::default(),
+            device: None,
             secrets: None,
             monitor,
             authority,
@@ -172,10 +184,29 @@ impl ChatTerminals {
         }
     }
 
+    fn tracked_handle(&self, ctx: &ToolExecutionContext, id: &str) -> bool {
+        self.routes.owned_handle(&ctx.user_id, id).is_some()
+            || self
+                .routes
+                .paired_handle(&ctx.user_id, &ctx.session_id, &ctx.project_root, None, id)
+                .is_some()
+    }
+
+    pub(super) fn scheduler_views(
+        &self,
+        context: &ToolExecutionContext,
+    ) -> Vec<crate::services::background_command_monitor::ExecutionSnapshot> {
+        self.monitor
+            .chat_executions(&context.user_id, &context.session_id)
+            .into_iter()
+            .filter(|s| self.tracked_handle(context, &s.terminal_id))
+            .collect()
+    }
+
     pub(crate) fn execution(&self, input: &Value, context: &ToolExecutionContext) -> Value {
         if !input["terminalId"]
             .as_str()
-            .is_some_and(|id| self.routes.owned_handle(&context.user_id, id).is_some())
+            .is_some_and(|id| self.tracked_handle(context, id))
         {
             return json!({"ok": false, "message": "Tracked execution not found in this session (or expired)."});
         }
@@ -205,7 +236,7 @@ impl ChatTerminals {
         if context.cancellation.is_cancelled() {
             return Err("Command was cancelled".into());
         }
-        let (terminal_id, handle, claim) = self.claim(context, preferred)?;
+        let (terminal_id, handle, claim) = self.claim(context, preferred).await?;
         let output_offset = handle.output_since(usize::MAX).next;
         let execution = json!({
             "command": command,
@@ -330,6 +361,14 @@ impl ChatTerminals {
             mut execution,
         } = claimed;
         let marker = exit_marker();
+        if let Some(device) = &self.device
+            && !(device.check)().await
+        {
+            let _ = handle.clone().cancel_run().await;
+            self.forget(&terminal_id);
+            self.announce(context, &terminal_id, Value::Null);
+            return Err("The approved device is unavailable.".to_owned());
+        }
         let mut run = std::pin::pin!(handle.run(TerminalRun {
             command,
             marker: &marker,
@@ -341,10 +380,23 @@ impl ChatTerminals {
             .clone()
             .map(|secrets| (secrets, PromptTail::new(output_offset)));
         let mut submitted_answer = None;
+        let device_watch = async {
+            let Some(device) = &self.device else {
+                return std::future::pending::<()>().await;
+            };
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if !(device.check)().await {
+                    return;
+                }
+            }
+        };
+        tokio::pin!(device_watch);
         let outcome = loop {
             tokio::select! {
                 biased;
                 _ = context.cancellation.wait_cancelled() => break None,
+                _=&mut device_watch=>break Some(Err("Device authority was revoked".to_owned())),
                 outcome = &mut run => break Some(outcome),
                 _ = tokio::time::sleep(PROMPT_POLL), if watch.is_some() => {
                     let Some((secrets, tail)) = watch.as_mut() else { continue };
@@ -405,25 +457,23 @@ impl ChatTerminals {
                 }
             }
         };
-        let stopped = |error: String| {
-            let _ = handle.interrupt();
-            // A cancelled command must not outlive its result: the interrupt
-            // only starts a grace-period kill of the command's descendants, so
-            // wait for that kill before reporting cancellation.
-            handle.settle();
+        let stopped = async |error: String| {
+            let _ = handle.clone().cancel_run().await;
             self.forget(&terminal_id);
             self.announce(context, &terminal_id, Value::Null);
             error
         };
         let outcome = match outcome {
-            None => return Err(stopped("Command was cancelled".into())),
-            Some(Err(error)) => return Err(stopped(format!("Cannot run command: {error}"))),
+            None => return Err(stopped("Command was cancelled".into()).await),
+            Some(Err(error)) => return Err(stopped(format!("Cannot run command: {error}")).await),
             Some(Ok(outcome)) if outcome.timed_out => {
                 let error = format!(
                     "Command timed out after {}ms and was stopped",
                     timeout.as_millis()
                 );
-                return Ok(json!({ "error": stopped(error), "timedOut": true }));
+                return Ok(
+                    json!({ "error": stopped(error).await, "timedOut": true,"executionId":context.action_id,"terminalId":terminal_id }),
+                );
             }
             Some(Ok(outcome)) => outcome,
         };
@@ -451,15 +501,29 @@ impl ChatTerminals {
 
     /// The terminal this command runs in: the one the call named, which the caller must own and
     /// which must be idle, else the session's idle terminal, else a new one.
-    fn claim(
+    async fn claim(
         &self,
         context: &ToolExecutionContext,
         preferred: Option<&str>,
     ) -> Result<(String, Arc<dyn TerminalHandle>, TerminalCommandClaim), String> {
+        if let Some(device) = &self.device
+            && !(device.check)().await
+        {
+            return Err("The approved device is unavailable.".to_owned());
+        }
         let live = |id: &str| {
-            self.routes
-                .owned_handle(&context.user_id, id)
-                .filter(|handle| !handle.output_since(usize::MAX).closed)
+            let handle = if let Some(device) = &self.device {
+                self.routes.paired_handle(
+                    &context.user_id,
+                    &context.session_id,
+                    &context.project_root,
+                    Some(&device.node),
+                    id,
+                )
+            } else {
+                self.routes.owned_handle(&context.user_id, id)
+            };
+            handle.filter(|handle| !handle.output_since(usize::MAX).closed)
         };
         if let Some(id) = preferred {
             let handle =
@@ -476,6 +540,7 @@ impl ChatTerminals {
             context.user_id.clone(),
             context.session_id.clone(),
             context.project_root.to_string_lossy().into_owned(),
+            self.device.as_ref().map(|d| d.node.clone()),
         );
         // A prior interactive shell may have changed directories or environment.
         let fresh =
@@ -499,9 +564,25 @@ impl ChatTerminals {
                 }
             }
         }
-        let id = self
-            .routes
-            .spawn_for_tool(&context.user_id, &context.session_id, &key.2)?;
+        let id = if let Some(device) = &self.device {
+            let hub = self
+                .hub_snapshot()
+                .ok_or("Device transport is unavailable")?;
+            let start = crate::surfaces::registry::SurfaceStartInput {
+                session_id: context.session_id.clone(),
+                project_root: key.2.clone(),
+                node_id: Some(device.node.clone()),
+                properties: Default::default(),
+            };
+            tokio::select! {biased;
+                _=context.cancellation.wait_cancelled()=>return Err("Command was cancelled".into()),
+                result=self.routes.start_paired(&hub,&context.user_id,start,Default::default(),Some(device.check.clone()))=>
+                    result.map_err(|_|"Could not start the approved device terminal".to_owned())?.id,
+            }
+        } else {
+            self.routes
+                .spawn_for_tool(&context.user_id, &context.session_id, &key.2)?
+        };
         let handle = live(&id).ok_or("Terminal runtime is not attached")?;
         let claim = self
             .routes

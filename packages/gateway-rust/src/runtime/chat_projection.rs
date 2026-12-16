@@ -146,6 +146,7 @@ struct Projected {
     segments: Vec<Value>,
     created_at: String,
     client_id: Option<String>,
+    segment_log: Option<i64>,
     inline_receipt: bool,
 }
 impl Projected {
@@ -159,6 +160,7 @@ impl Projected {
             calls: vec![],
             segments: vec![],
             client_id: None,
+            segment_log: None,
             inline_receipt: false,
         }
     }
@@ -622,6 +624,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let client_ids = has_client_ids(db)?;
     let user_segments = has_user_segments(db)?;
     let mut projected: Vec<Projected> = vec![];
+    let mut personas = std::collections::HashMap::new();
     let mut turns = Vec::new();
     let mut native_receipts = HashSet::new();
     let mut assistant: Option<usize> = None;
@@ -685,6 +688,16 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             return Err("Unsupported turn projection version".into());
         }
         let event: TurnEvent = serde_json::from_value(value["event"].clone())?;
+        if matches!(
+            event,
+            TurnEvent::User { .. } | TurnEvent::SyntheticUser { .. }
+        ) && value["persona"].is_object()
+        {
+            personas.insert(
+                format!("{}{log}:assistant", prefix(session)),
+                value["persona"].to_string(),
+            );
+        }
         match event {
             TurnEvent::HistoryCheckpoint { .. } | TurnEvent::UploadedUser { .. } => {
                 return Err("Unexpected model-only event in storage".into());
@@ -720,18 +733,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                     next_stamp(now, &mut last_visible_stamp)?,
                 );
                 row.content = content;
-                if user_segments {
-                    let stored: Option<String> = db
-                        .query_row(
-                            "SELECT segments FROM rust_chat_user_segments WHERE session_id=? AND log_id=?",
-                            params![session, log],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    if let Some(stored) = stored {
-                        row.segments = serde_json::from_str(&stored)?;
-                    }
-                }
+                // Keep one upload at a time in memory while rebuilding the transcript.
+                // The original, validated JSON is independent of assistant segments.
+                row.segment_log = user_segments.then_some(log);
                 if client_ids {
                     row.client_id = db
                         .query_row(
@@ -1152,7 +1156,14 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     for row in projected {
         let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
-        let segments = if row.inline_receipt {
+        let segments = if let Some(log) = row.segment_log {
+            db.query_row(
+                "SELECT segments FROM rust_chat_user_segments WHERE session_id=? AND log_id=?",
+                params![session, log],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        } else if row.inline_receipt {
             Some(INLINE_RECEIPT.to_owned())
         } else if row.segments.is_empty() {
             None
@@ -1160,6 +1171,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             Some(serde_json::to_string(&row.segments)?)
         };
         db.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,segments,thinking,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,session,row.role,row.content,if row.calls.is_empty(){None}else{Some(serde_json::to_string(&row.calls)?)},segments,if row.thinking.is_empty(){None}else{Some(row.thinking)},row.created_at])?;
+        if let Some(persona) = personas.get(&id) {
+            db.execute(
+                "UPDATE messages SET persona=?1 WHERE session_id=?2 AND id=?3 AND role='assistant'",
+                params![persona, session, id],
+            )?;
+        }
     }
     Ok(())
 }
@@ -1489,8 +1506,9 @@ pub(crate) async fn project_message_window(
                   length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
                     +COALESCE(length(CAST(segments AS BLOB)),0)
                     +COALESCE(length(CAST(thinking AS BLOB)),0)
-                    +COALESCE(length(CAST(author_user_id AS BLOB)),0),
-                  created_at
+                    +COALESCE(length(CAST(author_user_id AS BLOB)),0)
+                    +COALESCE(length(CAST(persona AS BLOB)),0),
+                  created_at,persona
               FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')
               ORDER BY {order} LIMIT ? OFFSET ?"
         ))?;
@@ -1499,7 +1517,18 @@ pub(crate) async fn project_message_window(
         let mut raw_bytes = 0usize;
         let mut projected_bytes = 2usize;
         while let Some(row) = rows.next()? {
-            let size = usize::try_from(row.get::<_, i64>(7)?).map_err(|_| "Invalid stored message length")?;
+            let mut size = usize::try_from(row.get::<_, i64>(7)?).map_err(|_| "Invalid stored message length")?;
+            let mut compact=None;
+            // Do not make a whole conversation unreadable because a file alone
+            // exceeds the display budget. Keep the original in SQLite for tools.
+            let page_limit=if from_tail {SUMMARY_PAGE_BYTES} else {MAX_BYTES-128*1024};
+            if raw_bytes.saturating_add(size)>page_limit && row.get::<_,String>(0)?=="user"
+                && let rusqlite::types::ValueRef::Text(raw)=row.get_ref(3)?
+                && let Some(short)=compact_uploads(raw)
+            {
+                size=size.saturating_sub(raw.len()).saturating_add(short.to_string().len());
+                compact=Some(short);
+            }
             raw_bytes = raw_bytes.checked_add(size).ok_or("Message size overflow")?;
             if (from_tail && size > MAX_BYTES) || (!from_tail && raw_bytes > MAX_BYTES) {
                 if from_tail && !messages.is_empty() {
@@ -1511,7 +1540,7 @@ pub(crate) async fn project_message_window(
             // A live tool tail replaces this row's persisted calls, so it
             // cannot be advertised as deferred details belonging to the row.
             let overridden = include_tail && index + 1 == total && partial_calls.is_some();
-            let message = display_history_row(row, &session, index, summarize && !overridden)?;
+            let message = display_history_row(row, &session, index, summarize && !overridden,compact)?;
             if from_tail {
                 let mut encoded_size = JsonBudget(0);
                 let measured = serde_json::to_writer(&mut encoded_size, &message);
@@ -1591,11 +1620,36 @@ fn repair_materialized_history(db: &Connection, session: &str) -> Result<(), Err
     Ok(())
 }
 
+fn compact_uploads(raw: &[u8]) -> Option<Value> {
+    if raw.len() > crate::routes::auth::BODY_LIMIT {
+        return None;
+    }
+    let mut segments: Vec<Value> = serde_json::from_slice(raw).ok()?;
+    if segments.len() > 64 {
+        return None;
+    }
+    let mut changed = false;
+    for segment in &mut segments {
+        if matches!(segment["type"].as_str(), Some("attachment" | "image"))
+            && segment["data"].is_string()
+        {
+            let name = segment["name"]
+                .as_str()
+                .filter(|s| s.len() <= 512)
+                .unwrap_or("upload");
+            *segment = json!({"type":"text","text":format!(" [File: {name}. The original is available through chat.attachment.list.]")});
+            changed = true;
+        }
+    }
+    changed.then_some(Value::Array(segments))
+}
+
 fn display_history_row(
     row: &rusqlite::Row<'_>,
     session: &str,
     index: usize,
     summarize: bool,
+    mut compact: Option<Value>,
 ) -> rusqlite::Result<Value> {
     let role: String = row.get(0)?;
     let persisted_id: String = row.get(5)?;
@@ -1618,7 +1672,41 @@ fn display_history_row(
             value["authorUserId"] = json!(author);
         }
     }
+    // Expose only the public ChatPersona snapshot. Imported message rows can
+    // contain additional fields that must never appear in the web response.
+    if role == "assistant"
+        && let Some(raw) = row.get::<_, Option<String>>(9)?
+        && let Ok(persona) = serde_json::from_str::<Value>(&raw)
+        && ["id", "name", "avatar", "providerId"]
+            .iter()
+            .all(|key| persona[*key].is_string())
+    {
+        let mut public = serde_json::Map::new();
+        for key in [
+            "id",
+            "name",
+            "avatar",
+            "role",
+            "providerId",
+            "model",
+            "sourceThreadId",
+            "sourceSessionId",
+        ] {
+            if let Some(field) = persona.get(key)
+                && (field.is_string() || (key == "model" && field.is_null()))
+            {
+                public.insert(key.to_owned(), field.clone());
+            }
+        }
+        value["persona"] = Value::Object(public);
+    }
     for (column, key) in [(2, "toolCalls"), (3, "segments")] {
+        if column == 3
+            && let Some(segments) = compact.take()
+        {
+            value[key] = segments;
+            continue;
+        }
         if let Some(raw) = row.get::<_, Option<String>>(column)?
             && let Ok(data) = serde_json::from_str::<Value>(&raw)
         {

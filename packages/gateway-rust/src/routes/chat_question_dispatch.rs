@@ -117,7 +117,8 @@ async fn continue_chat(
         system_notice: Some(notice.to_owned()),
         loop_revision: None,
         require_no_loop: false,
-        question_scope: Some(question.resume.clone()),
+        admission_scope: Some(question.resume.clone()),
+        controlled: None,
     };
     let response = start_turn(routes, user, input, lease, Admission::Synthetic).await;
     if !response.status().is_success() {

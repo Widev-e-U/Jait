@@ -2592,7 +2592,7 @@ await (async()=>{
     const userService = new UserService(db);
     const user = userService.createUser("restart-owner", "password123");
     const thread = threadService.create({ title: "Fix the bug", providerId: "codex", userId: user.id,
-      workingDirectory: process.cwd(), runtimeMode: "supervised", model: "test-model", kind: "delegation" });
+      workingDirectory: process.cwd(), model: "test-model", kind: "delegation" });
     threadService.addActivity(thread.id, "message", "Fix the bug", { role: "user", content: "Fix the bug" });
     threadService.addActivity(thread.id, "message", "Patched parser", { role: "assistant", content: "Patched parser; still need validation." + "x".repeat(16000) + "Remaining: run tests." });
     threadService.markRunning(thread.id, "lost-session");
@@ -2607,7 +2607,7 @@ await (async()=>{
     await recover();
     await waitFor(() => provider.sendTurn.mock.calls.length > 0);
     __jait_capture(1, (provider.startSessionCalls));
-    __jait_capture(2, (provider.startSessionCalls[0]), ({ threadId: thread.id, mode: "supervised", model: "test-model", workingDirectory: process.cwd() }));
+    __jait_capture(2, (provider.startSessionCalls[0]), ({ threadId: thread.id, mode: "full-access", model: "test-model", workingDirectory: process.cwd() }));
     const sent = (provider.sendTurn.mock.calls as unknown as Array<[string, string]>)[0]![1];
     __jait_capture(3, (sent));
     __jait_capture(4, (sent));
@@ -3898,12 +3898,13 @@ await (async()=>{
       payload: { title: "Research", providerId: "codex", personaAgentId: "agent-1", runtimeMode: "supervised" } });
     __jait_capture(11, (created.statusCode));
     __jait_capture(12, (created.json()));
+    __jait_capture(13, (created.json()));
     const removed = await app.inject({ method: "DELETE", url: "/api/persona-agents/agent-1", headers: owner });
-    __jait_capture(13, (removed.statusCode));
+    __jait_capture(14, (removed.statusCode));
     const remaining = await app.inject({ method: "GET", url: "/api/persona-agents", headers: owner });
-    __jait_capture(14, (remaining.json().agents));
+    __jait_capture(15, (remaining.json().agents));
     const thread = await app.inject({ method: "GET", url: `/api/threads/${created.json().id}`, headers: owner });
-    __jait_captureType(15, (thread.json().personaAgentId));
+    __jait_captureType(16, (thread.json().personaAgentId));
     await app.close();
     sqlite.close();
 
@@ -4185,7 +4186,7 @@ await __jait_hook_14677();
 
 break;
 }
-case "tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3": {
+case "tailstatic_packages_gateway_src_routes_threads_test_ts_1054_3": {
 
 const { default: Fastify } = await import((typeof Bun!=="undefined"?Bun.resolveSync("fastify", __jait_original_dir):__jait_require.resolve("fastify")));
 async function authHeader(jwtSecret: string, userId: string) {
@@ -7410,14 +7411,14 @@ await (async()=>{
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         __jait_capture(1, (response.statusCode));
-        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "full-access" }]));
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         __jait_capture(3, (provider.sendTurn.mock.calls));
         __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
@@ -7551,14 +7552,14 @@ await (async()=>{
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         __jait_capture(1, (response.statusCode));
-        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "full-access" }]));
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         __jait_capture(3, (provider.sendTurn.mock.calls));
         __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
@@ -7692,14 +7693,14 @@ await (async()=>{
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         __jait_capture(1, (response.statusCode));
-        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "full-access" }]));
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         __jait_capture(3, (provider.sendTurn.mock.calls));
         __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
@@ -7833,14 +7834,14 @@ await (async()=>{
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         __jait_capture(1, (response.statusCode));
-        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "full-access" }]));
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         __jait_capture(3, (provider.sendTurn.mock.calls));
         __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));
@@ -7974,14 +7975,14 @@ await (async()=>{
     if (state === "unsupported") Reflect.deleteProperty(provider, "hasSession");
     if (state === "wrong-mode") {
       const start = provider.startSession.bind(provider);
-      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "full-access" }));
+      vi.spyOn(provider, "startSession").mockImplementation(options => start({ ...options, mode: "supervised" }));
     }
     try {
       const response = await app.inject({ method: "POST", url: `/api/threads/${thread.id}/send`, headers,
         payload: { message: "Verify the result", titleTask: "" } });
       if (state === "expired" || state === "expired-running") {
         __jait_capture(1, (response.statusCode));
-        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "supervised" }]));
+        __jait_capture(2, (provider.startSessionCalls), ([{ threadId: thread.id, mode: "full-access" }]));
         await waitFor(() => provider.sendTurn.mock.calls.length > 0);
         __jait_capture(3, (provider.sendTurn.mock.calls));
         __jait_capture(4, (provider.sendTurn.mock.calls[0]?.slice(0, 2)));

@@ -513,6 +513,9 @@ impl ConsentRoutes {
                         "Consent request not found or already resolved",
                     )));
                 };
+                if req.individual_approval == Some(true) {
+                    return Ok((409, json!({"error":"INDIVIDUAL_APPROVAL_REQUIRED"})));
+                }
                 let ids = self.approve_pending(
                     &user,
                     &req.session_id,

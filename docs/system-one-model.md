@@ -61,3 +61,15 @@ Reviews have a five-second deadline and the decision API's 24,000-character stat
 Only goal text, criteria, the previous summary/evidence and the proposed checkpoint are sent to the configured endpoint. Configured credential values, URL credentials and bearer tokens are scrubbed; unrelated history and raw tool logs are excluded. Checkpoints must still avoid sensitive evidence: pattern redaction cannot recognize every secret or private asset name. Local storage does not mean local model processing.
 
 Stalled checkpoints and turns without a checkpoint remain diagnostic counters and do not stop continuation. Fifty turns since goal creation/explicit resume pause automatic continuation. Explicit resume renews the budget; answering a pending question does not. A completion checkpoint on the final budgeted turn does not bypass the turn limit. These limits bound continuation even with System One disabled. They do not bound work inside a single provider turn, which retains its existing limits. Rust gateway parity for this monitor is not implemented.
+
+## Auto in the chat provider picker
+
+Choose **Auto** in an ordinary chat to let System One choose a provider and model for each request. Configure System One under **Settings → API configuration** first. For daily benchmarks, enter `ARTIFICIAL_ANALYSIS_API_KEY` under **Auto model selection**. You can get a key through the [Artificial Analysis Data API](https://artificialanalysis.ai/data-api/docs).
+
+The TypeScript gateway sends the task text and candidate descriptions to the configured System One endpoint. The selected provider receives the work. [Artificial Analysis](https://artificialanalysis.ai/) receives only authenticated requests for its public model catalog. The gateway compares Intelligence Index scores and the cost per task measured on that benchmark. Actual charges can differ, especially on local models and subscriptions. Unmatched models remain eligible with unknown scores.
+
+The first Auto request loads the catalog. The gateway caches the complete result in memory by credential for 24 hours. If a refresh fails, it retries after five minutes and can use the previous result for up to seven days. Without a usable catalog, System One can still compare model names and any provider pricing. If System One is unconfigured or fails to choose between candidates, select a provider manually or retry.
+
+Auto considers models advertised by accessible providers for the chat’s device and Jait backends. Provider catalog limits still apply. The swarm coordinator, restricted helpers and remote subagent tasks use the built-in execution path. Jait evaluates unpinned worker tasks separately and stores a concrete choice for each thread. Explicit selections remain in effect. Subagents launched internally by an external CLI follow that CLI’s own settings.
+
+The existing chat provider field stores `auto`. No database migration or new client endpoint is required.

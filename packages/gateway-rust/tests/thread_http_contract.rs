@@ -166,7 +166,7 @@ async fn get_patch_runtime_activities_and_delete() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(updated["title"], "renamed");
-    assert_eq!(updated["runtimeMode"], "supervised");
+    assert!(updated.get("runtimeMode").is_none());
     assert_eq!(
         request(
             &s,
@@ -336,7 +336,7 @@ async fn invalid_runtime_mode_is_ignored_like_typescript() {
     let s = fixture().await;
     let (status, before) = request(&s, "GET", "/api/threads/owned", Some(&s.owner), None).await;
     assert_eq!(status, 200);
-    assert_eq!(before["runtimeMode"], "supervised");
+    assert!(before.get("runtimeMode").is_none());
     let (status, body) = request(
         &s,
         "PATCH",
@@ -346,7 +346,7 @@ async fn invalid_runtime_mode_is_ignored_like_typescript() {
     )
     .await;
     assert_eq!(status, 200);
-    assert_eq!(body["runtimeMode"], before["runtimeMode"]);
+    assert!(body.get("runtimeMode").is_none());
 }
 
 #[tokio::test]

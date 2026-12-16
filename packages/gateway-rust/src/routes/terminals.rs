@@ -27,7 +27,7 @@ use axum::{
     extract::{Path, Request, State},
     routing::{get, post},
 };
-use rusqlite::OptionalExtension;
+mod paired;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -148,6 +148,21 @@ pub trait TerminalHandle: Send + Sync {
     /// must not leave descendants behind — a cancelled command, or shutdown —
     /// blocks here instead. Bounded by the interrupt grace.
     fn settle(&self) {}
+    /// Wait for teardown on the terminal's own host before releasing a command claim.
+    fn cancel_run(self: Arc<Self>) -> ControlFuture<'static, Result<(), String>>
+    where
+        Self: 'static,
+    {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let result = self.interrupt();
+                self.settle();
+                result
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        })
+    }
 }
 
 /// Process-control plane. Implementations are expected to register a
@@ -286,7 +301,7 @@ impl TerminalRoutes {
             .into_iter()
             .filter(|surface| surface.kind() == TERMINAL_KIND)
             .filter_map(|surface| {
-                let handle = self.control.handle_for_surface(&surface)?;
+                let handle = self.interactive_handle(&surface)?;
                 Some((surface.id().to_owned(), handle))
             })
             .collect()
@@ -459,8 +474,7 @@ impl crate::ws::WsTerminalControl for TerminalRoutes {
             return Err("terminal not found".into());
         };
         let handle = self
-            .control
-            .handle_for_surface(&surface)
+            .interactive_handle(&surface)
             .ok_or_else(|| "Terminal runtime is not attached".to_string())?;
         handle.write(data)
     }
@@ -470,8 +484,7 @@ impl crate::ws::WsTerminalControl for TerminalRoutes {
             return Err("terminal not found".into());
         };
         let handle = self
-            .control
-            .handle_for_surface(&surface)
+            .interactive_handle(&surface)
             .ok_or_else(|| "Terminal runtime is not attached".to_string())?;
         handle.resize(cols.max(1), rows.max(1));
         Ok(())
@@ -627,110 +640,77 @@ async fn create_terminal(
 
     let session_id =
         string_field(&body, "sessionId").unwrap_or_else(|| DEFAULT_SESSION_ID.to_string());
-    let project_root = string_field(&body, "projectRoot")
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| state.project_root.to_string());
-    // The gateway is the local execution target, not a remotely owned node.
-    // Keep all other IDs subject to the existing ownership check.
-    let node_id = string_field(&body, "nodeId")
-        .map(|value| crate::text::js_trim(&value).to_owned())
-        .filter(|value| value != "gateway")
-        .unwrap_or_default();
+    let supplied_root = string_field(&body, "projectRoot").filter(|v| !v.is_empty());
+    let explicit_node = string_field(&body, "nodeId")
+        .map(|v| crate::text::js_trim(&v).to_owned())
+        .filter(|v| !v.is_empty());
     let shell = string_field(&body, "shell").filter(|value| !value.is_empty());
     let cols = dimension(body.get("cols"), DEFAULT_COLS);
     let rows = dimension(body.get("rows"), DEFAULT_ROWS);
 
     // Mirrors the TS preHandler: an explicit non-default session must be owned by the
     // caller (a chat session they own, or a thread they own); anything else is a bare 404.
-    if session_id != DEFAULT_SESSION_ID {
-        let owner_id = user.id.clone();
+    let (device, root) = if session_id != DEFAULT_SESSION_ID {
+        let owner = user.id.clone();
         let wanted = session_id.clone();
-        let allowed = state
+        let Ok(Some(destination)) = state
             .auth
-            .with_database(move |db| {
-                if crate::services::sessions::SessionService::new(db)
-                    .get(&wanted, Some(&owner_id))?
-                    .is_some()
-                {
-                    return Ok(true);
-                }
-                let thread_owner = db
-                    .query_row(
-                        "SELECT user_id FROM agent_threads WHERE id = ?1",
-                        [&wanted],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?;
-                Ok(thread_owner.as_deref() == Some(owner_id.as_str()))
-            })
+            .with_database(move |db| Ok(paired::session_device(db, &owner, &wanted)?))
             .await
-            .unwrap_or(false);
-        if !allowed {
-            return auth::response(404, json!({ "error": "Session not found" }));
-        }
-    }
+        else {
+            return auth::response(404, json!({"error":"Session not found"}));
+        };
+        destination
+    } else {
+        (String::new(), None)
+    };
+    let node_id = explicit_node.unwrap_or_else(|| device.clone());
+    let node_id = if node_id == "gateway" {
+        String::new()
+    } else {
+        node_id
+    };
+    let project_root = supplied_root
+        .or_else(|| {
+            (!device.is_empty() && device == node_id)
+                .then_some(root)
+                .flatten()
+        })
+        .unwrap_or_else(|| state.project_root.to_string());
     if !node_id.is_empty()
         && let Some(hub) = state
             .ws_hub
             .as_ref()
             .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
     {
-        match hub
-            .request_terminal_op(
-                &user.id,
-                &node_id,
-                "create",
-                json!({
-                    "sessionId": session_id,
-                    "cwd": project_root,
-                    "cols": cols,
-                    "rows": rows,
-                    "shell": shell,
-                }),
-            )
+        let start = crate::surfaces::registry::SurfaceStartInput {
+            session_id: session_id.clone(),
+            project_root,
+            node_id: Some(node_id.clone()),
+            properties: Default::default(),
+        };
+        let options = crate::surfaces::remote_terminal::RemoteTerminalSurfaceOptions {
+            cols: Some(cols.into()),
+            rows: Some(rows.into()),
+            shell: shell.clone(),
+            reuse_only: false,
+        };
+        let snapshot = match state
+            .start_paired(&hub, &user.id, start, options, None)
             .await
         {
-            Ok(result) => {
-                let term_id = result
-                    .get("id")
-                    .or_else(|| result.get("terminalId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("term-{}", uuidv7()));
-                state
-                    .audit(
-                        &session_id,
-                        "terminal.create",
-                        json!({ "cols": cols, "rows": rows, "shell": shell, "nodeId": node_id }),
-                        json!({ "terminalId": term_id }),
-                    )
-                    .await;
-                return auth::response(
-                    201,
-                    json!({
-                        "id": term_id,
-                        "kind": TERMINAL_KIND,
-                        "sessionId": session_id,
-                        "nodeId": node_id,
-                        "state": "running",
-                        "metadata": result,
-                    }),
-                );
-            }
-            Err(crate::ws::FilesystemRequestError::Permission) => {
-                return auth::response(
-                    403,
-                    json!({ "error": "PERMISSION_DENIED", "details": "Node terminal permission denied" }),
-                );
-            }
-            Err(crate::ws::FilesystemRequestError::Unavailable) => {}
-            Err(error) => {
-                return auth::response(
-                    503,
-                    json!({ "error": "REMOTE_NODE_UNAVAILABLE", "details": error.message(&node_id) }),
-                );
-            }
-        }
+            Ok(snapshot) => snapshot,
+            Err(response) => return response,
+        };
+        state
+            .audit(
+                &session_id,
+                "terminal.create",
+                json!({"cols":cols,"rows":rows,"shell":shell,"nodeId":node_id}),
+                json!({"terminalId":snapshot.id}),
+            )
+            .await;
+        return auth::response(201, snapshot_body(snapshot));
     }
     if !node_id.is_empty()
         && state.control.node_owner(&node_id).as_deref() != Some(user.id.as_str())
@@ -807,10 +787,15 @@ async fn write_terminal(
         Ok(surface) => surface,
         Err(response) => return response,
     };
-    let Some(handle) = state.control.handle_for_surface(&surface) else {
+    let Some(handle) = state.interactive_handle(&surface) else {
         return runtime_detached();
     };
-    match handle.write(&data) {
+    let written = if let Some(remote) = paired::remote(&surface) {
+        remote.write_checked(&data).await
+    } else {
+        handle.write(&data)
+    };
+    match written {
         Ok(()) => auth::response(200, json!({ "ok": true })),
         Err(message) => {
             let details = if message.trim().is_empty() {
@@ -838,10 +823,16 @@ async fn resize_terminal(
         Ok(surface) => surface,
         Err(response) => return response,
     };
-    let Some(handle) = state.control.handle_for_surface(&surface) else {
+    let Some(handle) = state.interactive_handle(&surface) else {
         return runtime_detached();
     };
-    handle.resize(cols, rows);
+    if let Some(remote) = paired::remote(&surface) {
+        if let Err(message) = remote.resize_checked(cols, rows).await {
+            return terminal_error(message);
+        }
+    } else {
+        handle.resize(cols, rows);
+    }
     auth::response(200, json!({ "ok": true, "cols": cols, "rows": rows }))
 }
 
@@ -906,7 +897,7 @@ async fn execute_in_terminal(
         Ok(surface) => surface,
         Err(response) => return response,
     };
-    let Some(handle) = state.control.handle_for_surface(&surface) else {
+    let Some(handle) = state.interactive_handle(&surface) else {
         return runtime_detached();
     };
 
@@ -929,10 +920,7 @@ async fn execute_in_terminal(
             })
             .await?;
         if outcome.timed_out {
-            handle.interrupt()?;
-            tokio::task::spawn_blocking(move || handle.settle())
-                .await
-                .map_err(|error| error.to_string())?;
+            handle.cancel_run().await?;
         }
         Ok::<_, String>(outcome)
     });
@@ -970,6 +958,40 @@ async fn execute_in_terminal(
             "timedOut": outcome.timed_out,
         }),
     )
+}
+
+/// Frame a command so the shell reports its exit status exactly once.
+///
+/// The marker is assembled from two adjacent quoted literals so the echoed
+/// command line never contains the complete marker; the route strips output
+/// from the first occurrence, which must be the printed one.
+///
+/// The command runs inside a `{ … }` group whose closing line also carries the status
+/// trailer, so the shell has read every byte of the frame before the command starts. A
+/// command that reads the terminal (`sudo`, `ssh`, `read`) then waits for real input instead
+/// of consuming the queued trailer as its answer. The group runs in the shell itself, so `cd`
+/// and exported variables still carry over.
+pub(crate) fn posix_frame(command: &str, marker: &str) -> String {
+    let (head, tail) = split_marker(marker);
+    let mut script = String::with_capacity(command.len() + marker.len() + 96);
+    // Finish the shell's continuation prompt before the command prints its own output.
+    script.push_str(&format!("__jait_m='{head}''{tail}'; {{ printf '\\n';\n"));
+    script.push_str(command);
+    if !command.ends_with('\n') {
+        script.push('\n');
+    }
+    script.push_str("}; __jait_s=$?; printf '\\n%s%d\\n' \"$__jait_m\" \"$__jait_s\"\n");
+    script
+}
+
+pub(crate) fn split_marker(marker: &str) -> (&str, &str) {
+    if let Some(rest) = marker.strip_prefix(EXIT_MARKER_PREFIX)
+        && !rest.is_empty()
+    {
+        return (EXIT_MARKER_PREFIX, rest);
+    }
+    let split = marker.len() / 2;
+    marker.split_at(split)
 }
 
 /// Synthetic marker echoed by the shell after the command finishes. It only

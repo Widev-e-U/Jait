@@ -597,6 +597,9 @@ pub fn failure_message(failure: &StreamFailure) -> String {
         }
         StreamFailure::RetryableStream(classification) => classification.detail.clone(),
         StreamFailure::Other(message) => message.clone(),
+        StreamFailure::ContextTooLarge { .. } => {
+            "The request exceeds the provider context window.".into()
+        }
         StreamFailure::SettingRejected(message) => (*message).to_string(),
     }
 }

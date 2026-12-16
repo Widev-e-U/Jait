@@ -21,11 +21,23 @@ icu_collator = "2"
 icu_normalizer = "2"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "tiff", "webp"] }
 libc = "0.2"
+rpassword = "7.5.5"
+# Stream HTML text for the agent mail format rules. Draft MIME is built in memory.
+html5ever = "0.40.1"
+mail-builder = { version = "2.0.1", default-features = false }
+mail-parser = { version = "1.0.5", default-features = false }
+imap-codec = { version = "1.0.0", default-features = false }
 ryu-js = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream", "gzip", "brotli", "deflate", "zstd"] }
-futures-util = "0.3"
+futures-util = { version = "0.3", features = ["sink"] }
+sse-stream = "0.3.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 regex = "1"
+# Local workflow worktrees and scope checks only. Network transports stay disabled.
+git2 = { version = "0.21.0", default-features = false }
+wildmatch = "2.7.0"
+# Local-only plan output checks. Do not fetch file or network references.
+jsonschema = { version = "0.66.1", default-features = false }
 ruma = { version = "0.18.0", features = ["client-api-c"] }
 url = "2.5"
 percent-encoding = "2.3"
@@ -55,6 +67,7 @@ tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 hostname = "0.4.2"
 frankenstein = { version = "0.54.0", default-features = false }
+rmcp = { version = "3.15.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "transport-child-process"] }
 
 [target."cfg(unix)".dependencies]
 ferridriver-cdp-proto = "0.9.0"
@@ -64,6 +77,11 @@ serde_json = { version = "1.0.157", features = ["raw_value", "preserve_order", "
 
 [profile.dev]
 debug = 0
+
+# Keep individual LLVM modules small in non-incremental gateway test builds.
+# Limit the override to this package, leaving dependencies and release builds alone.
+[profile.test.package.jait-gateway]
+codegen-units = 256
 
 # Retain unwinding so worker failures remain observable and cleanup can run.
 # Compare these settings with the default profile using the same workload.

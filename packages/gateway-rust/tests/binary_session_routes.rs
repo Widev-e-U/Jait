@@ -420,6 +420,69 @@ async fn session_sub_routes_are_owned_through_the_binary() {
     let user_id = s["userId"].as_str().unwrap();
     let loop_service =
         jait_gateway::services::chat_loops::ChatLoopService::new(&db, Default::default());
+    // A user stop also pauses an active goal between turns. Another
+    // account cannot pause it, and stopping twice has no extra effect.
+    let alternate = b["id"].as_str().unwrap();
+    loop_service
+        .goal(
+            alternate,
+            Some(&json!("Check stopping")),
+            Some(&json!(["no further turns"])),
+            Some(user_id),
+        )
+        .unwrap();
+    let cancel_path = format!("/api/sessions/{alternate}/cancel");
+    let (st, _) = call(M::POST, cancel_path.clone(), x.clone(), Some(json!({}))).await;
+    assert_eq!(st, 404);
+    let read = || loop_service.get(alternate, Some(user_id)).unwrap().unwrap();
+    assert_eq!(read().status, "running");
+    let (st, stopped) = call(M::POST, cancel_path.clone(), o.clone(), Some(json!({}))).await;
+    assert_eq!((st, stopped), (200, json!({"ok":true,"cancelled":false})));
+    let paused = read();
+    assert_eq!(paused.status, "paused");
+    assert_eq!(
+        call(M::POST, cancel_path, o.clone(), Some(json!({})))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(read().revision, paused.revision);
+
+    // An entry on hold isn't runnable. This seeds state without asking the
+    // live queue dispatcher to drain the fixture into an unconfigured model.
+    let session_state = jait_gateway::services::json_state::SessionStateService::new(&db);
+    for (held, expected) in [(true, "idle"), (false, "queued")] {
+        session_state
+            .set(
+                alternate,
+                &serde_json::Map::from_iter([(
+                    "queued_messages".into(),
+                    json!([{"id":"held-1","content":"check queue","held":held}]),
+                )]),
+            )
+            .unwrap();
+        let (st, runtime) = call(
+            M::GET,
+            format!("/api/sessions/{alternate}/runtime"),
+            o.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(
+            (st, runtime),
+            (
+                200,
+                json!({"running":false,"startedAt":null,"state":expected})
+            )
+        );
+    }
+    session_state
+        .set(
+            alternate,
+            &serde_json::Map::from_iter([("queued_messages".into(), Value::Null)]),
+        )
+        .unwrap();
+
     let goal = loop_service
         .goal(
             &id,
@@ -761,6 +824,10 @@ async fn device_change_is_blocked_during_chat_through_the_binary() {
     assert_eq!(change(&session).await.unwrap().status(), 200);
     model_task.abort();
 }
+
+#[cfg(unix)]
+#[path = "sessions/title.rs"]
+mod title;
 
 #[tokio::test]
 async fn generate_title_uses_the_owners_provider_through_the_binary() {

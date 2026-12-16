@@ -1893,7 +1893,6 @@ await (async()=>{
         title: "Worker preflight",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
         workingDirectory: "/project/worker",
       });
       let capturedContext: ToolContext | undefined;
@@ -1932,7 +1931,7 @@ await (async()=>{
         projectRoot: "/project/worker",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
+        runtimeMode: undefined,
       }));
       const teamResponse = await app.inject({
         method: "POST",
@@ -2001,7 +2000,6 @@ await (async()=>{
         title: "Worker preflight",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
         workingDirectory: "/project/worker",
       });
       let capturedContext: ToolContext | undefined;
@@ -2040,7 +2038,7 @@ await (async()=>{
         projectRoot: "/project/worker",
         providerId: "codex",
         model: "gpt-5.5",
-        runtimeMode: "supervised",
+        runtimeMode: undefined,
       }));
       const teamResponse = await app.inject({
         method: "POST",

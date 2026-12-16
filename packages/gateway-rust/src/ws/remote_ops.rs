@@ -1,6 +1,7 @@
 //! Paired-node remote operation relay (`terminal.op-*`, `tool.op-*`, `provider.op-*`)
 //! and owner-scoped streaming/event forwarding (`terminal.output`, `terminal.exit`,
 //! `tool.op-output`, `tool.background-complete`, `provider.event`).
+mod terminal;
 use super::{
     DeliveryScope, FilesystemRequestError, PairedNodeSocket, ProviderDispatchCheck, WsHub, envelope,
 };
@@ -64,6 +65,15 @@ pub(super) struct PendingRemoteOp {
     dispatch_check: Option<ProviderDispatchCheck>,
 }
 
+/// Reserved before dispatch so even a short-lived command can complete first.
+/// The device never chooses the owner or the session receiving its output.
+pub(super) struct WatchedCommand {
+    pub(super) socket: PairedNodeSocket,
+    session_id: String,
+    dispatch_check: ProviderDispatchCheck,
+    expires: tokio::time::Instant,
+}
+
 struct RemoteOpGuard<'a> {
     hub: &'a WsHub,
     request_id: Uuid,
@@ -72,7 +82,27 @@ struct RemoteOpGuard<'a> {
 impl Drop for RemoteOpGuard<'_> {
     fn drop(&mut self) {
         let mut inner = self.hub.inner.lock().expect("hub state");
-        inner.remote_ops.remove(&self.request_id);
+        if let Some(pending) = inner.remote_ops.remove(&self.request_id) {
+            inner.remote_background.remove(&self.request_id);
+            if pending.kind == RemoteOpKind::Tool
+                && pending.capability == NodeCapability::Terminal
+                && self.hub.paired_socket_current(&inner, &pending.socket)
+            {
+                WsHub::enqueue_client(
+                    &mut inner,
+                    &pending.socket.client_id,
+                    envelope(
+                        "tool.op-cancel",
+                        None,
+                        json!({"requestId":self.request_id.to_string()}),
+                    ),
+                    DeliveryScope::Unscoped {
+                        generation: pending.socket.generation,
+                        requires_auth: true,
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -83,7 +113,10 @@ pub(crate) fn capability_for_tool(tool: &str) -> NodeCapability {
         NodeCapability::Input
     } else if tool.starts_with("terminal.") || tool == "jait.terminal" || tool == "execute" {
         NodeCapability::Terminal
-    } else if tool.starts_with("file.") || tool.starts_with("fs.") {
+    } else if tool.starts_with("file.")
+        || tool.starts_with("fs.")
+        || matches!(tool, "read" | "edit" | "search" | "image.view")
+    {
         NodeCapability::Filesystem
     } else if tool.starts_with("browser.") {
         NodeCapability::Browser
@@ -95,6 +128,67 @@ pub(crate) fn capability_for_tool(tool: &str) -> NodeCapability {
 }
 
 impl WsHub {
+    /// Pin the authenticated device at review time. An approval for a
+    /// particular connected device cannot survive reconnect or grant loss.
+    pub(crate) async fn review_device(
+        self: &Arc<Self>,
+        owner: &str,
+        node: &str,
+        tool: &str,
+        authorize: ProviderDispatchCheck,
+    ) -> Option<ProviderDispatchCheck> {
+        let capability = capability_for_tool(tool);
+        let id = self.capability_target(owner, node, capability).await.ok()?;
+        let (socket, epoch) = {
+            let inner = self.inner.lock().ok()?;
+            let client = inner.clients.get(&id)?;
+            let socket = PairedNodeSocket {
+                user_id: owner.into(),
+                node_id: node.into(),
+                client_id: id,
+                generation: client.generation,
+            };
+            if !self.paired_socket_current(&inner, &socket) {
+                return None;
+            }
+            (
+                socket,
+                client
+                    .device_epochs
+                    .get(&capability)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        };
+        let weak = Arc::downgrade(self);
+        Some(Arc::new(move || {
+            let weak = weak.clone();
+            let socket = socket.clone();
+            let authorize = authorize.clone();
+            Box::pin(async move {
+                let Some(hub) = weak.upgrade() else {
+                    return false;
+                };
+                if !authorize().await
+                    || !matches!(hub.capability_target(&socket.user_id,&socket.node_id,capability).await,Ok(id) if id==socket.client_id)
+                    || hub.current_node(&socket.client_id).await != Some(true)
+                {
+                    return false;
+                }
+                let inner = hub.inner.lock().expect("hub state");
+                hub.paired_socket_current(&inner, &socket)
+                    && inner.clients.get(&socket.client_id).is_some_and(|client| {
+                        client
+                            .device_epochs
+                            .get(&capability)
+                            .copied()
+                            .unwrap_or_default()
+                            == epoch
+                    })
+            })
+        }))
+    }
+
     /// Presence alone never authorizes a request. Dispatch checks ownership and the agent grant.
     pub(crate) fn has_connected_paired_node(&self, node: &str) -> bool {
         let inner = self.inner.lock().expect("hub state");
@@ -127,28 +221,7 @@ impl WsHub {
             .await
     }
 
-    pub(crate) async fn request_terminal_op(
-        &self,
-        user: &str,
-        node: &str,
-        op: &str,
-        mut params: Value,
-    ) -> Result<Value, FilesystemRequestError> {
-        if !params.is_object() {
-            params = json!({});
-        }
-        params["op"] = json!(op);
-        self.request_paired_remote_op(
-            user,
-            node,
-            RemoteOpKind::Terminal,
-            NodeCapability::Terminal,
-            "",
-            params,
-        )
-        .await
-    }
-
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn request_tool_op(
         &self,
         user: &str,
@@ -157,7 +230,14 @@ impl WsHub {
         args: Value,
         session_id: &str,
         project_root: Option<&str>,
+        authorize: ProviderDispatchCheck,
     ) -> Result<Value, FilesystemRequestError> {
+        let wait = crate::tools::remote_executor::proxy_timeout_ms(
+            tool,
+            &args,
+            &crate::execution::command_timeout::TimeoutPolicy::from_environment(),
+        )
+        .min(crate::execution::command_timeout::MAX_COMMAND_TIMEOUT_MS + 30_000.0);
         self.request_tool_op_with_timeout(
             user,
             node,
@@ -165,7 +245,8 @@ impl WsHub {
             args,
             session_id,
             project_root,
-            REMOTE_OP_TIMEOUT,
+            Duration::from_millis(wait as u64),
+            Some(authorize),
         )
         .await
     }
@@ -180,6 +261,7 @@ impl WsHub {
         session_id: &str,
         project_root: Option<&str>,
         timeout: Duration,
+        authorize: Option<ProviderDispatchCheck>,
     ) -> Result<Value, FilesystemRequestError> {
         let capability = capability_for_tool(tool);
         let payload = json!({
@@ -196,6 +278,7 @@ impl WsHub {
             session_id,
             payload,
             timeout,
+            authorize,
             None,
         )
         .await
@@ -262,6 +345,7 @@ impl WsHub {
             params,
             Self::provider_timeout(Some(op)),
             Some(check),
+            None,
         )
         .await
     }
@@ -284,6 +368,7 @@ impl WsHub {
             params,
             crate::providers::remote_cli::SEND_TURN_TIMEOUT,
             Some(dispatch_check),
+            None,
         )
         .await
     }
@@ -304,6 +389,7 @@ impl WsHub {
             json!({"op": "stop-session", "sessionId": session_id}),
             crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
             Some(dispatch_check),
+            None,
         )
         .await
     }
@@ -323,7 +409,7 @@ impl WsHub {
             REMOTE_OP_TIMEOUT
         };
         self.request_paired_remote_op_with_timeout(
-            user, node, kind, capability, session_id, payload, timeout, None,
+            user, node, kind, capability, session_id, payload, timeout, None, None,
         )
         .await
     }
@@ -339,9 +425,23 @@ impl WsHub {
         mut payload: Value,
         timeout: Duration,
         dispatch_check: Option<ProviderDispatchCheck>,
+        binding: Option<&PairedNodeSocket>,
     ) -> Result<Value, FilesystemRequestError> {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
+        let background = kind == RemoteOpKind::Tool
+            && capability == NodeCapability::Terminal
+            && payload["args"]["isBackground"] == true;
+        let watch = if background {
+            payload["backgroundId"] = json!(request_id.to_string());
+            Some(
+                dispatch_check
+                    .clone()
+                    .ok_or(FilesystemRequestError::Permission)?,
+            )
+        } else {
+            None
+        };
         let frame = envelope(kind.request_type(), Some(session_id), payload);
         tokio::time::timeout(timeout, async {
             let client_id = self.capability_target(user, node, capability).await?;
@@ -359,8 +459,24 @@ impl WsHub {
                     client_id: client_id.clone(),
                     generation,
                 };
-                if !self.paired_socket_current(&inner, &socket) {
+                if binding.is_some_and(|expected| expected != &socket)
+                    || !self.paired_socket_current(&inner, &socket)
+                {
                     return Err(FilesystemRequestError::Unavailable);
+                }
+                if watch.is_some() {
+                    let now = tokio::time::Instant::now();
+                    inner.remote_background.retain(|_, job| job.expires > now);
+                    if inner.remote_background.len() >= MAX_PENDING_REMOTE_OPS
+                        || inner
+                            .remote_background
+                            .values()
+                            .filter(|job| job.socket.node_id == node)
+                            .count()
+                            >= MAX_PENDING_REMOTE_OPS_PER_NODE
+                    {
+                        return Err(FilesystemRequestError::Busy);
+                    }
                 }
                 if inner.remote_ops.len() >= MAX_PENDING_REMOTE_OPS
                     || inner
@@ -383,6 +499,17 @@ impl WsHub {
                     },
                 ) {
                     return Err(FilesystemRequestError::Unavailable);
+                }
+                if let Some(check) = watch {
+                    inner.remote_background.insert(
+                        request_id,
+                        WatchedCommand {
+                            socket: socket.clone(),
+                            session_id: session_id.to_owned(),
+                            dispatch_check: check,
+                            expires: tokio::time::Instant::now() + Duration::from_secs(86_430),
+                        },
+                    );
                 }
                 inner.remote_ops.insert(
                     request_id,
@@ -471,6 +598,17 @@ impl WsHub {
             } else {
                 Err(FilesystemRequestError::Disconnected)
             };
+            let mut result = result;
+            if inner.remote_background.contains_key(&request_id) {
+                if let Ok(value) = &mut result
+                    && value["ok"] == true
+                    && value["data"]["watched"] == true
+                {
+                    value["data"]["backgroundId"] = json!(request_id.to_string());
+                } else {
+                    inner.remote_background.remove(&request_id);
+                }
+            }
             let _ = pending.reply.send(result);
         }
     }
@@ -487,9 +625,25 @@ impl WsHub {
         else {
             return;
         };
-        if self.check_remote_op_socket(client_id, request_id).await == Some(kind) {
-            self.finish_remote_op(request_id, kind.result(payload));
+        if kind == RemoteOpKind::Tool {
+            if !self.valid_tool_source(client_id, request_id).await {
+                return;
+            }
+        } else if self.check_remote_op_socket(client_id, request_id).await != Some(kind) {
+            return;
         }
+        self.finish_remote_op(request_id, kind.result(payload));
+    }
+
+    async fn valid_tool_source(&self, client_id: &str, request_id: Uuid) -> bool {
+        let expected = self
+            .inner
+            .lock()
+            .expect("hub state")
+            .remote_ops
+            .get(&request_id)
+            .is_some_and(|op| op.kind == RemoteOpKind::Tool && op.socket.client_id == client_id);
+        expected && self.may_deliver_remote_op(client_id, request_id).await
     }
 
     /// Forward an owner-scoped frame from a paired node to its owner's browser clients.
@@ -551,16 +705,15 @@ impl WsHub {
         let Some(chunk) = payload["chunk"].as_str().filter(|c| !c.is_empty()) else {
             return;
         };
-        if self.check_remote_op_socket(client_id, request_id).await != Some(RemoteOpKind::Tool) {
+        if !self.valid_tool_source(client_id, request_id).await {
             return;
         }
         let session_id = {
             let inner = self.inner.lock().expect("hub state");
-            inner
-                .remote_ops
-                .get(&request_id)
-                .map(|op| op.session_id.clone())
-                .unwrap_or_default()
+            let Some(op) = inner.remote_ops.get(&request_id) else {
+                return;
+            };
+            op.session_id.clone()
         };
         self.relay_paired_node_event_to_owner(
             client_id,
@@ -573,58 +726,57 @@ impl WsHub {
         );
     }
 
-    pub(super) fn receive_remote_terminal_output(&self, client_id: &str, payload: &Value) {
-        let Some(terminal_id) = payload["terminalId"].as_str().filter(|id| !id.is_empty()) else {
-            return;
-        };
-        let Some(data) = payload["data"].as_str().filter(|d| !d.is_empty()) else {
-            return;
-        };
-        self.relay_paired_node_event_to_owner(
-            client_id,
-            "terminal.output",
-            Some(""),
-            json!({
-                "terminalId": terminal_id,
-                "data": data,
-            }),
-        );
-    }
-
-    pub(super) fn receive_remote_terminal_exit(&self, client_id: &str, payload: &Value) {
-        let Some(terminal_id) = payload["terminalId"].as_str().filter(|id| !id.is_empty()) else {
-            return;
-        };
-        self.relay_paired_node_event_to_owner(
-            client_id,
-            "terminal.exit",
-            Some(""),
-            json!({
-                "terminalId": terminal_id,
-                "exitCode": payload.get("exitCode").cloned().unwrap_or(Value::Null),
-                "signal": payload.get("signal").cloned().unwrap_or(Value::Null),
-            }),
-        );
-    }
-
-    pub(super) fn receive_remote_tool_background_complete(&self, client_id: &str, payload: &Value) {
-        let Some(background_id) = payload["backgroundId"].as_str().filter(|id| !id.is_empty())
+    pub(super) async fn receive_remote_tool_background_complete(
+        &self,
+        client_id: &str,
+        payload: &Value,
+    ) {
+        let Some(id) = payload["backgroundId"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
         else {
             return;
         };
-        let session_id = payload
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let (socket, check) = {
+            let inner = self.inner.lock().expect("hub state");
+            let Some(job) = inner.remote_background.get(&id) else {
+                return;
+            };
+            if job.socket.client_id != client_id
+                || !self.paired_socket_current(&inner, &job.socket)
+                || payload
+                    .get("sessionId")
+                    .is_some_and(|sid| sid.as_str() != Some(job.session_id.as_str()))
+            {
+                return;
+            }
+            (job.socket.clone(), job.dispatch_check.clone())
+        };
+        let allowed = check().await
+            && matches!(self.capability_target(&socket.user_id,&socket.node_id,NodeCapability::Terminal).await,
+            Ok(target) if target==client_id)
+            && self.current_node(client_id).await == Some(true);
+        let session_id = {
+            let mut inner = self.inner.lock().expect("hub state");
+            let Some(job) = inner.remote_background.remove(&id) else {
+                return;
+            };
+            if !allowed
+                || job.expires <= tokio::time::Instant::now()
+                || job.socket != socket
+                || !self.paired_socket_current(&inner, &socket)
+            {
+                return;
+            }
+            job.session_id
+        };
+        let output = payload["output"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("(no output)");
         self.relay_paired_node_event_to_owner(
-            client_id,
-            "tool.result",
-            Some(session_id),
-            json!({
-                "backgroundId": background_id,
-                "exitCode": payload.get("exitCode").cloned().unwrap_or(Value::Null),
-                "output": payload.get("output").and_then(Value::as_str).unwrap_or("(no output)"),
-            }),
+            client_id,"tool.result",Some(&session_id),
+            json!({"backgroundId":id.to_string(),"exitCode":payload["exitCode"].as_i64(),"output":output}),
         );
     }
 
@@ -698,6 +850,7 @@ impl WsHub {
                         json!({"op": "stop-session", "sessionId": session_id}),
                         crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
                         Some(check),
+                        None,
                     )
                     .await;
                 if result.is_err() {

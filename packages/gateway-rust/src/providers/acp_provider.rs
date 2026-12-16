@@ -2022,6 +2022,12 @@ impl AcpTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(value) = super::tool_surface::overlay(
+            &config.provider_type,
+            env.get(super::tool_surface::CONFIG).map(String::as_str),
+        ) {
+            command.env(super::tool_surface::CONFIG, value);
+        }
         // `systemd-run --user` needs the user bus env vars even when the
         // caller passed a minimal environment map.
         if spawn_spec.scope_unit.is_some() {
@@ -2046,19 +2052,36 @@ impl AcpTransport {
         cwd: &str,
         overrides: &[(String, String)],
         account: Option<&super::account_process::AccountScope>,
+        task: Option<&crate::runtime::plan_integration::workspace::Workspace>,
     ) -> Result<(Self, mpsc::Receiver<AcpEvent>, CancelToken), TransportError> {
         if let Some(scope) = account {
+            // Only account overrides are visible inside the isolated account.
+            // Never merge another user's gateway environment into this overlay.
+            let mut configured;
+            let name = super::tool_surface::CONFIG;
+            let base = overrides
+                .iter()
+                .rev()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str());
+            let overrides =
+                if let Some(value) = super::tool_surface::overlay(&config.provider_type, base) {
+                    configured = overrides
+                        .iter()
+                        .filter(|(k, _)| k != name)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    configured.push((name.to_owned(), value));
+                    configured.as_slice()
+                } else {
+                    overrides
+                };
             let super::account_process::Prepared {
                 mut command,
                 scope_unit,
                 guard,
             } = scope
-                .prepare(
-                    &config.command,
-                    &config.args,
-                    overrides,
-                    AgentIsolationKind::Agent,
-                )
+                .prepare_agent(&config.command, &config.args, overrides, task)
                 .map_err(TransportError::Spawn)?;
             command
                 .stdin(Stdio::piped())

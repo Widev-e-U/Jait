@@ -88,7 +88,19 @@ impl AccountScope {
         env: &[(String, String)],
         kind: AgentIsolationKind,
     ) -> Result<Prepared, String> {
-        self.prepare_invocation(command, Some(args), env, kind)
+        self.prepare_invocation(command, Some(args), env, kind, None)
+    }
+
+    /// The caller can only request a binding for the admitted writing attempt.
+    /// Chat, login and model discovery always receive an empty /work.
+    pub(crate) fn prepare_agent(
+        &self,
+        command: &str,
+        args: &[String],
+        env: &[(String, String)],
+        task: Option<&crate::runtime::plan_integration::workspace::Workspace>,
+    ) -> Result<Prepared, String> {
+        self.prepare_invocation(command, Some(args), env, AgentIsolationKind::Agent, task)
     }
 
     // None checks executable access inside the namespace without running the
@@ -99,11 +111,12 @@ impl AccountScope {
         args: Option<&[String]>,
         env: &[(String, String)],
         kind: AgentIsolationKind,
+        task: Option<&crate::runtime::plan_integration::workspace::Workspace>,
     ) -> Result<Prepared, String> {
         self.verify()?;
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (command, args, env, kind);
+            let _ = (command, args, env, kind, task);
             Err(UNAVAILABLE.into())
         }
         #[cfg(target_os = "linux")]
@@ -114,13 +127,14 @@ impl AccountScope {
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| "Provider account is busy")?;
+            let work = task.map(|w| w.task_directory()).transpose()?;
             let home = self.0.home.lock().map_err(|_| FENCED)?;
             if self.0.closing.is_cancelled() {
                 return Err(FENCED.into());
             }
             let dir = home.as_ref().ok_or(FENCED)?.directory()?;
             let (command, scope_unit, lifetime) =
-                linux::command(command, args, env, kind, dir).map_err(|_| UNAVAILABLE)?;
+                linux::command(command, args, env, kind, dir, work).map_err(|_| UNAVAILABLE)?;
             Ok(Prepared {
                 command,
                 scope_unit,
@@ -137,7 +151,7 @@ impl AccountScope {
     pub(crate) async fn available(&self, executable: &str) -> Result<(), String> {
         let Prepared {
             mut command, guard, ..
-        } = self.prepare_invocation(executable, None, &[], AgentIsolationKind::Probe)?;
+        } = self.prepare_invocation(executable, None, &[], AgentIsolationKind::Probe, None)?;
         let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -317,6 +331,7 @@ mod linux {
         env: &[(String, String)],
         kind: AgentIsolationKind,
         home: File,
+        work: Option<File>,
     ) -> io::Result<(Command, Option<String>, tokio::net::UnixStream)> {
         let (parent, init) = UnixStream::pair()?;
         parent.set_nonblocking(true)?;
@@ -335,14 +350,23 @@ mod linux {
             "/dev",
             "--tmpfs",
             "/tmp",
-            "--dir",
-            WORKSPACE,
-            "--chdir",
-            WORKSPACE,
         ]
         .into_iter()
         .map(str::to_owned)
         .collect();
+        if let Some(dir) = &work {
+            if kind != AgentIsolationKind::Agent || args.is_none() || !dir.metadata()?.is_dir() {
+                return Err(io::Error::other(UNAVAILABLE));
+            }
+            flags.extend([
+                "--bind-fd".into(),
+                dir.as_raw_fd().to_string(),
+                WORKSPACE.into(),
+            ]);
+        } else {
+            flags.extend(["--dir".into(), WORKSPACE.into()]);
+        }
+        flags.extend(["--chdir".into(), WORKSPACE.into()]);
         for path in [
             "/usr",
             "/bin",
@@ -361,7 +385,7 @@ mod linux {
             flags.extend(["--ro-bind-try".into(), path.into(), path.into()]);
         }
         // Only the operator's configured executable is exposed outside the
-        // system roots. The project remains available through Jait's scoped MCP.
+        // system roots. Only writing workflows bind their isolated task directory.
         let path = Path::new(executable);
         let mut program = executable.to_owned();
         if path.is_absolute()
@@ -427,7 +451,10 @@ mod linux {
         // async-signal-safe fcntl is used in the child, never in the parent.
         unsafe {
             cmd.pre_exec(move || {
-                for fd in [home.as_raw_fd(), init.as_raw_fd(), options.as_raw_fd()] {
+                for fd in [home.as_raw_fd(), init.as_raw_fd(), options.as_raw_fd()]
+                    .into_iter()
+                    .chain(work.as_ref().map(AsRawFd::as_raw_fd))
+                {
                     if fd < 3 || libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
                         return Err(io::Error::last_os_error());
                     }
@@ -464,6 +491,50 @@ mod linux {
         }
 
         #[tokio::test]
+        async fn plan_tools_acp_account_only_binds_the_assigned_workflow_directory() {
+            let home = File::open(".").unwrap();
+            let working = File::open("src").unwrap();
+            let fd = working.as_raw_fd().to_string();
+            let (child, _, _guard) = command(
+                "true",
+                Some(&[]),
+                &[],
+                AgentIsolationKind::Agent,
+                home,
+                Some(working),
+            )
+            .unwrap();
+            let args = child
+                .as_std()
+                .get_args()
+                .map(|arg| arg.to_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(args.iter().filter(|v| **v == "--bind-fd").count(), 2);
+            assert!(
+                args.windows(3)
+                    .any(|x| x == ["--bind-fd", fd.as_str(), WORKSPACE])
+            );
+            assert!(args.windows(2).any(|x| x == ["--chdir", WORKSPACE]));
+            assert!(!args.iter().any(|a| matches!(*a, "src" | "--dir")));
+            for (kind, args) in [
+                (AgentIsolationKind::Probe, Some(&[] as &[String])),
+                (AgentIsolationKind::Agent, None),
+            ] {
+                assert!(
+                    command(
+                        "true",
+                        args,
+                        &[],
+                        kind,
+                        File::open(".").unwrap(),
+                        Some(File::open("src").unwrap())
+                    )
+                    .is_err()
+                );
+            }
+        }
+
+        #[tokio::test]
         async fn acp_account_launch_keeps_credentials_out_of_wrapper_arguments() {
             let (command, _, _lifetime) = command(
                 "/usr/bin/true",
@@ -471,6 +542,7 @@ mod linux {
                 &[("API_KEY".into(), "fixture-private".into())],
                 AgentIsolationKind::Probe,
                 File::open(".").unwrap(),
+                None,
             )
             .unwrap();
             let args = command
@@ -488,6 +560,8 @@ mod linux {
             ] {
                 assert!(args.iter().any(|arg| arg == option));
             }
+            assert_eq!(args.iter().filter(|v| **v == "--bind-fd").count(), 1);
+            assert!(args.windows(2).any(|x| x == ["--dir", WORKSPACE]));
             assert!(!args.iter().any(|arg| arg.contains("fixture-private")));
             assert!(!command.as_std().get_envs().any(|(key, _)| key == "API_KEY"));
         }
@@ -507,6 +581,7 @@ mod linux {
                     &[],
                     AgentIsolationKind::Probe,
                     File::open(".").unwrap(),
+                    None,
                 )
                 .unwrap();
                 // Exercise the exact inner check even on builders that deny namespaces.

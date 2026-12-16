@@ -9,6 +9,26 @@ use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 
 #[test]
+fn controlled_queue_keeps_native_provider_and_rejects_mismatched_selection() {
+    let mut entry = json!({"content":"later","provider":"jait","model":"fixture","personaAgentId":null,
+        "controlScope":{"session":"session","project":null,"path":null,"create":false,
+          "choice":{"providerId":"jait","model":"fixture"}}});
+    let matches = |entry: &Value| {
+        let body = queued_request("session", entry).unwrap();
+        body.controlled.unwrap().matches("session", &body.selection)
+    };
+    assert!(matches(&entry));
+    entry["provider"] = json!("another");
+    assert!(!matches(&entry));
+    entry["provider"] = Value::Null;
+    assert!(!matches(&entry));
+    entry["controlScope"]["choice"]["providerId"] = Value::Null;
+    assert!(!matches(&entry));
+    entry["controlScope"] = Value::Null;
+    assert!(queued_request("session", &entry).is_none());
+}
+
+#[test]
 fn free_provider_limits_are_actionable_without_echoing_upstream_details() {
     use crate::providers::openai_stream::{FREE_USAGE_LIMIT, format_llm_error};
     let body = r#"{"error":{"type":"FreeUsageLimitError","message":"private account details"}}"#;
@@ -416,7 +436,6 @@ async fn web_chat_payload_and_legacy_aliases_preserve_content() {
 async fn web_options_are_explicitly_rejected_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
     for (option, value) in [
-        ("personaAgentId", json!("agent")),
         ("_queuedDrain", json!(true)),
         ("_queuedMessageId", json!("queue")),
         ("_recoveryAttempts", json!(1)),
@@ -1125,18 +1144,57 @@ async fn queued_turn_resumes_after_device_change_finishes() {
     fixture.finish().await;
 }
 #[test]
+fn queued_persona_preserves_explicit_selection_and_does_not_consume_another_agent() {
+    let entry = json!({"content":"same message","personaAgentId":"worker"});
+    let input = queued_request("session", &entry).expect("a queued agent selection is valid");
+    assert_eq!(input.selection.persona.id(), Some("worker"));
+    assert!(chat_queue::same_send(
+        &entry,
+        " same message ",
+        &Default::default(),
+        Some("worker")
+    ));
+    for choice in [None, Some("other")] {
+        assert!(!chat_queue::same_send(
+            &entry,
+            "same message",
+            &Default::default(),
+            choice
+        ));
+    }
+    let clear =
+        queued_request("session", &json!({"content":"plain","personaAgentId":null})).unwrap();
+    assert_eq!(clear.selection.persona, persona::Choice::Clear);
+    for invalid in [json!(" "), json!(1), json!([]), json!({})] {
+        assert!(
+            queued_request(
+                "session",
+                &json!({"content":"bad","personaAgentId":invalid})
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
 fn queued_upload_identity_includes_the_original_bytes_and_supports_empty_prompts() {
     let a = json!({"name":"x.txt","mimeType":"text/plain","data":"YQ=="});
     let b = json!({"name":"x.txt","mimeType":"text/plain","data":"Yg=="});
     let entry = json!({"content":"","attachments":[a]});
     let parsed = queued_request("session", &entry).expect("a file may be the whole message");
-    assert!(chat_queue::same_send(&entry, "", &parsed.uploads));
+    assert!(chat_queue::same_send(&entry, "", &parsed.uploads, None));
     assert!(!chat_queue::same_send(
         &json!({"content":"","attachments":[b]}),
         "",
-        &parsed.uploads
+        &parsed.uploads,
+        None
     ));
-    assert!(!chat_queue::same_send(&entry, "", &Default::default()));
+    assert!(!chat_queue::same_send(
+        &entry,
+        "",
+        &Default::default(),
+        None
+    ));
     assert_eq!(
         serde_json::from_str::<Value>(parsed.display_segments.as_deref().unwrap()).unwrap()[0]["data"],
         "YQ=="
@@ -1304,6 +1362,9 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
         .find(|event| event["type"] == "queued")
         .unwrap();
     assert_eq!(event["message"]["id"], "q-web-1");
+    // Node records the resolved identity when queued. An explicit null pins
+    // this message to no persona even if a different one is selected later.
+    assert_eq!(event["message"].get("personaAgentId"), Some(&Value::Null));
     assert_eq!(event["message"]["model"], "configured-model");
     assert_eq!(event["message"]["reasoningEffort"], "medium");
     assert_eq!(event["message"]["responseStyle"], "caveman");
@@ -1334,6 +1395,8 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             response_style: Some("caveman".into()),
             ask_mode: false,
             operator_acp: false,
+            routed_backend: None,
+            persona: persona::Choice::Clear,
             handoff: None,
         }
     );
@@ -1433,7 +1496,7 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
         .unwrap();
     let first = fixture
         .routes
-        .claim_send("session", Some("q-x"), "same", &Default::default())
+        .claim_send("session", Some("q-x"), "same", &Default::default(), None)
         .await
         .unwrap();
     assert!(
@@ -1441,7 +1504,13 @@ async fn claiming_a_send_consumes_its_id_and_same_text_entries_once() {
     );
     let again = fixture
         .routes
-        .claim_send("session", Some("q-x"), "anything", &Default::default())
+        .claim_send(
+            "session",
+            Some("q-x"),
+            "anything",
+            &Default::default(),
+            None,
+        )
         .await
         .unwrap();
     assert!(matches!(again, Claim::Consumed));
@@ -2994,6 +3063,8 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             response_style: None,
             ask_mode: false,
             operator_acp: false,
+            routed_backend: None,
+            persona: Default::default(),
             handoff: None,
         })
     );

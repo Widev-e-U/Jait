@@ -1,7 +1,7 @@
 {
   "format": 1,
   "inventory": "tests/contract/coverage.json",
-  "inventory_total": 515,
+  "inventory_total": 517,
   "inventory_total_note": "All unique reference paths in tests/contract/coverage.json. Every inventoried path has a ledger row. Only verified rows receive credit.",
   "metric": "Equal weight per inventoried gateway source component with native implementation and reviewed focused contracts; not an estimate of effort or cutover readiness.",
   "components": [
@@ -82,14 +82,21 @@
     {
       "reference": "packages/gateway/bin/node-connect.mjs",
       "reference_sha256": "15d36c97dce0d23d9be15a5b6bc46e9eb6031cbba529b1eb5dd7fb3f3e835ee0",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/main.rs",
+        "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/src/services/primary_link.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command/state.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command/console.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (connectNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The standalone node command uses authenticated bearer admission. Linux binary exercises covered hidden login, cancellation and echo restoration, saved credentials, reconnect, failed pairing and state symlink rejection.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise non-Linux consoles and packaged launchers and review state migration on every supported desktop OS."
     },
     {
       "reference": "packages/gateway/bin/safe-update.mjs",
@@ -1563,14 +1570,23 @@
     {
       "reference": "packages/gateway/src/node-runner.ts",
       "reference_sha256": "dbdee8b438e0f27b61fb98ff79ae1faebb4434f64d2f29c884ccc9f09308cccb",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/main.rs",
+        "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/src/services/primary_link.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs",
+        "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
+        "packages/gateway-rust/src/surfaces/local_terminal.rs",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/src/runtime/primary_link/commands.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (prepareNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The explicit node command pairs and runs without an HTTP listener. The environment link keeps its earlier read-only capabilities. Two isolated Linux processes exercised pairing, files and PTYs.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Recheck the expanded command set and verify Windows support, update handling and startup modes."
     },
     {
       "reference": "packages/gateway/src/os-control/index.ts",
@@ -1772,7 +1788,10 @@
         "packages/gateway-rust/src/providers/acp_adapter/models.rs",
         "packages/gateway-rust/src/providers/account_process.rs",
         "packages/gateway-rust/src/runtime/chat_acp.rs",
-        "packages/gateway-rust/src/runtime/chat_settings.rs"
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/providers/tool_surface.rs",
+        "packages/gateway-rust/src/runtime/chat_recovery/context.rs",
+        "packages/gateway-rust/src/runtime/session_title.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_b.rs"
@@ -1780,8 +1799,8 @@
       "targets": [
         "gateway_rust_data_evidence_b"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/providers/acp-provider.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds Codex runtime resolution from the package store (CODEX_PATH) and a bounded path-free jaitDiagnostic record with stderr tail; packages/gateway-rust ACP code has no equivalent resolution or diagnostic persistence. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 9 focused checks in module(s) providers_acp; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Pure mapping layer only (no child process spawned): exit-label precedence signal>code>'unknown', trimmed stderr tail, tool-name/kind normalization, blank-title metadata detection, content stringification join, diff/location mapping, stdio vs http MCP descriptors, child env scrubbing of GITHUB/GH tokens unless explicitly passed. NOT claimed: worklist residue 'no Codex package-store resolution (CODEX_PATH) and no jaitDiagnostic persistence' — those gaps remain uncovered and unfixed.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/providers/acp-provider.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. Upstream adds Codex runtime resolution from the package store (CODEX_PATH) and a bounded path-free jaitDiagnostic record with stderr tail; packages/gateway-rust ACP code has no equivalent resolution or diagnostic persistence. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 9 focused checks in module(s) providers_acp; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Pure mapping layer only (no child process spawned): exit-label precedence signal>code>'unknown', trimmed stderr tail, tool-name/kind normalization, blank-title metadata detection, content stringification join, diff/location mapping, stdio vs http MCP descriptors, child env scrubbing of GITHUB/GH tokens unless explicitly passed. NOT claimed: worklist residue 'no Codex package-store resolution (CODEX_PATH) and no jaitDiagnostic persistence' — those gaps remain uncovered and unfixed. Local ACP turns include recovery context and scoped tool instructions. The same driver supports text-only titles and workflow approvals.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "The SDK handles RPC messages and typed session requests. Verify model discovery, login, cancellation and full live turns on the current provider versions. Re-run the differential contracts against the changed reference."
     },
@@ -1853,14 +1872,18 @@
     {
       "reference": "packages/gateway/src/providers/collect-turn-text.ts",
       "reference_sha256": "88435ac289b5c20797cd94dafec126b90f6492cdd180053ddb58bab5e666776b",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/session_title.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (collectProviderTurnText) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Session titles collect text from a fresh supervised ACP prompt, reject tool use, and cancel and drain on the deadline. The session is scoped to the current owner and project.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise cancellation, late updates and each adapter on the current binary. Other one-off consumers still need comparison."
     },
     {
       "reference": "packages/gateway/src/providers/context-control.ts",
@@ -2171,26 +2194,35 @@
     {
       "reference": "packages/gateway/src/providers/session-idle.ts",
       "reference_sha256": "f7ed7bec1fb482dfbc0078b736d4bbe910f01072a949a8fa08a40a1e70be3894",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/providers/session_idle.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "The idle tracker has focused clock and expiration cases. Production disposes of a local ACP process after a turn, so it leaves no reusable idle process for the tracker.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "remaining": "The ten-minute human activity lease is not connected to a reusable process registry. Test replacement, busy sessions and shutdown before claiming equivalence."
     },
     {
       "reference": "packages/gateway/src/providers/session-process.ts",
       "reference_sha256": "31bce66661b3159f627838ca27aa9c8720080e7eb25558795e7c81d75af8dd32",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/providers/session_process.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs",
+        "packages/gateway-rust/src/providers/provider_isolation.rs",
+        "packages/gateway-rust/src/providers/account_process.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "The ACP driver owns its direct process group or isolated account child and waits for teardown. There are separate generation and expiry checks in the process table tests.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "remaining": "The process table is not on the production path. Direct shutdown kills the owned group immediately. Compare graceful termination and delayed escalation without risking PID reuse or leaving descendants running."
     },
     {
       "reference": "packages/gateway/src/providers/steering-dispatcher.ts",
@@ -2235,14 +2267,19 @@
     {
       "reference": "packages/gateway/src/providers/tool-surface.ts",
       "reference_sha256": "186212776f09a50a3bad7df7ef3cbd3df07727f08387994c7760c23edcfb60ae",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/providers/tool_surface.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs",
+        "packages/gateway-rust/src/runtime/acp_mcp.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ProviderToolSurfaceKind, providerToolSurfaceKind, coreCodeModeToolPaths, formatProviderToolCallingInstructions, OPENCODE_DENIED_NATIVE_ACTIONS, buildOpenCodeConfigContent) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The local adapter configures OpenCode permission rules in the child environment and advertises the granted Jait tool paths in the prompt. The terminal instructions depend on the live grant.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Check both configuration formats against installed adapters and compare discovery, tool-use recovery and missing MCP bindings. Retest isolated accounts on a host supporting user namespaces."
     },
     {
       "reference": "packages/gateway/src/providers/usage.ts",
@@ -2485,7 +2522,13 @@
         "packages/gateway-rust/src/runtime/chat_tools.rs",
         "packages/gateway-rust/src/runtime/chat_history_import.rs",
         "packages/gateway-rust/src/runtime/chat_projection.rs",
-        "packages/gateway-rust/src/runtime/chat_store.rs"
+        "packages/gateway-rust/src/runtime/chat_store.rs",
+        "packages/gateway-rust/src/routes/chat_persona.rs",
+        "packages/gateway-rust/src/routes/chat_uploads.rs",
+        "packages/gateway-rust/src/routes/chat_actions.rs",
+        "packages/gateway-rust/src/routes/chat_destinations.rs",
+        "packages/gateway-rust/src/routes/chat_runtime.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -2493,8 +2536,8 @@
       "targets": [
         "gateway_rust_routes_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 9 focused checks in module(s) chat; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 9 contract tests in mod chat drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Explicitly mounted candidate chat HTTP/SSE adapter. It shares authenticated\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 9 focused checks in module(s) chat; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 9 contract tests in mod chat drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed). Ordinary and queued turns can select an owned profile and include bounded file uploads. Supervised chat only. Profile selection and large uploads still need current binary evidence. Approved cross-chat submissions, agent selection and upload validation share the normal chat service.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "Re-run the differential contracts and verify the offline import and both provider paths on the final candidate. The earlier real browser turns are recorded in docs/live-chat-2026-12-15.md."
     },
@@ -2746,7 +2789,9 @@
         "packages/gateway-rust/src/runtime/server.rs",
         "packages/gateway-rust/src/runtime/channels_mount.rs",
         "packages/gateway-rust/src/runtime/tools_mount.rs",
-        "packages/gateway-rust/src/runtime/acp_mcp.rs"
+        "packages/gateway-rust/src/runtime/acp_mcp.rs",
+        "packages/gateway-rust/src/security/mcp_settings_access.rs",
+        "packages/gateway-rust/src/runtime/account_tools.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -2754,8 +2799,8 @@
       "targets": [
         "gateway_rust_routes_evidence"
       ],
-      "review": "MCP server endpoints: tool listing, invocation and image results over an injected tool registry with the existing authentication and permission checks. Mounted through `with_mcp_server`. Ordinary authenticated calls share the interactive tool services. ACP tokens use an explicit per-turn allowlist.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "MCP server endpoints: tool listing, invocation and image results over an injected tool registry with the existing authentication and permission checks. Mounted through `with_mcp_server`. Ordinary authenticated calls share the interactive tool services. ACP tokens use an explicit per-turn allowlist. The account tools consult a separate signed settings grant for supervised chat MCP access and recheck current owner and session scope.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
     },
@@ -2858,7 +2903,10 @@
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/plan_runs.rs",
-        "packages/gateway-rust/src/services/plan_runs.rs"
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/workspace.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/review.rs"
       ],
       "contracts": [
         "packages/gateway-rust/tests/binary_plans_routes.rs",
@@ -2872,12 +2920,12 @@
         "binary_session_routes",
         "binary_coverage_90"
       ],
-      "review": "All 11 route registrations map to the native plan-run router and composed API inventory. The frozen abrupt-recovery regression verifies interrupted state, owner isolation, an explicit resume decision, and a distinct retry attempt (01a25db8-fab9-79a4-92af-279ee92bae49).",
+      "review": "The composed router exposes saved runs, scoped pending approvals, task attempts, recoverable native dispatch and review branches. Apply and cleanup reject unresolved tasks.",
       "reviewed_at": null,
       "evidence": [
         "docs/gateway-rust-replacement-board.md"
       ],
-      "remaining": "Current differential evidence across all request variants and supported worker configurations."
+      "remaining": "Compare all admission errors, history shapes and recovery decisions against Node including pre-existing orchestration definitions."
     },
     {
       "reference": "packages/gateway/src/routes/plans.ts",
@@ -3247,10 +3295,20 @@
     {
       "reference": "packages/gateway/src/routes/terminals.ts",
       "reference_sha256": "996e5f04094dabcd99ff7e9b91807b8adcf41191f7039b52ab3f2c37b9ca4ee5",
-      "status": "verified",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/terminals.rs",
-        "packages/gateway-rust/src/runtime/server.rs"
+        "packages/gateway-rust/src/runtime/server.rs",
+        "packages/gateway-rust/src/routes/terminals/paired.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal/handle.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal/device.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -3258,17 +3316,18 @@
       "targets": [
         "gateway_rust_routes_evidence"
       ],
-      "review": "Terminal listing, create, execute, remote attach and kill handlers over an injected control adapter, with native focused tests. Mounted through the opt-in `with_terminals` builder step. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 5 focused checks in module(s) terminals; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 5 contract tests in mod terminals drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "A terminal can target a paired device or use a project binding. HTTP and WS share the surface registry. Direct device tool requests require a live owner session and check settings and project binding again on delivery. Nested chat requests require individual device review.",
+      "reviewed_at": null,
       "evidence": [],
-      "remaining": null
+      "remaining": "Retest agent and direct device tools together, including stale grants, streamed results and cancellation. Check non-Linux behavior."
     },
     {
       "reference": "packages/gateway/src/routes/threads.ts",
       "reference_sha256": "ea159556f5243b23069d2984a8d533c32f351f401f371066cc9ccfdf21c7e36d",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/routes/threads.rs"
+        "packages/gateway-rust/src/routes/threads.rs",
+        "packages/gateway-rust/src/services/thread_defaults.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_routes_evidence.rs"
@@ -3276,8 +3335,8 @@
       "targets": [
         "gateway_rust_routes_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Port of `packages/gateway/src/routes/threads.ts` (2396 lines).\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 3 focused checks in module(s) threads; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 3 contract tests in mod threads drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Port of `packages/gateway/src/routes/threads.ts` (2396 lines).\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_routes_evidence call jait_gateway directly through 3 focused checks in module(s) threads; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-routes.json. Worker note: 3 contract tests in mod threads drive the native router over a real axum server; every id passed in the final full run (exit 0, 97 passed / 0 failed). Thread requests do not read or write the legacy access mode column. tests/thread_http_contract.rs and tests/binary_thread_routes.rs exercise the boundary.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
     },
@@ -3484,11 +3543,12 @@
         "packages/gateway-rust/src/security/consent_manager.rs",
         "packages/gateway-rust/src/runtime/chat_tools.rs",
         "packages/gateway-rust/src/runtime/channels_mount.rs",
-        "packages/gateway-rust/src/tools/registry.rs"
+        "packages/gateway-rust/src/tools/registry.rs",
+        "packages/gateway-rust/src/routes/consent.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "The project executor resolves saved agents and threads from the owned session. Outgoing actions require independent approval even after a previous approval. Session and batch approvals do not cover another send. The native registry supplies extension provenance.",
+      "review": "The project executor resolves the current agent and thread from owned session records. Session and batch approvals do not cover outgoing actions. A saved approval for an eligible action binds the exact actor, caller, project and arguments. Channel targets still require individual review.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Compare the full command, extension, external provider and remote execution paths. Command recognition alone cannot enforce network isolation."
@@ -3581,7 +3641,12 @@
       "reference_sha256": "7bd2d4baa2cc3c71b0bc396853921d1fb227e5d851f91fe4dd2460a5da4397fa",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/security/consent_executor.rs"
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal/device.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_consent_executor.rs",
@@ -3591,7 +3656,7 @@
       "targets": [
         "gateway_rust_consent_executor"
       ],
-      "review": "Consent wrapper with policy/command checks before overrides, dryrun, trust and once retention, irreversible reapproval, owner/session binding, bounded admission and cancelled-wait cleanup. Forty-five actual-source scenarios, durable captured-audit/context forwarding and bounded-process integration; seven caught/restored mutations. Registered argument object validation is deliberately stricter for malformed inputs; Unicode scalar and lower registry/node/sandbox limits are documented in native-consent-executor.md. Audit remains owned by the execution adapter. Full source-bound gate controls checkpoint credit.",
+      "review": "Consent wrapper with policy/command checks before overrides, dryrun, trust and once retention, irreversible reapproval, owner/session binding, bounded admission and cancelled-wait cleanup. Forty-five actual-source scenarios, durable captured-audit/context forwarding and bounded-process integration; seven caught/restored mutations. Registered argument object validation is deliberately stricter for malformed inputs; Unicode scalar and lower registry/node/sandbox limits are documented in native-consent-executor.md. Audit remains owned by the execution adapter. Full source-bound gate controls checkpoint credit. Device-targeted agent tool calls require an individual approval and a live, unchanged grant. Saved approval cannot authorize a different device, and a missing target cannot redirect to local execution.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Run current contracts for individual agent approvals, including bulk exclusion, rejection and interactive UI delivery. Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
@@ -3702,14 +3767,21 @@
     {
       "reference": "packages/gateway/src/security/mcp-settings-access.ts",
       "reference_sha256": "95086a8dd64b084915076bf6bdac3897f54aeba2422de6d35d352594361d49cd",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/security/mcp_settings_access.rs",
+        "packages/gateway-rust/src/runtime/acp_mcp.rs",
+        "packages/gateway-rust/src/runtime/channels_mount.rs",
+        "packages/gateway-rust/src/runtime/account_tools.rs",
+        "packages/gateway-rust/src/routes/mcp_server.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (MCP_SETTINGS_ACCESS_HEADER, signMcpSettingsAccess, verifyMcpSettingsAccess) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The deferred MCP connection can receive a settings signature scoped to the user and chat. The server checks session ownership, live authorization and the signature. Settings changes require an individual review and renewed authorization.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover. Security-sensitive access grant/verify has no Rust analogue found; treat as a parity blocker and do not assume equivalent protection."
+      "remaining": "Run the signed and unsigned binary cases, compare token revocation and concurrent account changes, and review non-chat MCP clients."
     },
     {
       "reference": "packages/gateway/src/security/ownership.ts",
@@ -4099,7 +4171,7 @@
       "targets": [
         "gateway_rust_helpers"
       ],
-      "review": "Real TypeScript contracts for cron/manifest validation, UUID actions and continuation selection/callback lifecycles, including deferred callback replacement; five restored mutations. See native-helpers.md.",
+      "review": "Real TypeScript contracts for cron/manifest validation, UUID actions and continuation selection/callback lifecycles, including deferred callback replacement; five restored mutations. See native-helpers.md. Continuation selection now separates chat defaults from thread defaults.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
@@ -4378,14 +4450,20 @@
     {
       "reference": "packages/gateway/src/services/chat-session-turns.ts",
       "reference_sha256": "24dd40a55086446f808df5683dd1fa5aa2e85bb8e62d0ed846eae7032c7ed4f1",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/routes/chat_runtime.rs",
+        "packages/gateway-rust/src/runtime/chat_store.rs",
+        "packages/gateway-rust/src/runtime/chat_sessions.rs",
+        "packages/gateway-rust/src/runtime/execution_sessions.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (DurableActiveTurn, ChatSessionTurns) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The runtime endpoint combines the owned turn lease with the durable request, final result and pending queue. A targeted stop checks the active turn identity and can pause a running goal between turns. See tests/binary_session_routes.rs and tests/thread/chat_actions.rs.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare active request handling, loop transitions, disconnected streams and process recovery against the current reference."
     },
     {
       "reference": "packages/gateway/src/services/chat-traces.ts",
@@ -4696,9 +4774,12 @@
     {
       "reference": "packages/gateway/src/services/email/connection.ts",
       "reference_sha256": "fe78e65845e860d57fbde42d5cf180be45877168a5ab5088b4e2f33def0815c3",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/email/connection.rs"
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/draft_mime.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence.rs"
@@ -4706,29 +4787,23 @@
       "targets": [
         "gateway_rust_data_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Mailbox validation and public-only DNS pinning. No private-network bypass.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 5 focused checks in module(s) mailbox_validators; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Validation literals pinned to connection.rs:64 'Invalid email address', :99 'Signature is too long' (10000), :138 'Mail headers cannot contain line breaks', :142 'Email body is too large' (2 MiB); port bounds 1..=65535 rejected as 'Invalid mail port', blank host rejected as 'Enter a hostname or IP address'. No network: transport is an injected stub. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Mailbox validation and public-only DNS pinning. No private-network bypass.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 5 focused checks in module(s) mailbox_validators; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Validation literals pinned to connection.rs:64 'Invalid email address', :99 'Signature is too long' (10000), :138 'Mail headers cannot contain line breaks', :142 'Email body is too large' (2 MiB); port bounds 1..=65535 rejected as 'Invalid mail port', blank host rejected as 'Enter a hostname or IP address'. No network: transport is an injected stub. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. Draft validation permits blank recipient and subject while keeping the message size, allowed field and header protections.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check the current draft behavior and its provider fixtures."
     },
     {
       "reference": "packages/gateway/src/services/email/draft-mime.ts",
       "reference_sha256": "766cf3f0e20c8f7c6d86f5a65673985fc362f5988998166974d94982e42ac83b",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (serializeDraft) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
-    },
-    {
-      "reference": "packages/gateway/src/services/email/gmail.ts",
-      "reference_sha256": "7eb9ba789e03df5ff0346d3bc1117bc41d25d407382f14586104539a247a2a30",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/email/gmail.rs"
+        "packages/gateway-rust/src/services/email/draft_mime.rs",
+        "packages/gateway-rust/src/services/email/gmail.rs",
+        "packages/gateway-rust/src/services/email/outlook.rs",
+        "packages/gateway-rust/src/services/email/imap.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence.rs"
@@ -4736,17 +4811,45 @@
       "targets": [
         "gateway_rust_data_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Gmail REST mailbox. Provider I/O is bounded and sequential; no account calls at construction.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 5 focused checks in module(s) gmail, transport; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Base https://gmail.googleapis.com asserted on the recorded request; TS query 'from:x subject:y' shape, default maxResults 25 / clamp 50 with 'Gmail returned too many messages', error mapping 'Gmail API error: HTTP {n}'. Gmail must NOT send ConsistencyLevel: eventual (Outlook-only header). | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "In-memory MIME drafts use mail-builder and mail-parser. Sender headers come from the mailbox for IMAP. Gmail accepts a raw draft. HTML and file references stay literal. Header validation precedes serialization.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Run the local MIME round trip, header checks and provider fixtures, then compare draft behavior with Node."
+    },
+    {
+      "reference": "packages/gateway/src/services/email/gmail.ts",
+      "reference_sha256": "7eb9ba789e03df5ff0346d3bc1117bc41d25d407382f14586104539a247a2a30",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/email/gmail.rs",
+        "packages/gateway-rust/src/services/email/draft_mime.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_data_evidence.rs"
+      ],
+      "targets": [
+        "gateway_rust_data_evidence"
+      ],
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Gmail REST mailbox. Provider I/O is bounded and sequential; no account calls at construction.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 5 focused checks in module(s) gmail, transport; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Base https://gmail.googleapis.com asserted on the recorded request; TS query 'from:x subject:y' shape, default maxResults 25 / clamp 50 with 'Gmail returned too many messages', error mapping 'Gmail API error: HTTP {n}'. Gmail must NOT send ConsistencyLevel: eventual (Outlook-only header). | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. Gmail now saves a MIME message as a draft and returns its nested message id.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check the current draft behavior and its provider fixtures."
     },
     {
       "reference": "packages/gateway/src/services/email/imap.ts",
       "reference_sha256": "a9214773b16b405ccc7393e53269e05ff40d04e925a888e7871b433a5e60526b",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/email/imap.rs"
+        "packages/gateway-rust/src/services/email/imap.rs",
+        "packages/gateway-rust/src/services/email/draft_mime.rs",
+        "packages/gateway-rust/src/services/email/transport.rs",
+        "packages/gateway-rust/src/services/email/transport/draft.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence_b.rs"
@@ -4754,10 +4857,10 @@
       "targets": [
         "gateway_rust_data_evidence_b"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"IMAP domain behavior over explicit native protocol ports.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 5 focused checks in module(s) imap; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: 'Invalid IMAP message id' guards (zero uid, fractional uid, non-numeric validity, line-break folders, jid > 1024), trailing '=' padding tolerated, MAX_MESSAGE_BYTES = 10*1024*1024 boundary. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"IMAP domain behavior over explicit native protocol ports.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence_b call jait_gateway directly through 5 focused checks in module(s) imap; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: 'Invalid IMAP message id' guards (zero uid, fractional uid, non-numeric validity, line-break folders, jid > 1024), trailing '=' padding tolerated, MAX_MESSAGE_BYTES = 10*1024*1024 boundary. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. An IMAP draft needs a selectable advertised Drafts folder. APPEND uses imap-codec over the existing authenticated socket and enforces byte, time and authorization limits before sending the literal.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check the current draft behavior and its provider fixtures."
     },
     {
       "reference": "packages/gateway/src/services/email/index.ts",
@@ -4824,9 +4927,16 @@
     {
       "reference": "packages/gateway/src/services/email/outlook.ts",
       "reference_sha256": "2b395ff73df1b00f3608c32ff465b04d29ead4a8b9482595e36d6917c8536681",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/email/outlook.rs"
+        "packages/gateway-rust/src/services/email/outlook.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs",
+        "packages/gateway-rust/src/services/email/transport.rs",
+        "packages/gateway-rust/src/services/email/outlook/operations.rs",
+        "packages/gateway-rust/src/services/email/outlook/attachments.rs",
+        "packages/gateway-rust/src/services/email/service/outlook.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence.rs"
@@ -4834,10 +4944,10 @@
       "targets": [
         "gateway_rust_data_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Microsoft Graph mailbox implementation.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 5 focused checks in module(s) outlook, transport; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Base https://graph.microsoft.com, %24select/%24search/%24top/%24orderby encoding and ConsistencyLevel: eventual on $search only; no-query path orders by receivedDateTime desc; 'Outlook returned too many messages'; 'Microsoft Graph error: HTTP {n}'. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "The native Outlook client implements mailbox access, saving drafts, folders, message actions, rules and paged attachments. The Linux client streams bounded binary responses, never forwards a bearer token to a signed upload URL, and checks intermediate offsets.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check real Graph responses, cancellation and nested message cases. Validate the upload and folder fixtures against the composed gateway."
     },
     {
       "reference": "packages/gateway/src/services/email/remote-images.ts",
@@ -4866,7 +4976,19 @@
       "native": [
         "packages/gateway-rust/src/services/email/service.rs",
         "packages/gateway-rust/src/services/email/connection.rs",
-        "packages/gateway-rust/src/services/email/contracts.rs"
+        "packages/gateway-rust/src/services/email/contracts.rs",
+        "packages/gateway-rust/src/runtime/mail_tools.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/services/email/gmail.rs",
+        "packages/gateway-rust/src/services/email/outlook.rs",
+        "packages/gateway-rust/src/services/email/imap.rs",
+        "packages/gateway-rust/src/services/email/outlook/operations.rs",
+        "packages/gateway-rust/src/services/email/outlook/attachments.rs",
+        "packages/gateway-rust/src/services/email/service/outlook.rs",
+        "packages/gateway-rust/src/runtime/channels_mount.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_data_evidence.rs"
@@ -4874,18 +4996,21 @@
       "targets": [
         "gateway_rust_data_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Owned account orchestration on the canonical bounded SQLite worker and secret store.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_data_evidence call jait_gateway directly through 4 focused checks in module(s) mailbox_validators; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-data.json. Worker note: Send-path preconditions: 'A recipient or reply message is required', header CR/LF injection refused, 2 MiB body cap (2*1024*1024 ok / +1 rejected), signature 10000 cap, 'Invalid mailbox credentials' for blank user/password. Network send itself is out of scope (no credentials).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "The shared mailbox service resolves the account against its owner and rechecks it after credentials are prepared. Writes use a single effect permit. Send and draft use the same signature logic. Outlook actions share a single configured mailbox service and effect permits. The separate binary transport receives the same loopback test origin when configured.",
+      "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
+      "remaining": "Check mail operations through the latest binary, including provider errors and advanced Outlook tools."
     },
     {
       "reference": "packages/gateway/src/services/email/types.ts",
       "reference_sha256": "4ba1807cef3fdca5aeb15a05b00d90a4d655ef73e50c9beb2bc1799e0b294f50",
-      "status": "implemented",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/email/contracts.rs",
-        "packages/gateway-rust/src/contracts/js_number.rs"
+        "packages/gateway-rust/src/contracts/js_number.rs",
+        "packages/gateway-rust/src/services/email/mod.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_mail_os_contracts.rs",
@@ -4895,10 +5020,10 @@
       "targets": [
         "gateway_rust_mail_os_contracts"
       ],
-      "review": "Public declarations only: actual strict TypeScript positive/negative fixtures, exact JSON known-field roundtrips including optional-null/Buffer/nonfinite numbers and native async trait signature checks. Four component checks plus four transport checks, a native number check and three caught/restored mutations. No mailbox transport, desktop driver or production execution credit. See native-mail-os-contracts.md. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "Public declarations only: actual strict TypeScript positive/negative fixtures, exact JSON known-field roundtrips including optional-null/Buffer/nonfinite numbers and native async trait signature checks. Four component checks plus four transport checks, a native number check and three caught/restored mutations. No mailbox transport, desktop driver or production execution credit. See native-mail-os-contracts.md. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review. The mailbox client includes a saved draft with a folder and optional provider message id.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check the current draft behavior and its provider fixtures."
     },
     {
       "reference": "packages/gateway/src/services/execution-guard.ts",
@@ -4937,14 +5062,20 @@
     {
       "reference": "packages/gateway/src/services/external-provider-recovery.ts",
       "reference_sha256": "d4bdb9493486323098b65757bae22341bbbf6954b02cbc2baaa3a8464fdffe85",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/chat_recovery.rs",
+        "packages/gateway-rust/src/runtime/chat_recovery/context.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/runtime/chat_turn.rs",
+        "packages/gateway-rust/src/tools/agent_loop.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "No dedicated Rust external-provider-recovery counterpart was found in the clean checkout. The reference history/context builder still needs a native port or an explicit security-preserving disposition before it can be credited.",
-      "reviewed_at": "2026-12-13",
+      "review": "A fresh ACP session receives a bounded recovery context including the original task, corrections, recent messages and filtered tool evidence. The gateway omits synthetic messages and keeps recovery separate from the durable transcript.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": "Port or explicitly disposition the external-provider recovery history/context builder in Rust."
+      "remaining": "Recheck recovery after a crash, concurrent steering, history compaction and cancellation for each adapter."
     },
     {
       "reference": "packages/gateway/src/services/floorplan.ts",
@@ -5051,14 +5182,19 @@
     {
       "reference": "packages/gateway/src/services/internal-chat-request.ts",
       "reference_sha256": "3780e7845b6ed29341d5b84277104ccd9be6a46b2aa8b6d36cb25466fb3c5ad2",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/acp_mcp.rs",
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/routes/chat_actions.rs",
+        "packages/gateway-rust/src/routes/chat_question_dispatch.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (getInternalChatRequestHeaders) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Controlled sends and follow-ups enter the chat route in process. ACP MCP connections use the bound listener address and port and replace unspecified addresses with the corresponding loopback address.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Check the IPv4 and IPv6 listener cases with authentication and compare all internal dispatch callers."
     },
     {
       "reference": "packages/gateway/src/services/intervention-run-resume.ts",
@@ -5273,14 +5409,24 @@
     {
       "reference": "packages/gateway/src/services/model-context-limit.ts",
       "reference_sha256": "d2b7ca36ee622fc2d1c6ac327e4ab6e508b18707636c922e0a1cbc6685eb0ecd",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (modelContextKey, observedModelContext, contextRejection, rememberModelContext, effectiveContextWindow) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/model_context_limit.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/providers/openai_stream.rs",
+        "packages/gateway-rust/src/tools/agent_loop.rs",
+        "packages/gateway-rust/src/runtime/chat_turn/request_context.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_context_budget.rs"
+      ],
+      "targets": [
+        "gateway_rust_context_budget"
+      ],
+      "review": "Native context observations use the account, model, route and credential identity. Provider errors can reduce the effective model context window. The differential context budget suite checks expiry, isolation and reported token counts. A reported model limit can now resize the current turn before dispatch. Unreported context rejections shrink only the affected turn.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Recheck the current production retry paths and compare all accepted provider error shapes on the final candidate."
     },
     {
       "reference": "packages/gateway/src/services/network-resources.ts",
@@ -5327,10 +5473,13 @@
     {
       "reference": "packages/gateway/src/services/node-permissions.ts",
       "reference_sha256": "cc61d06f489810c234da44d4eb84d05d2d156c5c44507e8f5dc6f01366212ed8",
-      "status": "implemented",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/node_permissions.rs",
-        "packages/gateway-rust/src/services/storage.rs"
+        "packages/gateway-rust/src/services/storage.rs",
+        "packages/gateway-rust/src/runtime/node_ws.rs",
+        "packages/gateway-rust/src/services/node_credentials.rs",
+        "packages/gateway-rust/src/ws.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_policy_state.rs",
@@ -5339,10 +5488,10 @@
       "targets": [
         "gateway_rust_policy_state"
       ],
-      "review": "Production SQLite comparison of deny-all registration, identity preservation on repeat hello, exact capability names, explicit integer grants, unknown-key rejection, best-effort partial writes, absent/broken database failures, audit records and transactional forget rollback. Native transport and route-level node ownership enforcement remain unported; callers must authorize grant changes.",
+      "review": "Authenticated enrollment and refresh share an immediate transaction for owner and name checks. The contract now passes the owner separately from the timestamp and exercises normalized names, collisions and malformed hellos.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
+      "remaining": "Rerun the permission contracts against the live Node source and review the stricter denial of unowned records with preexisting grants."
     },
     {
       "reference": "packages/gateway/src/services/node-state-manager.ts",
@@ -5454,110 +5603,143 @@
     {
       "reference": "packages/gateway/src/services/orchestration/acp-worker.ts",
       "reference_sha256": "00c4c91eeee6d3870d2be40f9bfcf796b3fd6f2fb47ef62e769f06d60991b501",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker/agent/acp.rs",
+        "packages/gateway-rust/src/services/plan_runs/workers.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs",
+        "packages/gateway-rust/src/providers/account_process.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (AcpWorkerOptions, createAcpWorkflowWorker) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Local supervised ACP workers use an explicit configured provider and model, an isolated writing worktree and individual decisions for permission requests. The attempt owns cancellation and child teardown.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise real private account namespaces on a supported host, permission races, interruption and provider failures. Remote workers remain unsupported."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/agent-report.ts",
       "reference_sha256": "b759c5469dcfd6c3fcb9d0a96699b7d1025a2fa61109bb0af0c29035a7777cdb",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (redactSecrets, boundText, AgentReportParseResult, parseAgentTaskReport) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Native attempts parse bounded structured worker reports, associate them with the current task and redact secret text before saving.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare all accepted report formats, truncation limits and redaction cases."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/agent-resolver.ts",
       "reference_sha256": "c83e851beb9f28139d422ccc39b0008555386a68202813aee649720d16ea6d5c",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs/workers.rs",
+        "packages/gateway-rust/src/tools/persona_agents.rs",
+        "packages/gateway-rust/src/services/plan_worker/agent.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (AgentProfileSource, AgentResolverOptions, createAgentResolver) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Task admission reads owner profiles, freezes eligible agent identity, role, prompt and tool limits and rechecks the saved selection during execution.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare all legacy profiles, edited agents and invalid selections against the reference."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/artifact-verifier.ts",
       "reference_sha256": "9ecbde58be4ed9db1ada4eef9879d140e1d435f883cc6671e313498be96bd020",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/services/plan_file_checks.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createArtifactVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Artifact and content checks use the owned verification root and bounded reads. Protected files and unsupported verification paths fail closed.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare artifact paths, patterns, subtree checks, platform limitations and failed check evidence."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/command-verifier.ts",
       "reference_sha256": "3775b9e047978c17b3a9c4366e3643a8b49121d22887d05c27a93d6c3b961bb5",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ToolExecutorFn, WorkflowVerifierOptions, createCommandVerifier, createWorkflowVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Command checks use supervised execution and revalidate the attempt and root after approval. Incomplete commands cannot satisfy a gate.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise terminal exit, timeout, cancellation, output redaction and authorization changes during approval."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/dag.ts",
       "reference_sha256": "780c2f250ba7b12399a6c2e31b58cbda68cda1e02c34aa8b0a7d0a6eb107a63a",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PlanGraphIssueCode, StoredTaskWorker, PlanGraphIssue, NormalizedPlanTask, PlanGraphResult, defaultWorkflowTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Admission validates task identifiers, dependencies, cycles, worker choices, resource claims and verification options and persists task order.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare malformed input, issue ordering and all graph edge cases with the Node validator."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/executor.ts",
       "reference_sha256": "002d77358b6133da9215886ab625b51ee13cca166b41043ae3b3581f1799a732",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/services/plan_worker/agent.rs",
+        "packages/gateway-rust/src/services/plan_worker/agent/acp.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SubAgentRunRequest, SubAgentRunResult, SubAgentRunner, buildTaskPrompt, extractReport, SubAgentTaskExecutor) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The worker prepares role-specific prompts and dispatches each attempt to its selected provider before parsing bounded reports.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare prompt context, earlier attempts, dependency evidence and failure conversion."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/in-process-agent.ts",
       "reference_sha256": "13cd2c40ec089a32e7cb38b7f2c111b1cb0e993363eb12f7c352d747c3376863",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker/agent.rs",
+        "packages/gateway-rust/src/runtime/chat_turn.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (DEFAULT_ABANDON_AFTER_MS, InProcessAgentDeps, InProcessAgentRequest, AbandonedTurnError, runInProcessAgent) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Native model turns use the shared streaming tool loop with the attempt lease, explicit tool scope, tool limits and owner checks.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare all stop conditions, model errors, retry rules and usage limits."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/in-process-worker.ts",
       "reference_sha256": "9c0d224f92513ba80119cbb0e58db2afc080a5bd73ccdb1607ab0c9096dbcf4a",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker/agent.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createInProcessWorkflowWorker) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Owner model settings and explicit task selections drive Jait worker and reviewer turns. Tool scope is limited by task permissions and current account restrictions.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Confirm every tool variant, model override, usage and interruption path through the composed runtime."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/inert-workspaces.ts",
@@ -5574,112 +5756,139 @@
     {
       "reference": "packages/gateway/src/services/orchestration/json-schema-lite.ts",
       "reference_sha256": "e9a3f17bb837e7151bcba9b59e886616a0871c29709a4e9a17d1bf2ee89d6eba",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_file_checks.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (readJsonSchema, checkJsonAgainstSchema) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Allowed schema keywords and complexity are bounded before validation with jsonschema. No remote or file resolution is permitted.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare schema validation and diagnostics with the source including UTF-16 lengths and regular expression differences."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/orchestrator.ts",
       "reference_sha256": "0444b2416bd41dbe310290812cbbabcc2056c18931fe216e128446d2a3f1c11f",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/routes/plan_runs.rs",
+        "packages/gateway-rust/src/runtime/plan_integration.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/workspace/sync.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (TaskWorkspace, TaskExecutionInput, TaskExecutor, VerificationRunInput, VerificationRunner, refusingVerificationRunner) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The application starts a bounded database-backed worker queue. It tracks claims, dependencies, saved attempts, verification, approvals, cancellation, provider availability and worktree integration.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Complete cross-runtime interrupted-run compatibility. Exercise recovery and parallel writer behavior through the binary."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/process-lease.ts",
       "reference_sha256": "501e63f384f2cb71a1a823931b4be9e3fb19beed2f679ab41d000353e484f6d7",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (LEASE_FILE_NAME, DEFAULT_LEASE_STALE_MS, DEFAULT_LEASE_HEARTBEAT_MS, OrchestrationLease, FileLeaseOptions, FileOrchestrationLease) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Startup checks the active database owner and Node orchestration lease before migration, recovery and worker dispatch.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Check mixed-version lease races and non-Linux behavior with the reference fixtures."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/provider-quota.ts",
       "reference_sha256": "48e7aec396d9f0f6363ce0979b85daba26ebe91d3ddc6c8b75bdf2f74060e244",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs/quota.rs",
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (QuotaSources, providerTypeOfKey, isSnapshotExhausted, createProviderQuotaCheck) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Dispatch considers provider limits across the owner’s connected accounts. A missing snapshot allows dispatch. A saturated provider is rechecked after a minute or the next wake, and check-only tasks do not consume its worker slots.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare reset date parsing, usage refresh failures and mixed account schedules under load."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/resources.ts",
       "reference_sha256": "3b4c05df185fafc8149b8f34e2509884c454262ea9b66d987d73d978cfd54b60",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/plan_runs.rs"
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs/claims.rs",
+        "packages/gateway-rust/src/services/plan_runs/scope.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: related Rust behaviour exists in the listed module(s) but the TS surface (ResourceClaims, PROJECT_ROOT_KEY, TEST_PROTECT_GLOBS, looksLikeTestPath, isNamedResourceKey, normalizeResourceKey) is not fully mapped; searched Rust sources by export symbols and underscore stem. No verified credit claimed on this revision.",
+      "review": "Native admission normalizes claims, checks path and named resource conflicts and applies protected path patterns before integration.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Complete the unmapped TS surface and add focused contract evidence before verified credit."
+      "remaining": "Compare all path normalization, claim inference, wildcard and conflict cases."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/review-verifier.ts",
       "reference_sha256": "3a9b90d68af115a089490ab512c74c5e2f1d57f8bb9e45ea18c2fe588c176773",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/services/plan_worker/agent.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (buildReviewPrompt, parseReviewVerdict, createReviewVerifier) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "A read-scoped review runs after required deterministic checks pass. Malformed verdicts cannot pass the review.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Check all reviewer selection and evidence fields with the approved providers and reference fixtures."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/scheduler.ts",
       "reference_sha256": "f407040245c9e7fb65a4d99502b430a9219571ca31a4e43fbcf324010b766bdf",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs",
+        "packages/gateway-rust/src/services/plan_runs/quota.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SchedulableTask, DeferReason, DispatchInput, DispatchDecision, selectDispatch, DependencyNode) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Ready tasks are selected by dependency order, priority and available owner and provider capacity. Active path and named claims block conflicts. Waiting on a provider creates no attempt.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare scheduling fairness and resource conflict behavior under concurrency."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/state-machine.ts",
       "reference_sha256": "4c453a5b39008b772b2af49ae53aaec41f8ddcf23c79fbf2ef31e2f23dcdd7aa",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (TASK_TRANSITIONS, InvalidTaskTransitionError, canTransitionTask, assertTaskTransition, isActiveTaskState, deriveRunStatus) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Guarded SQL transactions implement native attempts, dependency blocking, retries, terminal decisions, cancellation and recovery.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Differentially test every reference transition including interruptions at the integration boundary."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/store.ts",
       "reference_sha256": "8a03d933677e4cff7ffe21a8640566482424bf3acacdf33efc5001b019ec39cd",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (RunRow, TaskRow, AttemptRow, AttemptOutcome, NewRun, NewTask) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Owner-filtered run, task and attempt rows carry the original selection, task state and bounded verification outcomes.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Cross-check persisted JSON, attempt history and recovery of older run definitions."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/templates.ts",
@@ -5699,38 +5908,54 @@
     {
       "reference": "packages/gateway/src/services/orchestration/worker-router.ts",
       "reference_sha256": "29b399ae84a6b7eebe2a8fdea40ccb235746fee4e159b8b761a45356ecd5644f",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs/workers.rs",
+        "packages/gateway-rust/src/services/plan_worker.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkerRunners, routeWorkers) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Dispatch distinguishes check-only, in-process, supervised local ACP and owner-selected saved agents. Unsupported choices fail admission.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise every provider variant, unavailable accounts and restart compatibility."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/workflow-tool-guard.ts",
       "reference_sha256": "7f9633498edc55739ea4fb331e6db1c5e54a6ca9be1329a2cdac866e0c932c24",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/plan_worker/agent.rs",
+        "packages/gateway-rust/src/services/plan_runs/scope.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkspaceMode, WORKFLOW_READ_TOOLS, WORKFLOW_WRITE_TOOLS, ToolAuthorization, allowedWorkflowTools, WorkflowToolCall) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Worker and reviewer tool access depends on declared scope, current owner settings and the active attempt. Workflow mutations require separate approval.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Verify complete path, URL and tool admission behavior including revoked authority and unsupported platforms."
     },
     {
       "reference": "packages/gateway/src/services/orchestration/workspace.ts",
       "reference_sha256": "54ae483a836d8f2e24e9d38f1a762b88568f9d9e8bf0ed45d1ee0e22d9432442",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/plan_integration/workspace.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/workspace/scope.rs",
+        "packages/gateway-rust/src/runtime/plan_integration.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/review.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/workspace/sync.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (WorkspaceError, WorkspaceConflictError, WorkspaceStaleError, integrationBranchName, taskBranchName, pathCoveredByWrites) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Git worktrees isolate task writes and keep review separate from the owner checkout. Disjoint changes are combined before verification, with a run-specific lock and scope checks before and after the gates.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare conflicts, interrupted merges, recovery, nested worktree protections and cleanup against live Git repositories."
     },
     {
       "reference": "packages/gateway/src/services/persona-self-check.ts",
@@ -5805,9 +6030,20 @@
     {
       "reference": "packages/gateway/src/services/primary-link.ts",
       "reference_sha256": "d902ad21d8a48aca3e64847dfe95956aeed7f940e51af44ada6c6f5e0a3c8064",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/services/primary_link.rs"
+        "packages/gateway-rust/src/services/primary_link.rs",
+        "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/src/runtime/primary_link/command.rs",
+        "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
+        "packages/gateway-rust/src/runtime/node_ws.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/src/runtime/primary_link/commands.rs",
+        "packages/gateway-rust/src/execution/process_runner.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs",
+        "packages/gateway-rust/src/services/project_search/primary_bridge.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_services_evidence.rs"
@@ -5815,10 +6051,10 @@
       "targets": [
         "gateway_rust_services_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Primary-link node service — native port of\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_services_evidence call jait_gateway directly through 5 focused checks in module(s) primary_link; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-services.json. Worker note: https->wss/http->ws/bare-host->ws scheme rewrite with slash trimming and encodeURIComponent token, redact_token rewriting only the first non-empty token param, credential path = sha256(gatewayUrl) truncated to 24 hex under <state>/node-pairings, JS-unreserved encodeURIComponent set, Node platform-name mapping.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "The explicit Linux device handles scoped files, search, PTYs, bounded command processes and OS snapshots. The primary authorizes each operation. A two-process run exercised file access, blocked traversal and links, grant revocation and PTY teardown. Legacy startup remains read-only.",
+      "reviewed_at": null,
       "evidence": [],
-      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
+      "remaining": "Recheck the full command and background lifecycle. Remote providers, Git and forge execution, updates and cross-platform behavior remain incomplete."
     },
     {
       "reference": "packages/gateway/src/services/project-repositories.ts",
@@ -5848,14 +6084,17 @@
       "native": [
         "packages/gateway-rust/src/services/project_search/mod.rs",
         "packages/gateway-rust/src/services/project_watcher.rs",
-        "packages/gateway-rust/src/routes/project.rs"
+        "packages/gateway-rust/src/routes/project.rs",
+        "packages/gateway-rust/src/services/project_search/filesystem.rs",
+        "packages/gateway-rust/src/runtime/project_search_tool.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "2026-02-14 audit verdict PARTIAL: Bounded search/index port complete but consumed only by unmounted routes/project.rs and project_watcher; no production composer reaches it.",
+      "review": "Local project search, active local terminal surface searches and path-scoped agent search share bounded traversal and binary-safe filtering. Workflow access narrows results to declared reads.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Local project search and gateway-local surfaceId search (ScopedProjectSearch bound to the terminal SurfaceRegistry, owner/session/root revalidated) are mounted in runtime/application.rs; focused tests: application_serves_owned_project_search_through_production_router and routes::project::search_tests::surface_search_serves_only_running_surfaces_owned_by_the_caller. Still open: non-local execution nodes (and remote surfaces) return NOT_SUPPORTED because production has no node transport host for ScopedProjectSearch::remote_request/accept_remote. Needs human certification; reviewed_at and evidence unset."
+      "remaining": "Confirm remote-node and remote surface transport parity, unsupported platforms and composed tool projection."
     },
     {
       "reference": "packages/gateway/src/services/project-state.ts",
@@ -5943,11 +6182,12 @@
       "native": [
         "packages/gateway-rust/src/services/provider_accounts.rs",
         "packages/gateway-rust/src/providers/db_accounts.rs",
-        "packages/gateway-rust/src/providers/account_process.rs"
+        "packages/gateway-rust/src/providers/account_process.rs",
+        "packages/gateway-rust/src/providers/acp_provider.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Account persistence and isolated ACP launch plans. The coordinator supplies\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff.",
+      "review": "Private accounts inherit provider modes and use a descriptor-bound home with process lifetime tracking. Only a writing workflow may bind its pinned task directory to /work.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Verify descriptor-bound launches, cancellation, credential isolation and deletion with user namespaces enabled. Unsupported hosts must refuse local execution. Private account platform parity and quota refresh remain open."
@@ -6093,14 +6333,17 @@
     {
       "reference": "packages/gateway/src/services/screen-share-control.ts",
       "reference_sha256": "89ef2e47799e93e25eb668ff8ea6e6b5290270de75f5992a0ff33478832f4134",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/screen_share_control.rs",
+        "packages/gateway-rust/src/runtime/channels_mount.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Post-370-snapshot addition tracked for coverage only; no audit verdict yet and no native credit awarded.",
+      "review": "Before a desktop control request the channel directory reads the sole eligible share and current session together. Missing or duplicate records do not grant control.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Newer addition outside the original 370; no native implementation and no credit. Requires its own audit before grading."
+      "remaining": "Run the channel binary tests and compare device disconnect, share turnover and desktop host behavior with a real device."
     },
     {
       "reference": "packages/gateway/src/services/secret-input.ts",
@@ -6125,14 +6368,22 @@
     {
       "reference": "packages/gateway/src/services/session-provider-availability.ts",
       "reference_sha256": "3269a4c9d30d899d426d6565eb211eeeced4965458ea2fec7aedec388c7d7862",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (ProjectProviderAvailabilityOptions, projectSupportsProvider) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/services/session_provider_availability.rs",
+        "packages/gateway-rust/src/routes/sessions.rs",
+        "packages/gateway-rust/src/runtime/application.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_session_http.rs"
+      ],
+      "targets": [
+        "gateway_rust_session_http"
+      ],
+      "review": "The composed registry checks whether a selected provider can run at the proposed project location. Local availability and the execution node are checked alongside the connected device provider list.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Rerun the session HTTP comparison. Verify production desktop node capabilities and credentials on each supported platform."
     },
     {
       "reference": "packages/gateway/src/services/session-search.ts",
@@ -6204,17 +6455,21 @@
     {
       "reference": "packages/gateway/src/services/session-title.ts",
       "reference_sha256": "ce69db085f45c3b6d3fd2a56a37660dde8355587fec8fd2bd2d8eee62ab3a4aa",
-      "status": "unreviewed",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/runtime/application.rs",
-        "packages/gateway-rust/src/services/thread_title_generation.rs"
+        "packages/gateway-rust/src/services/thread_title_generation.rs",
+        "packages/gateway-rust/src/runtime/session_title.rs",
+        "packages/gateway-rust/src/routes/sessions.rs",
+        "packages/gateway-rust/src/providers/registry.rs",
+        "packages/gateway-rust/src/services/thread_title.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "Source added to the inventory. These native references identify code for a future parity review.",
+      "review": "An owner can request a local supervised ACP title from a selected provider and model. The adapter receives no Jait tools. The existing completion service handles fallback and title normalization.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Compare provider selection, remote routing, fallback behavior and cancellation against the TypeScript title service before claiming parity."
+      "remaining": "Check the local fixtures, remote routing, timeouts, disabled providers and voice assistant title generation."
     },
     {
       "reference": "packages/gateway/src/services/session-waits.ts",
@@ -6363,16 +6618,19 @@
       "status": "partial",
       "native": [
         "packages/gateway-rust/src/services/thread_defaults.rs",
-        "packages/gateway-rust/src/services/storage.rs"
+        "packages/gateway-rust/src/services/storage.rs",
+        "packages/gateway-rust/src/routes/chat_destinations.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_policy_state.rs",
-        "tests/contract/drivers/nativepolicystate.ts"
+        "tests/contract/drivers/nativepolicystate.ts",
+        "tests/contract/tests/gateway_rust_selection_guard.rs"
       ],
       "targets": [
-        "gateway_rust_policy_state"
+        "gateway_rust_policy_state",
+        "gateway_rust_selection_guard"
       ],
-      "review": "Production settings and session-state comparisons for trimmed identifiers, optional services, omitted fields, inherited provider/model/effort/runtime, invalid value shapes, 64-character reasoning-effort limits and storage error propagation. Resolver is an internal boundary; callers must authorize the user and session.",
+      "review": "Production settings and session-state comparisons for trimmed identifiers, optional services, omitted fields, inherited provider/model/effort/runtime, invalid value shapes, 64-character reasoning-effort limits and storage error propagation. Resolver is an internal boundary; callers must authorize the user and session. Thread selection now requires the source chat choice. The separate chat selection resolver also reads the saved runtime mode.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
@@ -6872,14 +7130,22 @@
     {
       "reference": "packages/gateway/src/surfaces/remote-terminal.ts",
       "reference_sha256": "8130f29f665cdd1f4bf8bf1fe6a5301f9eb64eb166d24018b16b846397d3d367",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/surfaces/remote_terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal/handle.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
+        "packages/gateway-rust/src/routes/terminals/paired.rs",
+        "packages/gateway-rust/src/routes/terminals.rs",
+        "packages/gateway-rust/src/runtime/terminal_ws.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-02-14 audit verdict ABSENT: No RemoteTerminalSurface; only a node_owner hook always returning None behind deny-by-default control.",
+      "review": "HTTP and WebSocket control share one reserved remote surface. The binary exercised early output replay after subscription, ordered input, multi-digit status markers, stop, ownership, reconnect and permission revocation.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported."
+      "remaining": "Retest the new prompt readiness signal and cancellation with interactive agent commands. Check remaining platform and shell combinations."
     },
     {
       "reference": "packages/gateway/src/surfaces/shell-integration-assets.ts",
@@ -6921,11 +7187,14 @@
     {
       "reference": "packages/gateway/src/surfaces/terminal.ts",
       "reference_sha256": "a6583abd462b3db8ac6f0524acc498c908324fce3e49c9eb3074ac4db4e86838",
-      "status": "implemented",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/routes/terminals.rs",
         "packages/gateway-rust/src/surfaces/terminal_output.rs",
-        "packages/gateway-rust/src/surfaces/shell_integration_assets.rs"
+        "packages/gateway-rust/src/surfaces/shell_integration_assets.rs",
+        "packages/gateway-rust/src/surfaces/local_terminal.rs",
+        "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
+        "packages/gateway-rust/src/runtime/terminal_ws.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_platform_evidence.rs"
@@ -6933,10 +7202,10 @@
       "targets": [
         "gateway_rust_platform_evidence"
       ],
-      "review": "2026-02-14 audit verdict PARTIAL: Control plane, output buffering, shell assets ported; PTY spawn is NoTerminalControl error stub, no spawn spec/shell list. | Native contract target(s) gateway_rust_platform_evidence call jait_gateway directly through 5 focused checks in module(s) surfaces_terminal; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-platform.json. Worker note: Terminal output ring buffer: absolute offsets, eviction shift, partial first line prefix, done marker vs line cap. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "Local Unix PTYs can serve a paired node through a separate bounded output stream. The device starts allowlisted shells with a small environment. The local gateway continues to retain history for replay.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Check streaming under load, process cleanup, prompt integration and platform behavior including Windows."
     },
     {
       "reference": "packages/gateway/src/tools/agent-acp-runner.ts",
@@ -7002,7 +7271,11 @@
       "reference_sha256": "4568a0a018dc5e2e7d5583a2940b01036a38725d104b5affdabe18ac912bbeea",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/agent_loop.rs"
+        "packages/gateway-rust/src/tools/agent_loop.rs",
+        "packages/gateway-rust/src/runtime/chat_turn/work_ledger.rs",
+        "packages/gateway-rust/src/runtime/chat_turn/request_context.rs",
+        "packages/gateway-rust/src/runtime/chat_sessions.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_agent_loop_evidence.rs"
@@ -7010,8 +7283,8 @@
       "targets": [
         "gateway_rust_agent_loop_evidence"
       ],
-      "review": "2026-02-14 audit verdict PARTIAL: Substantial port (~82 public fns: message repair, serialisation, steering, tool-call queue) but never declared in tools/mod.rs, so not compiled. | Native contract target(s) gateway_rust_agent_loop_evidence call jait_gateway directly through 7 focused checks in module(s) format_llm_error_matches_reference_status_switch, format_llm_error_surfaces_sanitized_provider_detail, is_retryable_rate_limit_excludes_quota_exhaustion, openai_tool_names_round_trip_through_underscores, parse_retry_after_handles_seconds_and_http_dates, rate_limit_backoff_doubles_then_clamps, serialized_messages_match_the_wire_contract; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker coordinator.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "2026-02-14 audit verdict PARTIAL: Substantial port (~82 public fns: message repair, serialisation, steering, tool-call queue) but never declared in tools/mod.rs, so not compiled. | Native contract target(s) gateway_rust_agent_loop_evidence call jait_gateway directly through 7 focused checks in module(s) format_llm_error_matches_reference_status_switch, format_llm_error_surfaces_sanitized_provider_detail, is_retryable_rate_limit_excludes_quota_exhaustion, openai_tool_names_round_trip_through_underscores, parse_retry_after_handles_seconds_and_http_dates, rate_limit_backoff_doubles_then_clamps, serialized_messages_match_the_wire_contract; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker coordinator. The coordinator now consumes owner-scoped terminal and todo state, can defer early completion, bounds context retries and rejects tool calls omitted from the active model request.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "The previous inventory listed serialization divergences; current TypeScript and Rust branches both omit tool-role name and use corresponding reasoning replay conditions, while full parity remains unverified. Empty-response recovery differs: TypeScript uses context-sensitive system prompts, steering events and a round-limit check; Rust uses a generic user prompt and nudge event. The module is public, but run_agent_loop has only test call sites and the only LlmHost and ToolExecutor implementations found are test fakes. Production host composition, integration and focused verification are required before certification."
     },
@@ -7208,11 +7481,12 @@
         "packages/gateway-rust/src/runtime/chat_tools.rs",
         "packages/gateway-rust/src/runtime/chat_turn.rs",
         "packages/gateway-rust/src/routes/chat.rs",
-        "packages/gateway-rust/src/routes/chat_queue.rs"
+        "packages/gateway-rust/src/routes/chat_queue.rs",
+        "packages/gateway-rust/src/routes/chat_uploads.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "Native chat and queued turns store original user segments. Attachment list, read, search and save run through the project executor. Saving requires approval, a local active session and a new private file under the authorized project.",
+      "review": "Native chat and queued turns store original user segments. Attachment list, read, search and save run through the project executor. Saving requires approval, a local active session and a new private file under the authorized project. Larger file data has a separate bounded parsing budget. Image previews are resized without changing the saved original.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Compare the web upload size limits, queue and provider handling with Node. Shared or remote sessions cannot gain access from an inferred identifier."
@@ -7220,14 +7494,24 @@
     {
       "reference": "packages/gateway/src/tools/chat-control-tool.ts",
       "reference_sha256": "2d14226f10fb52606a2da954ffb6326513fcd43446522d3a0c6733a3c595466e",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/routes/chat_actions.rs",
+        "packages/gateway-rust/src/routes/chat_destinations.rs",
+        "packages/gateway-rust/src/routes/chat_runtime.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_store.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/routes/chat_queue.rs",
+        "packages/gateway-rust/src/services/thread_defaults.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Added 2026-11-16 when the TypeScript inventory was recaptured; not yet reviewed. A name search of packages/gateway-rust/src found no native counterpart.",
+      "review": "The individually reviewed chat.control tool operates on another ordinary local chat of the same owner. Status, steering, stop, send and queue use the live chat runtime. The queue retains the reviewed destination settings. The caller waits for a committed write before reporting acceptance.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Not reviewed; no native implementation found by name search. Component remains unported."
+      "remaining": "The first binary test exposed missing receipts. Recheck the new commit signal, queue drain, changes during consent and stale turn controls. Remote, delegated and full access sessions are excluded."
     },
     {
       "reference": "packages/gateway/src/tools/chat-modes.ts",
@@ -7669,21 +7953,11 @@
     {
       "reference": "packages/gateway/src/tools/email-body-format.ts",
       "reference_sha256": "3f10367ef29322b9aa4f9e97640925d24ff28ea3337fe65d4c05fedec788c2ad",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (plainEmailBodyGuidance, emailBodyGuidance, assertEmailBodyFormatting) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
-      "reviewed_at": null,
-      "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
-    },
-    {
-      "reference": "packages/gateway/src/tools/email-tools.ts",
-      "reference_sha256": "b563ca41f82fc1cfb91550cca6c7d4e42faae05eaf2ee6e8e44f481c3a2465f4",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/email_tools.rs"
+        "packages/gateway-rust/src/tools/email_tools.rs",
+        "packages/gateway-rust/src/tools/email_tools/format.rs",
+        "packages/gateway-rust/src/runtime/mail_tools.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_tools_evidence_d.rs"
@@ -7691,10 +7965,41 @@
       "targets": [
         "gateway_rust_tools_evidence_d"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Email tool presentation. The runtime supplies authenticated context, consent\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_tools_evidence_d call jait_gateway directly through 4 focused checks in module(s) email_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins email tool metadata loaded from the bundled metadata JSON: tool names, required args and property typing.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "The agent composition check counts nonempty lines or visible HTML blocks using html5ever before adding the saved signature. The HTTP editor does not impose this rule.",
+      "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
+      "remaining": "Check the malformed HTML corpus and the Outlook update and conversation tools."
+    },
+    {
+      "reference": "packages/gateway/src/tools/email-tools.ts",
+      "reference_sha256": "b563ca41f82fc1cfb91550cca6c7d4e42faae05eaf2ee6e8e44f481c3a2465f4",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/email_tools.rs",
+        "packages/gateway-rust/src/tools/email_tools/format.rs",
+        "packages/gateway-rust/src/runtime/mail_tools.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/connection.rs",
+        "packages/gateway-rust/src/services/email/contracts.rs",
+        "packages/gateway-rust/src/runtime/mail_tools/outlook.rs",
+        "packages/gateway-rust/src/runtime/mail_tools/outlook/files.rs",
+        "packages/gateway-rust/src/tools/email_tools/outlook.rs",
+        "packages/gateway-rust/src/tools/email_tools/outlook/rules.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_tools_evidence_d.rs"
+      ],
+      "targets": [
+        "gateway_rust_tools_evidence_d"
+      ],
+      "review": "Eight personal mail tools share the live mailbox service and consent executor. UI controls target the authenticated session. Changes require an individual approval showing the resolved mailbox and body including any saved signature. Approval is bound to the exact request, session and account state. Outlook-specific actions use the same mailbox owner checks and individual consent flow.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Run the binary owner and mailbox-change fixtures. Review Outlook-specific actions, scoped ACP exposure and mailbox reply identification."
     },
     {
       "reference": "packages/gateway/src/tools/file-tools.ts",
@@ -7879,9 +8184,18 @@
     {
       "reference": "packages/gateway/src/tools/mcp-bridge.ts",
       "reference_sha256": "8539df81175ea4fbf65de2448c0342a6c47c49aaab67c8aacce7f20a5038f662",
-      "status": "implemented",
+      "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/mcp_bridge.rs"
+        "packages/gateway-rust/src/tools/mcp_bridge.rs",
+        "packages/gateway-rust/src/runtime/external_mcp.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/config.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/legacy.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/wire.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/manifest.rs",
+        "packages/gateway-rust/src/runtime/boot_services.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/tools/registry.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_tools_evidence_e.rs"
@@ -7889,38 +8203,52 @@
       "targets": [
         "gateway_rust_tools_evidence_e"
       ],
-      "review": "self-reviewed against TS source; focused unit tests only, no differential evidence => not verified | Native contract target(s) gateway_rust_tools_evidence_e call jait_gateway directly through 6 focused checks in module(s) mcp_bridge; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins the 3-value transport union (stdio/sse/streamable-http), `validate_transport` errors (command required for stdio, url required for network transports), connection-status serialisation to TS literals, opt-in semantics (only explicit false disables), and per-server namespaced tool names/descriptions.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "The composed gateway uses rmcp with stdio, Streamable HTTP and legacy SSE. Connections publish redacted status. An approved manifest digest and an individual decision gate each call. Gateway and session-scoped MCP execution recheck the account and manifest. See tests/boot/external_mcp.rs and the gateway_rust_tools_evidence_e transport tests.",
+      "reviewed_at": null,
       "evidence": [
         "focused cargo test --lib tools::mcp_bridge:: = 15 passed / 0 failed",
         "native hash re-check on 2026-11-02 re-pinned for packages/gateway-rust/src/tools/mcp_bridge.rs: pinned=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 live=0a28fba3c30626674cfcb1e5f72a19312eb7f1d31b19eaf187511a7980a82f02 (superseded 2026-11-02 note: old pin c8b6c3383608… vs then-live eb40a40d957e…; live advanced since audit eb40a40d957e… -> 0a28fba3c306…; focused tools::mcp_bridge::tests = 18 passed / 0 failed on current source)",
         "Native library test filter (run by test --lib): tools::mcp_bridge::tests"
       ],
-      "remaining": "The TypeScript reference changed after the recorded review. Revalidate native parity against current behavior before restoring verified status."
+      "remaining": "Review interactive-only and owner-only availability, same-origin SSE restrictions, static per-turn catalogs, reconnection behavior and parity across platforms. The transport contracts do not establish end-to-end equivalence."
     },
     {
       "reference": "packages/gateway/src/tools/mcp-server-tools.ts",
       "reference_sha256": "9931e466e1fd8512ed9cb5a7e9215f482f366a0bf24735e07ed8991464ec9eb5",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/external_mcp.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/config.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/management.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/manifest.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (mcpConfigPath, loadMcpServerConfigs, saveMcpServerConfigs, slugifyMcpServerId, McpAddServerInput, McpAddServerDeps) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The gateway owner can add a server or review its exact definitions through individually approved actions. Status and approval previews omit stored credentials. Revalidation and publication use the state directory and a serialized writer. tests/boot/external_mcp.rs exercises rejection, review and invalidation.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare all management errors and saved configuration variants against Node. Automatic grants and ACP or delegated management are unavailable. Review Linux availability and the additional state-file restrictions."
     },
     {
       "reference": "packages/gateway/src/tools/mcp-tool-names.ts",
       "reference_sha256": "e3c849b78c5ae39934fe61474e4331cb882405f9e5367556ed14f0099ee19811",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (McpToolSet, encodeMcpToolName, listToolsForMcp, resolveMcpTool, findRegisteredMcpToolName) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/mcp_server.rs",
+        "packages/gateway-rust/src/runtime/chat_acp.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_mcp.rs"
+      ],
+      "targets": [
+        "gateway_rust_mcp"
+      ],
+      "review": "Native MCP and ACP resolve names from the registered catalog, including names with underscores and collisions. The gateway_rust_mcp target compares name resolution and tool cards with Node.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Confirm the current split between core and additional tools and rerun the differential target against the latest registry."
     },
     {
       "reference": "packages/gateway/src/tools/meeting-note-tools.ts",
@@ -8105,26 +8433,45 @@
     {
       "reference": "packages/gateway/src/tools/outlook-rules-schema.ts",
       "reference_sha256": "b83381830dcc33af10214c2ba51ab7a0613f596d0273b386611dc515fc1c483c",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/email_tools/outlook.rs",
+        "packages/gateway-rust/src/tools/email_tools/outlook/rules.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (outlookRulePredicates, outlookRuleActions, outlookRuleFields) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The Outlook tools validate predicates, actions, recipient objects and rule changes using offline schema validation and additional operation checks.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Run the focused schema and Graph tests. Compare invalid cases and defaults with the reference validator."
     },
     {
       "reference": "packages/gateway/src/tools/outlook-tools.ts",
       "reference_sha256": "b5cb7f53f04c77281988c5a0c946087950cd0ee9a0c2ceb42bfeec48d6b7547d",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/email_tools/outlook.rs",
+        "packages/gateway-rust/src/tools/email_tools/outlook/rules.rs",
+        "packages/gateway-rust/src/tools/email_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/runtime/mail_tools.rs",
+        "packages/gateway-rust/src/runtime/mail_tools/outlook.rs",
+        "packages/gateway-rust/src/runtime/mail_tools/outlook/files.rs",
+        "packages/gateway-rust/src/services/email/outlook/operations.rs",
+        "packages/gateway-rust/src/services/email/outlook/attachments.rs",
+        "packages/gateway-rust/src/services/email/service/outlook.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/services/email/outlook.rs",
+        "packages/gateway-rust/src/services/email/transport.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createOutlookTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The shared mailbox service handles folders, rules, flags, transfers, conversation drafts, draft edits and attachment metadata. Changes require an individual review. Sending a saved draft compares its current change key and visible fields to the review. On Linux, attachment transfers bind the project and any file selected for upload.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Run the binary Outlook tests and real provider interoperability checks. Review non-Linux project file support, account expiry during operations and exposure through supervised ACP tools."
     },
     {
       "reference": "packages/gateway/src/tools/persona-agent-tools.ts",
@@ -8149,26 +8496,41 @@
     {
       "reference": "packages/gateway/src/tools/plan-run-tools.ts",
       "reference_sha256": "342e819565aa95a882ba0aa8a00f23d938e5bac62321fca2c1ad91c7e3e4ead3",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/plan.rs",
+        "packages/gateway-rust/src/runtime/plan_tools.rs",
+        "packages/gateway-rust/src/runtime/plan_tools/action.rs",
+        "packages/gateway-rust/src/runtime/plan_tools/git.rs",
+        "packages/gateway-rust/src/routes/plan_runs.rs",
+        "packages/gateway-rust/src/services/plan_runs.rs",
+        "packages/gateway-rust/src/runtime/plan_integration/review.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createPlanRunTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Interactive reads return owner run, approval, attempt and Git state. Start, resume, cancel, apply and cleanup revalidate the approved inputs before changing state.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise the whole tool and HTTP matrix on the same binary, including stale Git snapshots and foreign, interrupted and legacy runs."
     },
     {
       "reference": "packages/gateway/src/tools/plan-tools.ts",
       "reference_sha256": "af8a5f25490f52f35411d369d76b16d92eda724b6419a342f2a26e748f645b16",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/plan.rs",
+        "packages/gateway-rust/src/runtime/plan_tools.rs",
+        "packages/gateway-rust/src/runtime/plan_tools/draft.rs",
+        "packages/gateway-rust/src/runtime/plan_tools/action.rs",
+        "packages/gateway-rust/src/services/plan_templates.rs",
+        "packages/gateway-rust/src/services/plans.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PlanToolDeps, createPlanTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Plan template discovery and draft creation are available in owned interactive chat sessions. Drafts validate task graphs and owner project scope. Persistence requires individual approval.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare all preset substitutions, validation messages and approval change cases with Node."
     },
     {
       "reference": "packages/gateway/src/tools/preview-tools.ts",
@@ -8191,14 +8553,24 @@
     {
       "reference": "packages/gateway/src/tools/project-chat-tool.ts",
       "reference_sha256": "3bfe282d599b667f5b5a903e204dbe1a0f3b09eb93b2bede547d7693f702b05d",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/routes/chat_actions.rs",
+        "packages/gateway-rust/src/routes/chat_destinations.rs",
+        "packages/gateway-rust/src/routes/chat_runtime.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_store.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/services/projects.rs",
+        "packages/gateway-rust/src/services/thread_defaults.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "Added 2026-11-16 when the TypeScript inventory was recaptured; not yet reviewed. A name search of packages/gateway-rust/src found no native counterpart.",
+      "review": "project.chat.create checks the project and source selection before and after consent. It saves the new session and settings together and uses normal chat admission. New folders must already exist inside the originating project. Binary cases live in tests/thread/chat_actions.rs.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "Not reviewed; no native implementation found by name search. Component remains unported."
+      "remaining": "Recheck the initial send and failure links against the composed binary. Review scope for remote projects, delegated chats, unsupported modes and the outcome after interrupted creation."
     },
     {
       "reference": "packages/gateway/src/tools/project-editor-tools.ts",
@@ -8655,11 +9027,21 @@
     {
       "reference": "packages/gateway/src/tools/remote-executor.ts",
       "reference_sha256": "3805bfbf38ad35c470661c1c7a6dfb3cb47fcb0b1ad53b7e77db87ff9a5a10d6",
-      "status": "implemented",
+      "status": "partial",
       "native": [
         "packages/gateway-rust/src/tools/remote_executor.rs",
         "packages/gateway-rust/src/tools/filesystem_resolver.rs",
-        "packages/gateway-rust/src/execution/command_timeout.rs"
+        "packages/gateway-rust/src/execution/command_timeout.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/ws/remote_ops.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal/device.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/src/runtime/primary_link/commands.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_remote_executor.rs",
@@ -8669,10 +9051,10 @@
       "targets": [
         "gateway_rust_remote_executor"
       ],
-      "review": "tests/contract/reviews/native-remote-executor.md: actual TypeScript comparisons, metadata/arguments/call ordering, error boundaries and caught/restored mutations. Full frozen validation controls credit; service/transport authorization and production activation remain separate. | 2026-12-13 ledger reconciliation: TypeScript reference changed since the verified fingerprint, so credited verified status was withdrawn pending re-review; native/contract evidence is retained for the follow-up review.",
-      "reviewed_at": "2026-12-13",
+      "review": "The live tool routes check explicit device targets and aliases. The agent executor requires individual approval tied to the device connection, grant, owner, session and action. Terminal execution shares the persistent shell path and monitoring.",
+      "reviewed_at": null,
       "evidence": "ledger-reconciliation-2026-12-13",
-      "remaining": null
+      "remaining": "Recheck interactive command targeting, session-default routing, project migration, per-tool revocation, provider compatibility and alternate device platforms."
     },
     {
       "reference": "packages/gateway/src/tools/repo-proposal-tools.ts",
@@ -8699,14 +9081,22 @@
     {
       "reference": "packages/gateway/src/tools/request-context.ts",
       "reference_sha256": "047a93ab8aaed8f60112c9f90414546d63ee34216172e195df9f07a6d7def179",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/chat_turn.rs",
+        "packages/gateway-rust/src/runtime/chat_turn/request_context.rs",
+        "packages/gateway-rust/src/tools/token_estimator.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/providers/openai_stream.rs",
+        "packages/gateway-rust/src/services/model_context_limit.rs",
+        "packages/gateway-rust/src/services/plan_worker/agent.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (isContextCheckpoint, fitRequestContext) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Native model requests fit within an input budget using the shared token estimator. The in-memory request preserves the latest user text, tool pairs and trusted instructions. Oversize HTTP errors before a stream can reduce the request up to three times. Dispatch checks the schema set that was actually sent.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Compare estimator, summary and pruning behavior with the current Node implementation and run the binary retry cases across backends. Exact parity for all multimodal and restoration inputs remains open."
     },
     {
       "reference": "packages/gateway/src/tools/sandbox-background-terminal.ts",
@@ -8785,14 +9175,23 @@
     {
       "reference": "packages/gateway/src/tools/secret-file-tool.ts",
       "reference_sha256": "d64f5b45c469cb779579b2c74b26277a985d6d478e22485a882294349a0160e2",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/secret_files.rs",
+        "packages/gateway-rust/src/runtime/secret_files/edit.rs",
+        "packages/gateway-rust/src/runtime/external_mcp/private_header.rs",
+        "packages/gateway-rust/src/security/scoped_file.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/services/input_requests.rs",
+        "packages/gateway-rust/src/routes/secrets.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (createSecretFileTool) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "On Linux, file.write_secret requires individual approval and a second owner-bound private input. Supports a private file, an exact marker, a JSON pointer or a stored HTTPS MCP header. Tests in tests/boot/secret_files.rs cover explicit saved selection, races, links, cancellation and credential-free results.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Review path and header restrictions, error responses, per-session availability, non-Linux writes and differential behavior. The gateway cannot offer this writer to delegated jobs or ACP clients."
     },
     {
       "reference": "packages/gateway/src/tools/security-tools.ts",
@@ -8886,26 +9285,53 @@
     {
       "reference": "packages/gateway/src/tools/settings-integrations.ts",
       "reference_sha256": "4e4fb358a57bbba1b9f1ca1186f8ce57c88999087812236adc77dfc3f80dc1ce",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/account_tools.rs",
+        "packages/gateway-rust/src/runtime/account_tools/schema.rs",
+        "packages/gateway-rust/src/runtime/account_tools/preferences.rs",
+        "packages/gateway-rust/src/runtime/account_tools/integrations.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/services/meeting_recordings.rs",
+        "packages/gateway-rust/src/services/email/service.rs",
+        "packages/gateway-rust/src/runtime/channels_host.rs",
+        "packages/gateway-rust/src/routes/channels.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SettingsIntegrations, EMAIL_SETTINGS, CHANNEL_SETTINGS, channelSnapshots, updateEmailSettings, updateChannelSettings) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The same stores as the HTTP routes serve saved email signatures, gateway channels and meeting settings. Channel and meeting fields are restricted to the gateway owner. Private prompts handle channel and Obsidian secrets. Endpoint and voice profile rules are reapplied inside the transaction.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Run the account integration binary tests. Compare all channel and voice-profile fields, side effects, errors and links with the TypeScript tools."
     },
     {
       "reference": "packages/gateway/src/tools/settings-tools.ts",
       "reference_sha256": "defe986b822c2b972a0bb141cd3c8bc9f5330a72f1aeff87044f6477d396a464",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/account_tools.rs",
+        "packages/gateway-rust/src/runtime/account_tools/schema.rs",
+        "packages/gateway-rust/src/runtime/account_tools/preferences.rs",
+        "packages/gateway-rust/src/runtime/account_tools/integrations.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/tools_mount.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/services/users.rs",
+        "packages/gateway-rust/src/services/input_requests.rs",
+        "packages/gateway-rust/src/services/jait_models.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (SETTINGS_GET, SETTINGS_UPDATE, createSettingsTools) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "Personal interactive settings.get and settings.update use account-scoped stores. Reads expose credential status. Updates bind one approval to an exact patch and recheck saved fields before committing. A separate private request accepts a credential value. tests/thread/account_settings.rs covers rejection, redaction, cancellation and credential changes.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Run the new binary tests. Review managed MCP availability, URL changes with existing credentials, disabled tools and any differences in setting defaults or validation."
     },
     {
       "reference": "packages/gateway/src/tools/shell-prompt.ts",
@@ -9076,7 +9502,16 @@
       "reference_sha256": "fa6818cc480a88762ce9ac1acfa517b1a791b80d495755a55ab6e2f8e5c99712",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/terminal_tools.rs"
+        "packages/gateway-rust/src/tools/terminal_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal/device.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/security/consent_executor.rs",
+        "packages/gateway-rust/src/execution/command_wait.rs",
+        "packages/gateway-rust/src/execution/process_runner.rs",
+        "packages/gateway-rust/src/surfaces/local_terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal/handle.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_tools_evidence.rs"
@@ -9084,17 +9519,18 @@
       "targets": [
         "gateway_rust_tools_evidence"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/terminal-tools.ts` — the\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. | Native contract target(s) gateway_rust_tools_evidence call jait_gateway directly through 12 focused checks in module(s) terminal_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins TS output limits (collapsed line width, middle truncation head/tail balance, char-vs-byte counting), JS-style `trim` whitespace set, command timeout/yield default+clamp+ceil arithmetic, and the output-flood detector threshold/formatting (thousands separators, none at or below limits).",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "The composed terminal tool reads both public timing fields and older aliases. It separates the wait for output from the process deadline. A completed timeout is a failure. The persistent terminal path uses per-session and per-device command claims and the execution monitor.",
+      "reviewed_at": null,
       "evidence": [],
-      "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification."
+      "remaining": "Rerun public timing fields, background exits and remote agent control through the current binary. Finish sandbox, elevation, prompt handling, output control and Windows parity."
     },
     {
       "reference": "packages/gateway/src/tools/thread-tools.ts",
       "reference_sha256": "e13eea9fdca70b57918f665be131a2817379c4d0c0b3a7aaffc1a38b61f6e73a",
       "status": "partial",
       "native": [
-        "packages/gateway-rust/src/tools/thread_tools.rs"
+        "packages/gateway-rust/src/tools/thread_tools.rs",
+        "packages/gateway-rust/src/services/thread_defaults.rs"
       ],
       "contracts": [
         "tests/contract/tests/gateway_rust_tools_evidence_d.rs"
@@ -9102,8 +9538,8 @@
       "targets": [
         "gateway_rust_tools_evidence_d"
       ],
-      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/thread-tools.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. reconciled 2026-02-14: tools/thread-tools-metadata.json carries the new parallel-work guidance (explicit file ownership, isolated workspaces, single integration owner, interrupted-worker review) verbatim. | Native contract target(s) gateway_rust_tools_evidence_d call jait_gateway directly through 4 focused checks in module(s) thread_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins `thread.control`: the 13-value action enum covering every TS branch, runtimeMode [full-access, supervised], secondary mode/git enums, and the full 33-key sorted payload property set.",
-      "reviewed_at": "2026-11-03T07:42:02Z",
+      "review": "Existing native module reconciled to this inventory path; the module's own documentation describes it as: \"Native port of `packages/gateway/src/tools/thread-tools.ts`.\". Mapped by filename/ownership audit (snake_case basename, module location and documentation), not by a fresh line-by-line diff. reconciled 2026-02-14: tools/thread-tools-metadata.json carries the new parallel-work guidance (explicit file ownership, isolated workspaces, single integration owner, interrupted-worker review) verbatim. | Native contract target(s) gateway_rust_tools_evidence_d call jait_gateway directly through 4 focused checks in module(s) thread_tools; every listed test id printed ok in the full contract run (contract-full-run3.log, 6225 passed / 45 pre-existing failures in other components). Evidence authored by execution worker w-tools.json. Worker note: Pins `thread.control`: the 13-value action enum covering every TS branch, runtimeMode [full-access, supervised], secondary mode/git enums, and the full 33-key sorted payload property set. Agent-created threads use the originating session selection and the effective authority rules.",
+      "reviewed_at": null,
       "evidence": [],
       "remaining": "Reference source changed after the recorded verification; prior evidence is historical. Review the changed behavior and rerun differential contracts before restoring verification. "
     },
@@ -9150,14 +9586,24 @@
     {
       "reference": "packages/gateway/src/tools/tool-schema-depth.ts",
       "reference_sha256": "cdfc0078bbce1d6921ff0e5883aab0729d72880ed071e17ba95adf19424f60f2",
-      "status": "absent",
-      "native": [],
-      "contracts": [],
-      "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (MAX_TOOL_SCHEMA_DEPTH, pruneToolSchemaDepth) and the underscore stem; no analogue found. Component remains unported; no native credit claimed. Note: the reference file is dirty in the working tree at reconciliation; refresh the sha pin when that TS change lands.",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/tools/tool_schema_depth.rs",
+        "packages/gateway-rust/src/tools/agent_loop.rs",
+        "packages/gateway-rust/src/runtime/chat_turn.rs",
+        "packages/gateway-rust/src/routes/mcp_server.rs",
+        "packages/gateway-rust/src/voice_assistant/config.rs"
+      ],
+      "contracts": [
+        "tests/contract/tests/gateway_rust_helpers.rs"
+      ],
+      "targets": [
+        "gateway_rust_helpers"
+      ],
+      "review": "Provider-facing copies are pruned at depth eight. Deep objects retain string types, string unions and descriptions. Scalar array elements survive while deeper arrays are emptied. Execution keeps the original schema. The helper comparison includes MCP, voice and OpenAI schema publishing.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Run the expanded differential examples on a fresh binary. Review all provider adapters and actual execution validation separately."
     },
     {
       "reference": "packages/gateway/src/tools/user-notify-tool.ts",
@@ -9268,14 +9714,23 @@
     {
       "reference": "packages/gateway/src/tools/work-ledger.ts",
       "reference_sha256": "4962a9683dac055ac67db9645fa50d59a3568a338270c21dd61382300ec4cc81",
-      "status": "absent",
-      "native": [],
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/chat_turn.rs",
+        "packages/gateway-rust/src/runtime/chat_turn/work_ledger.rs",
+        "packages/gateway-rust/src/runtime/chat_terminal.rs",
+        "packages/gateway-rust/src/runtime/chat_tools.rs",
+        "packages/gateway-rust/src/runtime/chat_sessions.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs",
+        "packages/gateway-rust/src/services/background_command_monitor.rs",
+        "packages/gateway-rust/src/tools/core.rs"
+      ],
       "contracts": [],
       "targets": [],
-      "review": "2026-12-11 reconciliation: searched Rust sources for the TS exports (PendingExecutionView, TrackedExecutionStatus, TrackedExecution, STALLED_AFTER_ROUNDS, UNCHANGED_POLL_LIMIT, isWorkspaceMutatingTool) and the underscore stem; no analogue found. Component remains unported; no native credit claimed.",
+      "review": "The native coordinator reads authorized terminal handles and validated todo results, injects a temporary work summary, and can retract a premature answer while independent steps remain. The ledger filters duplicate command launches and unchanged status checks. Coverage includes unit cases and a composed binary terminal scenario.",
       "reviewed_at": null,
       "evidence": [],
-      "remaining": "No native implementation; component remains unported and must be ported or dispositioned with contract evidence before cutover."
+      "remaining": "Exercise the scheduler with additional combinations of simultaneous, remote and restored tasks. Compare all skip and deferral decisions and event ordering against the live Node source."
     },
     {
       "reference": "packages/gateway/src/voice-assistant/router.ts",
@@ -9383,11 +9838,19 @@
         "packages/gateway-rust/src/ws.rs",
         "packages/gateway-rust/src/ws/remote_ops.rs",
         "packages/gateway-rust/src/ws_user_authority.rs",
-        "packages/gateway-rust/src/runtime/application.rs"
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/ws/remote_ops/terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal.rs",
+        "packages/gateway-rust/src/surfaces/remote_terminal/handle.rs",
+        "packages/gateway-rust/src/runtime/primary_link.rs",
+        "packages/gateway-rust/src/runtime/primary_link/terminals.rs",
+        "packages/gateway-rust/src/runtime/primary_link/files.rs",
+        "packages/gateway-rust/src/runtime/primary_link/commands.rs",
+        "packages/gateway-rust/src/runtime/terminal_ws.rs"
       ],
       "contracts": [],
       "targets": [],
-      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin. The composed Rust gateway now mounts the linked code. A new review is pending.",
+      "review": "Earlier audit retained for context. 2026-02-14 audit verdict ABSENT: transport/mod.rs declares transports unported; no WebSocketUpgrade or /ws path anywhere; WsControlPlane has no twin. The composed Rust gateway now mounts the linked code. A new review is pending. Device terminal dispatch uses the registered connection and its grant. Revocation interrupts outstanding input and invalidates idle terminals before a later grant can reuse them. The binary exercised the post-bind subscription receipt and correlated background results, including duplicate, unknown, wrong-session and wrong-device reports and revocation. Test again with the current device command path.",
       "reviewed_at": null,
       "evidence": [],
       "remaining": "The composition root mounts WebSocket transport, owner snapshots and paired-device operations. Replay current client flows with concurrent users, cancellation and reconnects before claiming full event parity."
@@ -9469,7 +9932,40 @@
       "reviewed_at": null,
       "evidence": [],
       "remaining": "Check the offline import against the Node checkpoint contract. Implement saving fresh checkpoints for native long-running chats and prove restart recovery."
+    },
+    {
+      "reference": "packages/gateway/src/services/artificial-analysis.ts",
+      "reference_sha256": "72f5edad8bdddc2b5d1df418f649f9b6ec424886cb7d728452cc65cd94143801",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/auto_provider/benchmarks.rs",
+        "packages/gateway-rust/src/runtime/auto_provider.rs",
+        "packages/gateway-rust/src/routes/auth.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "An optional credential enables bounded benchmark downloads and per-key cached aliases. Partial or inconsistent refreshes retain eligible prior data.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Check the paginated transport and cache behavior against the reference."
+    },
+    {
+      "reference": "packages/gateway/src/services/auto-provider.ts",
+      "reference_sha256": "af4bcdf791680880a6a508d9f0447a5a4c3155f013dd3f5027c891d77d34874d",
+      "status": "partial",
+      "native": [
+        "packages/gateway-rust/src/runtime/auto_provider.rs",
+        "packages/gateway-rust/src/routes/chat.rs",
+        "packages/gateway-rust/src/runtime/application.rs",
+        "packages/gateway-rust/src/runtime/chat_settings.rs"
+      ],
+      "contracts": [],
+      "targets": [],
+      "review": "Explicit local Auto turns use the owner-visible registry and bounded System One choices. Unknown choices refuse the turn. No provider is selected for ordinary manual requests.",
+      "reviewed_at": null,
+      "evidence": [],
+      "remaining": "Paired remote accounts and agent-created child threads need additional integration and evidence."
     }
   ],
-  "updated_at": "2026-12-15T15:02:36Z"
+  "updated_at": "2026-12-15T22:54:21Z"
 }

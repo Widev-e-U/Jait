@@ -51,6 +51,10 @@ fn label_id(s: &str) -> String {
 fn summary(m: &Value, labels: &HashMap<String, String>) -> Result<EmailMessageSummary, String> {
     let ids = array(m, "labelIds")?;
     Ok(EmailMessageSummary {
+        is_draft: None,
+        importance: None,
+        folder_id: None,
+        flag_status: None,
         id: required(m, "id")?,
         thread_id: m["threadId"].as_str().map(String::from),
         from: header(&m["payload"], "From"),
@@ -218,6 +222,7 @@ impl GmailClient {
         }
         Ok(EmailMessageFull {
             summary,
+            bcc: None,
             cc: header(&m["payload"], "Cc"),
             body_text,
             body_html: html,
@@ -273,6 +278,26 @@ impl GmailClient {
             id: required(&sent, "id")?,
         })
     }
+    pub async fn create_draft(
+        &self,
+        token: &str,
+        input: SendMessageInput,
+    ) -> Result<SavedDraft, String> {
+        let message = super::draft_mime::serialize(input, None)?;
+        let draft = self
+            .request(
+                token,
+                "/drafts",
+                "POST",
+                Some(json!({"message":{"raw":URL_SAFE_NO_PAD.encode(message)}})),
+            )
+            .await?;
+        Ok(SavedDraft {
+            folder: "drafts".into(),
+            message_id: Some(required(&draft["message"], "id")?),
+        })
+    }
+
     pub async fn tag_message(
         &self,
         token: &str,
@@ -330,6 +355,9 @@ impl GmailClient {
                     id: required(l, "id")?,
                     name: required(l, "name")?,
                     unread_count: None,
+                    parent_folder_id: None,
+                    child_folder_count: None,
+                    total_count: None,
                 })
             })
             .collect()

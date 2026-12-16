@@ -1,8 +1,14 @@
 //! Email tool presentation. The runtime supplies authenticated context, consent
 //! authorization, cancellation, and optional session-scoped UI delivery.
+mod format;
+pub(crate) mod outlook;
 use crate::{
     contracts::bounded_json::Utf16Text,
-    services::email::{EmailService, contracts::ListMessagesOptions, service::Error},
+    services::email::{
+        EmailService, connection,
+        contracts::{EmailAccount, ListMessagesOptions, SendMessageInput},
+        service::Error,
+    },
     tools::list_preview::{ellipsize_text, format_ellipsed_list},
 };
 use futures_util::future::BoxFuture;
@@ -64,6 +70,109 @@ fn utf16(s: &str) -> Utf16Text {
 fn render(s: Utf16Text) -> String {
     String::from_utf16_lossy(&s.0)
 }
+pub(crate) const READS: &[&str] = &["email_accounts", "email_list", "email_read", "email_view"];
+pub(crate) const CHANGES: &[&str] = &["email_send", "email_draft", "email_tag", "email_delete"];
+
+pub(crate) fn is_read(name: &str) -> bool {
+    READS.contains(&name) || outlook::find(name).is_some_and(|spec| spec.read)
+}
+pub(crate) fn is_change(name: &str) -> bool {
+    CHANGES.contains(&name) || outlook::find(name).is_some_and(|spec| !spec.read)
+}
+
+pub(crate) fn definitions() -> Vec<Value> {
+    standard()
+        .into_iter()
+        .chain(outlook::definitions())
+        .collect()
+}
+fn standard() -> Vec<Value> {
+    let Value::Array(tools) = metadata(true) else {
+        unreachable!()
+    };
+    tools
+}
+
+/// Only consume parameters that belong to this action. In particular, never
+/// interpret a mistyped account id as permission to use a default mailbox.
+pub(crate) fn validate(name: &str, input: &Value) -> Result<(), String> {
+    let args = input.as_object().ok_or("Expected email tool arguments")?;
+    let fields = standard()
+        .into_iter()
+        .find(|d| d["name"] == name)
+        .ok_or("Unknown email tool")?;
+    let properties = &fields["parameters"]["properties"];
+    for (key, value) in args {
+        let field = &properties[key];
+        let valid = match field["type"].as_str() {
+            Some("string") => value
+                .as_str()
+                .is_some_and(|s| !s.contains('\0') && s.len() <= 8 * 1024 * 1024),
+            Some("boolean") => value.is_boolean(),
+            Some("array") => value.is_array(),
+            Some("number") => value.is_number(),
+            _ => false,
+        };
+        if !valid {
+            return Err("Invalid email tool arguments".into());
+        }
+    }
+    if args.contains_key("accountId") && required(input, "accountId")?.trim().is_empty() {
+        return Err("Invalid email account id".into());
+    }
+    if matches!(name, "email_delete" | "email_tag" | "email_read") {
+        checked_id(input, "id")?;
+    }
+    if name == "email_view" {
+        match required(input, "action")? {
+            "open" => {
+                checked_id(input, "messageId")?;
+            }
+            "compose" | "navigate" | "refresh" => {}
+            _ => return Err("Invalid email view action".into()),
+        }
+    }
+    if name == "email_tag" {
+        let add = labels(input, "add")?;
+        let remove = labels(input, "remove")?;
+        if add.is_empty() && remove.is_empty() {
+            return Err("Specify labels to add or remove.".into());
+        }
+    }
+    if args.contains_key("replyToMessageId") {
+        checked_id(input, "replyToMessageId")?;
+    }
+    Ok(())
+}
+
+fn checked_id<'a>(input: &'a Value, key: &str) -> Result<&'a str, String> {
+    let id = required(input, key)?;
+    if matches!(id.trim(), "" | "." | "..") {
+        return Err("Invalid email message id".into());
+    }
+    Ok(id)
+}
+
+pub(crate) fn composed(name: &str, input: &Value) -> Result<SendMessageInput, String> {
+    let mut body = input
+        .as_object()
+        .cloned()
+        .ok_or("Invalid email tool arguments")?;
+    body.remove("accountId");
+    let message = match name {
+        "email_draft" => connection::draft_email(Value::Object(body))?,
+        "email_send" => {
+            for key in ["to", "subject"] {
+                body.entry(key).or_insert(json!(""));
+            }
+            connection::send_email(Value::Object(body))?
+        }
+        _ => return Err("Unknown email composition action".into()),
+    };
+    format::check(&message.body, message.html == Some(true))?;
+    Ok(message)
+}
+
 pub fn metadata(has_ui: bool) -> Value {
     let mut result = Vec::new();
     for (name, risk, description, properties, required) in [
@@ -96,6 +205,13 @@ pub fn metadata(has_ui: bool) -> Value {
             vec!["body"],
         ),
         (
+            "email_draft",
+            "medium",
+            "Save an unsent message to the selected mailbox's Drafts folder. The recipient and subject can be left blank.",
+            json!({"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"},"cc":{"type":"string"},"bcc":{"type":"string"},"html":{"type":"boolean"},"includeSignature":{"type":"boolean"},"accountId":{"type":"string"}}),
+            vec!["body"],
+        ),
+        (
             "email_tag",
             "medium",
             "Add or remove labels (Gmail) / categories (Outlook) on a message. New Gmail labels are created automatically.",
@@ -121,6 +237,9 @@ pub fn metadata(has_ui: bool) -> Value {
             continue;
         }
         let mut params = json!({"type":"object","properties":properties});
+        if matches!(name, "email_send" | "email_draft") {
+            params["properties"]["body"]["description"] = json!(format::GUIDANCE);
+        }
         if !required.is_empty() {
             params["required"] = json!(required);
         }
@@ -152,20 +271,19 @@ impl EmailTools {
         .map_err(|_| "Email page control timed out".to_string())?
     }
     pub async fn execute(&self, name: &str, input: &Value, context: &EmailToolContext) -> Value {
+        self.execute_reviewed(name, input, context, None).await
+    }
+    pub(crate) async fn execute_reviewed(
+        &self,
+        name: &str,
+        input: &Value,
+        context: &EmailToolContext,
+        expected: Option<&EmailAccount>,
+    ) -> Value {
         if *context.cancelled.borrow() {
             return failure("Email operation cancelled");
         }
-        if ![
-            "email_accounts",
-            "email_list",
-            "email_read",
-            "email_send",
-            "email_tag",
-            "email_delete",
-            "email_view",
-        ]
-        .contains(&name)
-        {
+        if !READS.contains(&name) && !CHANGES.contains(&name) {
             return failure("Unknown email tool");
         }
         // A trusted no-auth local owner may be represented by None, matching
@@ -177,7 +295,8 @@ impl EmailTools {
                 context.session_id.clone(),
             )
             .await?;
-            self.dispatch(name, input, context).await
+            validate(name, input)?;
+            self.dispatch(name, input, context, expected).await
         };
         tokio::select! {
             biased;
@@ -190,6 +309,7 @@ impl EmailTools {
         name: &str,
         input: &Value,
         context: &EmailToolContext,
+        expected: Option<&EmailAccount>,
     ) -> Result<Value, Error> {
         if !input.is_object() {
             return Err("Email tool input must be an object".into());
@@ -233,8 +353,14 @@ impl EmailTools {
                             .or_else(|| string(m, "snippet"))
                             .unwrap_or("");
                         let flags = format!(
-                            "{}{}",
+                            "{}{}{}{}",
                             if m["unread"] == true { " [unread]" } else { "" },
+                            if m["isDraft"] == true { " [draft]" } else { "" },
+                            if m["flagStatus"] == "flagged" {
+                                " [flagged]"
+                            } else {
+                                ""
+                            },
                             if m["hasAttachments"] == true {
                                 " [attachments]"
                             } else {
@@ -286,65 +412,46 @@ impl EmailTools {
                     json!({"ok":true,"message":format!("{} — from {}",message.summary.subject,message.summary.from),"data":data}),
                 )
             }
-            "email_send" => {
-                let mut body = serde_json::Map::new();
-                for key in [
-                    "to",
-                    "subject",
-                    "body",
-                    "cc",
-                    "bcc",
-                    "replyToMessageId",
-                    "html",
-                    "includeSignature",
-                ] {
-                    if let Some(value) = input.get(key) {
-                        body.insert(key.into(), value.clone());
+            "email_send" | "email_draft" | "email_tag" | "email_delete" => {
+                let message = matches!(name, "email_send" | "email_draft")
+                    .then(|| composed(name, input))
+                    .transpose()?;
+                let target = self.email.write_target(user, account, expected).await?;
+                let result = match name {
+                    "email_send" => {
+                        let message = message.ok_or("Missing email input")?;
+                        let reply = message.reply_to_message_id.is_some();
+                        let to = message.to.clone();
+                        target.send(message).await?;
+                        success(if reply {
+                            "Reply sent.".into()
+                        } else {
+                            format!("Email sent to {to}.")
+                        })
                     }
-                }
-                for key in ["to", "subject"] {
-                    body.entry(key.to_string()).or_insert(json!(""));
-                }
-                self.email
-                    .send_message(user, account, Value::Object(body))
-                    .await?;
+                    "email_draft" => {
+                        let saved = target.draft(message.ok_or("Missing draft input")?).await?;
+                        json!({"ok":true,"message":"Email saved to Drafts.","data":saved})
+                    }
+                    "email_tag" => {
+                        target
+                            .tag(
+                                required(input, "id")?,
+                                labels(input, "add")?,
+                                labels(input, "remove")?,
+                            )
+                            .await?;
+                        success("Tags updated.")
+                    }
+                    _ => {
+                        target.delete(required(input, "id")?).await?;
+                        success("Message moved to trash.")
+                    }
+                };
                 let _ = self
                     .control(context, json!({"action":"refresh","accountId":account}))
                     .await;
-                Ok(success(
-                    if string(input, "replyToMessageId").is_some_and(|s| !s.is_empty()) {
-                        "Reply sent.".into()
-                    } else {
-                        format!(
-                            "Email sent to {}.",
-                            string(input, "to").unwrap_or("undefined")
-                        )
-                    },
-                ))
-            }
-            "email_tag" => {
-                self.email
-                    .tag_message(
-                        user,
-                        account,
-                        required(input, "id")?,
-                        labels(input, "add")?,
-                        labels(input, "remove")?,
-                    )
-                    .await?;
-                let _ = self
-                    .control(context, json!({"action":"refresh","accountId":account}))
-                    .await;
-                Ok(success("Tags updated."))
-            }
-            "email_delete" => {
-                self.email
-                    .delete_message(user, account, required(input, "id")?)
-                    .await?;
-                let _ = self
-                    .control(context, json!({"action":"refresh","accountId":account}))
-                    .await;
-                Ok(success("Message moved to trash."))
+                Ok(result)
             }
             "email_view" => {
                 let action = required(input, "action")?;

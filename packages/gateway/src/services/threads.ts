@@ -31,6 +31,7 @@ const MAX_ACTIVITY_PAYLOAD_BYTES = 512_000;
 const MAX_ACTIVITY_SUMMARY_BYTES = 8_000;
 const TRANSCRIPT_PAGE_SIZE = 60;
 const TRANSCRIPT_PAGE_BYTES = 1_048_576;
+export const PERSONA_SELF_CHECK_RECOVERY = "thread.personaSelfCheckRecovery";
 
 interface ThreadActivityCursor {
   createdAt: string;
@@ -220,11 +221,14 @@ export class ThreadService {
     return this.getById(id)!;
   }
 
-  createSelfCheck(params: CreateThreadParams & { allowedTools?: string[] }): ThreadRow {
+  createSelfCheck(params: CreateThreadParams & { allowedTools?: string[]; recoveryKey?: string }): ThreadRow {
     return this.db.transaction(tx => {
       const thread = this.create(params);
       const tools = teamProfileToolScope(params.allowedTools);
       tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_SCOPE, value: JSON.stringify(tools ?? true), updatedAt: thread.createdAt }).run();
+      if (params.recoveryKey) {
+        tx.insert(sessionState).values({ sessionId: thread.id, key: PERSONA_SELF_CHECK_RECOVERY, value: params.recoveryKey, updatedAt: thread.createdAt }).run();
+      }
       return thread;
     });
   }
@@ -429,7 +433,8 @@ export class ThreadService {
       .delete(agentThreadActivities)
       .where(eq(agentThreadActivities.threadId, id))
       .run();
-    this.db.delete(sessionState).where(and(eq(sessionState.sessionId, id), eq(sessionState.key, PERSONA_SELF_CHECK_SCOPE))).run();
+    this.db.delete(sessionState).where(and(eq(sessionState.sessionId, id),
+      inArray(sessionState.key, [PERSONA_SELF_CHECK_SCOPE, PERSONA_SELF_CHECK_RECOVERY]))).run();
     this.db.delete(agentThreads).where(eq(agentThreads.id, id)).run();
   }
 

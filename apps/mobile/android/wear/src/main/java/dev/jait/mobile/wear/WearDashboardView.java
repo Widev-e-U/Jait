@@ -1,7 +1,9 @@
 package dev.jait.mobile.wear;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -9,12 +11,12 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import androidx.wear.widget.BoxInsetLayout;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -23,23 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/**
- * Every screen of the watch app, rendered imperatively with plain widgets in the Jait
- * design language (see {@link WearTheme}):
- *
- * <ul>
- *   <li>{@link #buildHome} — the Dec 8 fixed home: logo, Record/Live talk tools, Recent
- *       (max ten, agent icons), Projects, Personal chats, inbox/all-chats rows, Settings.</li>
- *   <li>{@link #buildChats} — chat index with All/Running/Waiting filter pills.</li>
- *   <li>{@link #buildChat} — a chat transcript rendered as borderless message bubbles.</li>
- *   <li>{@link #buildRequests} — the agent inbox (questions that need a reply).</li>
- * </ul>
- *
- * Design rules: no hairline borders (everything is a subtle fill), centered content, and a
- * near-black dark palette. Everything sits inside a {@link BoxInsetLayout} with
- * {@code BOX_ALL} so headers, trailing buttons and footers clear the curved bezel of round
- * watch faces — this is what keeps the top-right controls fully visible.
- */
+/** Native watch pages. Scroll the full face, with extra space at the curved ends. */
 public final class WearDashboardView {
     private static final int MAX_CHATS_PER_PAGE = 4;
     /** Chat-panel parity: Recent never shows more than ten rows. */
@@ -48,11 +34,7 @@ public final class WearDashboardView {
     private static final int MAX_PERSONAL_ROWS = 6;
     private static final int MAX_MESSAGES_PER_PAGE = 3;
     private static final int MAX_REQUESTS_PER_PAGE = 2;
-
-    private static final String[] FILTERS = {"all", "running", "waiting"};
-
-    /** Chat-list filter, process-wide so it survives activity re-renders. */
-    private static String sFilter = "all";
+    private static final String[] FILTERS = {"all", "unread", "running", "waiting"};
 
     private final Context context;
     private Listener listener;
@@ -79,8 +61,6 @@ public final class WearDashboardView {
 
         void onLiveTalk();
 
-        void onOpenProject(WearSnapshotStore.ProjectGroup project);
-
         void onThemeMode(String mode);
     }
 
@@ -91,104 +71,152 @@ public final class WearDashboardView {
 
     // ------------------------------------------------------------------ home dashboard
 
-    /**
-     * The Dec 8 fixed home, one scrolling round list: Jait logo, Record and
-     * Live talk tools, Recent (chat-panel mirror, max ten, agent icons),
-     * Projects, Personal chats, then the native inbox/all-chats rows and
-     * Settings. Sections the payload does not carry yet are omitted whole
-     * rather than rendered as dead placeholders.
-     */
-    public View buildHome(
-        WearSnapshotStore.Snapshot snapshot,
-        List<WearRequestStore.Entry> entries,
-        Listener listener
-    ) {
+    // The toolbar stays attached while snapshots arrive so the keyboard and query survive sync.
+    private String query = "";
+    private String expandedProject = "";
+    private String selectedId = "";
+    private String homeFilter = "all";
+    private String chatsFilter = "all";
+
+    public View buildHome(WearSnapshotStore.Snapshot snapshot, List<WearRequestStore.Entry> entries, Listener listener) {
         this.listener = listener;
-
         LinearLayout body = root();
-        body.addView(logoMark(), layoutWrap(0, 6, 0, 2));
-
-        if (!snapshot.connected) {
-            body.addView(centeredNote("Not connected \u2014 open Jait on your phone", 10),
-                layoutMatch(0, 2, 0, 2));
-        }
-
-        body.addView(toolRow(), layoutMatch(0, 4, 0, 2));
-
-        body.addView(sectionTitle("Recent"));
-        if (!snapshot.recent.isEmpty()) {
-            // The phone sends the chat-panel Recent list (promoted working
-            // agents first, then recency, capped at ten) with agent icons.
-            int limit = Math.min(MAX_RECENT_ROWS, snapshot.recent.size());
-            for (int index = 0; index < limit; index++) {
-                body.addView(recentCard(snapshot.recent.get(index), snapshot), layoutMatch(0, 3, 0, 3));
+        body.setPadding(dp(9), dp(6), dp(9), dp(48));
+        body.setFocusableInTouchMode(true);
+        body.addView(toolRow(), layoutWrap(0, 0, 0, 1));
+        LinearLayout toolbar = row();
+        toolbar.setTag("toolbar");
+        body.addView(toolbar, layoutMatch(0, 0, 0, 2));
+        ScrollView scroll = (ScrollView) wrap(body);
+        EditText search = new EditText(context);
+        search.setHint("Search");
+        search.setContentDescription("Search chats and projects");
+        search.setSingleLine();
+        search.setTextSize(10);
+        search.setTextColor(WearTheme.foreground(context));
+        search.setHintTextColor(WearTheme.mutedForeground(context));
+        search.setBackground(fill(6, WearTheme.searchField(context)));
+        search.setPadding(dp(5), 0, dp(3), 0);
+        search.setMinHeight(dp(28));
+        search.setText(query);
+        android.graphics.drawable.Drawable glass = context.getDrawable(R.drawable.ic_search);
+        glass.setTint(WearTheme.mutedForeground(context));
+        glass.setBounds(0, 0, dp(13), dp(13));
+        search.setCompoundDrawables(glass, null, null, null);
+        search.setCompoundDrawablePadding(dp(3));
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        toolbar.addView(search, stretch());
+        LinearLayout filters = filterBar(homeFilter, filter -> {
+            homeFilter = filter;
+            renderRows(body);
+        });
+        filters.setPaddingRelative(dp(4), 0, 0, 0);
+        toolbar.addView(filters);
+        search.setOnFocusChangeListener((v, focused) -> filters.setVisibility(focused ? View.GONE : View.VISIBLE));
+        search.setOnEditorActionListener((v, action, event) -> {
+            body.requestFocus();
+            return false;
+        });
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable value) {
+                query = value.toString();
+                renderRows(body);
             }
-        } else if (!snapshot.chats.isEmpty()) {
-            // Cached snapshot from before Recent existed: fall back to the
-            // newest synced thread chats so the section never goes blank.
-            List<WearSnapshotStore.Chat> recent = sortedByUpdated(snapshot.chats);
-            for (int index = 0; index < Math.min(3, recent.size()); index++) {
-                body.addView(chatCard(recent.get(index)), layoutMatch(0, 3, 0, 3));
-            }
-        } else {
-            body.addView(centeredNote("No chats yet.\nOpen Jait on your phone.", 11),
-                layoutMatch(0, 4, 0, 2));
-        }
-
-        if (!snapshot.projects.isEmpty()) {
-            body.addView(sectionTitle("Projects"));
-            for (WearSnapshotStore.ProjectGroup project : snapshot.projects) {
-                body.addView(projectRow(project), layoutMatch(0, 3, 0, 3));
-            }
-        }
-
-        if (!snapshot.personal.isEmpty()) {
-            body.addView(sectionTitle("Personal chats"));
-            int limit = Math.min(MAX_PERSONAL_ROWS, snapshot.personal.size());
-            for (int index = 0; index < limit; index++) {
-                body.addView(recentCard(snapshot.personal.get(index), snapshot), layoutMatch(0, 3, 0, 3));
-            }
-        }
-
-        int pending = pendingCount(entries);
-        body.addView(navRow(R.drawable.ic_bell, "Agent inbox",
-            pending > 0 ? String.valueOf(pending) : "", view -> listener.onRequests()),
-            layoutMatch(0, 8, 0, 3));
-        body.addView(navRow(R.drawable.ic_chat, "All chats",
-            String.valueOf(snapshot.chats.size()), view -> listener.onChats()),
-            layoutMatch(0, 3, 0, 3));
-        body.addView(navRow(R.drawable.ic_settings, "Settings", "", view -> listener.onSettings()),
-            layoutMatch(0, 3, 0, 3));
-
-        TextView refresh = footer(tapToRefresh(), view -> listener.onRefresh());
-        body.addView(refresh, layoutMatch(0, 2, 0, 2));
-
-        return wrap(body, null);
+        });
+        refreshHome(scroll, snapshot, entries);
+        return scroll;
     }
 
-    // ------------------------------------------------------------------ project chats
+    private WearSnapshotStore.Snapshot homeSnapshot;
+    private List<WearRequestStore.Entry> inbox;
 
-    /** A project's chats: the same Recent-style rows, opened in place. */
-    public View buildProjectChats(
-        WearSnapshotStore.ProjectGroup project,
-        WearSnapshotStore.Snapshot snapshot,
-        Listener listener
-    ) {
-        this.listener = listener;
+    void refreshHome(ScrollView scroll, WearSnapshotStore.Snapshot snapshot, List<WearRequestStore.Entry> entries) {
+        homeSnapshot = snapshot;
+        inbox = entries;
+        renderRows((LinearLayout) scroll.getChildAt(0));
+    }
 
-        LinearLayout body = root();
-        body.addView(screenHeader(project.title, v -> listener.onHome()), layoutMatch(0, 10, 0, 8));
+    private void renderRows(LinearLayout body) {
+        body.removeViews(2, body.getChildCount() - 2);
+        WearSnapshotStore.Snapshot snapshot = homeSnapshot;
+        if (!snapshot.connected) {
+            body.addView(centeredNote(snapshot.error.isEmpty() ? "Open Jait on your phone" : snapshot.error, 10));
+        }
 
-        if (project.entries.isEmpty()) {
-            body.addView(centeredNote("No chats yet.", 11), layoutMatch(0, 16, 0, 4));
+        String term = query.trim().toLowerCase(Locale.ROOT);
+        boolean filtering = !term.isEmpty() || !"all".equals(homeFilter);
+        java.util.Set<String> shown = new java.util.HashSet<>();
+        if (filtering) {
+            body.addView(sectionTitle(term.isEmpty() ? filterLabel(homeFilter) : "Search results"));
+            for (WearSnapshotStore.Chat chat : snapshot.chats) {
+                if (visible(chat, term) && shown.add(chat.id)) body.addView(chatCard(chat));
+            }
+            for (WearSnapshotStore.RecentEntry entry : snapshot.recent) {
+                WearSnapshotStore.Chat chat = resolve(entry, snapshot);
+                if (visible(chat, term) && shown.add(chat.id)) body.addView(recentCard(entry, snapshot));
+            }
         } else {
-            body.addView(sectionTitle("Chats"));
-            int limit = Math.min(MAX_RECENT_ROWS, project.entries.size());
-            for (int index = 0; index < limit; index++) {
-                body.addView(recentCard(project.entries.get(index), snapshot), layoutMatch(0, 3, 0, 3));
+            body.addView(sectionTitle("Recent"));
+            for (WearSnapshotStore.RecentEntry entry : snapshot.recent) {
+                if (shown.size() >= MAX_RECENT_ROWS) break;
+                if (shown.add(entry.id)) body.addView(recentCard(entry, snapshot));
+            }
+            if (snapshot.recent.isEmpty()) {
+                for (WearSnapshotStore.Chat chat : snapshot.chats) {
+                    if (shown.size() >= MAX_RECENT_ROWS) break;
+                    if (shown.add(chat.id)) body.addView(chatCard(chat));
+                }
             }
         }
-        return wrap(body, null);
+
+        boolean projects = false;
+        for (WearSnapshotStore.ProjectGroup project : snapshot.projects) {
+            boolean titleMatch = project.title.toLowerCase(Locale.ROOT).contains(term);
+            List<WearSnapshotStore.RecentEntry> children = new ArrayList<>();
+            for (WearSnapshotStore.RecentEntry entry : project.entries) {
+                if (visible(resolve(entry, snapshot), titleMatch ? "" : term)) children.add(entry);
+            }
+            if (filtering && children.isEmpty()) continue;
+            if (!projects) body.addView(sectionTitle("Projects"));
+            projects = true;
+            boolean open = project.id.equals(expandedProject);
+            body.addView(projectRow(project, children, open, v -> {
+                expandedProject = open ? "" : project.id;
+                renderRows(body);
+            }));
+            if (open) {
+                for (WearSnapshotStore.RecentEntry entry : children) {
+                    LinearLayout child = recentCard(entry, snapshot);
+                    child.setPaddingRelative(dp(12), 0, dp(4), 0);
+                    body.addView(child);
+                }
+            }
+        }
+
+        int personal = 0;
+        for (WearSnapshotStore.RecentEntry entry : snapshot.personal) {
+            if (personal >= MAX_PERSONAL_ROWS) break;
+            if (!visible(resolve(entry, snapshot), term)) continue;
+            if (personal++ == 0) body.addView(sectionTitle("Personal chats"));
+            body.addView(recentCard(entry, snapshot));
+        }
+        if (shown.isEmpty() && !projects && personal == 0 && snapshot.connected) {
+            body.addView(centeredNote(filtering ? "No matching chats" : "No chats yet", 11));
+        }
+
+        int pending = pendingCount(inbox);
+        body.addView(navRow(R.drawable.ic_bell, "Agent inbox",
+            pending > 0 ? String.valueOf(pending) : "", view -> listener.onRequests()));
+        body.addView(navRow(R.drawable.ic_chat, "All chats",
+            String.valueOf(snapshot.chats.size()), view -> { chatsFilter = "all"; listener.onChats(); }));
+        body.addView(navRow(R.drawable.ic_settings, "Settings", "", view -> listener.onSettings()));
+        body.addView(footer(tapToRefresh(), view -> listener.onRefresh()));
+    }
+
+    private boolean visible(WearSnapshotStore.Chat chat, String term) {
+        return matches(chat, homeFilter) && chatTitle(chat).toLowerCase(Locale.ROOT).contains(term);
     }
 
     // ------------------------------------------------------------------ settings
@@ -216,7 +244,7 @@ public final class WearDashboardView {
         themeBlock.addView(themeNote);
         body.addView(themeBlock, layoutMatch(0, 6, 0, 0));
 
-        return wrap(body, null);
+        return wrap(body);
     }
 
     private LinearLayout themeOptions() {
@@ -246,43 +274,67 @@ public final class WearDashboardView {
         return option;
     }
 
-    // ------------------------------------------------------------------ tools (not yet native)
-
-    /**
-     * Record meeting / Live talk tools. The Dec 8 design puts them on the
-     * home; the native recording and voice-call features behind them are
-     * tracked follow-ups, so each tool opens an honest explanation screen
-     * instead of pretending to work.
-     */
-    public View buildRecordInfo(Listener listener) {
-        return buildToolInfo(R.drawable.ic_mic, "Record meeting",
-            "Meeting recording from your watch isn\u2019t available yet. "
-                + "Start a recording from Jait on your phone for now.",
-            listener);
-    }
-
-    public View buildLiveTalkInfo(Listener listener) {
-        return buildToolInfo(R.drawable.ic_phone, "Live talk",
-            "Live talk from your watch isn\u2019t available yet. "
-                + "Open Jait on your phone or the web to talk live.",
-            listener);
-    }
-
-    private View buildToolInfo(int iconRes, String title, String message, Listener listener) {
-        this.listener = listener;
-
+    View buildRecording(Listener listener, Runnable action, Runnable discard) {
         LinearLayout body = root();
-        body.addView(screenHeader(title, v -> listener.onHome()), layoutMatch(0, 10, 0, 8));
-        body.addView(iconView(iconRes, WearTheme.primary(context), 36), layoutWrap(0, 24, 0, 0));
-        TextView titleView = text(title, 13, WearTheme.foreground(context), true);
-        titleView.setGravity(Gravity.CENTER);
-        body.addView(titleView, layoutMatch(0, 10, 0, 0));
-        TextView note = text(message, 10, WearTheme.mutedForeground(context));
-        note.setGravity(Gravity.CENTER);
-        note.setLineSpacing(0, 1.25f);
-        note.setPadding(dp(24), dp(8), dp(24), 0);
-        body.addView(note, layoutMatch(0, 0, 0, 0));
-        return wrap(body, null);
+        String phase = WearRecording.phase(context);
+        boolean active = "recording".equals(phase);
+        boolean pending = "ready".equals(phase) || "retry".equals(phase);
+        body.addView(screenHeader("Record", v -> listener.onHome()), layoutMatch(0, 12, 0, 12));
+        if (active) {
+            android.widget.Chronometer timer = new android.widget.Chronometer(context);
+            timer.setBase(android.os.SystemClock.elapsedRealtime() - (System.currentTimeMillis() - WearRecording.started(context)));
+            timer.setTextColor(WearTheme.foreground(context));
+            timer.setTextSize(22);
+            timer.start();
+            body.addView(timer, layoutWrap(0, 4, 0, 5));
+        }
+        String note = active ? "Recording on watch" : "submitted".equals(phase) ? "Sent to Jait Meetings"
+            : "retry".equals(phase) ? "Saved on watch. Check phone connection."
+            : "uploading".equals(phase) ? "Sending to Jait…" : pending ? "Saved on watch"
+            : "failed".equals(phase) ? "Recording failed. Check microphone access." : "Use the watch microphone";
+        body.addView(centeredNote(note, 12), layoutMatch(0, 3, 0, 8));
+        if (!"uploading".equals(phase)) {
+            LinearLayout button = toolButton(active ? R.drawable.ic_stop : pending ? R.drawable.ic_send : R.drawable.ic_mic,
+                active ? "Stop" : pending ? "Send to Meetings" : "Start recording",
+                active ? WearTheme.destructive(context) : WearTheme.primary(context), WearTheme.primaryForeground(context));
+            button.setOnClickListener(v -> action.run());
+            body.addView(button, layoutMatch(4, 2, 4, 4));
+        }
+        if (pending) body.addView(footer("Delete recording", v -> discard.run()), layoutMatch(0, 4, 0, 0));
+        return wrap(body);
+    }
+
+    View buildTalk(String title, String draft, String notice, boolean sending, Runnable back, Runnable dictate,
+                   java.util.function.Consumer<String> send) {
+        LinearLayout body = root();
+        body.addView(screenHeader(title, v -> back.run()), layoutMatch(0, 12, 0, 12));
+        android.widget.EditText input = new android.widget.EditText(context);
+        input.setHint("Message Jait");
+        input.setHintTextColor(WearTheme.mutedForeground(context));
+        input.setTextColor(WearTheme.foreground(context));
+        input.setTextSize(13);
+        input.setPadding(dp(10), dp(8), dp(10), dp(8));
+        input.setBackground(fill(12, WearTheme.card(context)));
+        input.setText(draft);
+        input.setEnabled(!sending);
+        body.addView(input, layoutMatch(0, 0, 0, 6));
+        if (!notice.isEmpty()) body.addView(centeredNote(notice, 11));
+        if (!sending) {
+            LinearLayout actions = row();
+            LinearLayout mic = toolButton(R.drawable.ic_mic, "Talk", WearTheme.card(context), WearTheme.foreground(context));
+            mic.setOnClickListener(v -> dictate.run());
+            actions.addView(mic, stretch());
+            actions.addView(spacer(dp(4)));
+            LinearLayout submit = toolButton(R.drawable.ic_send, "Send", WearTheme.primary(context), WearTheme.primaryForeground(context));
+            submit.setOnClickListener(v -> {
+                String value = input.getText().toString().trim();
+                if (!value.isEmpty()) send.accept(value);
+                else input.requestFocus();
+            });
+            actions.addView(submit, stretch());
+            body.addView(actions, layoutMatch(0, 4, 0, 0));
+        }
+        return wrap(body);
     }
 
     // ------------------------------------------------------------------ chat index
@@ -291,35 +343,37 @@ public final class WearDashboardView {
         this.listener = listener;
 
         LinearLayout body = root();
-        body.addView(screenHeader("Chats", v -> listener.onHome()), layoutMatch(0, 10, 0, 8));
-        body.addView(filterBar(), layoutWrap(0, 0, 0, 10));
+        body.addView(screenHeader(filterLabel(chatsFilter), v -> listener.onHome()), layoutMatch(0, 10, 0, 8));
+        body.addView(filterBar(chatsFilter, filter -> {
+            chatsFilter = filter;
+            listener.onChats();
+        }), layoutWrap(0, 0, 0, 4));
 
-        List<WearSnapshotStore.Chat> chats = matches(sortedByUpdated(snapshot.chats));
+        List<WearSnapshotStore.Chat> chats = matches(snapshot.chats);
         int pageCount = Math.max(1, (chats.size() + MAX_CHATS_PER_PAGE - 1) / MAX_CHATS_PER_PAGE);
         int safePage = clamp(page, 0, pageCount - 1);
 
         if (chats.isEmpty()) {
-            body.addView(centeredNote("all".equals(sFilter) ? "No chats synced yet." : "No " + sFilter + " chats.", 11),
+            body.addView(centeredNote("all".equals(chatsFilter) ? "No chats synced yet." : "No matching chats.", 11),
                 layoutMatch(0, 16, 0, 4));
         } else {
-            body.addView(sectionTitle("Updated"));
             int start = safePage * MAX_CHATS_PER_PAGE;
             for (int index = start; index < chats.size() && index < start + MAX_CHATS_PER_PAGE; index++) {
-                body.addView(chatCard(chats.get(index)), layoutMatch(0, 6, 0, 6));
+                body.addView(chatCard(chats.get(index)));
             }
         }
         body.addView(pageNav(safePage, pageCount, "chats"), layoutWrap(0, 8, 0, 2));
-        return wrap(body, null);
+        return wrap(body);
     }
 
     // ------------------------------------------------------------------ chat transcript
 
-    public View buildChat(WearSnapshotStore.Chat chat, int page, Listener listener) {
+    public View buildChat(WearSnapshotStore.Chat chat, int page, Listener listener, String notice) {
         this.listener = listener;
 
         LinearLayout body = root();
         body.addView(screenHeader(chat.title, v -> listener.onChats()), layoutMatch(0, 10, 0, 8));
-        body.addView(chatStatusRow(chat), layoutMatch(0, 0, 0, 10));
+        if (!notice.isEmpty()) body.addView(centeredNote(notice, 11));
 
         int total = chat.messages.size();
         int pageCount = Math.max(1, (total + MAX_MESSAGES_PER_PAGE - 1) / MAX_MESSAGES_PER_PAGE);
@@ -328,18 +382,21 @@ public final class WearDashboardView {
         int end = total - safePage * MAX_MESSAGES_PER_PAGE;
         int start = Math.max(0, end - MAX_MESSAGES_PER_PAGE);
 
-        if (total == 0) {
+        if (total == 0 && notice.isEmpty()) {
             body.addView(centeredNote("No messages yet.", 10), layoutMatch(0, 14, 0, 4));
         }
         for (int index = start; index < end; index++) {
-            body.addView(messageBubble(chat.messages.get(index)), layoutMatch(0, 0, 0, 8));
+            body.addView(messageBubble(chat, chat.messages.get(index)), layoutMatch(0, 0, 0, 8));
         }
 
-        if (safePage == 0 && "running".equals(chat.status)) {
+        if (safePage == 0 && chat.isRunning()) {
             body.addView(typingPill(), layoutWrap(0, 2, 0, 6));
         }
-        body.addView(newerOlderNav(safePage, pageCount, total), layoutWrap(0, 2, 0, 2));
-        return wrap(body, null);
+        if (pageCount > 1) body.addView(newerOlderNav(safePage, pageCount, total), layoutWrap(0, 2, 0, 2));
+        LinearLayout reply = toolButton(R.drawable.ic_mic, "Reply", WearTheme.card(context), WearTheme.foreground(context));
+        reply.setOnClickListener(v -> listener.onLiveTalk());
+        body.addView(reply, layoutMatch(23, 3, 23, 0));
+        return wrap(body);
     }
 
     // ------------------------------------------------------------------ agent inbox
@@ -361,17 +418,10 @@ public final class WearDashboardView {
             body.addView(requestCard(entries.get(index)), layoutMatch(0, 6, 0, 6));
         }
         body.addView(pageNav(safePage, pageCount, "requests"), layoutWrap(0, 8, 0, 2));
-        return wrap(body, null);
+        return wrap(body);
     }
 
     // ------------------------------------------------------------------ home widgets
-
-    /** Centered Jait logo mark (Dec 8: logo, not a "Jait" text title). */
-    private View logoMark() {
-        ImageView logo = iconView(R.drawable.ic_jait_mark, WearTheme.foreground(context), 22);
-        logo.setContentDescription("Jait");
-        return logo;
-    }
 
     /** Tinted Lucide icon at a fixed dp size, for rows and tool buttons. */
     private ImageView iconView(int iconRes, int tintColor, int sizeDp) {
@@ -393,26 +443,22 @@ public final class WearDashboardView {
         return chevron;
     }
 
-    /** Record | Live talk tools row (Live talk carries the primary tint). */
     private LinearLayout toolRow() {
         LinearLayout tools = row();
-        LinearLayout record = toolButton(R.drawable.ic_mic, "Record",
-            WearTheme.card(context), WearTheme.foreground(context));
-        record.setOnClickListener(v -> listener.onRecord());
-        // Dec 8 prototype: Record/Live talk grid is 0.9fr/1.1fr, gap 4px.
-        LinearLayout.LayoutParams recordParams = new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
-        recordParams.setMargins(0, 0, dp(2), 0);
-        tools.addView(record, recordParams);
-
-        LinearLayout liveTalk = toolButton(R.drawable.ic_phone, "Live talk",
-            WearTheme.logoBackground(context), WearTheme.primary(context));
-        liveTalk.setOnClickListener(v -> listener.onLiveTalk());
-        LinearLayout.LayoutParams liveTalkParams = new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
-        liveTalkParams.setMargins(dp(2), 0, 0, 0);
-        tools.addView(liveTalk, liveTalkParams);
+        boolean recording = "recording".equals(WearRecording.phase(context));
+        tools.addView(voiceButton(recording ? R.drawable.ic_stop : R.drawable.ic_mic, recording ? "Stop" : "Record",
+            recording ? WearTheme.destructive(context) : WearTheme.mutedForeground(context), v -> listener.onRecord()));
+        tools.addView(voiceButton(R.drawable.ic_phone, "Talk", WearTheme.mutedForeground(context), v -> listener.onLiveTalk()));
         return tools;
+    }
+
+    private View voiceButton(int res, String label, int color, View.OnClickListener click) {
+        ImageView button = iconView(res, color, 32);
+        button.setPadding(dp(9), dp(9), dp(9), dp(9));
+        button.setContentDescription(label);
+        button.setFocusable(true);
+        button.setOnClickListener(click);
+        return button;
     }
 
     private LinearLayout toolButton(int iconRes, String label, int fillColor, int textColor) {
@@ -420,9 +466,7 @@ public final class WearDashboardView {
         button.setOrientation(LinearLayout.HORIZONTAL);
         button.setGravity(Gravity.CENTER);
         button.setBackground(fill(22, fillColor));
-        // Prototype .home-tool padding is 0 4px: inside the round-face inset
-        // the wider Live talk pill has no room for 10dp side padding.
-        button.setPadding(dp(4), dp(11), dp(4), dp(11));
+        button.setPadding(dp(4), dp(9), dp(4), dp(9));
         button.setClickable(true);
         button.setFocusable(true);
         View icon = iconView(iconRes, textColor, 16);
@@ -435,150 +479,176 @@ public final class WearDashboardView {
         return button;
     }
 
-    /** Project row: folder icon, title, chat count, chevron (prototype row). */
-    private LinearLayout projectRow(final WearSnapshotStore.ProjectGroup project) {
-        LinearLayout rowView = card(24, 10);
-        View icon = iconView(R.drawable.ic_folder, WearTheme.mutedForeground(context), 18);
-        iconMargins(icon, 0, 0, 8, 0);
-        rowView.addView(icon);
-        TextView title = text(
-            TextUtils.isEmpty(project.title) ? "Untitled project" : project.title,
-            11, WearTheme.foreground(context), true);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        rowView.addView(title, stretch());
-        int count = project.entries.size();
-        rowView.addView(text(count + (count == 1 ? " chat" : " chats"), 9, WearTheme.mutedForeground(context)));
-        rowView.addView(chevron());
-        rowView.setOnClickListener(v -> listener.onOpenProject(project));
-        return rowView;
+    private LinearLayout sidebarRow(boolean selected) {
+        LinearLayout line = row();
+        line.setTag("chat-row");
+        line.setMinimumHeight(dp(30));
+        line.setPadding(dp(3), 0, dp(4), 0);
+        line.setFocusable(true);
+        line.setSelected(selected);
+        android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_pressed}, fill(5, WearTheme.surfaceActive(context)));
+        background.addState(new int[]{android.R.attr.state_focused}, fill(5, WearTheme.surfaceActive(context)));
+        background.addState(new int[]{android.R.attr.state_selected}, fill(5, WearTheme.surfaceActive(context)));
+        line.setBackground(background);
+        line.addView(iconView(R.drawable.ic_grip_vertical, tint(WearTheme.mutedForeground(context), 135), 11));
+        line.addView(spacer(dp(3)));
+        return line;
     }
 
-    /** Plain prototype row for the existing native screens (inbox, all chats, settings). */
-    private LinearLayout navRow(int iconRes, String label, String rightText, View.OnClickListener onClick) {
-        LinearLayout rowView = card(24, 10);
-        View icon = iconView(iconRes, WearTheme.mutedForeground(context), 18);
-        iconMargins(icon, 0, 0, 8, 0);
-        rowView.addView(icon);
-        TextView title = text(label, 11, WearTheme.foreground(context), true);
-        title.setMaxLines(1);
+    private TextView rowTitle(String label, boolean bold) {
+        TextView title = text(label, 10.5f, WearTheme.foreground(context), bold);
+        title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
-        rowView.addView(title, stretch());
-        if (!TextUtils.isEmpty(rightText)) {
-            rowView.addView(text(rightText, 10, WearTheme.primary(context), true));
+        title.setPadding(dp(4), 0, dp(3), 0);
+        return title;
+    }
+
+    private TextView age(String timestamp) {
+        TextView age = text(rightAge(timestamp), 8.5f, WearTheme.mutedForeground(context));
+        age.setPadding(dp(4), 0, 0, 0);
+        age.setMinWidth(dp(35));
+        return age;
+    }
+
+    private LinearLayout projectRow(WearSnapshotStore.ProjectGroup project,
+            List<WearSnapshotStore.RecentEntry> children, boolean open, View.OnClickListener click) {
+        LinearLayout line = sidebarRow(open);
+        int color = open ? WearTheme.primary(context) : WearTheme.mutedForeground(context);
+        line.addView(iconView(open ? R.drawable.ic_folder_open : R.drawable.ic_folder, color, 13));
+        line.addView(rowTitle(TextUtils.isEmpty(project.title) ? "Untitled project" : project.title, true), stretch());
+        int running = 0;
+        int failed = 0;
+        for (WearSnapshotStore.RecentEntry child : children) {
+            WearSnapshotStore.Chat chat = resolve(child, homeSnapshot);
+            if (chat.isRunning()) running++;
+            if (failed(chat)) failed++;
         }
-        rowView.addView(chevron());
-        rowView.setOnClickListener(onClick);
-        return rowView;
+        if (failed > 0) line.addView(countBadge(failed, WearTheme.destructive(context), "failed"));
+        if (running > 0) line.addView(countBadge(running, WearTheme.primary(context), "running"));
+        if (!children.isEmpty()) line.addView(age(children.get(0).updatedAt));
+        line.addView(iconView(open ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right,
+            WearTheme.mutedForeground(context), 12));
+        line.setOnClickListener(click);
+        return line;
     }
 
-    private LinearLayout chatStatusRow(WearSnapshotStore.Chat chat) {
-        LinearLayout rowView = card(12, 8);
-        rowView.addView(chatIcon(chat.avatar, "running".equalsIgnoreCase(chat.status)), iconParams());
-        TextView status = text(statusLabel(chat), 9, WearTheme.mutedForeground(context));
-        rowView.addView(status, stretch());
-        rowView.addView(text(shortTime(chat.updatedAt), 8, WearTheme.mutedForeground(context)));
-        return rowView;
+    private View countBadge(int count, int color, String state) {
+        TextView badge = text(String.valueOf(count), 8, color, true);
+        badge.setContentDescription(count + " " + state);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable ring = circle(Color.TRANSPARENT);
+        ring.setStroke(dp(0.75f), color);
+        badge.setBackground(ring);
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(15), dp(15)));
+        return badge;
     }
 
-    // ------------------------------------------------------------------ cards
-
-    private LinearLayout chatCard(final WearSnapshotStore.Chat chat) {
-        LinearLayout card = card(24, 10);
-        card.addView(chatIcon(chat.avatar, "running".equalsIgnoreCase(chat.status)), iconParams());
-
-        LinearLayout column = new LinearLayout(context);
-        column.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout top = row();
-        TextView title = text(chatTitle(chat), 11, WearTheme.foreground(context), true);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        top.addView(title, stretch());
-        top.addView(text(rightAge(chat.updatedAt), 8, WearTheme.mutedForeground(context)));
-        column.addView(top);
-
-        LinearLayout bottom = row();
-        bottom.setPadding(0, dp(2), 0, 0);
-        TextView status = text(statusLabel(chat), 9, statusColor(chat.status));
-        bottom.addView(status, stretch());
-        column.addView(bottom);
-
-        card.addView(column, stretch());
-        card.addView(chevron());
-        card.setOnClickListener(v -> listener.onOpenChat(chat));
-        return card;
+    private LinearLayout navRow(int iconRes, String label, String rightText, View.OnClickListener onClick) {
+        LinearLayout line = row();
+        line.setTag("chat-row");
+        line.setMinimumHeight(dp(34));
+        line.setPadding(dp(5), 0, dp(4), 0);
+        line.addView(iconView(iconRes, WearTheme.mutedForeground(context), 14));
+        line.addView(rowTitle(label, false), stretch());
+        line.addView(text(rightText, 10, WearTheme.mutedForeground(context)));
+        line.addView(chevron());
+        line.setOnClickListener(onClick);
+        return line;
     }
 
-    /** Recent row mirroring the web SessionRow: agent icon left, name, status, time right. */
-    private LinearLayout recentCard(final WearSnapshotStore.RecentEntry entry, final WearSnapshotStore.Snapshot snapshot) {
-        LinearLayout card = card(24, 10);
-        card.addView(recentIcon(entry), iconParams());
-
-        LinearLayout column = new LinearLayout(context);
-        column.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout top = row();
-        TextView title = text(
-            TextUtils.isEmpty(entry.title) ? "Untitled session" : entry.title,
-            11, WearTheme.foreground(context), true
-        );
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        top.addView(title, stretch());
-        top.addView(text(rightAge(entry.updatedAt), 8, WearTheme.mutedForeground(context)));
-        column.addView(top);
-
-        LinearLayout bottom = row();
-        bottom.setPadding(0, dp(2), 0, 0);
-        TextView status = text(statusLabelText(entry.status), 9, statusColor(entry.status));
-        bottom.addView(status, stretch());
-        column.addView(bottom);
-
-        card.addView(column, stretch());
-        card.addView(chevron());
-        card.setOnClickListener(v -> listener.onOpenChat(chatForEntry(entry, snapshot)));
-        return card;
+    private LinearLayout chatCard(WearSnapshotStore.Chat chat) {
+        return chatRow(chat, null);
     }
 
-    /**
-     * The chat to open for a list entry. Project/Personal entries carry no
-     * transcript in the snapshot (metadata only), so borrow the Recent
-     * transcript when the same chat is in Recent; fetch-on-open over the
-     * phone bridge is a follow-up.
-     */
-    private WearSnapshotStore.Chat chatForEntry(
-        WearSnapshotStore.RecentEntry entry,
-        WearSnapshotStore.Snapshot snapshot
-    ) {
-        WearSnapshotStore.Chat chat = entry.toChat();
-        if (!chat.messages.isEmpty() || snapshot == null) return chat;
-        for (WearSnapshotStore.RecentEntry recent : snapshot.recent) {
-            if (recent.id.equals(entry.id) && !recent.messages.isEmpty()) {
-                return new WearSnapshotStore.Chat(
-                    chat.id, chat.title, chat.status, chat.providerId, chat.updatedAt,
-                    recent.messages, chat.agentId, chat.agentName, chat.avatar
-                );
+    // The chat index has the live streaming and approval state for these same sessions.
+    private WearSnapshotStore.Chat resolve(WearSnapshotStore.RecentEntry entry, WearSnapshotStore.Snapshot snapshot) {
+        if (!"room".equals(entry.kind)) {
+            for (WearSnapshotStore.Chat chat : snapshot.chats) {
+                if (chat.id.equals(entry.id)) return chat;
             }
         }
-        return chat;
+        return entry.toChat();
     }
 
-    private WearAgentIconView chatIcon(String avatar, boolean running) {
-        return new WearAgentIconView(context, avatar, null, running);
+    private LinearLayout recentCard(WearSnapshotStore.RecentEntry entry, WearSnapshotStore.Snapshot snapshot) {
+        return chatRow(resolve(entry, snapshot), entry.memberAvatars);
     }
 
-    private WearAgentIconView recentIcon(WearSnapshotStore.RecentEntry entry) {
-        if ("room".equals(entry.kind)) {
-            return new WearAgentIconView(context, "", entry.memberAvatars, entry.running);
+    private LinearLayout chatRow(WearSnapshotStore.Chat chat, List<String> members) {
+        boolean selected = !selectedId.isEmpty() && selectedId.equals(chat.id);
+        LinearLayout line = sidebarRow(selected);
+        line.addView(statusIcon(chat, members, selected));
+        line.addView(rowTitle(chatTitle(chat), chat.unread), stretch());
+        View provider = providerIcon(chat);
+        if (provider != null) line.addView(provider);
+        line.addView(age(chat.updatedAt));
+        line.setContentDescription(chatTitle(chat) + (chat.unread ? ", Unread" : "")
+            + (chat.isRunning() ? ", Running" : "idle".equals(chat.status) ? "" : ", " + statusLabel(chat))
+            + ", " + rightAge(chat.updatedAt));
+        line.setOnClickListener(v -> {
+            selectedId = chat.id;
+            listener.onOpenChat(chat);
+        });
+        return line;
+    }
+
+    private static boolean failed(WearSnapshotStore.Chat chat) {
+        return "error".equals(chat.status) || "failed".equals(chat.status);
+    }
+
+    private View statusIcon(WearSnapshotStore.Chat chat, List<String> members, boolean selected) {
+        if ("waiting".equals(chat.status) || "blocked".equals(chat.status)) {
+            return iconView(R.drawable.ic_circle_question_mark, WearTheme.warning(context), 13);
         }
-        return new WearAgentIconView(context, entry.avatar, null, entry.running);
+        if (failed(chat)) return iconView(R.drawable.ic_message_square_x, WearTheme.destructive(context), 13);
+        if (chat.room || !chat.avatar.isEmpty()) {
+            View avatar = new WearAgentIconView(context, chat.avatar, chat.room ? members : null, chat.isRunning());
+            avatar.setLayoutParams(new LinearLayout.LayoutParams(dp(21), dp(21)));
+            return avatar;
+        }
+        if ("loop".equals(chat.status)) return iconView(R.drawable.ic_infinity, WearTheme.primary(context), 14);
+        if (chat.isRunning()) {
+            ImageView spinner = iconView(R.drawable.ic_running, WearTheme.primary(context), 13);
+            android.view.animation.RotateAnimation spin = new android.view.animation.RotateAnimation(0, 360,
+                android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+                android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
+            spin.setInterpolator(new android.view.animation.LinearInterpolator());
+            spin.setDuration(1000);
+            spin.setRepeatCount(android.view.animation.Animation.INFINITE);
+            spinner.startAnimation(spin);
+            return spinner;
+        }
+        return iconView(R.drawable.ic_chat, selected ? WearTheme.primary(context) : WearTheme.mutedForeground(context), 13);
     }
 
-    private LinearLayout.LayoutParams iconParams() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(28), dp(28));
-        params.setMargins(0, 0, dp(8), 0);
-        return params;
+    // Monochrome @lobehub/icons marks from the web provider-icons library.
+    private View providerIcon(WearSnapshotStore.Chat chat) {
+        String provider = chat.providerId.toLowerCase(Locale.US).replace("-", "").replace("_", "");
+        int icon;
+        int color = WearTheme.primary(context);
+        if (provider.contains("codex")) { icon = R.drawable.ic_codex; color = 0xff818cf8; }
+        else if (provider.contains("claudecode")) { icon = R.drawable.ic_claudecode; color = 0xfffb923c; }
+        else if (provider.contains("claude")) { icon = R.drawable.ic_claude; color = 0xfffb923c; }
+        else if (provider.contains("openai")) icon = R.drawable.ic_openai;
+        else if (provider.contains("gemini")) icon = R.drawable.ic_gemini;
+        else if (provider.contains("githubcopilot")) icon = R.drawable.ic_githubcopilot;
+        else if (provider.contains("opencode")) icon = R.drawable.ic_opencode;
+        else if (provider.contains("cursor")) icon = R.drawable.ic_cursor;
+        else if (provider.contains("ollama")) icon = R.drawable.ic_ollama;
+        else if (provider.contains("grok")) icon = R.drawable.ic_grok;
+        else if (provider.contains("deepseek")) icon = R.drawable.ic_deepseek;
+        else if (provider.contains("qwen")) icon = R.drawable.ic_qwen;
+        else if (provider.contains("kimi")) icon = R.drawable.ic_kimi;
+        else if (provider.contains("mistral")) icon = R.drawable.ic_mistral;
+        else if (provider.contains("anthropic")) icon = R.drawable.ic_anthropic;
+        else if (provider.contains("cline")) icon = R.drawable.ic_cline;
+        else if (provider.contains("goose")) icon = R.drawable.ic_goose;
+        else if (provider.contains("amp")) icon = R.drawable.ic_amp;
+        else if (provider.contains("windsurf")) icon = R.drawable.ic_windsurf;
+        else if (provider.contains("antigravity")) icon = R.drawable.ic_antigravity;
+        else return null;
+        return iconView(icon, chat.unread ? color : tint(WearTheme.mutedForeground(context), 140), 14);
     }
 
     private LinearLayout requestCard(final WearRequestStore.Entry entry) {
@@ -605,32 +675,28 @@ public final class WearDashboardView {
         return card;
     }
 
-    private LinearLayout messageBubble(WearSnapshotStore.Message message) {
-        boolean fromUser = WearSnapshotStore.ROLE_USER.equals(message.role);
-
+    private LinearLayout messageBubble(WearSnapshotStore.Chat chat, WearSnapshotStore.Message message) {
+        boolean user = WearSnapshotStore.ROLE_USER.equals(message.role);
         LinearLayout holder = new LinearLayout(context);
-        holder.setOrientation(LinearLayout.HORIZONTAL);
-
-        LinearLayout bubble = new LinearLayout(context);
-        bubble.setOrientation(LinearLayout.VERTICAL);
-        bubble.setBackground(fill(12, fromUser ? WearTheme.userBubble(context) : WearTheme.card(context)));
-        bubble.setPadding(dp(9), dp(7), dp(9), dp(7));
-
-        TextView body = text(message.content, 10, WearTheme.foreground(context));
-        body.setMaxLines(6);
-        body.setLineSpacing(0, 1.12f);
-        body.setEllipsize(TextUtils.TruncateAt.END);
-        bubble.addView(body);
-
-        LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, fromUser ? 1f : 3f
-        );
-        if (fromUser) {
-            bubbleParams.setMargins(dp(28), 0, 0, 0); // user bubble pushed right, indented
-        } else {
-            bubbleParams.setMargins(0, 0, dp(28), 0); // agent bubble pushed left
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setGravity(user ? Gravity.END : Gravity.START);
+        if (!user) {
+            LinearLayout byline = row();
+            View provider = chat.avatar.isEmpty() ? providerIcon(chat) : null;
+            byline.addView(provider == null ? statusIcon(chat, null, false) : provider,
+                new LinearLayout.LayoutParams(dp(15), dp(15)));
+            byline.addView(spacer(dp(5)));
+            byline.addView(text(chat.agentName.isEmpty() ? "Jait" : chat.agentName, 11, WearTheme.mutedForeground(context), true));
+            holder.addView(byline, layoutMatch(0, 0, 0, 4));
         }
-        holder.addView(bubble, bubbleParams);
+        TextView body = text(message.content, 13, WearTheme.foreground(context));
+        body.setLineSpacing(0, 1.1f);
+        if (user) {
+            body.setBackground(fill(13, WearTheme.userBubble(context)));
+            body.setPadding(dp(10), dp(7), dp(10), dp(7));
+            holder.setPadding(dp(18), 0, 0, 0);
+        }
+        holder.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return holder;
     }
 
@@ -651,32 +717,64 @@ public final class WearDashboardView {
         titleView.setGravity(Gravity.CENTER);
         titleView.setMaxLines(1);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleView.setPadding(dp(34), 0, dp(34), 0);
+        titleView.setPadding(dp(50), 0, dp(34), 0);
         bar.addView(titleView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
         ));
 
-        TextView backPill = iconPill("‹", WearTheme.card(context), WearTheme.foreground(context));
+        ImageView backPill = iconView(R.drawable.ic_chevron_right, WearTheme.foreground(context), 16);
+        backPill.setRotation(180);
+        backPill.setContentDescription("Back");
+        backPill.setPadding(dp(6), dp(6), dp(6), dp(6));
         backPill.setOnClickListener(back);
-        bar.addView(backPill, edgeParams(Gravity.START, 0, 0, 0, 0));
+        bar.addView(backPill, edgeParams(Gravity.START, 22, 0, 0, 0));
         return bar;
     }
 
-    private LinearLayout filterBar() {
-        LinearLayout bar = new LinearLayout(context);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER);
-        for (final String filter : FILTERS) {
-            boolean selected = filter.equals(sFilter);
-            TextView chip = pill(filter, selected ? WearTheme.surfaceActive(context) : WearTheme.card(context),
-                selected ? WearTheme.primary(context) : WearTheme.mutedForeground(context));
-            chip.setOnClickListener(v -> {
-                sFilter = filter;
-                listener.onChats();
-            });
-            bar.addView(chip, chipMargins());
+    private static String filterLabel(String filter) {
+        switch (filter) {
+            case "unread": return "Unread";
+            case "running": return "Running";
+            case "waiting": return "Needs attention";
+            default: return "All chats";
         }
+    }
+
+    private LinearLayout filterBar(String current, java.util.function.Consumer<String> select) {
+        LinearLayout bar = row();
+        int[] icons = {R.drawable.ic_list_filter, R.drawable.ic_circle_dot, R.drawable.ic_play, R.drawable.ic_bell_ring};
+        for (int i = 0; i < FILTERS.length; i++) {
+            String filter = FILTERS[i];
+            ImageView button = iconView(icons[i], WearTheme.mutedForeground(context), 28);
+            button.setPadding(dp(7), dp(7), dp(7), dp(7));
+            button.setContentDescription(filterLabel(filter));
+            button.setFocusable(true);
+            button.setOnClickListener(v -> {
+                updateFilters(bar, filter);
+                select.accept(filter);
+            });
+            bar.addView(button);
+        }
+        updateFilters(bar, current);
         return bar;
+    }
+
+    private void updateFilters(LinearLayout bar, String current) {
+        for (int i = 0; i < FILTERS.length; i++) {
+            ImageView button = (ImageView) bar.getChildAt(i);
+            boolean selected = current.equals(FILTERS[i]);
+            button.setSelected(selected);
+            button.setBackground(selected ? fill(5, WearTheme.searchField(context)) : null);
+            button.setImageTintList(android.content.res.ColorStateList.valueOf(
+                selected ? WearTheme.foreground(context) : WearTheme.mutedForeground(context)));
+        }
+    }
+
+    static boolean matches(WearSnapshotStore.Chat chat, String filter) {
+        if ("unread".equals(filter)) return chat.unread;
+        if ("running".equals(filter)) return chat.isRunning();
+        if ("waiting".equals(filter)) return "waiting".equals(chat.status) || "blocked".equals(chat.status) || failed(chat);
+        return "all".equals(filter);
     }
 
     private LinearLayout pageNav(int page, int pageCount, String noun) {
@@ -724,10 +822,10 @@ public final class WearDashboardView {
         return nav;
     }
 
-    /** Muted sentence-case section label (Recent, Projects, Personal chats), as in the Dec 8 design. */
     private TextView sectionTitle(String label) {
         TextView title = text(label, 10, WearTheme.mutedForeground(context), true);
-        title.setPadding(dp(2), dp(10), 0, dp(3));
+        title.setTag("chat-row");
+        title.setPadding(dp(4), dp(6), 0, dp(3));
         return title;
     }
 
@@ -753,7 +851,7 @@ public final class WearDashboardView {
     private LinearLayout root() {
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(2), dp(2), dp(2), dp(12));
+        layout.setPadding(dp(17), dp(10), dp(17), dp(42));
         return layout;
     }
 
@@ -769,10 +867,33 @@ public final class WearDashboardView {
         return layout;
     }
 
-    /** Scrollable page inside BoxInsetLayout so content clears round bezels. */
-    private View wrap(LinearLayout body, View overlayHeader) {
+    private View wrap(LinearLayout body) {
         body.setBackgroundColor(WearTheme.background(context));
-        ScrollView scroll = new ScrollView(context);
+        ScrollView scroll = new ScrollView(context) {
+            private final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override public void onDrawForeground(Canvas canvas) {
+                super.onDrawForeground(canvas);
+                int height = getHeight();
+                int range = body.getHeight() - height;
+                if (range <= 0 || height != getWidth()) return;
+
+                float position = Math.max(0f, Math.min(1f, getScrollY() / (float) range));
+                float sweep = Math.max(6f, 48f * height / body.getHeight());
+                float inset = dp(3);
+                float top = getScrollY() + inset;
+                float bottom = getScrollY() + height - inset;
+                bar.setStyle(Paint.Style.STROKE);
+                bar.setStrokeCap(Paint.Cap.ROUND);
+                bar.setStrokeWidth(dp(2));
+                bar.setColor(0x505F7088);
+                canvas.drawArc(inset, top, height - inset, bottom, -24, 48, false, bar);
+                bar.setColor(0xFF96ABCA);
+                canvas.drawArc(inset, top, height - inset, bottom,
+                    -24 + position * (48 - sweep), sweep, false, bar);
+            }
+        };
+        scroll.setTag("wear-scroll");
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -780,23 +901,27 @@ public final class WearDashboardView {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        BoxInsetLayout box = new BoxInsetLayout(context);
-        box.setBackgroundColor(WearTheme.background(context));
+        // Taper only list rows at the curved ends. Keep the centre at full scale.
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> taperRows(scroll, body));
+        body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> taperRows(scroll, body));
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> taperRows(scroll, body));
+        scroll.setBackgroundColor(WearTheme.background(context));
+        return scroll;
+    }
 
-        BoxInsetLayout.LayoutParams scrollParams = new BoxInsetLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER
-        );
-        scrollParams.boxedEdges = BoxInsetLayout.LayoutParams.BOX_ALL;
-        box.addView(scroll, scrollParams);
-
-        if (overlayHeader != null) {
-            BoxInsetLayout.LayoutParams headerParams = new BoxInsetLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
-            );
-            headerParams.boxedEdges = BoxInsetLayout.LayoutParams.BOX_ALL;
-            box.addView(overlayHeader, headerParams);
+    private void taperRows(ScrollView scroll, LinearLayout body) {
+        float radius = scroll.getHeight() / 2f;
+        if (radius <= 0 || scroll.getWidth() != scroll.getHeight()) return;
+        for (int i = 0; i < body.getChildCount(); i++) {
+            View child = body.getChildAt(i);
+            boolean toolbar = "toolbar".equals(child.getTag());
+            if (!toolbar && !"chat-row".equals(child.getTag())) continue;
+            float distance = Math.abs(child.getTop() + child.getHeight() / 2f - scroll.getScrollY() - radius) / radius;
+            float scale = Math.max(0.65f, Math.min(1f, 1.24f - 0.70f * distance));
+            child.setScaleX(scale);
+            child.setScaleY(scale);
+            child.setAlpha(Math.max(0, Math.min(1, (0.92f - distance) * 5)));
         }
-        return box;
     }
 
     private LinearLayout row() {
@@ -804,13 +929,6 @@ public final class WearDashboardView {
         layout.setOrientation(LinearLayout.HORIZONTAL);
         layout.setGravity(Gravity.CENTER_VERTICAL);
         return layout;
-    }
-
-    private View dot(int color) {
-        View dot = new View(context);
-        dot.setBackground(circle(color));
-        dot.setLayoutParams(new LinearLayout.LayoutParams(dp(6), dp(6)));
-        return dot;
     }
 
     private View spacer(int width) {
@@ -975,38 +1093,13 @@ public final class WearDashboardView {
         }
     }
 
-    private int statusColor(String status) {
-        String normalized = status == null ? "" : status.toLowerCase(Locale.US);
-        switch (normalized) {
-            case "running":
-            case "active":
-                return WearTheme.success(context);
-            case "waiting":
-            case "needs_input":
-            case "pending":
-                return WearTheme.warning(context);
-            case "blocked":
-            case "error":
-            case "failed":
-                return WearTheme.destructive(context);
-            default:
-                return WearTheme.mutedForeground(context);
-        }
-    }
-
     private List<WearSnapshotStore.Chat> matches(List<WearSnapshotStore.Chat> chats) {
-        if ("all".equals(sFilter)) return chats;
+        if ("all".equals(chatsFilter)) return chats;
         List<WearSnapshotStore.Chat> result = new ArrayList<>();
         for (WearSnapshotStore.Chat chat : chats) {
-            if (sFilter.equalsIgnoreCase(chat.status)) result.add(chat);
+            if (matches(chat, chatsFilter)) result.add(chat);
         }
         return result;
-    }
-
-    private List<WearSnapshotStore.Chat> sortedByUpdated(List<WearSnapshotStore.Chat> chats) {
-        List<WearSnapshotStore.Chat> copy = new ArrayList<>(chats);
-        copy.sort((left, right) -> parseDate(right.updatedAt).compareTo(parseDate(left.updatedAt)));
-        return copy;
     }
 
     private List<WearRequestStore.Entry> pendingOnly(List<WearRequestStore.Entry> entries) {

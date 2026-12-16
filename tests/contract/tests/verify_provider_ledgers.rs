@@ -106,6 +106,7 @@ impl AccountAdapterFactory for RecordingFactory {
 
 fn definition(id: &str, name: &str, auth: bool, registry: Value) -> AccountDefinition {
     AccountDefinition {
+        modes: vec!["full-access".into(), "supervised".into()],
         id: id.into(),
         name: name.into(),
         description: format!("{name} command line interface"),

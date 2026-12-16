@@ -3,40 +3,33 @@ package dev.jait.mobile;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TimeZone;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Handles watch answers and serves authenticated, read-only chat snapshots to paired watches.
+ * Handles watch answers and serves authenticated chat and meeting requests to paired watches.
  * Gateway credentials stay on the phone and are never sent over the Wearable Data Layer.
  */
 public class PhoneWearListenerService extends WearableListenerService {
     private static final String ANSWER_PATH = "/jait/answer";
     private static final String SNAPSHOT_REQUEST_PATH = "/jait/snapshot/request";
+    private static final ExecutorService READS = Executors.newFixedThreadPool(4);
     private static final int SNAPSHOT_THREAD_LIMIT = 50;
-    private static final int DISPLAY_THREAD_LIMIT = 6;
-    private static final int MESSAGE_LIMIT = 8;
+    private static final int SESSION_LIMIT = 100;
     /** Mirrors the chat panel: Recent never carries more than this many rows. */
     private static final int RECENT_LIMIT = 10;
     /** Home Projects/Personal sections (Dec 8 design): metadata-only caps. */
@@ -46,7 +39,20 @@ public class PhoneWearListenerService extends WearableListenerService {
     private static final int RECENT_MESSAGE_CHARS = 2000;
 
     @Override
+    public void onChannelOpened(com.google.android.gms.wearable.ChannelClient.Channel channel) {
+        if ("/jait/meeting".equals(channel.getPath())) {
+            new Thread(() -> WearGateway.meeting(this, channel), "jait-watch-meeting").start();
+        }
+    }
+
+    @Override
     public void onMessageReceived(MessageEvent event) {
+        if ("/jait/chat".equals(event.getPath())) {
+            String node = event.getSourceNodeId();
+            String request = new String(event.getData(), StandardCharsets.UTF_8);
+            new Thread(() -> WearGateway.chat(this, node, request), "jait-watch-chat").start();
+            return;
+        }
         if (SNAPSHOT_REQUEST_PATH.equals(event.getPath())) {
             String sourceNodeId = event.getSourceNodeId();
             new Thread(
@@ -106,89 +112,81 @@ public class PhoneWearListenerService extends WearableListenerService {
     private static JSONObject fetchSnapshot(Context context) {
         JSONObject snapshot = new JSONObject();
         try {
-            SharedPreferences preferences =
-                context.getSharedPreferences("jait-push", Context.MODE_PRIVATE);
-            String gatewayUrl = preferences.getString("gatewayUrl", "");
-            String authToken = preferences.getString("authToken", "");
-            if (gatewayUrl == null || gatewayUrl.isEmpty() || authToken == null || authToken.isEmpty()) {
-                return errorSnapshot("Open Jait on your phone to connect");
-            }
-
-            String baseUrl = gatewayUrl.endsWith("/")
-                ? gatewayUrl.substring(0, gatewayUrl.length() - 1)
-                : gatewayUrl;
-            JSONObject response = getJson(
-                baseUrl + "/api/threads?limit=" + SNAPSHOT_THREAD_LIMIT,
-                authToken
-            );
-            JSONArray threads = response.optJSONArray("threads");
-            if (threads == null) threads = new JSONArray();
-
-            // Recent mirrors the web chat panel, so it needs the same inputs the
-            // panel merges: active sessions, saved agents (chatSessionId +
-            // avatar + liveState) and team rooms. Each is fail-soft — a missed
-            // read leaves Recent shorter, never breaks the thread snapshot.
-            JSONArray sessions = fetchJsonArray(baseUrl + "/api/sessions?status=active&limit=" + RECENT_LIMIT, authToken, "sessions");
-            JSONArray agents = fetchJsonArray(baseUrl + "/api/persona-agents", authToken, "agents");
-            JSONArray rooms = fetchJsonArray(baseUrl + "/api/team-rooms", authToken, "rooms");
-            Map<String, JSONObject> agentsById = new HashMap<>();
-            for (int agentIndex = 0; agentIndex < agents.length(); agentIndex++) {
-                JSONObject agent = agents.optJSONObject(agentIndex);
-                if (agent != null) agentsById.put(agent.optString("id", ""), agent);
-            }
-
-            int activeThreads = 0;
-            int updatedToday = 0;
-            String today = utcDay(System.currentTimeMillis());
-            JSONArray displayThreads = new JSONArray();
-            for (int index = 0; index < threads.length(); index++) {
-                JSONObject thread = threads.optJSONObject(index);
-                if (thread == null) continue;
-                String status = thread.optString("status", "idle");
-                if ("running".equals(status)) activeThreads++;
-                if (thread.optString("updatedAt", "").startsWith(today)) updatedToday++;
-                if (displayThreads.length() >= DISPLAY_THREAD_LIMIT) continue;
-
-                JSONObject displayThread = new JSONObject();
-                String threadId = thread.optString("id", "");
-                displayThread.put("id", threadId);
-                displayThread.put("title", thread.optString("title", "Untitled chat"));
-                displayThread.put("status", status);
-                displayThread.put("providerId", thread.optString("providerId", "jait"));
-                JSONObject threadAgent = agentsById.get(thread.optString("personaAgentId", ""));
-                if (threadAgent != null) {
-                    displayThread.put("agentId", threadAgent.optString("id", ""));
-                    displayThread.put("agentName", threadAgent.optString("name", ""));
-                    displayThread.put("avatar", threadAgent.optString("avatar", ""));
+            long started = System.currentTimeMillis();
+            WearGateway api = new WearGateway(context);
+            // Use the same sessions as the chat panel. Conversation history is fetched on open.
+            JSONArray sessions = api.json("sessions?status=active&limit=" + SESSION_LIMIT, "GET", null).getJSONArray("sessions");
+            CompletableFuture<JSONArray> active = list(api, "sessions/streaming", "sessionIds");
+            CompletableFuture<JSONArray> workers = list(api, "threads?limit=" + SNAPSHOT_THREAD_LIMIT, "threads");
+            CompletableFuture<JSONArray> profiles = list(api, "persona-agents", "agents");
+            CompletableFuture<JSONArray> rooms = list(api, "team-rooms", "rooms");
+            CompletableFuture<JSONArray> projects = list(api, "projects?status=active&limit=" + PROJECT_LIMIT, "projects");
+            CompletableFuture<JSONArray> personal = list(api, "sessions?status=active&personal=true&limit=10", "sessions");
+            CompletableFuture<JSONArray> questions = list(api, "user-questions/requests", "requests");
+            CompletableFuture<JSONArray> approvals = list(api, "consent/pending", "requests");
+            JSONArray streaming = active.get();
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < sessions.length(); i++) seen.add(sessions.getJSONObject(i).getString("id"));
+            for (int i = 0; i < streaming.length(); i++) {
+                String id = streaming.getString(i);
+                if (seen.add(id)) {
+                    try { sessions.put(api.json("sessions/" + android.net.Uri.encode(id), "GET", null)); }
+                    catch (Exception ignored) { /* Session ended between requests. */ }
                 }
-                displayThread.put("updatedAt", thread.optString("updatedAt", ""));
-                displayThread.put("messages", fetchMessages(baseUrl, authToken, threadId));
-                displayThreads.put(displayThread);
             }
-
-            snapshot.put("connected", true);
-            snapshot.put("syncedAt", System.currentTimeMillis());
-            snapshot.put("totalThreads", threads.length());
-            snapshot.put("activeThreads", activeThreads);
-            snapshot.put("updatedToday", updatedToday);
-            snapshot.put("threads", displayThreads);
-            JSONArray recent = buildRecentEntries(sessions, agents, rooms, threads);
-            attachRecentMessages(baseUrl, authToken, recent);
-            snapshot.put("recent", recent);
-            // Projects and Personal chats for the home list (Dec 8 design),
-            // fail-soft like Recent. Metadata only: transcripts for these rows
-            // reuse the Recent messages on matching ids (fetch-on-open is a
-            // follow-up), which keeps the snapshot small and fast to build.
-            JSONArray projectRecords = fetchJsonArray(
-                baseUrl + "/api/projects?status=active&limit=" + PROJECT_LIMIT, authToken, "projects");
-            snapshot.put("projects", buildProjectGroups(projectRecords, agents, threads));
-            JSONArray personalSessions = fetchJsonArray(
-                baseUrl + "/api/sessions?status=active&personal=true&limit=10", authToken, "sessions");
-            snapshot.put("personal", buildPersonalEntries(personalSessions, agents, threads));
+            JSONArray threads = workers.get();
+            JSONArray agents = profiles.get();
+            Set<String> waiting = new HashSet<>();
+            for (JSONArray requests : new JSONArray[]{questions.get(), approvals.get()}) {
+                for (int i = 0; i < requests.length(); i++) {
+                    JSONObject item = requests.optJSONObject(i);
+                    if (item != null) waiting.add(item.optString("sessionId"));
+                }
+            }
+            JSONArray chats = chatIndex(sessions, agents, threads, streaming, waiting);
+            snapshot.put("connected", true).put("syncedAt", started);
+            snapshot.put("threads", chats).put("totalThreads", chats.length());
+            snapshot.put("recent", buildRecentEntries(sessions, agents, rooms.get(), threads));
+            snapshot.put("projects", buildProjectGroups(projects.get(), agents, threads));
+            snapshot.put("personal", buildPersonalEntries(personal.get(), agents, threads));
+            // Leave headroom under the Data Layer message limit, even with long UTF-8 titles.
+            while (snapshot.toString().getBytes(StandardCharsets.UTF_8).length > 90000) {
+                if (chats.length() > 1) chats.remove(chats.length() - 1);
+                else if (snapshot.has("projects")) snapshot.remove("projects");
+                else return errorSnapshot("Chat list too large");
+            }
             return snapshot;
         } catch (Exception error) {
             return errorSnapshot("Phone could not reach Jait");
         }
+    }
+
+    static JSONArray chatIndex(JSONArray sessions, JSONArray agents, JSONArray threads, JSONArray streaming, Set<String> waiting) throws JSONException {
+        Set<String> running = new HashSet<>();
+        for (int i = 0; i < streaming.length(); i++) running.add(streaming.getString(i));
+        JSONArray rows = buildSessionEntries(sessions, agentsBySession(agents), activityByAgent(threads), sessions.length());
+        List<JSONObject> ordered = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            if (waiting.contains(row.getString("id"))) {
+                row.put("status", "waiting").put("running", false);
+            } else if (running.contains(row.getString("id")) && !"waiting".equals(row.optString("status"))) {
+                row.put("status", "running").put("running", true);
+            }
+            if (row.optBoolean("running")) row.put("unread", false);
+            ordered.add(row);
+        }
+        ordered.sort(Comparator.comparingInt(row -> row.optBoolean("running") ? 0 : row.optBoolean("unread") ? 1 : 2));
+        return new JSONArray(ordered);
+    }
+
+    // Same viewed/created fallback as packages/shared/src/session-unread.ts.
+    static boolean unread(JSONObject session) {
+        if (session.isNull("lastActiveAt")) return false;
+        String active = session.optString("lastActiveAt", "");
+        String viewed = session.isNull("viewedAt") ? "" : session.optString("viewedAt");
+        if (viewed.isEmpty() && !session.isNull("createdAt")) viewed = session.optString("createdAt");
+        return !active.isEmpty() && active.compareTo(viewed) > 0 && !"running".equals(loopStatus(session));
     }
 
     /**
@@ -456,7 +454,7 @@ public class PhoneWearListenerService extends WearableListenerService {
         } else {
             entry = new JSONObject();
             entry.put("kind", "chat");
-            entry.put("title", session.optString("name", ""));
+            entry.put("title", session.isNull("name") ? "" : session.optString("name"));
             entry.put("avatar", "");
             String status = "running".equals(loopStatus) ? "running"
                 : "waiting".equals(loopStatus) ? "waiting" : "idle";
@@ -465,6 +463,17 @@ public class PhoneWearListenerService extends WearableListenerService {
         }
         if (entry.optString("title", "").isEmpty()) entry.put("title", "Untitled session");
         entry.put("id", session.optString("id", ""));
+        entry.put("unread", unread(session));
+        if ("running".equals(loopStatus)) entry.put("loopRunning", true);
+        boolean failed = "error".equals(loopStatus);
+        try {
+            JSONObject chat = new JSONObject(session.optString("metadata", "")).optJSONObject("chat");
+            if (chat != null) {
+                entry.put("providerId", chat.optString("provider", ""));
+                failed |= !chat.isNull("lastError") && !chat.optString("lastError").trim().isEmpty();
+            }
+        } catch (JSONException ignored) { /* No provider selected yet. */ }
+        if (failed && "idle".equals(entry.optString("status"))) entry.put("status", "error");
         entry.put("updatedAt", session.optString("lastActiveAt", ""));
         entry.put("activityAt", activity == null ? "" : activity.optString("updatedAt", ""));
         return entry;
@@ -544,80 +553,30 @@ public class PhoneWearListenerService extends WearableListenerService {
         }
     }
 
-    private static JSONArray fetchJsonArray(String url, String authToken, String key) {
-        try {
-            JSONArray values = getJson(url, authToken).optJSONArray(key);
-            return values == null ? new JSONArray() : values;
-        } catch (Exception ignored) {
-            return new JSONArray();
-        }
+    private static CompletableFuture<JSONArray> list(WearGateway api, String path, String key) {
+        return CompletableFuture.supplyAsync(() -> {
+            try { return api.json(path, "GET", null).getJSONArray(key); }
+            catch (Exception unavailable) { return new JSONArray(); }
+        }, READS);
     }
 
-    private static void attachRecentMessages(String baseUrl, String authToken, JSONArray recent) {
-        for (int index = 0; index < recent.length(); index++) {
-            JSONObject entry = recent.optJSONObject(index);
-            if (entry == null) continue;
-            String id = entry.optString("id", "");
-            JSONArray messages = "room".equals(entry.optString("kind", ""))
-                ? fetchRoomMessages(baseUrl, authToken, id)
-                : fetchSessionMessages(baseUrl, authToken, id);
-            try {
-                entry.put("messages", messages);
-            } catch (JSONException ignored) {
-            }
-        }
-    }
-
-    private static JSONArray fetchSessionMessages(String baseUrl, String authToken, String sessionId) {
+    static JSONArray transcript(JSONObject response, boolean room) throws JSONException {
         JSONArray messages = new JSONArray();
-        if (sessionId.isEmpty()) return messages;
-        try {
-            JSONObject response = getJson(
-                baseUrl + "/api/sessions/" + sessionId + "/messages?limit=" + MESSAGE_LIMIT,
-                authToken
-            );
-            JSONArray rawMessages = response.optJSONArray("messages");
-            if (rawMessages == null) return messages;
-            for (int index = 0; index < rawMessages.length(); index++) {
-                JSONObject raw = rawMessages.optJSONObject(index);
-                if (raw == null) continue;
-                String content = truncate(messageText(raw.opt("content")));
-                if (content.isEmpty()) continue;
-                JSONObject message = new JSONObject();
-                message.put("role", raw.optString("role", ""));
-                message.put("content", content);
-                message.put("createdAt", raw.optString("createdAt", raw.optString("timestamp", "")));
-                messages.put(message);
-            }
-        } catch (Exception ignored) {
-        }
-        return messages;
-    }
-
-    private static JSONArray fetchRoomMessages(String baseUrl, String authToken, String roomId) {
-        JSONArray messages = new JSONArray();
-        if (roomId.isEmpty()) return messages;
-        try {
-            JSONObject response = getJson(
-                baseUrl + "/api/team-rooms/" + roomId + "?limit=" + MESSAGE_LIMIT,
-                authToken
-            );
-            JSONArray rawMessages = response.optJSONArray("messages");
-            if (rawMessages == null) return messages;
-            for (int index = 0; index < rawMessages.length(); index++) {
-                JSONObject raw = rawMessages.optJSONObject(index);
-                if (raw == null) continue;
-                String content = truncate(messageText(raw.opt("content")));
-                if (content.isEmpty()) continue;
+        JSONArray rawMessages = response.getJSONArray("messages");
+        for (int i = 0; i < rawMessages.length(); i++) {
+            JSONObject raw = rawMessages.getJSONObject(i);
+            String role = raw.optString("role");
+            if (room) {
                 JSONObject sender = raw.optJSONObject("sender");
-                JSONObject message = new JSONObject();
-                message.put("role", sender != null && "user".equals(sender.optString("kind", "")) ? "user" : "assistant");
-                message.put("content", content);
-                message.put("createdAt", raw.optString("createdAt", ""));
-                messages.put(message);
+                role = sender != null && "user".equals(sender.optString("kind")) ? "user" : "assistant";
             }
-        } catch (Exception ignored) {
+            if (!"user".equals(role) && !"assistant".equals(role)) continue;
+            String content = truncate(messageText(raw.opt("content")));
+            if (content.isEmpty()) continue;
+            messages.put(new JSONObject().put("role", role).put("content", content)
+                .put("createdAt", raw.optString("createdAt", raw.optString("timestamp", ""))));
         }
+        while (messages.toString().getBytes(StandardCharsets.UTF_8).length > 80000) messages.remove(0);
         return messages;
     }
 
@@ -632,7 +591,7 @@ public class PhoneWearListenerService extends WearableListenerService {
             }
             return text.toString();
         }
-        return content == null ? "" : String.valueOf(content);
+        return "";
     }
 
     private static String truncate(String content) {
@@ -640,63 +599,6 @@ public class PhoneWearListenerService extends WearableListenerService {
         return trimmed.length() <= RECENT_MESSAGE_CHARS
             ? trimmed
             : trimmed.substring(0, RECENT_MESSAGE_CHARS).trim() + "…";
-    }
-
-    private static JSONArray fetchMessages(String baseUrl, String authToken, String threadId) {
-        JSONArray messages = new JSONArray();
-        if (threadId.isEmpty()) return messages;
-        try {
-            JSONObject response = getJson(
-                baseUrl + "/api/threads/" + threadId + "/activities?limit=" + MESSAGE_LIMIT,
-                authToken
-            );
-            JSONArray activities = response.optJSONArray("activities");
-            if (activities == null) return messages;
-            for (int index = activities.length() - 1; index >= 0; index--) {
-                JSONObject activity = activities.optJSONObject(index);
-                if (activity == null || !"message".equals(activity.optString("kind", ""))) continue;
-                JSONObject payload = activity.optJSONObject("payload");
-                String role = payload == null ? "" : payload.optString("role", "");
-                String content = payload == null
-                    ? activity.optString("summary", "")
-                    : payload.optString("content", activity.optString("summary", ""));
-                if (content.trim().isEmpty()) continue;
-                JSONObject message = new JSONObject();
-                message.put("role", role);
-                message.put("content", content);
-                message.put("createdAt", activity.optString("createdAt", ""));
-                messages.put(message);
-            }
-        } catch (Exception ignored) {
-        }
-        return messages;
-    }
-
-    private static JSONObject getJson(String url, String authToken) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setRequestMethod("GET");
-        connection.setRequestProperty("Authorization", "Bearer " + authToken);
-        connection.setRequestProperty("Accept", "application/json");
-        connection.setConnectTimeout(5_000);
-        connection.setReadTimeout(7_000);
-        int statusCode = connection.getResponseCode();
-        InputStream stream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream()
-            : connection.getErrorStream();
-        StringBuilder body = new StringBuilder();
-        if (stream != null) {
-            try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(stream, StandardCharsets.UTF_8)
-            )) {
-                String line;
-                while ((line = reader.readLine()) != null) body.append(line);
-            }
-        }
-        connection.disconnect();
-        if (statusCode < 200 || statusCode >= 300) {
-            throw new IllegalStateException("Gateway returned " + statusCode);
-        }
-        return new JSONObject(body.toString());
     }
 
     private static JSONObject errorSnapshot(String message) {
@@ -717,9 +619,4 @@ public class PhoneWearListenerService extends WearableListenerService {
         return snapshot;
     }
 
-    private static String utcDay(long timestamp) {
-        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-        format.setTimeZone(TimeZone.getTimeZone("UTC"));
-        return format.format(new Date(timestamp));
-    }
 }

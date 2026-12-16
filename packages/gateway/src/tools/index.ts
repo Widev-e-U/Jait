@@ -1,3 +1,6 @@
+import type { ToolContext } from "./contracts.js";
+import { routeAuto } from "../services/auto-provider.js";
+import { resolveChatSelection } from "../services/thread-defaults.js";
 import { meetingSetup, readMeetingConfiguration } from "../meetings/configuration.js";
 import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
 import type { BrowserWorkflowService } from "../services/browser-workflows.js";
@@ -825,6 +828,15 @@ export function createToolRegistry(
   // Agent spawn (sub-agent) tool — needs config for LLM settings
   if (deps.config) {
     const agentDeps = {
+      async selectForTask(context: ToolContext, task: string, nativeOnly: boolean) {
+        const { sessionId, userId } = context;
+        if (context.providerId !== "auto" && resolveChatSelection({ sessionId, sessionState: deps.sessionState }).providerId !== "auto") return context;
+        if (!userId || !deps.providerRegistry) throw new Error("Auto requires an authenticated provider registry.");
+        const apiKeys = deps.userService?.getSettings(userId).apiKeys ?? context.apiKeys ?? {};
+        const choice = await routeAuto({ config: deps.config!, registry: deps.providerRegistry, apiKeys, userId,
+          task, signal: context.signal, nativeOnly: nativeOnly || Boolean(context.executionNodeId && context.executionNodeId !== "gateway") });
+        return { ...context, apiKeys, ...choice };
+      },
       toolRegistry: tools,
       getLLMConfig: (context: { apiKeys?: Record<string, string>; model?: string; jaitBackend?: string }) => {
         const llm = resolveJaitLlmConfig({

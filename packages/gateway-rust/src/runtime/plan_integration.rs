@@ -1,6 +1,9 @@
-//! Read-only review branch inspection scoped to an owned project checkout.
+//! Review branch inspection and approved changes in an owned project checkout.
+mod review;
+pub(crate) mod workspace;
 use super::git_mount::{find_git, git_environment};
 use crate::execution::process_runner::{ProcessCancellation, ProcessPool, ProcessRequest};
+pub(crate) use review::IntegrationReview;
 use serde::Serialize;
 use std::{
     num::NonZeroU16,
@@ -17,8 +20,11 @@ pub(crate) struct PlanIntegration {
     project: PathBuf,
     worktrees: PathBuf,
     admissions: Arc<Semaphore>,
+    mutations: Arc<tokio::sync::Mutex<()>>,
+    reviews: Arc<workspace::Reviews>,
 }
 
+#[derive(Debug)]
 pub(crate) enum IntegrationError {
     Unavailable,
     Busy,
@@ -47,11 +53,11 @@ pub(crate) struct CleanupView {
     deleted_branches: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IntegrationView {
     run_id: String,
-    exists: bool,
+    pub(crate) exists: bool,
     branch: String,
     head: Option<String>,
     target_branch: Option<String>,
@@ -69,6 +75,8 @@ impl PlanIntegration {
             project,
             worktrees: state.join("worktrees/workflows"),
             admissions: Arc::new(Semaphore::new(4)),
+            mutations: Arc::default(),
+            reviews: Arc::default(),
         }
     }
 
@@ -237,11 +245,30 @@ impl PlanIntegration {
         count
     }
 
+    pub(crate) fn mutation(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, IntegrationError> {
+        self.mutations
+            .try_lock()
+            .map_err(|_| IntegrationError::Busy)
+    }
+
     pub(crate) async fn apply(
         &self,
         run: &str,
         path: &Path,
         cleanup: bool,
+    ) -> Result<ApplyView, IntegrationError> {
+        let _guard = self.mutation()?;
+        self.apply_bound(run, path, cleanup, None, &ProcessCancellation::default())
+            .await
+    }
+
+    pub(crate) async fn apply_bound(
+        &self,
+        run: &str,
+        path: &Path,
+        cleanup: bool,
+        review: Option<&IntegrationReview>,
+        cancel: &ProcessCancellation,
     ) -> Result<ApplyView, IntegrationError> {
         use IntegrationError::{Busy, Conflict, Git, Unavailable};
         if !path.is_absolute()
@@ -317,13 +344,24 @@ impl PlanIntegration {
         let (_, target_head_out) =
             run_git(text(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).await?;
         let target_head = target_head_out.trim().to_owned();
+        if review
+            .is_some_and(|r| !r.matches(&checkout, &head, target_branch.as_deref(), &target_head))
+            || cancel.is_cancelled()
+        {
+            return Err(Conflict(
+                "Review branch or checkout changed before applying.".into(),
+            ));
+        }
+        if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Git);
+        }
         if !target_head.is_empty() {
             let (anc_code, _) =
                 run_git(text(&["merge-base", "--is-ancestor", &head, &target_head])).await?;
             if anc_code == Some(0) {
                 drop(_permit);
                 let cleaned = if cleanup {
-                    self.cleanup(run, path, false)
+                    self.cleanup_bound(run, path, false, review, cancel)
                         .await
                         .map_or(0, |c| c.removed_worktrees)
                 } else {
@@ -348,24 +386,58 @@ impl PlanIntegration {
                 "Repository has uncommitted changes to tracked files".into(),
             ));
         }
+        // Merge only the inspected commit. Never resolve a mutable branch name
+        // a second time as the content to apply.
+        let (current_code, current) =
+            run_git(text(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).await?;
+        let (source_code, source) =
+            run_git(text(&["rev-parse", "--verify", "--quiet", &reference])).await?;
+        let (branch_code, current_branch) =
+            run_git(text(&["symbolic-ref", "--quiet", "--short", "HEAD"])).await?;
+        if current_code != Some(0)
+            || current.trim() != target_head
+            || source_code != Some(0)
+            || source.trim() != head
+            || !matches!(branch_code, Some(0 | 1))
+            || current_branch.trim() != target_branch.as_deref().unwrap_or_default()
+            || cancel.is_cancelled()
+        {
+            return Err(Conflict(
+                "Review branch or checkout changed before applying.".into(),
+            ));
+        }
+        if fs::symlink_metadata(git_dir.join("MERGE_HEAD"))
+            .await
+            .is_ok()
+        {
+            return Err(Conflict("Another merge is already in progress.".into()));
+        }
         let (merge_code, _) = run_git(text(&[
             "merge",
             "--no-edit",
             "-m",
             &format!("Merge plan run {run}"),
-            &branch,
+            &head,
         ]))
         .await?;
         if merge_code != Some(0) {
-            let _ = run_git(text(&["merge", "--abort"])).await;
-            return Err(Conflict(
-                "Merge conflict; merge was aborted without changes".into(),
-            ));
+            if fs::read_to_string(git_dir.join("MERGE_HEAD"))
+                .await
+                .is_ok_and(|value| value.trim() == head)
+            {
+                let (aborted, _) = run_git(text(&["merge", "--abort"])).await?;
+                if aborted != Some(0) {
+                    return Err(Conflict(
+                        "Merge failed. Inspect the checkout before retrying.".into(),
+                    ));
+                }
+            }
+            return Err(Conflict("Git could not merge the reviewed commit.".into()));
         }
         let (_, new_head) = run_git(text(&["rev-parse", "HEAD"])).await?;
         drop(_permit);
         let cleaned = if cleanup {
-            self.cleanup(run, path, false)
+            self.cleanup_bound(run, path, false, review, cancel)
                 .await
                 .map_or(0, |c| c.removed_worktrees)
         } else {
@@ -387,6 +459,25 @@ impl PlanIntegration {
         run: &str,
         path: &Path,
         delete_merged_branches: bool,
+    ) -> Result<CleanupView, IntegrationError> {
+        let _guard = self.mutation()?;
+        self.cleanup_bound(
+            run,
+            path,
+            delete_merged_branches,
+            None,
+            &ProcessCancellation::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn cleanup_bound(
+        &self,
+        run: &str,
+        path: &Path,
+        delete_merged_branches: bool,
+        review: Option<&IntegrationReview>,
+        cancel: &ProcessCancellation,
     ) -> Result<CleanupView, IntegrationError> {
         use IntegrationError::{Busy, Git, Unavailable};
         if !path.is_absolute()
@@ -415,6 +506,7 @@ impl PlanIntegration {
         let program = find_git().ok_or(Git)?.to_string_lossy().into_owned();
         let mut environment = git_environment(&checkout, Default::default(), &[]);
         environment.insert("GIT_ALLOW_PROTOCOL".into(), String::new());
+        environment.insert("GIT_NO_LAZY_FETCH".into(), "1".into());
         let pool = ProcessPool::new(NonZeroU16::MIN);
         let run_git_in = |dir: PathBuf, args: Vec<String>| {
             let request = ProcessRequest {
@@ -445,6 +537,9 @@ impl PlanIntegration {
         let mut skipped_worktrees = 0usize;
         let root = self.worktrees.join(run);
         if fs::symlink_metadata(&root).await.is_ok_and(|m| m.is_dir())
+            && fs::canonicalize(&root)
+                .await
+                .is_ok_and(|actual| actual == root)
             && let Ok(mut entries) = fs::read_dir(&root).await
         {
             while let Ok(Some(entry)) = entries.next_entry().await {
@@ -452,13 +547,64 @@ impl PlanIntegration {
                 if !entry.file_type().await.is_ok_and(|k| k.is_dir()) {
                     continue;
                 }
-                let (st_code, st_out) =
-                    run_git_in(wt.clone(), text(&["status", "--porcelain"])).await?;
+                if cancel.is_cancelled() {
+                    return Err(IntegrationError::Conflict("Cleanup cancelled.".into()));
+                }
+                if !fs::symlink_metadata(wt.join(".git"))
+                    .await
+                    .is_ok_and(|m| m.is_file())
+                    || !fs::canonicalize(&wt).await.is_ok_and(|actual| actual == wt)
+                {
+                    skipped_worktrees += 1;
+                    continue;
+                }
+                let (common_code, common) = run_git_in(
+                    wt.clone(),
+                    text(&["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+                )
+                .await?;
+                if common_code != Some(0) || Path::new(common.trim_end()) != git_dir {
+                    skipped_worktrees += 1;
+                    continue;
+                }
+                let (st_code, st_out) = run_git_in(
+                    wt.clone(),
+                    text(&[
+                        "status",
+                        "--porcelain",
+                        "--untracked-files=all",
+                        "--ignored=matching",
+                    ]),
+                )
+                .await?;
                 if st_code != Some(0) || !st_out.trim().is_empty() {
                     skipped_worktrees += 1;
                     continue;
                 }
-                let wt_str = wt.to_string_lossy().into_owned();
+                let Some(wt_str) = wt.to_str() else {
+                    skipped_worktrees += 1;
+                    continue;
+                };
+                if let Some(review) = review {
+                    let (name_code, name) =
+                        run_git_in(wt.clone(), text(&["symbolic-ref", "--quiet", "HEAD"])).await?;
+                    let (head_code, head) = run_git_in(
+                        wt.clone(),
+                        text(&["rev-parse", "--verify", "HEAD^{commit}"]),
+                    )
+                    .await?;
+                    if name_code != Some(0)
+                        || head_code != Some(0)
+                        || !review.includes_worktree(wt_str, name.trim(), head.trim())
+                    {
+                        skipped_worktrees += 1;
+                        continue;
+                    }
+                }
+                if cancel.is_cancelled() {
+                    return Err(IntegrationError::Conflict("Cleanup cancelled.".into()));
+                }
+                let wt_str = wt_str.to_owned();
                 let (rm_code, _) = run_git_in(
                     checkout.clone(),
                     vec!["worktree".into(), "remove".into(), wt_str],
@@ -479,12 +625,28 @@ impl PlanIntegration {
             let prefix = format!("jait/wf/{run}/");
             let (br_code, br_out) = run_git_in(
                 checkout.clone(),
-                text(&["branch", "--merged", "HEAD", "--format=%(refname:short)"]),
+                text(&[
+                    "branch",
+                    "--merged",
+                    "HEAD",
+                    "--format=%(refname)%00%(objectname)",
+                ]),
             )
             .await?;
             if br_code == Some(0) {
-                for line in br_out.lines().map(str::trim) {
-                    if line.starts_with(&prefix) {
+                for record in br_out.lines() {
+                    let Some((line, oid)) = record
+                        .strip_prefix("refs/heads/")
+                        .and_then(|b| b.split_once('\0'))
+                    else {
+                        continue;
+                    };
+                    if cancel.is_cancelled() {
+                        return Err(IntegrationError::Conflict("Cleanup cancelled.".into()));
+                    }
+                    if line.starts_with(&prefix)
+                        && review.is_none_or(|r| r.includes_branch(line, oid))
+                    {
                         let (del_code, _) = run_git_in(
                             checkout.clone(),
                             vec!["branch".into(), "-d".into(), line.to_owned()],

@@ -6,15 +6,32 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+use crate::services::provider_http::{self, ReadError, client};
+
+pub(super) async fn bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    provider_http::bounded(response, limit)
+        .await
+        .map_err(|e| match e {
+            ReadError::TooLarge => "Email response is too large".to_owned(),
+            ReadError::Read => "Email response read failed".to_owned(),
+        })
+}
+async fn send(request: reqwest::RequestBuilder) -> Result<Response, String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Email HTTP request failed")?;
+    let status = response.status().as_u16();
+    let bytes = bounded(response, MAX_RESPONSE_BYTES).await?;
+    let data = if bytes.is_empty() {
+        Ok(json!({}))
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid email provider JSON".to_owned())
+    };
+    Ok(Response { status, data })
+}
 pub fn native_transport() -> Result<Transport, String> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(30))
-        .pool_max_idle_per_host(4)
-        .build()
-        .map_err(|_| "Cannot initialize email HTTP client")?;
+    let client = client()?;
     let admission = Arc::new(Semaphore::new(8));
     Ok(Arc::new(move |r| {
         let client = client.clone();
@@ -25,6 +42,7 @@ pub fn native_transport() -> Result<Transport, String> {
                 .map_err(|_| "Email HTTP capacity exhausted")?;
             let url = url::Url::parse(&r.url).map_err(|_| "Invalid email URL")?;
             if url.scheme() != "https"
+                || url.fragment().is_some()
                 || !url.username().is_empty()
                 || url.password().is_some()
                 || url.port().is_some_and(|p| p != 443)
@@ -53,60 +71,20 @@ pub fn native_transport() -> Result<Transport, String> {
                 request = request.body(body);
             }
             // Dropping this future cancels the request; no detached tasks or retries.
-            let mut response = request
-                .send()
-                .await
-                .map_err(|_| "Email HTTP request failed")?;
-            let status = response.status().as_u16();
-            if response
-                .content_length()
-                .is_some_and(|n| n > MAX_RESPONSE_BYTES as u64)
-            {
-                return Err("Email response is too large".into());
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|_| "Email response read failed")?
-            {
-                if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-                    return Err("Email response is too large".into());
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let data = if bytes.is_empty() {
-                Ok(json!({}))
-            } else {
-                serde_json::from_slice(&bytes)
-                    .map_err(|_| "Invalid email provider JSON".to_string())
-            };
-            Ok(Response { status, data })
+            send(request).await
         })
     }))
 }
 
+pub(super) fn loopback_base(raw_base: &str) -> Result<String, String> {
+    provider_http::loopback_base(raw_base, "JAIT_EMAIL_API_BASE")
+}
 /// Local-testing transport selected by `JAIT_EMAIL_API_BASE`. Requests are still limited
 /// to the canonical provider URLs; each one is forwarded to `{base}/{host}{path}` on a
 /// loopback `http://` origin, so bearer tokens never leave the machine.
 pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
-    let base = raw_base.trim().trim_end_matches('/').to_owned();
-    let parsed = url::Url::parse(&base).map_err(|_| "Invalid email API base")?;
-    if parsed.scheme() != "http"
-        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-    {
-        return Err("JAIT_EMAIL_API_BASE must be a loopback http:// URL for local testing".into());
-    }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| "Cannot initialize email HTTP client")?;
+    let base = loopback_base(raw_base)?;
+    let client = client()?;
     Ok(Arc::new(move |r| {
         let client = client.clone();
         let base = base.clone();
@@ -118,7 +96,14 @@ pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
                     | "graph.microsoft.com"
                     | "oauth2.googleapis.com"
                     | "login.microsoftonline.com"),
-                ) if url.scheme() == "https" && url.port().is_none() => host.to_owned(),
+                ) if url.scheme() == "https"
+                    && url.port().is_none()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none() =>
+                {
+                    host.to_owned()
+                }
                 _ => return Err("Email HTTP destination is not authorized".into()),
             };
             let mut target = format!("{base}/{host}{}", url.path());
@@ -135,25 +120,7 @@ pub fn loopback_transport(raw_base: &str) -> Result<Transport, String> {
             if let Some(body) = r.body {
                 request = request.body(body);
             }
-            let response = request
-                .send()
-                .await
-                .map_err(|_| "Email HTTP request failed")?;
-            let status = response.status().as_u16();
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|_| "Email response read failed")?;
-            if bytes.len() > MAX_RESPONSE_BYTES {
-                return Err("Email response is too large".into());
-            }
-            let data = if bytes.is_empty() {
-                Ok(json!({}))
-            } else {
-                serde_json::from_slice(&bytes)
-                    .map_err(|_| "Invalid email provider JSON".to_string())
-            };
-            Ok(Response { status, data })
+            send(request).await
         })
     }))
 }
@@ -172,7 +139,14 @@ pub(crate) async fn api(
         "outlook" => "https://graph.microsoft.com/v1.0",
         _ => return Err("Unknown email provider".into()),
     };
-    if !path.starts_with('/') || path.starts_with("//") || path.len() > 16_384 {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.len() > 16_384
+        || path
+            .split('?')
+            .next()
+            .is_some_and(|p| p.split('/').any(|part| matches!(part, "." | "..")))
+    {
         return Err("Invalid email API path".into());
     }
     let mut headers = json!({"Authorization":format!("Bearer {token}")})
@@ -241,6 +215,7 @@ pub(crate) fn limit(n: Option<f64>, default: usize, max: usize) -> usize {
 
 // Native socket transports share the existing HTTP adapter file to keep the
 // canonical provider transport intact. Runtime must supply owner policy and cancel.
+mod draft;
 #[path = "mime.rs"]
 mod mime;
 use super::{connection::PinnedMailServer, imap::*};
@@ -1133,11 +1108,10 @@ impl ImapSession for NativeImap {
                     continue;
                 }
                 let special_use = flags.iter().find_map(|v| {
-                    if atom(Some(v)).eq_ignore_ascii_case("\\Trash") {
-                        Some("\\Trash".into())
-                    } else {
-                        None
-                    }
+                    ["\\Trash", "\\Drafts"]
+                        .into_iter()
+                        .find(|flag| atom(Some(v)).eq_ignore_ascii_case(flag))
+                        .map(str::to_owned)
                 });
                 let delimiter = atom(f.get(3));
                 let name = if delimiter.chars().count() == 1 {
@@ -1399,6 +1373,13 @@ impl ImapSession for NativeImap {
             .await?;
             Ok(())
         })
+    }
+    fn append_draft<'a>(
+        &'a mut self,
+        folder: &'a str,
+        message: Vec<u8>,
+    ) -> BoxFuture<'a, Result<Option<(u32, u32)>, String>> {
+        Box::pin(self.save_draft(folder, message))
     }
     fn move_message<'a>(
         &'a mut self,

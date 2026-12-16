@@ -796,48 +796,196 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             .unwrap()
     });
     let op_req = ws_wait_type(&mut paired_ws, "terminal.op-request").await;
-    assert_eq!(op_req["payload"]["op"], "create");
-    let req_id = op_req["payload"]["requestId"].as_str().unwrap().to_owned();
+    let payload = &op_req["payload"];
+    assert_eq!(payload["op"], "start");
+    assert_eq!(payload["sessionId"], "default");
+    assert!(payload["projectRoot"].is_string());
+    assert_eq!(payload["cols"], 100);
+    let id = payload["terminalId"].as_str().unwrap();
+    assert!(id.starts_with("term-"));
+    let endpoint = format!("{}/api/terminals/{id}", gw.base);
+    let reply = |op: &Value, result: Value| json!({"type":"terminal.op-response","payload":{"requestId":op["payload"]["requestId"],"result":result}});
+    let output = |id: &str, data: &str| json!({"type":"terminal.output","payload":{"terminalId":id,"data":data}});
+    // A real device can send its initial prompt before it acknowledges start.
+    let prompt = "\x1b]633;B\x07";
+    ws_send(&mut paired_ws, output(id, prompt)).await;
+    assert_eq!(
+        http.get(&endpoint)
+            .bearer_auth(&owner_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
     ws_send(
         &mut paired_ws,
-        json!({
-            "type": "terminal.op-response",
-            "payload": {
-                "requestId": req_id,
-                "result": { "terminalId": "remote-term-42" }
-            }
-        }),
+        reply(
+            &op_req,
+            json!({"ok":true,"pid":40,"shell":"/bin/bash","reused":false}),
+        ),
     )
     .await;
     let term_res = term_req.await.unwrap();
-    assert_eq!(term_res.status().as_u16(), 201);
-    let term_body: Value = term_res.json().await.unwrap();
-    assert_eq!(term_body["id"], "remote-term-42");
+    assert_eq!(term_res.status(), 201);
+    let body: Value = term_res.json().await.unwrap();
+    assert_eq!(body["id"], id);
+    assert_eq!(body["metadata"]["remote"], true);
+    assert_eq!(body["metadata"]["nodeId"], "remote-node-1");
+    assert_eq!(body["metadata"]["pid"], 40);
+    let view: Value = http
+        .get(&endpoint)
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(view, body);
+    assert_eq!(
+        http.get(&endpoint)
+            .bearer_auth(&foreign_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        http.post(format!("{endpoint}/write"))
+            .bearer_auth(&foreign_token)
+            .json(&json!({"data":"denied"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let listed: Value = http
+        .get(format!("{}/api/terminals", gw.base))
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed["terminals"], json!([body]));
 
-    // 2. Paired node pushes terminal.output and terminal.exit -> owner WS receives both, foreign does not.
     ws_send(
-        &mut paired_ws,
-        json!({
-            "type": "terminal.output",
-            "payload": { "terminalId": "remote-term-42", "data": "hello-remote\r\n" }
-        }),
+        &mut owner_ws,
+        json!({"type":"terminal.subscribe","terminalId":id}),
     )
     .await;
+    assert_eq!(
+        ws_wait_type(&mut owner_ws, "surface.connected").await["payload"]["subscribed"],
+        true
+    );
+    let replay = ws_wait_type(&mut owner_ws, "surface.connected").await;
+    assert_eq!(replay["payload"]["replay"], true);
+    assert_eq!(replay["payload"]["data"], prompt);
+    // No surface exists for the unsolicited ID. It must not be relayed.
+    ws_send(&mut paired_ws, output("unregistered", "must be dropped")).await;
+    ws_send(&mut paired_ws, output(id, "hello-remote\r\n")).await;
     let term_out = ws_wait_type(&mut owner_ws, "terminal.output").await;
-    assert_eq!(term_out["payload"]["terminalId"], "remote-term-42");
+    assert_eq!(term_out["payload"]["terminalId"], id);
     assert_eq!(term_out["payload"]["data"], "hello-remote\r\n");
 
+    for (path, op, input) in [
+        ("write", "input", json!({"data":"abc"})),
+        ("resize", "resize", json!({"cols":132,"rows":56})),
+    ] {
+        let request = tokio::spawn(
+            http.post(format!("{endpoint}/{path}"))
+                .bearer_auth(&owner_token)
+                .json(&input)
+                .send(),
+        );
+        let forwarded = ws_wait_type(&mut paired_ws, "terminal.op-request").await;
+        assert_eq!(forwarded["payload"]["terminalId"], id);
+        assert_eq!(forwarded["payload"]["op"], op);
+        for (key, value) in input.as_object().unwrap() {
+            assert_eq!(&forwarded["payload"][key], value);
+        }
+        ws_send(&mut paired_ws, reply(&forwarded, json!({"ok":true}))).await;
+        assert_eq!(request.await.unwrap().unwrap().status(), 200);
+    }
+    for text in ["first", "second"] {
+        ws_send(
+            &mut owner_ws,
+            json!({"type":"terminal.input","terminalId":id,"data":text}),
+        )
+        .await;
+    }
+    for text in ["first", "second"] {
+        let request = ws_wait_type(&mut paired_ws, "terminal.op-request").await;
+        assert_eq!(request["payload"]["data"], text);
+        ws_send(&mut paired_ws, reply(&request, json!({"ok":true}))).await;
+    }
+    let execute = tokio::spawn(
+        http.post(format!("{endpoint}/execute"))
+            .bearer_auth(&owner_token)
+            .json(&json!({"command":"printf sample","timeout":5000}))
+            .send(),
+    );
+    let command = ws_wait_type(&mut paired_ws, "terminal.op-request").await;
+    assert_eq!(command["payload"]["op"], "input");
+    let wire = command["payload"]["data"].as_str().unwrap();
+    assert!(wire.contains("printf sample"));
+    let marker = wire
+        .strip_prefix("__jait_m='")
+        .unwrap()
+        .split_once("';")
+        .unwrap()
+        .0
+        .replace("''", "");
+    assert!(marker.starts_with("__JAIT_EXIT__"));
+    ws_send(&mut paired_ws, reply(&command, json!({"ok":true}))).await;
+    ws_send(&mut paired_ws, output(id, &format!("sample\r\n{marker}1"))).await;
+    ws_send(&mut paired_ws, output(id, "27\r\n")).await;
+    let outcome: Value = execute.await.unwrap().unwrap().json().await.unwrap();
+    assert_eq!(outcome["exitCode"], 127, "{outcome}");
+    assert_eq!(outcome["output"], "sample");
+    assert_eq!(outcome["timedOut"], false);
     ws_send(
         &mut paired_ws,
-        json!({
-            "type": "terminal.exit",
-            "payload": { "terminalId": "remote-term-42", "exitCode": 0, "signal": null }
-        }),
+        json!({"type":"terminal.exit","payload":{"terminalId":id,"exitCode":0,"signal":null}}),
     )
     .await;
     let term_exit = ws_wait_type(&mut owner_ws, "terminal.exit").await;
-    assert_eq!(term_exit["payload"]["terminalId"], "remote-term-42");
+    assert_eq!(term_exit["payload"]["terminalId"], id);
     assert_eq!(term_exit["payload"]["exitCode"], 0);
+    let ended: Value = http
+        .get(&endpoint)
+        .bearer_auth(&owner_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ended["state"], "stopped");
+    assert_eq!(ended["metadata"]["cols"], 132);
+    assert!(ended["metadata"]["pid"].is_null());
+    assert_eq!(
+        http.delete(&endpoint)
+            .bearer_auth(&owner_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        http.get(&endpoint)
+            .bearer_auth(&owner_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
 
     // 3. Remote tool op: POST /api/tools/execute -> tool.op-request -> tool.op-output -> tool.op-response.
     let http_tool = http.clone();
@@ -888,22 +1036,46 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     assert_eq!(tool_body["ok"], true);
     assert_eq!(tool_body["result"]["output"], "ok\n");
 
-    // 4. Paired node pushes tool.background-complete -> owner WS receives completion.
+    // 4. Completion must correspond to this socket's accepted reservation.
+    let pending = http
+        .post(format!("{}/api/tools/execute", gw.base))
+        .bearer_auth(&owner_token)
+        .json(
+            &json!({"nodeId":"remote-node-1","sessionId":session_id,"tool":"execute",
+            "input":{"command":"echo background","isBackground":true}}),
+        );
+    let starter = tokio::spawn(async move { pending.send().await.unwrap() });
+    let dispatch = ws_wait_type(&mut paired_ws, "tool.op-request").await;
+    let job = dispatch["payload"]["backgroundId"].as_str().unwrap();
+    let request_id = &dispatch["payload"]["requestId"];
     ws_send(
         &mut paired_ws,
-        json!({
-            "type": "tool.background-complete",
-            "payload": {
-                "backgroundId": "bg-job-9",
-                "sessionId": session_id,
-                "exitCode": 0,
-                "output": "background done"
-            }
-        }),
+        json!({"type":"tool.op-response","payload":{"requestId":request_id,
+        "result":{"ok":true,"message":"Started","data":{"watched":true}}}}),
     )
     .await;
+    let response: Value = starter
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["data"]["backgroundId"], job);
+    for payload in [
+        json!({"backgroundId":uuid::Uuid::new_v4().to_string(),"output":"unsolicited"}),
+        json!({"backgroundId":job,"sessionId":"another","output":"wrong session"}),
+        json!({"backgroundId":job,"exitCode":0,"output":"background done"}),
+    ] {
+        ws_send(
+            &mut paired_ws,
+            json!({"type":"tool.background-complete","payload":payload}),
+        )
+        .await;
+    }
     let bg_done = ws_wait_type(&mut owner_ws, "tool.result").await;
-    assert_eq!(bg_done["payload"]["backgroundId"], "bg-job-9");
+    assert_eq!(bg_done["payload"]["backgroundId"], job);
     assert_eq!(bg_done["payload"]["output"], "background done");
 
     let remote_threads = [

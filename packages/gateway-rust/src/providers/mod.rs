@@ -45,6 +45,7 @@ pub mod registry_runtime;
 
 pub mod session_idle;
 pub mod session_process;
+pub(crate) mod tool_surface;
 
 pub mod contracts;
 pub mod index;

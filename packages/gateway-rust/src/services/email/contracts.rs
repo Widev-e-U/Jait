@@ -65,6 +65,14 @@ pub struct EmailMessageSummary {
     pub snippet: String,
     pub date: String,
     pub unread: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_draft: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_status: Option<String>,
     pub labels: Vec<String>,
     pub has_attachments: bool,
 }
@@ -74,6 +82,8 @@ pub struct EmailMessageFull {
     #[serde(flatten)]
     pub summary: EmailMessageSummary,
     pub cc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bcc: Option<String>,
     pub body_text: String,
     pub body_html: String,
 }
@@ -88,6 +98,20 @@ pub struct EmailFolder {
         with = "js_number::optional"
     )]
     pub unread_count: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_folder_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "js_number::optional"
+    )]
+    pub child_folder_count: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "js_number::optional"
+    )]
+    pub total_count: Option<f64>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ListMessagesOptions {
@@ -166,6 +190,14 @@ fn optional_nullable_string<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDraft {
+    pub folder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+}
+
 pub trait MailboxClient {
     type Error;
     fn list_messages<'a>(
@@ -183,6 +215,11 @@ pub trait MailboxClient {
         access_token: &'a str,
         input: SendMessageInput,
     ) -> BoxFuture<'a, Result<SentMessage, Self::Error>>;
+    fn create_draft<'a>(
+        &'a self,
+        access_token: &'a str,
+        input: SendMessageInput,
+    ) -> BoxFuture<'a, Result<SavedDraft, Self::Error>>;
     fn tag_message<'a>(
         &'a self,
         access_token: &'a str,

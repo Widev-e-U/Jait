@@ -22,29 +22,14 @@
 //!   TTL pruning and the bounded tombstone map.
 //! * The full error surface, with the reference's exact messages.
 //!
-//! # The transport seam (NOT ported — deliberately unimplemented)
+//! # Production transport
 //!
-//! The reference reaches the host desktop through two facilities that have no
-//! native equivalent, so they are *injected traits* here rather than faked:
-//!
-//! * [`ToolProxy`] — the reference's `WsControlPlane.proxyToolOp`, which
-//!   forwards a tool op to the host node's agent over the websocket control
-//!   plane. Native code has no control-plane proxy, and the desktop tools
-//!   (`computer.share.capture`, `computer.session`, `computer.geometry`,
-//!   `computer.act`, `computer.clipboard.*`) are implemented by a browser /
-//!   display agent that does not exist natively.
-//! * [`NodeDirectory`] — the reference's `WsControlPlane.getNodeRegistry()`
-//!   lookup of the host node's role / lifecycle / platform / tools.
-//! * [`ShareDirectory`] — the reference's `ScreenShareService.session()` and
-//!   `getSessionsForNode()`. The native `services::screen_share::
-//!   ScreenShareService` can look up a session by id but exposes **no**
-//!   enumeration accessor, so the "this node has no other live share" guard
-//!   cannot be answered from it. See the note on `ShareDirectory`.
-//!
-//! [`UnimplementedTransport`] is the honest default implementation: it denies
-//! every request with [`TRANSPORT_UNIMPLEMENTED`] (and hides every node, which
-//! denies with [`DESKTOP_UNSUPPORTED`]). Nothing here pretends to drive a
-//! screen. Wiring a real transport is a separate, unstarted piece of work.
+//! The composition root supplies the live WebSocket node registry, the
+//! screen-share service and a proxy for the owning user's desktop tool
+//! requests. The share and its unique active entry on the node are checked
+//! together. A lost connection, revoked ownership or missing directory
+//! cannot grant a seat. The explicit empty transport remains available for
+//! clients without a desktop connection and for denial tests.
 //!
 //! # Clock injection
 //!
@@ -115,7 +100,7 @@ pub const INVALID_CLIPBOARD_TEXT: &str = "Invalid clipboard text.";
 pub const TOO_MANY_CANCELLED: &str = "Too many cancelled control requests.";
 /// Returned by `stop_for_node` when another chat owns the node's lease.
 pub const OTHER_CHAT: &str = "The computer is controlled by another chat.";
-/// The honest transport seam: no native screen-control transport exists.
+/// Error for an explicitly unconfigured desktop transport.
 pub const TRANSPORT_UNIMPLEMENTED: &str =
     "Screen-share control transport is not implemented natively.";
 
@@ -268,7 +253,7 @@ pub struct StartGrant {
 }
 
 // ---------------------------------------------------------------------------
-// Injected seams. No native transport exists for any of these.
+// Ports implemented in runtime/channels_mount.rs by the production gateway.
 // ---------------------------------------------------------------------------
 
 /// Forward one desktop tool op to the host node (reference:
@@ -292,27 +277,25 @@ pub trait NodeDirectory: Send + Sync {
     fn node(&self, node_id: &str) -> Option<NodeFacts>;
 }
 
-/// Look up shared screen sessions (reference: `ScreenShareService.session()` and
-/// `ScreenShareService.getSessionsForNode()`).
-///
-/// `sessions_for_node` is a seam rather than a call into the native
-/// `ScreenShareService` because that service keeps its sessions private and
-/// exposes no enumeration accessor, so the reference's "this node must not have
-/// another live share" guard cannot currently be answered from it. An adapter
-/// with access to the store must implement it; returning an empty vector would
-/// silently *widen* authority, so an adapter that cannot answer must instead
-/// fail the request (see [`UnimplementedTransport`]).
+/// Grant control only when the requested share is the unique live entry
+/// on this device. A missing or unreadable list cannot prove exclusivity.
 pub trait ShareDirectory: Send + Sync {
     fn session(&self, share_id: &str) -> Option<ShareView>;
     fn sessions_for_node(&self, node_id: &str) -> Vec<ShareView>;
+    fn sole_session(&self, id: &str) -> Option<ShareView> {
+        let share = self.session(id)?;
+        if share.node_id.is_empty() || share.id != id {
+            return None;
+        }
+        let siblings = self.sessions_for_node(&share.node_id);
+        let [current] = siblings.as_slice() else {
+            return None;
+        };
+        (current.id == id && current.node_id == share.node_id).then_some(share)
+    }
 }
 
-/// The honest default: there is no native screen-control transport.
-///
-/// Every tool op fails with [`TRANSPORT_UNIMPLEMENTED`] and every node lookup
-/// misses, so every grant attempt is denied (`TRANSPORT_UNIMPLEMENTED` for the
-/// first capture, `DESKTOP_UNSUPPORTED` for the node check). No state is ever
-/// granted and no desktop is ever contacted.
+/// Fails closed for callers without a connected host.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UnimplementedTransport;
 
@@ -341,15 +324,7 @@ impl ShareDirectory for UnimplementedTransport {
     }
 
     fn sessions_for_node(&self, _node_id: &str) -> Vec<ShareView> {
-        // An empty answer here would satisfy the "no other live share" guard,
-        // i.e. widen authority, so this adapter denies by reporting a phantom
-        // sibling that belongs to no share. Combined with `session() == None`
-        // the guard is never reached; this keeps the denial honest even if a
-        // future adapter delegates only `session()`.
-        vec![ShareView {
-            id: "<unimplemented>".to_string(),
-            ..ShareView::default()
-        }]
+        Vec::new()
     }
 }
 
@@ -592,19 +567,9 @@ where
     ) -> Result<ShareView, String> {
         let share = self
             .shares
-            .session(share_id)
+            .sole_session(share_id)
             .ok_or_else(|| SHARE_REJECTED.to_string())?;
         let node_id = share.node_id.clone();
-        // `!nodeId || ...every(...)`: an absent node id short-circuits to "only
-        // share" and is then rejected outright by the check below.
-        let only_share = if node_id.is_empty() {
-            true
-        } else {
-            self.shares
-                .sessions_for_node(&node_id)
-                .iter()
-                .all(|other| other.id == share_id)
-        };
         let allowed = share.status == "sharing"
             && !js_truthy(&share.pending_approval)
             && share.chat_id == chat_id
@@ -615,8 +580,7 @@ where
             && share
                 .viewers
                 .iter()
-                .any(|viewer| viewer.as_str() == viewer_id)
-            && only_share;
+                .any(|viewer| viewer.as_str() == viewer_id);
         if !allowed {
             return Err(SHARE_REJECTED.to_string());
         }
@@ -1795,6 +1759,23 @@ mod tests {
                 "case {} must not open a lease",
                 case.name
             );
+        }
+    }
+
+    #[test]
+    fn missing_or_duplicated_live_share_cannot_authorize_control() {
+        for snapshot in [Vec::new(), vec![sharing_share(), sharing_share()]] {
+            let world = new_world();
+            *lock(&world.siblings) = snapshot;
+            let coordinator = new_coordinator(&world);
+            assert_eq!(
+                coordinator
+                    .start(SHARE, CHAT, VIEWER, "request")
+                    .unwrap_err(),
+                SHARE_REJECTED
+            );
+            assert!(world.calls_for("computer.session").is_empty());
+            assert!(world.calls_for("computer.share.capture").is_empty());
         }
     }
 

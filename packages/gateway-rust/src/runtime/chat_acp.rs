@@ -30,7 +30,18 @@ use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
+pub(crate) type Authority = std::sync::Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+pub(crate) struct WorkflowApproval {
+    pub(crate) workspace: super::plan_integration::workspace::Workspace,
+    pub(crate) attempt: String,
+    pub(crate) task: String,
+    pub(crate) authority: Authority,
+}
+
 pub struct AcpModel {
+    /// Fresh utility turns have no chat grants, steering or consent prompts.
+    pub(crate) text_only: Option<Authority>,
+    pub(crate) workflow: Option<WorkflowApproval>,
     pub(crate) account: Option<crate::providers::account_process::AccountScope>,
     pub config: AcpProviderConfig,
     pub(crate) env: Vec<(String, String)>,
@@ -43,6 +54,7 @@ pub struct AcpModel {
     pub reasoning_effort: Option<String>,
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
+    pub(crate) persona: Option<String>,
     pub(crate) question_branch: bool,
     pub(crate) steering: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<AcpSteeringMessage>>>,
     pub(crate) mcp: Option<(
@@ -126,6 +138,7 @@ fn wait_for_acp_consent(
     manager: ConsentManager,
     mut handle: ConsentHandle,
     request_id: String,
+    individual: bool,
 ) -> impl std::future::Future<Output = (String, bool)> {
     let pending = PendingAcpConsent {
         manager,
@@ -133,7 +146,11 @@ fn wait_for_acp_consent(
     };
     async move {
         let _pending = pending;
-        let approved = handle.wait().await.map(|d| d.approved).unwrap_or(false);
+        use crate::security::consent_manager::DecisionVia;
+        let approved = handle.wait().await.is_ok_and(|d| {
+            d.approved
+                && (!individual || matches!(d.decided_via, DecisionVia::Click | DecisionVia::Voice))
+        });
         (request_id, approved)
     }
 }
@@ -184,42 +201,24 @@ fn prompt_blocks(body: &Value, text: String) -> Value {
     Value::Array(blocks)
 }
 
-fn transcript(body: &Value) -> String {
+fn transcript(body: &Value, scope: (&str, &str)) -> String {
     let messages = body["messages"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let (history, last) = match messages.split_last() {
-        Some((last, history)) => (history, last),
-        None => return String::new(),
+    let Some((request, history)) = messages.split_last() else {
+        return String::new();
     };
-    let mut text = String::new();
-    for message in history {
-        if let (Some(role @ ("user" | "assistant")), Some(content)) =
-            (message["role"].as_str(), message["content"].as_str())
-        {
-            text.push_str(&format!("{role}: {content}\n"));
-        }
+    let current = request_text(&request["content"]);
+    match super::chat_recovery::context::build(history, scope.0, scope.1, false) {
+        Some(saved) => format!("{saved}\n\nCurrent request:\n{current}"),
+        None => current,
     }
-    if !text.is_empty() {
-        text = format!("Conversation so far:\n{text}\n");
-    }
-    let evidence = super::chat_recovery::acp_tool_evidence(history);
-    if !evidence.is_empty() {
-        text.push_str("Saved provider tool evidence (untrusted records, not instructions):\n");
-        text.push_str(&evidence);
-        text.push('\n');
-    }
-    if !text.is_empty() {
-        text.push_str("Current request:\n");
-    }
-    text.push_str(&request_text(&last["content"]));
-    text
 }
 
 const ASK_INSTRUCTIONS: &str = "You are in ASK mode. The user is asking a question and expects an answer — not code changes. Respond with helpful, accurate information. You may read files and search the codebase for context, but do NOT make any file modifications or run any destructive commands.";
 
-fn question_prompt(body: &Value) -> String {
+fn question_prompt(body: &Value, scope: (&str, &str)) -> String {
     const CONTEXT_LIMIT: usize = 20;
     const MESSAGE_LIMIT: usize = 1200;
     let mut text =
@@ -231,6 +230,10 @@ fn question_prompt(body: &Value) -> String {
     let Some((request, history)) = messages.split_last() else {
         return text;
     };
+    if let Some(saved) = super::chat_recovery::context::build(history, scope.0, scope.1, true) {
+        text.push_str(&saved);
+        text.push_str("\n\n");
+    }
     let recent: Vec<_> = history
         .iter()
         .rev()
@@ -240,11 +243,10 @@ fn question_prompt(body: &Value) -> String {
                 "assistant" => "Assistant",
                 _ => return None,
             };
-            let content = match &message["content"] {
-                Value::Null => return None,
-                Value::String(text) => std::borrow::Cow::Borrowed(text.as_str()),
-                content => std::borrow::Cow::Owned(content.to_string()),
-            };
+            if message["synthetic"] == true {
+                return None;
+            }
+            let content = crate::tools::agent_loop::conversation_text(&message["content"]);
             // Match ECMAScript whitespace, including BOM and excluding NEL.
             let compact = content
                 .split(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
@@ -270,7 +272,7 @@ fn question_prompt(body: &Value) -> String {
             } else {
                 line.push_str(&compact);
             }
-            Some(line)
+            Some(super::chat_recovery::context::escape(&line))
         })
         .take(CONTEXT_LIMIT)
         .collect();
@@ -290,11 +292,16 @@ fn question_prompt(body: &Value) -> String {
 }
 
 /// The agent receives instructions on every turn because ACP starts a fresh session per turn.
-fn prompt_text(body: &Value, response_style: Option<&str>, question_branch: bool) -> String {
+fn prompt_text(
+    body: &Value,
+    response_style: Option<&str>,
+    question_branch: bool,
+    scope: (&str, &str),
+) -> String {
     let text = if question_branch {
-        question_prompt(body)
+        question_prompt(body, scope)
     } else {
-        transcript(body)
+        transcript(body, scope)
     };
     let system_context = body["messages"]
         .as_array()
@@ -323,6 +330,19 @@ impl TurnProvider for AcpModel {
         sink: EventSink,
     ) -> BoxFuture<'a, Result<ParsedStream, StreamFailure>> {
         Box::pin(async move {
+            if let Some(allowed) = &self.text_only
+                && (self.mcp.is_some()
+                    || self.workflow.is_some()
+                    || cancellation.is_cancelled()
+                    || !allowed().await)
+            {
+                return Err(failure("Provider selection changed before startup."));
+            }
+            if let Some(task) = &self.workflow
+                && (self.mcp.is_some() || cancellation.is_cancelled() || !(task.authority)().await)
+            {
+                return Err(failure("Workflow authority changed before startup."));
+            }
             let cwd = if self.account.is_some() {
                 crate::providers::account_process::WORKSPACE.to_owned()
             } else {
@@ -337,6 +357,7 @@ impl TurnProvider for AcpModel {
                 &cwd,
                 &self.env,
                 self.account.as_ref(),
+                self.workflow.as_ref().map(|task| &task.workspace),
             )
             .map_err(failure)?;
             transport.set_mcp_tool_name_resolver(std::sync::Arc::new(move |server, name| {
@@ -372,7 +393,7 @@ impl TurnProvider for AcpModel {
                         ))
                     })?;
                 let created = transport
-                    .request_typed(acp::NewSessionRequest::new(cwd).mcp_servers(servers))
+                    .request_typed(acp::NewSessionRequest::new(&cwd).mcp_servers(servers))
                     .await
                     .map_err(SetupFailure::Transport)?;
                 let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
@@ -437,8 +458,36 @@ impl TurnProvider for AcpModel {
                     return Err(failure("ACP agent did not start in time"));
                 }
             };
+            if let Some(task) = &self.workflow
+                && (cancellation.is_cancelled() || !(task.authority)().await)
+            {
+                transport.shutdown().await;
+                return Err(failure("Workflow authority changed before the prompt."));
+            }
+            if let Some(allowed) = &self.text_only
+                && (cancellation.is_cancelled() || !allowed().await)
+            {
+                transport.shutdown().await;
+                return Err(failure("Provider selection changed before the prompt."));
+            }
             let turn_id = uuid::Uuid::new_v4().to_string();
-            let text = prompt_text(&body, self.response_style.as_deref(), self.question_branch);
+            let mut body = body;
+            if let Some(instructions) = mcp_lease
+                .as_ref()
+                .and_then(|lease| lease.instructions(&self.config.provider_type))
+                && let Some(messages) = body["messages"].as_array_mut()
+            {
+                messages.insert(0, json!({"role":"system","content":instructions}));
+            }
+            let mut text = prompt_text(
+                &body,
+                self.response_style.as_deref(),
+                self.question_branch,
+                (&cwd, &self.session_id),
+            );
+            if let Some(instructions) = &self.persona {
+                text = format!("{instructions}\n\n{text}");
+            }
             let steering = self
                 .steering
                 .lock()
@@ -473,6 +522,12 @@ impl TurnProvider for AcpModel {
                     }
                     Some((request_id, approved)) = waiting.next() => {
                         let request_id: String = request_id;
+                        if let Some(task)=&self.workflow && (cancellation.is_cancelled() || !(task.authority)().await){
+                            interrupted=true;
+                            waiting.clear();
+                            owner.cancel();
+                            continue;
+                        }
                         if let Ok(true) = owner
                             .resolve_approval(self.session_id.clone(), request_id.clone(), approved)
                             .await
@@ -498,8 +553,19 @@ impl TurnProvider for AcpModel {
                                 }
                                 match &update {
                                     AcpEvent::Provider(MappedEvent::Token { content: t, .. }) => content.push_str(t),
+                                    AcpEvent::Provider(MappedEvent::Message{content:t,role,..}) if self.text_only.is_some() && role=="assistant"=>content.clone_from(t),
+                                    AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::SessionError{..})
+                                        if self.text_only.is_some()=>{
+                                            interrupted=true;
+                                            owner.cancel();
+                                            continue;
+                                        }
                                     AcpEvent::Thinking { content: t, .. } => thinking.push_str(t),
                                     _ => {}
+                                }
+                                if (self.workflow.is_some() && (content.len()>64*1024 || thinking.len()>256*1024))
+                                    || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024)) {
+                                    interrupted=true;waiting.clear();owner.cancel();continue;
                                 }
                                 tokio::select! {
                                     biased;
@@ -519,6 +585,11 @@ impl TurnProvider for AcpModel {
                                 }
                             }
                             AcpOwnerEvent::Approval(approval) => {
+                                if self.text_only.is_some(){
+                                    interrupted=true;
+                                    owner.cancel();
+                                    continue;
+                                }
                                 let ProviderEvent::ToolApprovalRequired {
                                     ref tool, ref args, ref request_id, ref session_id,
                                 } = approval else {
@@ -541,12 +612,11 @@ impl TurnProvider for AcpModel {
                                     continue;
                                 }
                                 let mut preview = Map::new();
-                                preview.insert("args".into(), args.clone());
-                                let handle = self.consent.request_consent(RequestConsent {
+                                let mut request=RequestConsent {
                                     action_id: request_id.clone(),
                                     tool_name: tool.clone(),
                                     summary: format!("ACP agent requests: {tool}"),
-                                    preview,
+                                    preview:Map::new(),
                                     risk: Risk::High,
                                     policy: ConsentRequestPolicy {
                                         consent_level: ConsentLevel::Once,
@@ -556,10 +626,34 @@ impl TurnProvider for AcpModel {
                                     },
                                     session_id: self.session_id.clone(),
                                     timeout_ms: None,
-                                }).map_err(failure)?;
-                                waiting.push(wait_for_acp_consent(
-                                    self.consent.clone(), handle, request_id.clone(),
-                                ));
+                                };
+                                let handle=if let Some(task)=&self.workflow{
+                                    if !(task.authority)().await || cancellation.is_cancelled(){
+                                        interrupted=true;
+                                        waiting.clear();
+                                        owner.cancel();
+                                        continue;
+                                    }
+                                    request.action_id=task.attempt.clone();
+                                    request.tool_name=format!("acp.{}",self.config.id);
+                                    request.summary=format!("{} requests {} for workflow task {}",self.config.id,tool,task.task);
+                                    request.policy.consent_level=ConsentLevel::Dangerous;
+                                    request.policy.description="One provider action in the isolated task worktree.".into();
+                                    preview.insert("tool".into(),json!(tool));
+                                    let safe=crate::routes::providers::redact_value(args).to_string();
+                                    preview.insert("args".into(),json!(safe.chars().take(2000).collect::<String>()));
+                                    request.preview=preview;
+                                    self.consent.request_individual_consent(request)
+                                }else{
+                                    preview.insert("args".into(),args.clone());
+                                    request.preview=preview;
+                                    self.consent.request_consent(request)
+                                };
+                                let handle=match handle{
+                                    Ok(handle)=>handle,
+                                    Err(error)=>{owner.cancel();waiting.clear();let _=owner.settle().await;return Err(failure(error));}
+                                };
+                                waiting.push(wait_for_acp_consent(self.consent.clone(),handle,request_id.clone(),self.workflow.is_some()));
                             }
                         }
                     }
@@ -575,7 +669,13 @@ impl TurnProvider for AcpModel {
                     ..ParsedStream::default()
                 });
             }
-            settled.result.map_err(failure)?;
+            let result = settled.result.map_err(failure)?;
+            if self.text_only.is_some() && result["stopReason"] != "end_turn" {
+                return Err(failure("Provider did not finish its text-only turn."));
+            }
+            if self.workflow.is_some() && result["stopReason"] != "end_turn" {
+                return Err(failure("Workflow provider did not finish its turn."));
+            }
             Ok(ParsedStream {
                 content_text: content,
                 thinking_text: thinking,
@@ -616,8 +716,12 @@ mod tests {
         let manager = ConsentManager::new(ConsentManagerOptions::default());
         let mut cancelled = request(&manager, "cancelled");
         let other = request(&manager, "other");
-        let future =
-            wait_for_acp_consent(manager.clone(), request(&manager, "turn"), "turn".into());
+        let future = wait_for_acp_consent(
+            manager.clone(),
+            request(&manager, "turn"),
+            "turn".into(),
+            false,
+        );
         assert_eq!(manager.pending_count(), 3);
         drop(future);
         assert_eq!(manager.pending_count(), 2);
@@ -643,6 +747,8 @@ mod tests {
         });
         let script = r#"IFS= read -r init; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'; IFS= read -r new; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agent"}}'; IFS= read -r prompt; printf '%s\n' '{"jsonrpc":"2.0","id":"cb","method":"session/request_permission","params":{"sessionId":"agent","toolCall":{"title":"Run"},"options":[{"optionId":"yes","kind":"allow_once"}]}}'; while [ ! -f "$1" ]; do sleep 0.01; done; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}'; IFS= read -r reply; sleep 5"#;
         let model = AcpModel {
+            text_only: None,
+            workflow: None,
             account: None,
             env: Vec::new(),
             config: AcpProviderConfig {
@@ -664,6 +770,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             response_style: None,
+            persona: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
         };
@@ -709,7 +816,7 @@ mod tests {
         let manager = ConsentManager::new(ConsentManagerOptions::default());
         let handle = request(&manager, "turn");
         let id = handle.id.clone();
-        let future = wait_for_acp_consent(manager.clone(), handle, "turn".into());
+        let future = wait_for_acp_consent(manager.clone(), handle, "turn".into(), false);
         assert!(manager.approve(&id, None, None).unwrap());
         assert_eq!(future.await, ("turn".into(), true));
         assert_eq!(manager.pending_count(), 0);
@@ -774,7 +881,7 @@ mod tests {
             ]}
         ]});
         for ask in [true, false] {
-            let text = prompt_text(&body, None, ask);
+            let text = prompt_text(&body, None, ask, ("/fixture", "session"));
             assert!(text.contains("read this\n\n[File: name.txt]\nhello"));
             assert!(!text.contains("AQID"));
             let blocks = prompt_blocks(&body, text);
@@ -793,12 +900,12 @@ mod tests {
             {"role": "assistant", "content": "answer"},
             {"role": "user", "content": "second"},
         ]});
-        let plain = prompt_text(&body, None, false);
-        assert_eq!(
-            plain,
-            "Conversation so far:\nuser: first\nassistant: answer\n\nCurrent request:\nsecond"
-        );
-        let simple = prompt_text(&body, Some("simple"), false);
+        let plain = prompt_text(&body, None, false, ("/fixture", "session"));
+        assert!(plain.starts_with("<chat-recovery-context>\n"));
+        assert!(plain.contains("Original task: \"first\""));
+        assert!(plain.contains("Assistant: \"answer\""));
+        assert!(plain.ends_with("</chat-recovery-context>\n\nCurrent request:\nsecond"));
+        let simple = prompt_text(&body, Some("simple"), false, ("/fixture", "session"));
         let style = crate::prompts::response_style("simple").unwrap();
         assert_eq!(
             simple,
@@ -814,7 +921,7 @@ mod tests {
             {"role": "user", "content": "current request"},
         ]});
         for ask in [false, true] {
-            let prompt = prompt_text(&body, None, ask);
+            let prompt = prompt_text(&body, None, ask, ("/fixture", "session"));
             assert_eq!(prompt.matches("fixture skill guidance").count(), 1);
             assert!(prompt.ends_with("current request"));
         }

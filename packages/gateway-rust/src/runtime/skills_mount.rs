@@ -243,18 +243,30 @@ fn profile_allows_skill(profile: Option<&PersonaAgentProfile>, id: &str) -> bool
     })
 }
 
+fn turn_profile(
+    db: &rusqlite::Connection,
+    owner: &str,
+    persona: Option<&str>,
+) -> Result<Option<PersonaAgentProfile>, crate::routes::auth::Error> {
+    let Some(id) = persona else { return Ok(None) };
+    let profile = super::team_chat_mount::with_service(db, |s| s.profile_by_id(owner, id))?
+        .filter(|p| !p.paused)
+        .ok_or("Selected agent unavailable")?;
+    Ok(Some(profile))
+}
+
 impl TurnSkills {
     pub(crate) async fn load(
         &self,
         auth: &AuthState,
         owner: &str,
-        session: &str,
+        persona: Option<&str>,
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
         tokio::select! { biased;
             _ = cancellation.wait_cancelled() => None,
-            block = self.load_for_session(auth, owner, session, message, cancellation) => block,
+            block = self.load_for_session(auth, owner, persona, message, cancellation) => block,
         }
     }
 
@@ -262,18 +274,21 @@ impl TurnSkills {
         &self,
         auth: &AuthState,
         owner: &str,
-        session: &str,
+        persona: Option<&str>,
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
         let owner = owner.to_owned();
-        let session = session.to_owned();
-        let lookup = (owner.clone(), session.clone());
+        // The new agent is not persisted until the first event commits.
+        // Use the choice resolved for this turn at both checks, never the
+        // session's previous agent, including when switching or detaching.
+        let persona = persona.map(str::to_owned);
+        let lookup = (owner.clone(), persona.clone());
         let (settings, profile) = auth
             .with_database(move |db| {
-                let (owner, session) = lookup;
+                let (owner, persona) = lookup;
                 let settings = UserService::new(db).get_settings(&owner)?;
-                let profile = super::team_chat_mount::profile_for_session(db, &owner, &session);
+                let profile = turn_profile(db, &owner, persona.as_deref())?;
                 Ok((settings, profile))
             })
             .await
@@ -339,11 +354,7 @@ impl TurnSkills {
         // Ranking can wait on a remote model. Recheck the persona and enabled
         // registry before reading any selected instruction files.
         let profile = auth
-            .with_database(move |db| {
-                Ok(super::team_chat_mount::profile_for_session(
-                    db, &owner, &session,
-                ))
-            })
+            .with_database(move |db| turn_profile(db, &owner, persona.as_deref()))
             .await
             .ok()?;
         let live = self.live.clone();

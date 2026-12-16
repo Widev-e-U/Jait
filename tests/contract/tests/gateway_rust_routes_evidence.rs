@@ -3408,8 +3408,8 @@ mod chat {
     async fn unsupported_options_are_named_even_when_null() {
         let server = api().await;
         for (option, value) in [
-            ("attachments", json!([])),
-            ("personaAgentId", json!(null)),
+            ("_queuedMessageId", json!(null)),
+            ("_recoveryAttempts", json!(0)),
             ("_queuedDrain", json!(false)),
         ] {
             let (status, body) = server
@@ -3436,6 +3436,7 @@ mod chat {
             json!({"sessionId": 1, "content": "hi"}),
             json!({"sessionId": "sess-1"}),
             json!({"sessionId": "sess-1", "content": "hi", "unknownField": true}),
+            json!({"sessionId": "sess-1", "content": "hi", "attachments": [{"name": "bad", "data": "!!"}]}),
             json!({"sessionId": "sess-1", "content": "   \n\t "}),
             json!({"sessionId": "", "content": "hi"}),
         ] {
@@ -3483,15 +3484,14 @@ mod chat {
     #[tokio::test]
     async fn an_owned_session_without_a_provider_is_configuration_unavailable() {
         let server = api().await;
-        let (status, body) = server
-            .with(
-                "POST",
-                "/api/chat",
-                json!({"sessionId": "sess-1", "content": "hi"}),
-            )
-            .await;
-        assert_eq!(status, 503, "{body}");
-        assert_eq!(body, json!({"error": "CHAT_CONFIGURATION_UNAVAILABLE"}));
+        for request in [
+            json!({"sessionId": "sess-1", "content": "hi"}),
+            json!({"sessionId": "sess-1", "content": "hi", "attachments": []}),
+        ] {
+            let (status, body) = server.with("POST", "/api/chat", request).await;
+            assert_eq!(status, 503, "{body}");
+            assert_eq!(body, json!({"error": "CHAT_CONFIGURATION_UNAVAILABLE"}));
+        }
         server.stop().await;
     }
 

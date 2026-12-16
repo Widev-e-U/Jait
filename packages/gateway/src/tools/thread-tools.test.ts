@@ -28,7 +28,7 @@ class MockThreadProvider implements CliProviderAdapter {
     return;
   });
   readonly hasSession = vi.fn((_sessionId: string): boolean => true);
-  readonly listModels = vi.fn(async () => []);
+  readonly listModels = vi.fn(async (): Promise<Array<{ id: string; name: string }>> => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
     this.info = {
@@ -1831,6 +1831,33 @@ describe("thread.control tool", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("routes Auto thread tasks independently and respects pinned choices", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const { userService, sessionState, context } = createSelectedProviderContext(db, "codex");
+      sessionState.set(context.sessionId, { "chat.provider": "auto" });
+      userService.updateSettings(context.userId, { apiKeys: { JEV_API_KEY: "thread-routing" } });
+      const providerRegistry = new ProviderRegistry();
+      const provider = new MockThreadProvider("codex");
+      provider.listModels.mockResolvedValue([{ id: "small", name: "Small" }, { id: "large", name: "Large" }]);
+      providerRegistry.register(provider);
+      const threadService = new ThreadService(db);
+      const tool = createThreadControlTool({ threadService, providerRegistry, userService,
+        sessionState, config: {} as import("../config.js").AppConfig });
+      vi.stubGlobal("fetch", vi.fn(async (_url, init) => Response.json({ model: "router", answers: {
+        route: { type: "choice", choice: JSON.parse(init.body).state === "review" ? "m1" : "m0" },
+      } })));
+      const result = await tool.execute({ action: "create_many", threads: [
+        { title: "A", prompt: "review" }, { title: "B", prompt: "format" },
+        { title: "C", prompt: "format", providerId: "codex", model: "pinned" },
+      ] }, context);
+      expect(result.ok).toBe(true);
+      expect(Object.fromEntries(threadService.list(context.userId).map(t => [t.title, t.model])))
+        .toEqual({ A: "large", B: "small", C: "pinned" });
+    } finally { vi.unstubAllGlobals(); sqlite.close(); }
   });
 
   it("refuses create_many when the caller passes no provider or no model", async () => {

@@ -14,6 +14,7 @@ pub mod meeting_jobs;
 pub mod meeting_notes;
 pub mod meeting_recordings;
 pub mod meeting_worker;
+mod plan_file_checks;
 pub mod plan_runs;
 pub(crate) mod plan_templates;
 pub mod plan_worker;
@@ -71,6 +72,7 @@ pub mod floorplan;
 pub mod provider_reset_windows;
 
 pub mod calendar;
+mod provider_http;
 
 pub mod project_transfer;
 

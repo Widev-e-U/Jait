@@ -324,4 +324,28 @@ describe("project.message tool", () => {
       sqlite.close();
     }
   });
+
+  it("rejects missing users and private projects owned by someone else before creating a chat", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    try {
+      migrateDatabase(sqlite);
+      const projectService = new ProjectService(db);
+      const sessionService = new SessionService(db);
+      const project = projectService.create({ userId: "owner", title: "Private", rootPath: "/tmp/private", nodeId: "gateway" });
+      const create = vi.spyOn(sessionService, "create");
+      const tool = createProjectMessageTool({
+        projectService, sessionService, threadService: new ThreadService(db), providerRegistry: new ProviderRegistry(),
+      });
+      const input = { projectId: project.id, message: "hello" };
+      await expect(tool.execute(input, makeContext("   "))).resolves.toMatchObject({
+        ok: false, message: "project.message requires a user context (userId).",
+      });
+      await expect(tool.execute(input, makeContext("other"))).resolves.toMatchObject({
+        ok: false, message: `Project ${project.id} not found.`,
+      });
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

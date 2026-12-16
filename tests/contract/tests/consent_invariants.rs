@@ -122,6 +122,7 @@ fn mutation_root(directory: &Path, source: &str) -> PathBuf {
     let mut executor = source.to_owned();
     for module in [
         "./tool-permissions",
+        "./agent-outgoing",
         "../tools/channel-tools",
         "../tools/settings-tools",
     ] {

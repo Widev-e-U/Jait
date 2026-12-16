@@ -17,7 +17,7 @@ import { boundText, redactSecrets } from "./orchestration/agent-report.js";
 import { DecisionError, evaluateDecision, SYSTEM_ONE_COOLDOWN_MS, systemOneEnabled } from "./system-one.js";
 import { teamGoalMilestones, THREAD_BRIEFING_MESSAGE_PREFIX, type TeamChatService } from "./team-chat.js";
 import { PERSONA_SELF_CHECK_SCOPE } from "./team-handoff-authority.js";
-import type { ThreadService } from "./threads.js";
+import { PERSONA_SELF_CHECK_RECOVERY, type ThreadService } from "./threads.js";
 import type { UserService } from "./users.js";
 
 const INTERVAL_MS = 30 * 60_000;
@@ -35,6 +35,7 @@ const POLICY = [
   "Choose idle for running or queued work, user-stopped work and other people's assignments.",
   "An old waiting note is not proof of a live run. If your own run failed after that note, choose adjust to verify existing results when safe. Respect stops, permissions and external blockers.",
   "Choose clarify if progress requires a missing decision and no one has asked yet. Choose idle if already waiting for that answer or an unchanged dependency.",
+  "If teamSourceReview is available, follow the profile's adaptive rules. Choose review when those rules call for checking an authorized work source and the evidence does not answer what is actionable there. Missing source data is not evidence that the source has no work.",
   "Do not repeat a failed approach, question or update. Do not invent work. Respect profile time windows and leave scheduled jobs to their own schedule.",
 ].join(" ");
 const WORK_ACTIONS = {
@@ -45,6 +46,7 @@ const WORK_ACTIONS = {
 const CHOICES = {
   idle: "Nothing useful and safe to do or say now.",
   ...WORK_ACTIONS,
+  review: "Privately check an authorized work source specified by the profile's adaptive rules for the active team goal.",
   update: "Check authorized sources for a requested result or alert, a problem requiring user action or a significant change to the user’s plans.",
 };
 
@@ -189,8 +191,21 @@ export class PersonaSelfCheck {
     const busy = Boolean(activeWork.chatBusy || activeWork.thread || activeWork.delivery || activeWork.recovery);
     const room = team.findRoom(userId, agentId);
     const goal = room?.goal;
-    const milestones = room && goal && goal.status !== "completed" ? teamGoalMilestones(goal, room.rootAgentId)
-      .filter(item => item.ownerId === agentId && item.status !== "met").slice(0, 8) : [];
+    const openMilestones = room && goal && goal.status !== "completed" ? teamGoalMilestones(goal, room.rootAgentId)
+      .filter(item => item.status !== "met") : [];
+    const milestones = openMilestones.filter(item => item.ownerId === agentId).slice(0, 8);
+    const adaptiveRules = profile.schedule.kind === "adaptive" ? profile.schedule.rules.slice(0, 2_500) : undefined;
+    const teamSourceReview = goal?.status === "active" && Boolean(adaptiveRules?.trim());
+    const linkedFailure = goal?.status === "active" && milestones.some(item => item.status === "active" && !item.blockedReason)
+      ? recent.find(thread => thread.status === "error" && !thread.selfCheck &&
+          openMilestones.some(item => item.evidence.some(entry => entry.includes(thread.id))) &&
+          !recent.some(newer => newer.status === "interrupted" && !newer.selfCheck && newer.updatedAt > thread.updatedAt))
+      : undefined;
+    const failureKey = linkedFailure && JSON.stringify([linkedFailure.id, linkedFailure.updatedAt]);
+    const recovery = linkedFailure && failureKey && !db.select({ key: sessionState.key }).from(sessionState)
+      .innerJoin(agentThreads, eq(agentThreads.id, sessionState.sessionId))
+      .where(and(ownThreads, eq(sessionState.key, PERSONA_SELF_CHECK_RECOVERY), eq(sessionState.value, failureKey))).get()
+      ? { threadId: linkedFailure.id, key: failureKey } : undefined;
     const history = room ? team.recentAgentMessages(userId, room.id, agentId) : [];
     const addressed = history.filter(message => message.recipientIds.includes(agentId));
     const isSelfCheck = (message: typeof addressed[number]) => message.sender.kind === "system" && message.sender.id === "persona-self-check";
@@ -212,8 +227,9 @@ export class PersonaSelfCheck {
       .from(scheduledJobs).where(and(eq(scheduledJobs.userId, userId), eq(scheduledJobs.enabled, 1), inArray(scheduledJobs.id, jobIds))).limit(8).all() : [];
     const state = JSON.stringify({
       activeWork,
-      profile: { name: profile.name, role: profile.role, instructions: profile.persona.slice(0, 5_000),
-        adaptiveRules: profile.schedule.kind === "adaptive" ? profile.schedule.rules.slice(0, 2_500) : undefined },
+      profile: { name: profile.name, role: profile.role, instructions: profile.persona.slice(0, 5_000), adaptiveRules },
+      teamSourceReview,
+      failedContinuation: recovery?.threadId,
       enabledScheduledJobs: scheduled.map(job => ({ ...job, name: job.name.slice(0, 120), cron: job.cron.slice(0, 100) })),
       teamGoal: goal && { status: goal.status, description: goal.description.slice(0, 900) },
       ownOpenMilestones: milestones.map(item => ({
@@ -248,7 +264,7 @@ export class PersonaSelfCheck {
     // A user interruption by itself is never permission to resume.
     const hasWork = milestones.length > 0 || directRequest ||
       recent.some(thread => !thread.selfCheck && thread.status === "error" && Date.parse(thread.updatedAt) > lastCheck);
-    return { profile, state, revision: row.updatedAt, room, hasWork, directRequest, busy, recentlyDispatched };
+    return { profile, state, revision: row.updatedAt, room, hasWork, directRequest, busy, recentlyDispatched, teamSourceReview, recovery };
   }
 
   private async check(userId: string, agentId: string, signal: AbortSignal, scheduled: boolean): Promise<void> {
@@ -256,7 +272,9 @@ export class PersonaSelfCheck {
     const result = await this.review(userId, agentId, deadline);
     if (!result || signal.aborted) return;
     deadline.throwIfAborted();
-    const { before, choice } = result;
+    const { before } = result;
+    const recovery = !before.directRequest && (result.choice === "idle" || result.choice === "adjust") ? before.recovery : undefined;
+    const choice = recovery ? "adjust" : result.choice;
     this.deps.reportDecision?.(agentId, choice, before.busy);
     if (choice === "idle" || before.busy) return;
     const current = this.snapshot(userId, agentId);
@@ -265,22 +283,31 @@ export class PersonaSelfCheck {
     // timer tick is a new sweep even when its model answered faster than
     // last time. Do not lose that tick to the previous decision's latency.
     if (current.busy || (!scheduled && current.recentlyDispatched)) return;
-    if (choice !== "update" && !current.hasWork) return;
+    if (choice === "review" ? !current.teamSourceReview : choice !== "update" && !current.hasWork) return;
     const { team, threads } = this.deps;
     // A review belongs to the agent. Posting an assignment would notify the
     // room, create a delivery and prompt the agent to post back on completion.
     const profile = current.profile;
-    const room = choice !== "update" && !current.directRequest ? current.room : undefined;
+    const room = choice === "review" || (choice !== "update" && !current.directRequest) ? current.room : undefined;
     const thread = threads.createSelfCheck({ userId, personaAgentId: agentId, title: CHECK_THREAD_TITLE,
       providerId: profile.providerId, model: profile.model ?? undefined, kind: "delivery",
       workingDirectory: team.selfCheckWorkspace(userId, profile, room),
       allowedTools: room ? profile.allowedTools : undefined, skillIds: profile.usesAllSkills ? null : profile.skillIds,
+      recoveryKey: recovery?.key,
     });
-    const task = choice === "update"
-      ? `Check the sources allowed by your profile. ${THREAD_NOTIFICATION_RULE} If an update qualifies, save the details in this thread and send the user one self-contained summary. Otherwise do not call user.notify.`
-      : room
-        ? `${WORK_ACTIONS[choice]} Check progress against your own assigned milestones and prior work. Take only the next authorized step. Use team.chat in room ${room.id} only for a new result, blocker or question that someone needs to act on. ${THREAD_NOTIFICATION_RULE}`
-        : `${WORK_ACTIONS[choice]} Only act on unfinished work already requested by the user. ${THREAD_NOTIFICATION_RULE}`;
+    let task: string;
+    if (choice === "update") {
+      task = `Check the sources allowed by your profile. ${THREAD_NOTIFICATION_RULE} If an update qualifies, save the details in this thread and send the user one self-contained summary. Otherwise do not call user.notify.`;
+    } else {
+      const step = recovery
+        ? `Your continuation ${recovery.threadId} ended in error and is still linked to an open team milestone. Check existing results and running jobs. Verify what was left unfinished and take a safe, already authorized next step if one exists. If recovery needs someone else's action, relay the specific blocker once. Respect stops and do not repeat the failed operation.`
+        : choice === "review"
+          ? "Use the saved adaptive rules to check the specified work source for the active team goal. Verify access, status and ownership before acting. Stop if the source cannot be read or nothing in the current assignment is actionable."
+          : WORK_ACTIONS[choice];
+      task = room
+        ? `${step} Check progress against your own assigned milestones and prior work. Take only the next authorized step. Use team.chat in room ${room.id} only for a new result, blocker or question that someone needs to act on. ${THREAD_NOTIFICATION_RULE}`
+        : `${step} Only act on unfinished work already requested by the user. ${THREAD_NOTIFICATION_RULE}`;
+    }
     try {
       await this.deps.startThread(userId, thread.id, [REVIEW, task,
         "Keep the check private. Never announce the check or post routine status to the team. Stop quietly if there is no actionable step. Never repeat an unanswered question, unchanged blocker or prior update.",

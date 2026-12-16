@@ -356,6 +356,29 @@ describe("saved-agent self-checks", () => {
     expect(team.history(owner, room.id)).toEqual(history);
   });
 
+  it("privately reviews a configured board for an active team without an individually assigned milestone", async () => {
+    const room = ensureTeam();
+    const rules = "Privately check GitHub Project 1 for Ready items in the active sprint.";
+    threads.savePersonaAgent(owner, { ...profile, id: "report", name: "Report", reportsToId: profile.id,
+      schedule: { kind: "adaptive", rules } });
+    const project = new SessionService(database.db).create({ userId: owner, name: "Project", projectPath: "/team-project" });
+    team.bindRoomProject(owner, room.id, project.id);
+    team.setGoal(owner, room.id, "Finish the release", ["Verify the deliverable"], sender);
+    const history = team.history(owner, room.id);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("review"));
+
+    await runner.sweep();
+
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const [, id, prompt, , teamWork] = startThread.mock.calls[0]!;
+    expect(threads.getById(id)).toMatchObject({ personaAgentId: "report", workingDirectory: "/team-project" });
+    expect(teamWork).toBe(true);
+    expect(prompt).toContain(rules);
+    expect(prompt).toContain("Verify access, status and ownership before acting");
+    expect(team.history(owner, room.id)).toEqual(history);
+    expect(team.deliveries(owner, room.id)).toEqual([]);
+  });
+
   it("reviews live progress even when newer finished threads fill the history, without starting a second run", async () => {
     vi.useFakeTimers();
     const params = { userId: owner, personaAgentId: profile.id, providerId: profile.providerId, title: "Verify" };
@@ -395,6 +418,36 @@ describe("saved-agent self-checks", () => {
     expect(state).not.toContain("private payload");
     expect(questions.next?.instructions).toContain("verify existing results");
     expect(startThread.mock.calls[0]?.[2]).toContain("Check existing results");
+    expect(team.deliveries(owner, room.id)).toHaveLength(0);
+  });
+
+  it("checks a failed continuation linked by a dependent teammate once even when the owner chooses idle", async () => {
+    vi.useFakeTimers();
+    const room = ensureTeam();
+    const reviewer = { ...profile, id: "reviewer", name: "Reviewer", reportsToId: profile.id };
+    threads.savePersonaAgent(owner, reviewer);
+    const prior = threads.create({ userId: owner, personaAgentId: profile.id, providerId: profile.providerId, title: "Run the tests" });
+    threads.markError(prior.id, "fetch failed");
+    team.setGoal(owner, room.id, "Check the build", ["Run the tests", "Verify test results"], sender);
+    team.updateMilestone(owner, room.id, { criterion: 0, status: "active", evidence: ["Waiting for test results"] }, sender);
+    team.updateMilestone(owner, room.id, { criterion: 1, ownerId: reviewer.id, status: "pending",
+      evidence: [`Waiting on ${prior.id}`] }, sender);
+    vi.advanceTimersByTime(60 * 60_000);
+    const olderCheck = threads.createSelfCheck({ userId: owner, personaAgentId: profile.id,
+      providerId: profile.providerId, title: "Previous review" });
+    threads.markCompleted(olderCheck.id);
+    vi.mocked(evaluateDecision).mockResolvedValue(decision("idle"));
+
+    await runner.sweep(true);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    await runner.sweep(true);
+
+    expect(startThread).toHaveBeenCalledTimes(1);
+    const [, id, prompt, , teamWork] = startThread.mock.calls[0]!;
+    expect(threads.getById(id)?.personaAgentId).toBe(profile.id);
+    expect(teamWork).toBe(true);
+    expect(prompt).toContain(`Your continuation ${prior.id} ended in error`);
+    expect(prompt).toContain("Respect stops and do not repeat the failed operation");
     expect(team.deliveries(owner, room.id)).toHaveLength(0);
   });
 

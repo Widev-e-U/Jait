@@ -42,7 +42,7 @@ impl Attachment {
         }
         let data = if self.data.starts_with("data:") {
             let (prefix, data) = self.data.split_once(',')?;
-            if !prefix.to_ascii_lowercase().ends_with(";base64") {
+            if prefix.len() > 256 || !prefix.to_ascii_lowercase().ends_with(";base64") {
                 return None;
             }
             data

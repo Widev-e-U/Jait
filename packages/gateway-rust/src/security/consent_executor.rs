@@ -25,10 +25,15 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub fn supports_permanent_tool_approval(tool_name: &str) -> bool {
-    !matches!(
-        tool_name,
-        "settings.update" | "email_send" | "browser.eval" | "browser.profiles" | "browser.click"
-    )
+    !crate::tools::plan::CHANGES.contains(&tool_name)
+        && !matches!(
+            tool_name,
+            "settings.update"
+                | "email_send"
+                | "browser.eval"
+                | "browser.profiles"
+                | "browser.click"
+        )
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -60,6 +65,8 @@ pub enum ExecutionOrigin {
     #[default]
     Agent,
     Mcp,
+    /// Only settings.get/update on an authenticated personal session.
+    McpAccount,
     /// A foreground-only command on a turn-scoped ACP lease.
     AcpTerminal,
     User,
@@ -101,6 +108,23 @@ pub type ToolDelegate = Arc<
         + Send
         + Sync,
 >;
+/// The operator sees the exact destination and settings observed before
+/// prompting. Only this bound effect can consume the individual decision.
+pub(crate) struct ReviewedAction {
+    pub summary: String,
+    pub preview: Map<String, Value>,
+    pub effect: ToolDelegate,
+}
+pub(crate) type ActionReviewer = Arc<
+    dyn for<'a> Fn(
+            &'a str,
+            &'a Value,
+            &'a ToolExecutionContext,
+        ) -> BoxFuture<'a, Result<ReviewedAction, ToolResult>>
+        + Send
+        + Sync,
+>;
+
 /// Only the gateway can bind the reviewed browser action to its effect. No
 /// review, consent decision or browser handle is accepted from tool arguments.
 pub(crate) struct ReviewedClick {
@@ -132,8 +156,11 @@ pub(crate) type BrowserOperation = Arc<
         + Sync,
 >;
 
+pub(crate) use super::agent_outgoing::Actor as AgentActor;
 pub(crate) type AgentScope = Arc<
-    dyn for<'a> Fn(&'a ToolExecutionContext) -> BoxFuture<'a, Result<bool, String>> + Send + Sync,
+    dyn for<'a> Fn(&'a ToolExecutionContext) -> BoxFuture<'a, Result<Option<AgentActor>, String>>
+        + Send
+        + Sync,
 >;
 
 pub type EffectAuthority = Arc<
@@ -187,6 +214,11 @@ pub struct ConsentAwareExecutor {
     authority: Option<EffectAuthority>,
     agent_scope: Option<AgentScope>,
     external_tools: HashSet<String>,
+    mcp_reviewer: Option<ActionReviewer>,
+    chat_reviewer: Option<ActionReviewer>,
+    personal_reviewer: Option<ActionReviewer>,
+    web_reviewer: Option<ActionReviewer>,
+    device_reviewer: Option<ActionReviewer>,
     click_reviewer: Option<ClickReviewer>,
     #[cfg(unix)]
     browser_operation: Option<BrowserOperation>,
@@ -216,6 +248,11 @@ impl ConsentAwareExecutor {
             authority: None,
             agent_scope: None,
             external_tools: HashSet::new(),
+            mcp_reviewer: None,
+            chat_reviewer: None,
+            personal_reviewer: None,
+            web_reviewer: None,
+            device_reviewer: None,
             click_reviewer: None,
             #[cfg(unix)]
             browser_operation: None,
@@ -283,22 +320,52 @@ impl ConsentAwareExecutor {
         self.agent_scope = Some(scope);
     }
 
+    pub(crate) fn with_device_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.device_reviewer = reviewer;
+        self
+    }
+
+    pub(crate) fn with_web_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.web_reviewer = reviewer;
+        self
+    }
+
+    pub(crate) fn with_personal_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.personal_reviewer = reviewer;
+        self
+    }
+
+    pub(crate) fn with_chat_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.chat_reviewer = reviewer;
+        self
+    }
+
+    pub(crate) fn with_mcp_reviewer(mut self, reviewer: Option<ActionReviewer>) -> Self {
+        self.mcp_reviewer = reviewer;
+        self
+    }
+
     pub(crate) fn with_external_tools(mut self, names: HashSet<String>) -> Self {
         self.external_tools = names;
         self
     }
 
-    async fn agent_initiated(&self, context: &ToolExecutionContext) -> Result<bool, String> {
+    async fn agent_actor(
+        &self,
+        context: &ToolExecutionContext,
+    ) -> Result<Option<AgentActor>, String> {
+        let actor = match &self.agent_scope {
+            Some(lookup) => lookup(context).await?,
+            None => None,
+        };
+        // An unknown delegated actor still requires a new individual decision.
         if self.supervised_team_handoff
             || self.consent_session_id.is_some()
             || context.origin == ExecutionOrigin::Workflow
         {
-            return Ok(true);
+            return Ok(Some(actor.unwrap_or_default()));
         }
-        match &self.agent_scope {
-            Some(lookup) => lookup(context).await,
-            None => Ok(false),
-        }
+        Ok(actor)
     }
 
     pub fn set_effect_authority(&mut self, authority: EffectAuthority) {
@@ -414,6 +481,136 @@ impl ConsentAwareExecutor {
                 "Tool arguments must be an object",
             ));
         }
+        let targeted =
+            crate::tools::remote_executor::supports_target(name) || name == "file.write_secret";
+        if targeted
+            && input.get("nodeId").is_some_and(|node| {
+                !node.is_null()
+                    && node
+                        .as_str()
+                        .is_none_or(|id| id.trim().is_empty() || id.chars().any(char::is_control))
+            })
+        {
+            return Ok(ToolResult::message(false, "Invalid device target."));
+        }
+        let device_request = targeted
+            && input["nodeId"].as_str().is_some_and(|id| {
+                !matches!(
+                    id.trim().to_ascii_lowercase().as_str(),
+                    "gateway" | "local" | "this"
+                )
+            });
+        if device_request
+            && (self.device_reviewer.is_none()
+                || self.authority.is_none()
+                || !self.options.permissions.contains_key(name)
+                || !crate::tools::remote_executor::supports_target(name)
+                || crate::tools::remote_executor::disabled(name, &self.disabled_tools)
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
+                )
+                || context.session_id.starts_with("channel:"))
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Device access requires a permitted tool in an interactive chat.",
+            ));
+        }
+        let account_update = name == "settings.update";
+        if context.origin == ExecutionOrigin::McpAccount
+            && !account_update
+            && name != "settings.get"
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Settings access cannot authorize other tools.",
+            ));
+        }
+        let plan_change = crate::tools::plan::CHANGES.contains(&name);
+        let plan_tool = plan_change || crate::tools::plan::READS.contains(&name);
+        let mail_change =
+            self.personal_reviewer.is_some() && crate::tools::email_tools::is_change(name);
+        let mail_tool = mail_change || crate::tools::email_tools::is_read(name);
+        if (account_update || name == "settings.get" || plan_tool || mail_tool)
+            && (self.personal_reviewer.is_none()
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || !(matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User
+                ) || (!plan_tool
+                    && !mail_tool
+                    && context.origin == ExecutionOrigin::McpAccount))
+                || context.session_id.starts_with("channel:"))
+        {
+            return Ok(ToolResult::message(
+                false,
+                if mail_tool {
+                    "Mail tools require an interactive personal chat."
+                } else if plan_tool {
+                    "Plan tools require an interactive personal chat."
+                } else {
+                    "Settings require an interactive personal chat."
+                },
+            ));
+        }
+        let chat_action = matches!(name, "chat.control" | "project.chat.create");
+        if chat_action
+            && (self.chat_reviewer.is_none()
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User
+                )
+                || context.session_id.starts_with("channel:"))
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Chat control requires an interactive local chat.",
+            ));
+        }
+        let write_secret = name == "file.write_secret";
+        if write_secret
+            && (!self.options.permissions.contains_key(name)
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::User | ExecutionOrigin::Agent
+                )
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || context.session_id.starts_with("channel:"))
+        {
+            return Ok(ToolResult::message(
+                false,
+                "Private writes require an interactive local Linux chat.",
+            ));
+        }
+        let manage_mcp = matches!(name, "mcp.review_tools" | "mcp.add_server");
+        if manage_mcp {
+            if self.mcp_reviewer.is_none()
+                || self.supervised_team_handoff
+                || self.consent_session_id.is_some()
+                || !matches!(
+                    context.origin,
+                    ExecutionOrigin::Agent | ExecutionOrigin::User
+                )
+                || context.session_id.starts_with("channel:")
+            {
+                return Ok(ToolResult::message(
+                    false,
+                    "MCP settings require an interactive owner session.",
+                ));
+            }
+        } else if name.starts_with("mcp.") && !self.external_tools.contains(name) {
+            return Ok(ToolResult::message(
+                false,
+                "The MCP tool is unavailable or requires review.",
+            ));
+        }
         let permit = self
             .permits
             .clone()
@@ -525,32 +722,87 @@ impl ConsentAwareExecutor {
                 "Send this screenshot of the current shared preview to the configured System One model",
             );
         }
-        // A chat grant never authorizes outgoing work. Bind a separate grant to
-        // the executing session and exact arguments, without storing the payload.
-        let outgoing =
-            super::agent_outgoing::outgoing(name, input, self.external_tools.contains(name))
-                && self.agent_initiated(context).await?;
-        let outgoing_key = (outgoing
-            && irreversible.is_none()
-            && !open_url
-            && !self.supervised_team_handoff
-            && !context.user_id.is_empty()
-            && !context.session_id.is_empty()
-            && !context.session_id.starts_with("channel:")
-            && matches!(
-                context.origin,
-                ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
-            )
-            && !matches!(name, "settings.update" | "browser.eval"))
-        .then(|| {
-            use sha2::{Digest, Sha256};
-            let payload = json!([context.session_id, context.project_root, name, input]);
-            format!("outgoing:{name}:{:x}", Sha256::digest(payload.to_string()))
+        if manage_mcp {
+            irreversible = Some(if name == "mcp.review_tools" {
+                "Make these names, descriptions and schemas available to agents."
+            } else {
+                "Save this server configuration and connect at startup."
+            });
+        }
+        if mail_change {
+            irreversible = Some("Approve only this mailbox action.");
+        }
+        if plan_change {
+            irreversible = Some("Changing a plan, run or checkout requires a separate decision.");
+        }
+        if account_update {
+            irreversible =
+                Some("This changes saved account settings and requires a separate decision.");
+        }
+        if chat_action {
+            irreversible =
+                Some("This action accesses another chat and requires a separate decision.");
+        }
+        if write_secret {
+            irreversible = Some(
+                "The API key will be stored as plaintext in a private file. A separate private prompt will ask for the key.",
+            );
+        }
+        if device_request {
+            irreversible.get_or_insert("Approve this action on the selected device only.");
+        }
+        let outgoing_candidate =
+            super::agent_outgoing::outgoing(name, input, self.external_tools.contains(name));
+        let actor = if outgoing_candidate {
+            self.agent_actor(context).await?
+        } else {
+            None
+        };
+        let outgoing = actor.is_some();
+        let external_mcp = name.starts_with("mcp.") && self.external_tools.contains(name);
+        if external_mcp {
+            irreversible
+                .get_or_insert("The request will be sent to a configured external MCP server.");
+        }
+        let outgoing_key = actor.as_ref().and_then(|actor| {
+            if irreversible.is_some()
+                || open_url
+                || self.supervised_team_handoff
+                || !permission.known_tool
+                || self.consent_session_id.is_some()
+            {
+                return None;
+            }
+            actor.approval_key(context, name, input)
         });
         if outgoing {
             irreversible.get_or_insert("An agent is sending data or changing an external service.");
         }
-        let individual = outgoing
+        let workflow_change = context.origin == ExecutionOrigin::Workflow
+            && matches!(name, "file.write" | "file.patch" | "terminal.run");
+        let web_request = self.web_reviewer.is_some() && matches!(name, "web.fetch" | "web.search");
+        let graph_write = matches!(name, "codegraph.index" | "codegraph.prepare_graphrag");
+        if web_request {
+            irreversible = Some("This sends a request to an external service.");
+        }
+        if graph_write {
+            irreversible = Some("Build or export graph data for this project.");
+        }
+        if workflow_change {
+            irreversible.get_or_insert("Approve this workflow action only.");
+        }
+        let individual = device_request
+            || outgoing
+            || web_request
+            || graph_write
+            || workflow_change
+            || account_update
+            || plan_change
+            || mail_change
+            || chat_action
+            || write_secret
+            || manage_mcp
+            || external_mcp
             || context.origin == ExecutionOrigin::AcpTerminal
             || profile_change
             || click
@@ -586,6 +838,11 @@ impl ConsentAwareExecutor {
                     .as_deref()
                     .is_some_and(|user_id| self.consent.has_tool_approval(user_id, name));
         if options.dry_run {
+            let input = if name == "mcp.add_server" || write_secret || account_update {
+                Value::Object(preview.clone())
+            } else {
+                input.clone()
+            };
             return Ok(ToolResult {
                 ok: true,
                 message: "Dry-run: showing plan without executing".into(),
@@ -620,6 +877,12 @@ impl ConsentAwareExecutor {
                 .consent
                 .is_approve_all_enabled_for_session(&consent_session_id);
         if has_saved_approval {
+            if outgoing_candidate && self.agent_actor(context).await? != actor {
+                return Ok(ToolResult::message(
+                    false,
+                    "The agent changed before execution.",
+                ));
+            }
             return self
                 .run_tool(name, input, context, Arc::new(permit), delegate)
                 .await;
@@ -685,13 +948,55 @@ impl ConsentAwareExecutor {
         } else {
             None
         };
-        let (summary, preview, delegate) = match &reviewed {
-            Some(review) => (
+        let bound = if device_request
+            || manage_mcp
+            || chat_action
+            || account_update
+            || plan_change
+            || mail_change
+            || web_request
+        {
+            if let Some(authority) = &self.authority
+                && let Err(reason) = authority(context).await
+            {
+                return Ok(ToolResult::message(false, reason));
+            }
+            let Some(reviewer) = (if device_request {
+                &self.device_reviewer
+            } else if web_request {
+                &self.web_reviewer
+            } else if account_update || plan_change || mail_change {
+                &self.personal_reviewer
+            } else if chat_action {
+                &self.chat_reviewer
+            } else {
+                &self.mcp_reviewer
+            }) else {
+                return Ok(ToolResult::message(false, "Action review unavailable."));
+            };
+            let review = tokio::select! {biased;
+                ()=context.cancellation.wait_cancelled()=>return Ok(cancelled()),
+                result=reviewer(name,input,context)=>result,
+            };
+            match review {
+                Ok(review) => Some(review),
+                Err(response) => return Ok(response),
+            }
+        } else {
+            None
+        };
+        let (summary, preview, delegate) = match (&reviewed, &bound) {
+            (Some(review), _) => (
                 review.summary.clone(),
                 review.preview.clone(),
                 &review.effect,
             ),
-            None => (summary, preview, delegate),
+            (_, Some(review)) => (
+                review.summary.clone(),
+                review.preview.clone(),
+                &review.effect,
+            ),
+            _ => (summary, preview, delegate),
         };
         let request = RequestConsent {
             action_id: context.action_id.clone(),
@@ -766,6 +1071,12 @@ impl ConsentAwareExecutor {
                 },
                 data: Some(json!({"consentRejected":true,"decidedVia":decision.decided_via})),
             });
+        }
+        if outgoing_candidate && self.agent_actor(context).await? != actor {
+            return Ok(ToolResult::message(
+                false,
+                "The agent changed during approval.",
+            ));
         }
         let permit = pending.permit.take().expect("consent admission permit");
         let result = self
@@ -979,6 +1290,22 @@ fn fields(input: &Value, keys: &[&str]) -> Map<String, Value> {
 }
 fn preview(name: &str, input: &Value) -> Map<String, Value> {
     match name {
+        "settings.update" => Map::from_iter([(
+            "fields".into(),
+            json!(input.as_object().map(|o| o.keys().collect::<Vec<_>>())),
+        )]),
+        "mcp.add_server" => fields(input, &["name", "transport"]),
+        "file.write_secret" => fields(
+            input,
+            &[
+                "path",
+                "jsonPointer",
+                "marker",
+                "mcpServerId",
+                "mcpHeader",
+                "vaultKey",
+            ],
+        ),
         "browser.profiles" => fields(input, &["action", "name", "id", "target"]),
         "terminal.run" | "execute" | "jait.terminal" => fields(input, &["command", "timeout"]),
         "file.write" => {
@@ -1230,7 +1557,14 @@ mod tests {
             }),
         )
         .with_external_tools(HashSet::from(["extension.call".into()]));
-        executor.set_agent_scope(Arc::new(|_| Box::pin(async { Ok(true) })));
+        executor.set_agent_scope(Arc::new(|_| {
+            Box::pin(async {
+                Ok(Some(AgentActor {
+                    persona: Some("agent".into()),
+                    thread: None,
+                }))
+            })
+        }));
         let mut context = ToolExecutionContext {
             user_id: "owner".into(),
             session_id: "session".into(),

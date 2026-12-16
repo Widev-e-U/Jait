@@ -1,3 +1,4 @@
+import { routeAuto } from "../services/auto-provider.js";
 import { agentHaltedBody } from "../services/agent-control.js";
 import { existsSync } from "node:fs";
 import type { WsEventType } from "@jait/shared";
@@ -317,6 +318,17 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
       userService: deps.userService,
       sessionState: deps.sessionState,
     });
+
+  async function autoThread(context: ToolContext, task: string, provider?: string, model?: string, sessionId?: string) {
+    if ((provider && provider !== "auto") || model?.trim() || !context.userId || !deps.config) return;
+    if (sessionId && sessionId !== context.sessionId) return;
+    if (recordedSessionSelection(context).providerId !== "auto") return;
+    const settings = deps.userService?.getSettings(context.userId);
+    return routeAuto({ config: deps.config, registry: deps.providerRegistry, userId: context.userId,
+      task, apiKeys: settings?.apiKeys ?? context.apiKeys ?? {}, signal: context.signal,
+      threadBackend: settings?.jaitBackend ?? "openai",
+      nativeOnly: Boolean(context.executionNodeId && context.executionNodeId !== "gateway") });
+  }
 
   // A thread's provider comes only from an explicit request or from the
   // selection already recorded on this chat — never from the surrounding
@@ -1036,7 +1048,8 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               return { ok: false, message: "create requires non-empty `prompt`." };
             }
             const targetSessionId = typeof input.sessionId === "string" ? input.sessionId : undefined;
-            const resolvedProvider = resolveProviderId(context, input.providerId, targetSessionId);
+            const automatic = await autoThread(context, prompt, input.providerId, input.model, targetSessionId);
+            const resolvedProvider = resolveProviderId(context, automatic?.providerId ?? input.providerId, targetSessionId);
             if (!resolvedProvider.providerId) {
               return { ok: false, message: resolvedProvider.error ?? "Unable to resolve a provider for this thread." };
             }
@@ -1046,7 +1059,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             }
             const selectedDefaults = resolveSelectedThreadDefaults(context);
             const requestedModel = typeof input.model === "string" ? input.model.trim() : "";
-            const selectedModel = requestedModel || (recordedSessionSelection(context, targetSessionId).model ?? "");
+            const selectedModel = automatic?.model || requestedModel || (recordedSessionSelection(context, targetSessionId).model ?? "");
             if (input.start && !selectedModel) {
               return {
                 ok: false,
@@ -1134,7 +1147,13 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
             if (missingPrompt) {
               return { ok: false, message: `create_many requires non-empty prompt for thread '${missingPrompt.title}'.` };
             }
-            const missingModel = input.threads.find((spec) => {
+            const specs = await Promise.all(input.threads.map(async spec => {
+              const task = (normalizePrompt(spec.message, spec.prompt) ?? normalizePrompt(input.message, input.prompt))!;
+              const automatic = await autoThread(context, task, spec.providerId ?? input.providerId,
+                spec.model ?? input.model, spec.sessionId ?? input.sessionId);
+              return automatic ? { ...spec, providerId: automatic.providerId, model: automatic.model } : spec;
+            }));
+            const missingModel = specs.find((spec) => {
               const model = spec.model ?? input.model;
               return typeof model !== "string" || !model.trim();
             });
@@ -1146,7 +1165,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
               };
             }
 
-            const validatedSpecs = input.threads.map((spec) => ({
+            const validatedSpecs = specs.map((spec) => ({
               spec,
               resolvedProvider: resolveProviderId(context, spec.providerId ?? input.providerId, spec.sessionId ?? input.sessionId),
             }));

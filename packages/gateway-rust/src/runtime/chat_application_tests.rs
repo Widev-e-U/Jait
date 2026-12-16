@@ -387,7 +387,10 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
             .error_for_status()
             .unwrap();
         let stream = response.text().await.unwrap();
-        assert!(stream.contains("\"type\":\"done\""));
+        assert!(
+            stream.contains("\"type\":\"done\""),
+            "revoked turn failed: {stream}"
+        );
         assert!(!stream.contains("tool_start"));
     };
     let change_profile = async {
@@ -410,9 +413,25 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
     let excluded = excluded.text().await.unwrap();
     assert!(excluded.contains("\"type\":\"done\""));
     assert!(!excluded.contains("tool_start"));
+    // The first message selecting a restricted agent must not inherit the
+    // previous chat's full skill access. Explicit detach restores it.
+    for (agent, enabled) in [(json!("skill-fixture"), false), (Value::Null, true)] {
+        let response =
+            send(json!({"sessionId":id,"content":"/fixture-turn-context","personaAgentId":agent}))
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+        assert!(response.contains("\"type\":\"done\""), "{response}");
+        assert_eq!(response.contains("tool_start"), enabled, "{response}");
+    }
     {
         let seen = requests.lock().unwrap();
-        assert_eq!(seen.len(), 7);
+        assert_eq!(seen.len(), 9);
+        assert!(seen[8].to_string().contains("private fixture guidance"));
         assert!(seen.iter().all(|body| {
             !body
                 .to_string()
@@ -420,7 +439,7 @@ async fn client_message_id_is_persisted_deduplicated_and_ignored_when_malformed(
         }));
         assert!(seen[4].to_string().contains("private fixture guidance"));
         assert!(
-            seen[5..]
+            seen[5..8]
                 .iter()
                 .all(|body| !body.to_string().contains("private fixture guidance"))
         );

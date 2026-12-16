@@ -17,7 +17,7 @@ export async function dispatch(call:any) {
       try {
         let value:any=null;
         switch(step.op) {
-          case 'seen':nodes.ensureNodeSeen(step.hello,step.now);break;
+          case 'seen':value=nodes.ensureNodeSeen(step.hello,step.userId??null,step.now);break;
           case 'granted':value=nodes.isGranted(step.node,step.capability);break;
           case 'permissions':value=nodes.getPermissions(step.node);break;
           case 'list':value=nodes.listNodePermissions();break;

@@ -20,12 +20,22 @@ test('web notifications stack down from the top right and can be dismissed indep
 })
 
 
-test('progress stays in the stack until the operation completes', async ({ page }) => {
+test('notification progress is centered and stays visible until the operation completes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.clock.install()
   await page.goto('/src/e2e-fixtures/notification-deck.html')
   await page.getByRole('button', { name: 'Start backup' }).click()
   const progress = page.locator('[data-sonner-toast]').filter({ hasText: 'Backing up workspace' })
   await expect(progress).toBeVisible()
+  const icon = progress.locator('[data-icon]')
+  await expect(icon.locator('.loading-indicator')).toBeVisible()
+  await expect.poll(() => icon.evaluate(element => {
+    const tile = element.getBoundingClientRect()
+    const loader = element.querySelector('.loading-indicator')!.getBoundingClientRect()
+    const horizontalOffset = (loader.left + loader.width / 2) - (tile.left + tile.width / 2)
+    const verticalOffset = (loader.top + loader.height / 2) - (tile.top + tile.height / 2)
+    return Math.max(Math.abs(horizontalOffset), Math.abs(verticalOffset))
+  })).toBeLessThan(1)
   await page.clock.fastForward(10_000)
   await expect(progress).toBeVisible()
   await page.getByRole('button', { name: 'Finish backup' }).click()

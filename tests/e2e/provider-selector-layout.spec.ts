@@ -2,7 +2,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 for (const width of [320, 390, 1280]) {
-  test(`model names remain readable at ${width}px`, async ({ page }) => {
+  async function openPicker(page: import('@playwright/test').Page) {
     await page.setViewportSize({ width, height: 844 })
     await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
       providers: [
@@ -26,9 +26,27 @@ for (const width of [320, 390, 1280]) {
     })
     await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'layout-fixture-token' } }))
     await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
-    await page.route('**/api/settings', route => route.fulfill({ json: {} }))
+    await page.route('**/api/auth/settings', route => route.fulfill({ json: { api_keys: { SYSTEM_ONE_BASE_URL: 'http://localhost:11434/v1', ARTIFICIAL_ANALYSIS_API_KEY: 'fixture' } } }))
     await page.goto('/')
     await page.getByRole('button', { name: /^Provider Codex, model/ }).click()
+  }
+
+  test(`Auto selects per task at ${width}px`, async ({ page }) => {
+    await openPicker(page)
+    const auto = page.getByRole('option', { name: 'Auto', exact: true })
+    await auto.click()
+    await expect(auto).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByText('Choose a model for each task')).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Search models' })).toHaveCount(0)
+    await expect(page.getByText(/Auto checks daily/)).toBeVisible()
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/provider-auto-${width}.png`) })
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(page.getByRole('button', { name: /^Provider Auto, model Per task/ })).toBeVisible()
+  })
+
+  test(`model names remain readable at ${width}px`, async ({ page }) => {
+    await openPicker(page)
     const models = page.getByRole('listbox', { name: 'Models', exact: true })
     const name = models.getByText('GPT-6.1', { exact: true })
     await expect(name).toBeVisible()

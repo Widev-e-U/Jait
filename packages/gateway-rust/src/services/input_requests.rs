@@ -483,6 +483,14 @@ impl UserQuestionService {
     }
 }
 
+/// An API key stored in a file or header must be a single line. Count
+/// UTF-16 units so the limit matches both the gateway and the client.
+pub(crate) fn valid_file_secret(value: &str) -> bool {
+    !value.is_empty()
+        && value.encode_utf16().take(8193).count() <= 8192
+        && !value.bytes().any(|b| b.is_ascii_control())
+}
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretInput {
@@ -496,6 +504,7 @@ pub struct SecretInput {
     pub remember_label: Option<String>,
     pub secret_type: Option<String>,
     pub secret_key: Option<String>,
+    pub saved_secret_id: Option<String>,
     pub timeout_ms: Option<f64>,
 }
 #[derive(Clone)]
@@ -539,6 +548,7 @@ impl SecretInputService {
             ("rememberLabel", input.remember_label.map(Value::String)),
             ("secretType", input.secret_type.map(Value::String)),
             ("secretKey", input.secret_key.map(Value::String)),
+            ("savedSecretId", input.saved_secret_id.map(Value::String)),
         ] {
             if let Some(value) = value {
                 details.insert(key.into(), value);

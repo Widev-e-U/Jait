@@ -42,16 +42,17 @@ pub fn estimate_message_tokens(message: &Value) -> usize {
 pub fn estimate_history_tokens(messages: &[Value]) -> usize {
     3 + messages.iter().map(estimate_message_tokens).sum::<usize>()
 }
-pub fn estimate_tool_schema_tokens(schemas: &[Value]) -> usize {
-    if schemas.is_empty() {
+pub(crate) fn schema_cost(schema: &Value) -> usize {
+    8 + estimate_json_tokens(schema)
+}
+pub(crate) fn schema_total(raw: usize) -> usize {
+    if raw == 0 {
         return 0;
     }
-    ((16 + schemas
-        .iter()
-        .map(|s| 8 + estimate_json_tokens(s))
-        .sum::<usize>()) as f64
-        * 1.1)
-        .ceil() as usize
+    ((16 + raw) as f64 * 1.1).ceil() as usize
+}
+pub fn estimate_tool_schema_tokens(schemas: &[Value]) -> usize {
+    schema_total(schemas.iter().map(schema_cost).sum())
 }
 fn number(n: f64) -> Value {
     let v = json!(n);

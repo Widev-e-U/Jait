@@ -116,7 +116,7 @@ fn public_config(mut fields: ChannelFields) -> ChannelResult<ChannelFields> {
     );
     Ok(fields)
 }
-fn sanitize(body: Value) -> ChannelFields {
+pub(crate) fn sanitize(body: Value) -> ChannelFields {
     let mut fields = object_spread(&body);
     match fields
         .remove("token")

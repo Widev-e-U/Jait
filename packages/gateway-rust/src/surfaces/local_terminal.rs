@@ -7,16 +7,30 @@
 //! the PTY or the shell cannot be started, `spawn` fails instead of returning a
 //! handle.
 //!
-//! Scope: local node only. Remote nodes stay unsupported (`node_owner` returns
-//! `None`), and no effect authority beyond the requested shell is granted.
+//! Every shell belongs to this machine. A paired node can also forward
+//! output to its authenticated primary, using a separate per-socket control.
+
+pub(crate) const DEVICE_ENVIRONMENT: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+];
 
 use super::registry::{
     Surface, SurfaceFuture, SurfaceRef, SurfaceRegistry, SurfaceResult, SurfaceSnapshot,
     SurfaceStartInput, SurfaceState,
 };
 use crate::routes::terminals::{
-    ControlFuture, DEFAULT_COLS, DEFAULT_ROWS, EXIT_MARKER_PREFIX, TERMINAL_KIND, TerminalControl,
-    TerminalHandle, TerminalOutput, TerminalRun, TerminalRunOutcome, TerminalShell, TerminalSpawn,
+    ControlFuture, DEFAULT_COLS, DEFAULT_ROWS, TERMINAL_KIND, TerminalControl, TerminalHandle,
+    TerminalOutput, TerminalRun, TerminalRunOutcome, TerminalShell, TerminalSpawn, posix_frame,
 };
 use serde_json::{Map, json};
 use std::collections::{HashMap, HashSet};
@@ -99,30 +113,6 @@ struct LocalTerminalHandle {
 }
 
 impl LocalTerminalHandle {
-    /// Frame a command so the shell reports its exit status exactly once.
-    ///
-    /// The marker is assembled from two adjacent quoted literals so the echoed
-    /// command line never contains the complete marker; the route strips output
-    /// from the first occurrence, which must be the printed one.
-    ///
-    /// The command runs inside a `{ … }` group whose closing line also carries the status
-    /// trailer, so the shell has read every byte of the frame before the command starts. A
-    /// command that reads the terminal (`sudo`, `ssh`, `read`) then waits for real input instead
-    /// of consuming the queued trailer as its answer. The group runs in the shell itself, so `cd`
-    /// and exported variables still carry over.
-    fn frame(command: &str, marker: &str) -> String {
-        let (head, tail) = split_marker(marker);
-        let mut script = String::with_capacity(command.len() + marker.len() + 96);
-        // Finish the shell's continuation prompt before the command prints its own output.
-        script.push_str(&format!("__jait_m='{head}''{tail}'; {{ printf '\\n';\n"));
-        script.push_str(command);
-        if !command.ends_with('\n') {
-            script.push('\n');
-        }
-        script.push_str("}; __jait_s=$?; printf '\\n%s%d\\n' \"$__jait_m\" \"$__jait_s\"\n");
-        script
-    }
-
     fn admit_operation(&self) -> Result<(ActiveOperation<'_>, usize), String> {
         let mut output = self.output.lock().expect("pty output");
         if output.stopping {
@@ -166,7 +156,10 @@ impl LocalTerminalHandle {
         self.child
             .lock()
             .ok()
-            .and_then(|guard| guard.as_ref().map(Child::id))
+            .and_then(|mut guard| {
+                let child = guard.as_mut()?;
+                child.try_wait().ok()?.is_none().then(|| child.id())
+            })
             .and_then(|pid| i32::try_from(pid).ok())
     }
 
@@ -210,7 +203,7 @@ impl LocalTerminalHandle {
     ) -> Result<TerminalRunOutcome, String> {
         let (_active, start) = self.admit_operation()?;
         let _baseline = self.capture_command_baseline();
-        self.write_all(Self::frame(&command, &marker).as_bytes())?;
+        self.write_all(posix_frame(&command, &marker).as_bytes())?;
 
         let timeout_ms = if timeout_ms.is_finite() {
             timeout_ms.clamp(1.0, MAX_TIMEOUT_MS)
@@ -764,11 +757,40 @@ impl Surface for LocalTerminalSurface {
     }
 }
 
+/// Output is tied to a specific surface, not a reusable terminal ID. The
+/// reader must never keep the shell alive after its connection disappears.
+pub(crate) struct PairedOutput {
+    pub source: Weak<dyn Surface>,
+    pub data: Option<String>,
+}
+
+struct Forward {
+    source: Weak<dyn Surface>,
+    tx: tokio::sync::mpsc::Sender<PairedOutput>,
+}
+
+impl Forward {
+    fn send(&self, data: Option<String>) -> bool {
+        if data.as_deref() == Some("") {
+            return true;
+        }
+        // Only called by the dedicated PTY reader. Backpressure keeps device
+        // memory bounded even if the primary cannot drain a noisy command.
+        self.tx
+            .blocking_send(PairedOutput {
+                source: self.source.clone(),
+                data,
+            })
+            .is_ok()
+    }
+}
+
 /// Local control plane: one PTY-backed shell per terminal surface.
 pub struct LocalTerminalControl {
     handles: Mutex<HashMap<String, HandleEntry>>,
     /// Weak handle handed to surfaces so `stop` can reap the shell.
     self_ref: Weak<LocalTerminalControl>,
+    forward: Option<tokio::sync::mpsc::Sender<PairedOutput>>,
 }
 
 struct HandleEntry {
@@ -781,6 +803,7 @@ impl Default for LocalTerminalControl {
         Self {
             handles: Mutex::new(HashMap::new()),
             self_ref: Weak::new(),
+            forward: None,
         }
     }
 }
@@ -788,9 +811,35 @@ impl Default for LocalTerminalControl {
 impl LocalTerminalControl {
     pub fn new() -> Arc<Self> {
         Arc::new_cyclic(|weak| Self {
-            handles: Mutex::new(HashMap::new()),
             self_ref: weak.clone(),
+            ..Self::default()
         })
+    }
+
+    pub(crate) fn paired_device(tx: tokio::sync::mpsc::Sender<PairedOutput>) -> Arc<Self> {
+        Arc::new_cyclic(|weak| Self {
+            self_ref: weak.clone(),
+            forward: Some(tx),
+            ..Self::default()
+        })
+    }
+
+    /// Interrupt a blocked input writer even when it still holds a strong
+    /// handle reference during connection teardown.
+    pub(crate) fn close_device(&self) {
+        if self.forward.is_none() {
+            return;
+        }
+        let handles = self
+            .handles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|e| e.handle.clone())
+            .collect::<Vec<_>>();
+        for handle in handles {
+            handle.kill();
+        }
     }
 
     pub(crate) async fn run_idle_reaper(
@@ -877,28 +926,31 @@ impl TerminalControl for LocalTerminalControl {
             .map(str::to_string)
             .unwrap_or_else(default_shell);
 
-        let mut pty = open_pty(cols, rows)?;
+        let pty = open_pty(cols, rows)?;
         let master = Arc::new(pty.master);
         // The child must not inherit the master, or reads never see EOF.
         set_cloexec(master.as_raw_fd())?;
 
+        // Open all master descriptors before fork. On allocation failure
+        // there must be no unowned shell or blocked reader.
+        let writer = master
+            .try_clone()
+            .map_err(|err| format!("duplicate PTY master failed: {err}"))?;
+        let reader = master
+            .try_clone()
+            .map_err(|err| format!("duplicate PTY reader failed: {err}"))?;
         let child = spawn_shell(
             &shell,
             request.project_root,
             request.id,
-            pty.slave,
+            pty.slave.as_raw_fd(),
             master.as_raw_fd(),
             (cols, rows),
+            self.forward.is_some(),
         )?;
         // Parent-side copy of the slave is no longer needed.
-        unsafe {
-            libc::close(pty.slave);
-        }
-        pty.slave = -1;
+        drop(pty.slave);
 
-        let writer = master
-            .try_clone()
-            .map_err(|err| format!("duplicate PTY master failed: {err}"))?;
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let size = Arc::new(Mutex::new((cols, rows)));
         let handle = Arc::new(LocalTerminalHandle {
@@ -920,6 +972,11 @@ impl TerminalControl for LocalTerminalControl {
             handle: Arc::clone(&handle),
             control: Weak::clone(&self.self_ref),
         });
+        let forward = self.forward.as_ref().map(|tx| Forward {
+            source: Arc::downgrade(&surface),
+            tx: tx.clone(),
+        });
+        start_reader(reader, output, forward)?;
         // A stop can capture the surface as soon as the registry publishes it.
         // Serialize index insertion with removal so that stop cannot miss the entry.
         let mut handles = self
@@ -942,7 +999,6 @@ impl TerminalControl for LocalTerminalControl {
             },
         );
         drop(handles);
-        start_reader(master, output);
         Ok(handle)
     }
 
@@ -967,16 +1023,6 @@ impl TerminalControl for LocalTerminalControl {
     }
 }
 
-fn split_marker(marker: &str) -> (&str, &str) {
-    if let Some(rest) = marker.strip_prefix(EXIT_MARKER_PREFIX)
-        && !rest.is_empty()
-    {
-        return (EXIT_MARKER_PREFIX, rest);
-    }
-    let split = marker.len() / 2;
-    marker.split_at(split)
-}
-
 /// `Some(code)` once the marker and its trailing status digits are complete.
 fn parse_exit_marker(raw: &[u8], marker: &str) -> Option<i64> {
     let needle = marker.as_bytes();
@@ -997,12 +1043,16 @@ fn parse_exit_marker(raw: &[u8], marker: &str) -> Option<i64> {
 
 struct Pty {
     master: File,
-    slave: RawFd,
+    slave: File,
 }
 
 fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
     unsafe {
-        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        #[cfg(target_os = "linux")]
+        let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+        #[cfg(not(target_os = "linux"))]
+        let flags = libc::O_RDWR | libc::O_NOCTTY;
+        let master = libc::posix_openpt(flags);
         if master < 0 {
             return Err(format!(
                 "open PTY master failed: {}",
@@ -1014,16 +1064,36 @@ fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
             libc::close(master);
             return Err(format!("prepare PTY failed: {err}"));
         }
-        let name = libc::ptsname(master);
-        if name.is_null() {
-            let err = std::io::Error::last_os_error();
-            libc::close(master);
-            return Err(format!("resolve PTY slave failed: {err}"));
-        }
-        let slave = libc::open(name, libc::O_RDWR | libc::O_NOCTTY);
+        let master = File::from_raw_fd(master);
+        // ptsname returns shared storage. Never let a concurrent open replace
+        // the selected slave between resolving its name and opening it.
+        #[cfg(target_os = "linux")]
+        let slave = {
+            let mut name = [0; 256];
+            let result = libc::ptsname_r(master.as_raw_fd(), name.as_mut_ptr(), name.len());
+            if result != 0 {
+                return Err(format!(
+                    "resolve PTY slave failed: {}",
+                    std::io::Error::from_raw_os_error(result)
+                ));
+            }
+            libc::open(name.as_ptr(), flags)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let slave = {
+            static OPEN: Mutex<()> = Mutex::new(());
+            let _guard = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+            let name = libc::ptsname(master.as_raw_fd());
+            if name.is_null() {
+                return Err(format!(
+                    "resolve PTY slave failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            libc::open(name, flags | libc::O_CLOEXEC)
+        };
         if slave < 0 {
             let err = std::io::Error::last_os_error();
-            libc::close(master);
             return Err(format!("open PTY slave failed: {err}"));
         }
         let winsize = libc::winsize {
@@ -1034,8 +1104,8 @@ fn open_pty(cols: u16, rows: u16) -> Result<Pty, String> {
         };
         libc::ioctl(slave, libc::TIOCSWINSZ, &winsize);
         Ok(Pty {
-            master: File::from_raw_fd(master),
-            slave,
+            master,
+            slave: File::from_raw_fd(slave),
         })
     }
 }
@@ -1180,6 +1250,7 @@ fn spawn_shell(
     slave: RawFd,
     master: RawFd,
     (cols, rows): (u16, u16),
+    paired: bool,
 ) -> Result<Child, String> {
     let shell_args = vec!["-i".to_string()];
     let spec = resolve_spawn_spec(
@@ -1191,6 +1262,17 @@ fn spawn_shell(
         &|key| std::env::var(key).ok(),
     );
     let mut command = Command::new(&spec.command);
+    if paired {
+        // A gateway login token or provider key in the device launcher must
+        // never appear in the environment of the paired interactive shell.
+        command.env_clear();
+        for &key in DEVICE_ENVIRONMENT {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        command.env("SHELL", shell);
+    }
     // Login-ish interactive shell without rc-file surprises: the desktop host
     // does the same, and framing must not be rewritten by prompt hooks.
     command
@@ -1227,26 +1309,30 @@ fn spawn_shell(
         .map_err(|err| format!("start shell {shell} failed: {err}"))
 }
 
-fn start_reader(master: Arc<File>, output: Arc<Mutex<OutputBuffer>>) {
-    let reader = match master.try_clone() {
-        Ok(reader) => reader,
-        Err(_) => {
-            output.lock().expect("pty output").closed = true;
-            return;
-        }
-    };
-    let _ = std::thread::Builder::new()
+fn start_reader(
+    mut reader: File,
+    output: Arc<Mutex<OutputBuffer>>,
+    forward: Option<Forward>,
+) -> Result<(), String> {
+    std::thread::Builder::new()
         .name("jait-pty-reader".to_string())
         .spawn(move || {
-            let mut reader = reader;
             let mut buf = [0u8; READ_CHUNK];
+            let mut utf8 = crate::runtime::terminal_ws::Utf8Carry::default();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(read) => {
                         if let Ok(mut output) = output.lock() {
                             output.last_activity = Instant::now();
-                            output.bytes.extend_from_slice(&buf[..read]);
+                            if forward.is_none() {
+                                output.bytes.extend_from_slice(&buf[..read]);
+                            }
+                        }
+                        if let Some(link) = &forward
+                            && !link.send(Some(utf8.push(&buf[..read])))
+                        {
+                            return;
                         }
                     }
                     Err(err) if err.kind() == ErrorKind::Interrupted => continue,
@@ -1257,7 +1343,14 @@ fn start_reader(master: Arc<File>, output: Arc<Mutex<OutputBuffer>>) {
             if let Ok(mut output) = output.lock() {
                 output.closed = true;
             }
-        });
+            if let Some(link) = forward
+                && link.send(Some(utf8.finish()))
+            {
+                link.send(None);
+            }
+        })
+        .map(|_| ())
+        .map_err(|err| format!("start PTY reader failed: {err}"))
 }
 
 /// Curated shell allowlist, matching the reference surface.
@@ -1479,7 +1572,12 @@ mod tests {
         assert_active();
 
         mark_old();
-        start_reader(handle.master.clone(), handle.output.clone());
+        start_reader(
+            handle.master.try_clone().unwrap(),
+            handle.output.clone(),
+            None,
+        )
+        .unwrap();
         peer.write_all(b"output").unwrap();
         peer.shutdown(std::net::Shutdown::Write).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1539,7 +1637,7 @@ mod tests {
     #[test]
     fn frame_hides_complete_marker_from_echo() {
         let marker = "__JAIT_EXIT__test-token__";
-        let script = LocalTerminalHandle::frame("echo hi", marker);
+        let script = posix_frame("echo hi", marker);
         assert!(
             !script.contains(marker),
             "echoed frame leaks marker: {script}"

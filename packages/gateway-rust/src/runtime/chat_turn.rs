@@ -1,6 +1,8 @@
 //! Bounded native chat/tool composition. Deliberately not mounted on HTTP.
 //! Server code supplies configuration, authenticated context and persistence;
 //! model arguments can only be input to an advertised tool.
+mod request_context;
+mod work_ledger;
 use super::chat_events::SkillCard;
 use crate::{
     execution::process_runner::ProcessCancellation,
@@ -125,6 +127,11 @@ pub trait TurnPersistence: Send + Sync {
     fn append(&self, event: TurnEvent) -> BoxFuture<'_, Result<(), String>>;
 }
 pub trait TurnProvider: Send + Sync {
+    /// Remaining estimated input tokens after provider-specific instructions.
+    /// No advertised limit still leaves history, tool and time bounds in force.
+    fn input_token_budget(&self) -> usize {
+        usize::MAX
+    }
     fn stream<'a>(
         &'a self,
         body: Value,
@@ -143,6 +150,12 @@ impl TurnProvider for OpenAiHttp {
     }
 }
 pub trait TurnTools: Send + Sync {
+    fn execution_snapshots(
+        &self,
+        _context: &ToolExecutionContext,
+    ) -> Vec<crate::services::background_command_monitor::ExecutionSnapshot> {
+        Vec::new()
+    }
     fn execute<'a>(
         &'a self,
         name: &'a str,
@@ -250,6 +263,13 @@ pub(crate) struct NativeSteeringMessage {
     pub receipt: Value,
 }
 
+#[derive(Default)]
+pub(super) struct TurnInputs<'a> {
+    pub skill_card: Option<SkillCard>,
+    pub steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
+    pub todos: &'a [Value],
+}
+
 /// Callers must lease the authenticated session for the full turn. Independent
 /// coordinators must never concurrently append/execute against the same session.
 pub struct TurnCoordinator<'a> {
@@ -273,27 +293,38 @@ impl TurnCoordinator<'_> {
             },
             context,
             sink,
-            None,
-            None,
+            TurnInputs::default(),
         )
         .await
     }
 
     /// `event` is the turn's user-role entry; internal continuations pass a `SyntheticUser` so the
     /// model sees the notification while the chat only shows the notice line.
-    pub(crate) async fn run_with_skill_card(
+    pub(super) async fn run_with_skill_card(
         &self,
         mut history: Vec<Value>,
         user: TurnEvent,
         context: &ToolExecutionContext,
         sink: EventSink,
-        mut skill_card: Option<SkillCard>,
-        mut steering: Option<mpsc::Receiver<NativeSteeringMessage>>,
+        inputs: TurnInputs<'_>,
     ) -> Result<TurnOutcome, TurnError> {
+        let TurnInputs {
+            mut skill_card,
+            mut steering,
+            todos,
+        } = inputs;
         let tools = self.config.tools()?;
+        let schedule =
+            tools.contains_key("terminal_execution") && tools.contains_key("terminal_run");
+        let mut ledger = work_ledger::WorkLedger::default();
+        if tools.contains_key("todo") {
+            ledger.set_todos(todos);
+        }
         let deadline = Instant::now() + self.config.timeout;
         check_cancelled(&context.cancellation)?;
         let mut ids = validate_turn_history(&history, self.config.max_history_bytes)?;
+        let synthetic = matches!(&user, TurnEvent::SyntheticUser { .. }).then_some(history.len());
+        let mut learned_budget = usize::MAX;
         self.persist(&mut history, user, deadline).await?;
         let mut total_calls = 0;
         let mut steering_head = None;
@@ -333,6 +364,16 @@ impl TurnCoordinator<'_> {
                 }
             }
             let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
+            if schedule {
+                ledger.refresh(self.tools.execution_snapshots(context), round);
+                if let Some(text) = ledger.render(round)
+                    && let Some(messages) = body["messages"].as_array_mut()
+                {
+                    // Inject one live view into this request only. Never stack
+                    // old scheduler messages in durable conversation history.
+                    messages.insert(0, json!({"role":"system","content":text}));
+                }
+            }
             if !tools.is_empty() {
                 let schemas: Vec<_> = self
                     .config
@@ -347,6 +388,21 @@ impl TurnCoordinator<'_> {
                     })
                     .collect();
                 body["tools"] = Value::Array(schemas);
+            }
+            let synthetic_index = synthetic.map(|i| {
+                i + body["messages"]
+                    .as_array()
+                    .map_or(0, Vec::len)
+                    .saturating_sub(history.len())
+            });
+            let mut request_budget = self.provider.input_token_budget().min(learned_budget);
+            let mut reductions = 0;
+            let mut whole_request = None;
+            if request_budget != usize::MAX && request_context::estimate(&body) > request_budget {
+                whole_request = Some(body.clone());
+                if !request_context::fit(&mut body, request_budget, synthetic_index) {
+                    return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
+                }
             }
             if serde_json::to_vec(&body)
                 .map_err(|_| TurnError::HistoryLimit)?
@@ -376,7 +432,7 @@ impl TurnCoordinator<'_> {
                 }
             }
             let mut attempt = 0;
-            let (result, partial) = loop {
+            let (result, partial, attempt_id) = loop {
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) =
                     partial_sink(sink.clone(), snapshot_budget, attempt_id.clone());
@@ -395,6 +451,42 @@ impl TurnCoordinator<'_> {
                 )
                 .await;
                 let classification = match &result {
+                    Ok(Err(StreamFailure::ContextTooLarge { reported_window }))
+                        if reductions < 3 =>
+                    {
+                        // Refit from the original history. No tool has been
+                        // dispatched, and a retry is always strictly smaller.
+                        reductions += 1;
+                        let used = request_context::estimate(&body);
+                        let tighter =
+                            used.saturating_mul(if *reported_window { 9 } else { 8 }) / 10;
+                        let retry = if reductions == 1 {
+                            request_budget
+                        } else {
+                            request_budget / 5 * 4
+                        };
+                        request_budget = tighter.min(retry).min(self.provider.input_token_budget());
+                        if !reported_window {
+                            learned_budget = learned_budget.min(request_budget);
+                        }
+                        if used == 0 {
+                            return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
+                        }
+                        body = whole_request.get_or_insert_with(|| body.clone()).clone();
+                        if !request_context::fit(&mut body, request_budget, synthetic_index) {
+                            return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
+                        }
+                        if serde_json::to_vec(&body)
+                            .map_or(true, |b| b.len() > self.config.max_history_bytes)
+                        {
+                            return Err(TurnError::HistoryLimit);
+                        }
+                        if reductions == 1 {
+                            let notice = json!({"type":"steering","hidden":true,"message":"The model rejected the context size. Retrying with a smaller request."});
+                            emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
+                        }
+                        continue;
+                    }
                     Ok(Err(StreamFailure::RetryableHttp { classification, .. })) => classification,
                     Ok(Err(StreamFailure::RetryableStream(classification))) => {
                         let rollback = {
@@ -415,10 +507,10 @@ impl TurnCoordinator<'_> {
                         *partial.lock().unwrap() = PartialResponse::default();
                         classification
                     }
-                    _ => break (result, partial),
+                    _ => break (result, partial, attempt_id),
                 };
                 if attempt == MAX_PROVIDER_RETRY_ATTEMPTS {
-                    break (result, partial);
+                    break (result, partial, attempt_id);
                 }
                 attempt += 1;
                 let delay = provider_retry_delay_ms(attempt, classification.retry_after_ms);
@@ -456,6 +548,9 @@ impl TurnCoordinator<'_> {
                     }
                     return Err(match failed {
                         Err(error) => error,
+                        Ok(Err(StreamFailure::ContextTooLarge { .. })) => {
+                            TurnError::SettingRejected(request_context::TOO_LARGE)
+                        }
                         Ok(Err(StreamFailure::Cancelled)) => TurnError::Cancelled,
                         Ok(Err(StreamFailure::Http { status, message })) => {
                             TurnError::ProviderHttp { status, message }
@@ -488,6 +583,28 @@ impl TurnCoordinator<'_> {
                 )
                 .await?;
                 return Err(TurnError::Cancelled);
+            }
+            let advertised = body["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tool| tool["function"]["name"].as_str())
+                .collect::<HashSet<_>>();
+            if schedule
+                && !advertised.is_empty()
+                && parsed.tool_calls.is_empty()
+                && !parsed.content_text.is_empty()
+                && round < self.config.max_rounds
+                && total_calls < self.config.max_tool_calls
+            {
+                ledger.refresh(self.tools.execution_snapshots(context), round);
+                if ledger.defer() {
+                    let rollback = json!({"type":"content_rollback","sessionId":context.session_id,
+                        "contentLength":committed_content_length,"thinkingLength":committed_thinking_length,
+                        "segments":committed_segments,"discardedToolCallIds":[],"providerAttemptId":attempt_id});
+                    emit_tool_event(&sink, rollback, &context.cancellation, deadline).await?;
+                    continue;
+                }
             }
             committed_content_length += parsed.content_text.encode_utf16().count();
             committed_thinking_length += parsed.thinking_text.encode_utf16().count();
@@ -528,6 +645,9 @@ impl TurnCoordinator<'_> {
                     call.kind != "function"
                         || call.id.is_empty()
                         || call.id.starts_with("pending-")
+                        || call
+                            .id
+                            .starts_with(super::chat_recovery::PROVIDER_HISTORY_ID_PREFIX)
                         || call.id.len() > 256
                         || !ids.insert(call.id.clone())
                 })
@@ -539,7 +659,12 @@ impl TurnCoordinator<'_> {
                 .tool_calls
                 .into_iter()
                 .map(|call| {
-                    let tool = tools.get(&call.function.name).copied();
+                    // Even a configured tool is unavailable when its schema
+                    // was omitted from this request for lack of context.
+                    let tool = tools
+                        .get(&call.function.name)
+                        .copied()
+                        .filter(|_| advertised.contains(call.function.name.as_str()));
                     let input = (call.function.arguments.len() <= MAX_TOOL_ARGUMENT_BYTES)
                         .then(|| serde_json::from_str::<Value>(&call.function.arguments).ok())
                         .flatten()
@@ -628,7 +753,7 @@ impl TurnCoordinator<'_> {
                         stop = Some(TurnError::Cancelled);
                     }
                     ToolResult::message(false, "Cancelled before execution")
-                } else if let (Some(tool), Some(input)) = (tool, input) {
+                } else if let (Some(tool), Some(input)) = (tool, input.as_ref()) {
                     total_calls += steps;
                     let start = json!({"type":"tool_start","call_id":call.id,"tool":tool.name,"args":input});
                     if let Err(error) =
@@ -654,9 +779,14 @@ impl TurnCoordinator<'_> {
                             false,
                             "Tool was not executed because session authority could not be verified",
                         )
+                    } else if let Some(skipped) = schedule
+                        .then(|| ledger.redundant(&tool.name, input))
+                        .flatten()
+                    {
+                        skipped
                     } else {
                         match bounded(
-                            self.tools.execute(&tool.name, &input, &execution_context),
+                            self.tools.execute(&tool.name, input, &execution_context),
                             &context.cancellation,
                             deadline,
                         )
@@ -691,6 +821,16 @@ impl TurnCoordinator<'_> {
                 let name = tool
                     .map(|tool| tool.name.clone())
                     .unwrap_or(call.function.name);
+                if schedule
+                    && let Some(input) = input.as_ref()
+                    && tool.is_some()
+                {
+                    ledger.record(&name, input, &result, round);
+                }
+                let todo_frame = (name == "todo" && result.ok)
+                    .then(|| result.data.as_ref()?.get("items")?.as_array())
+                    .flatten()
+                    .map(|items| json!({"type":"todo_list","items":items}));
                 let mut result_event = json!({"type":"tool_result","call_id":call.id,"tool":name,"ok":result.ok,"message":result.message});
                 if let Some(data) = &result.data {
                     result_event["data"] = data.clone();
@@ -707,12 +847,14 @@ impl TurnCoordinator<'_> {
                 .await?;
                 // The outcome is already durable. A failed consumer must never
                 // change that outcome or leave later tool ids unanswered.
-                if stop.is_none()
-                    && let Err(error) =
-                        emit_tool_event(&sink, result_event, &context.cancellation, deadline).await
-                {
-                    cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
-                    stop = Some(error);
+                for frame in std::iter::once(result_event).chain(todo_frame) {
+                    if stop.is_none()
+                        && let Err(error) =
+                            emit_tool_event(&sink, frame, &context.cancellation, deadline).await
+                    {
+                        cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
+                        stop = Some(error);
+                    }
                 }
             }
             if let Some(error) = stop {
@@ -891,6 +1033,8 @@ fn validate_history(history: &[Value]) -> Result<HashSet<String>, TurnError> {
 
 #[cfg(test)]
 mod tests {
+    mod context;
+    mod scheduler;
     use super::*;
     use crate::{
         providers::openai_stream::OpenAiFunction,
@@ -1351,6 +1495,7 @@ mod tests {
                 call("a", "file_read", "{}"),
             ]),
             reply(vec![call("pending-0", "file_read", "{}")]),
+            reply(vec![call("jait-provider-history-7", "file_read", "{}")]),
             {
                 let mut p = reply(vec![call("a", "file_read", "{}")]);
                 p.finish_reason = Some("length".into());

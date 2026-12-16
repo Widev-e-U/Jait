@@ -1,0 +1,335 @@
+//! A real local ACP subprocess over stdio. The script receives no server
+//! credentials or Jait MCP grants, and cannot complete without a live decision.
+use super::{Command, Duration, Gateway, Value, json};
+
+const FIXTURE: &str = r#"
+import json, sys, os, pathlib
+def receive(method):
+    msg=json.loads(input())
+    assert msg['method']==method, msg.get('method')
+    return msg
+def send(**msg):
+    print(json.dumps(dict(jsonrpc="2.0",**msg)),flush=True)
+init=receive("initialize")
+send(id=init["id"],result={"protocolVersion":1,"agentCapabilities":{}})
+new=receive("session/new")
+assert new["params"]["mcpServers"]==[]
+assert pathlib.Path(new["params"]["cwd"]).resolve()==pathlib.Path.cwd()
+assert "worktrees/workflows" in os.getcwd()
+send(id=new["id"],result={"sessionId":"fixture"})
+configure=receive("session/set_config_option")
+assert configure["params"]["value"]=="operator-selected"
+send(id=configure["id"],result={"configOptions":[]})
+prompt=receive("session/prompt")
+text=prompt["params"]["prompt"][0]["text"]
+task=json.loads(text.splitlines()[-1])
+if task["title"]=="Profile":
+    assert "fixture-persona" in text
+send(id="cb",method="session/request_permission",params={"sessionId":"fixture","toolCall":{"toolCallId":"writer","title":"Write result","kind":"edit","rawInput":{"path":"src/result.txt","metadata":{"password":"private-fixture-value"}}},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]})
+reply=json.loads(input())
+if reply.get("method")=="session/cancel":sys.exit(0)
+assert reply["id"]=="cb"
+assert reply["result"]["outcome"]["optionId"]=="once"
+pathlib.Path("src/result.txt").write_text("approved-acp")
+report={"taskId":task["taskId"],"attemptId":task["attemptId"],"summary":"Recorded task","status":"completed","changedFiles":["src/result.txt"]}
+send(method="session/update",params={"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":json.dumps(report)}}})
+send(id=prompt["id"],result={"stopReason":"end_turn"})
+sys.stdin.read()
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_changed_profiles() {
+    let providers = json!([
+        {"id":"fixture-agent","command":"python3","args":["-u","-c",FIXTURE],"modes":["supervised"],"auth":false},
+        {"id":"full-only","command":"python3","args":["-u","-c",FIXTURE],"modes":["full-access"],"auth":false}
+    ]);
+    let gateway = Gateway::start_with_acp(Some(providers));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let (owner, other) = gateway.register_users(&client).await;
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    let request = |method: reqwest::Method, path: &str, token: &str, data: Value| {
+        let mut req = client.request(method, url(path)).bearer_auth(token);
+        if !data.is_null() {
+            req = req.json(&data);
+        }
+        async move {
+            let reply = req.send().await.unwrap();
+            let status = reply.status().as_u16();
+            let body = reply.json::<Value>().await.unwrap();
+            (status, body)
+        }
+    };
+    use reqwest::Method as M;
+    let write = |path: &str, data: Value| {
+        let response = request(M::POST, path, &owner, data);
+        async move {
+            let (status, result) = response.await;
+            assert!((200..300).contains(&status), "{status} {result}");
+            result
+        }
+    };
+    let get = |path: &str| {
+        let response = request(M::GET, path, &owner, Value::Null);
+        async move {
+            let (status, result) = response.await;
+            assert_eq!(status, 200, "{result}");
+            result
+        }
+    };
+    let profile = |id: &str, token: &str, paused: bool| {
+        let response = request(
+            M::PUT,
+            &format!("persona-agents/{id}"),
+            token,
+            json!({
+                "name":"Test operator","persona":"fixture-persona","avatar":"Nova","providerId":"fixture-agent","model":"operator-selected",
+                "allowedTools":["file.read"],"repositoryIds":[],"skillIds":[],"paused":paused,
+                "schedule":{"kind":"adaptive","rules":""},"notificationChannels":[],"notificationEvents":[]
+            }),
+        );
+        async move {
+            let (status, result) = response.await;
+            assert!((200..300).contains(&status), "{status} {result}");
+        }
+    };
+    profile("worker", &owner, false).await;
+    profile("foreign", &other, false).await;
+    let root = gateway.directory.join("repo");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/file"), "base").unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &gateway.directory)
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(root.join("sentinel"), "local").unwrap();
+    git(&["add", "src", "sentinel"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let repo = write("repos", json!({"name":"Owned","localPath":root})).await;
+    let plans = format!("repos/{}/plans", repo["repo"]["id"].as_str().unwrap());
+    for (title, worker, expect) in [
+        (
+            "foreign",
+            json!({"kind":"agent","agentId":"foreign"}),
+            "agent_unavailable",
+        ),
+        (
+            "full",
+            json!({"kind":"acp","providerId":"full-only"}),
+            "agent_unavailable",
+        ),
+        (
+            "injected",
+            json!({"kind":"agent","agentId":"worker","base":{"kind":"jait"}}),
+            "invalid_worker",
+        ),
+        (
+            "quota",
+            json!({"kind":"acp","providerId":"fixture-agent","model":"operator-selected"}),
+            "ready",
+        ),
+        (
+            "direct",
+            json!({"kind":"acp","providerId":"fixture-agent","model":"operator-selected"}),
+            "passed",
+        ),
+        (
+            "Profile",
+            json!({"kind":"agent","agentId":"worker"}),
+            "passed",
+        ),
+        (
+            "pause",
+            json!({"kind":"agent","agentId":"worker"}),
+            "interrupted",
+        ),
+        (
+            "paused",
+            json!({"kind":"agent","agentId":"worker"}),
+            "agent_unavailable",
+        ),
+    ] {
+        let task = json!({"id":"write","title":title,"status":"approved","worker":worker,"resources":{"writes":["src"]},"maxAttempts":1,"timeoutSeconds":45,
+            "verification":[{"id":"result","label":"Output","check":{"kind":"content","path":"src/result.txt","contains":["approved-acp"]}}]});
+        let mut tasks = vec![task];
+        if title == "quota" {
+            let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+            db.busy_timeout(Duration::from_secs(3)).unwrap();
+            db.execute_batch("INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at)
+                SELECT 'quota-fixture',id,'fixture-agent','gateway','fixture','now','now' FROM users WHERE username='owner';
+                INSERT INTO provider_usage(account_id,rate_limit_type,provider_type,status,utilization,resets_at,is_using_overage,raw_json,updated_at)
+                VALUES ('quota-fixture','monthly','fixture-agent','rejected',1.0,NULL,0,'{}','now');").unwrap();
+            tasks.push(json!({"id":"check","title":"Local","status":"approved","worker":{"kind":"none"},
+                "resources":{"reads":["sentinel"]},"maxAttempts":1,"verification":[{"id":"local","label":"Local",
+                    "check":{"kind":"content","path":"sentinel","contains":["local"]}}]}));
+        }
+        let plan = write(&plans, json!({"title":"ACP","tasks":tasks})).await;
+        let (status, run) = request(
+            M::POST,
+            &format!("plans/{}/runs", plan["plan"]["id"].as_str().unwrap()),
+            &owner,
+            json!({}),
+        )
+        .await;
+        if matches!(expect, "agent_unavailable" | "invalid_worker") {
+            assert_eq!(status, 400, "{title} {run}");
+            assert_eq!(run["issues"][0]["code"], expect, "{run}");
+            assert!(
+                get("consent/pending").await["requests"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            continue;
+        }
+        assert_eq!(status, 201, "{title} {run}");
+        let id = run["run"]["id"].as_str().unwrap();
+        let path = format!("plan-runs/{id}");
+        let session = format!("workflow:{id}");
+        if title == "quota" {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let info = get(&path).await;
+                    let tasks = info["run"]["tasks"].as_array().unwrap();
+                    let waiting = tasks.iter().find(|t| t["taskId"] == "write").unwrap();
+                    assert_eq!(waiting["state"], "ready", "{info}");
+                    assert_eq!(waiting["attemptCount"], 0);
+                    let check = tasks.iter().find(|t| t["taskId"] == "check").unwrap();
+                    if check["state"] == "passed" {
+                        break;
+                    }
+                    assert!(
+                        matches!(check["state"].as_str(), Some("ready" | "running")),
+                        "{info}"
+                    );
+                    tokio::time::sleep(Duration::from_millis(32)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                get("consent/pending").await["requests"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            write(&format!("{path}/cancel"), json!({})).await;
+            let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+            db.busy_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(db.execute("UPDATE provider_usage SET resets_at='2001-01-01T00:00:00Z' WHERE account_id='quota-fixture'",[]).unwrap(),1);
+            continue;
+        }
+        let req = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let Some(req) = get("consent/pending").await["requests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["sessionId"] == session)
+                {
+                    break req.clone();
+                }
+                let info = get(&path).await;
+                assert_eq!(info["run"]["status"], "running", "{title} {info}");
+                tokio::time::sleep(Duration::from_millis(32)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(req["toolName"], "acp.fixture-agent");
+        assert!(!req.to_string().contains("private-fixture-value"));
+        assert!(req["preview"].to_string().contains("src/result.txt"));
+        assert_eq!(req["individualApproval"], true);
+        let current = get(&path).await;
+        let task = &current["run"]["tasks"][0];
+        assert_eq!(task["tools"], json!([]));
+        assert!(
+            task["agentRef"]
+                .as_str()
+                .unwrap()
+                .starts_with("acp:fixture-agent:")
+        );
+        let worktree = std::path::Path::new(task["worktreeRef"].as_str().unwrap());
+        assert!(!worktree.join("src/result.txt").exists());
+        if title == "Profile" {
+            assert_eq!(task["workerLabel"], "agent:Test operator");
+        }
+        let consent = format!("consent/{}", req["id"].as_str().unwrap());
+        assert_eq!(
+            request(
+                M::POST,
+                &format!("{consent}/approve-all"),
+                &owner,
+                json!({})
+            )
+            .await
+            .0,
+            409
+        );
+        assert!(matches!(
+            request(M::POST, &format!("{consent}/approve"), &other, json!({}))
+                .await
+                .0,
+            403 | 404
+        ));
+        if title == "pause" {
+            profile("worker", &owner, true).await;
+        }
+        let (decision, _) =
+            request(M::POST, &format!("{consent}/approve"), &owner, json!({})).await;
+        assert!(decision == 200 || title == "pause" && decision == 404);
+        let final_run = tokio::time::timeout(Duration::from_secs(18), async {
+            loop {
+                let info = get(&path).await;
+                if info["run"]["tasks"][0]["state"] != "running" {
+                    break info["run"].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(32)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            final_run["tasks"][0]["state"], expect,
+            "{title} {final_run}"
+        );
+        assert!(!root.join("src/result.txt").exists());
+        if expect == "passed" {
+            assert_eq!(
+                git(&["show", &format!("jait/wf/{id}/integration:src/result.txt")]),
+                "approved-acp"
+            );
+        } else {
+            assert!(!worktree.join("src/result.txt").exists());
+            assert!(
+                get("consent/pending").await["requests"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+}

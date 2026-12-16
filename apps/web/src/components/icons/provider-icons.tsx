@@ -190,6 +190,7 @@ export function providerBrandAccentClass(idOrType: string | undefined | null): s
  * lowercase provider id/type.
  */
 const MATCHERS: Array<{ test: RegExp; icon: ProviderIconComponent }> = [
+  { test: /^auto$/, icon: JaitIcon },
   { test: /(^|[-_/])jait([-_/]|$)|^jait$/, icon: JaitIcon },
   // Muse Code ships under two ids: the bundled ACP definition `muse` and the
   // registry/account type `muse-code` (account ids `muse-code-<uuid>` space

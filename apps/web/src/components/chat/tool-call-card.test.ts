@@ -1676,3 +1676,32 @@ it('renders tool reference names readably without changing other fields', () => 
   expect(html).not.toContain('mcp__jait__ssh_run')
   expect(html).toContain('raw_name')
 })
+
+describe('external provider tools', () => {
+  const args = { server: 'codex_apps', tool: 'group_custom_mcp_microsoft.list_teams', arguments: { limit: 50 }, title: 'mcp.codex_apps.group_custom_mcp_microsoft.list_teams', kind: 'execute' }
+  const data = { result: { content: [{ type: 'text', text: JSON.stringify({ data: { items: [{ displayName: 'Design' }] } }) }] } }
+  const call: ToolCallInfo = { callId: 'external', tool: 'execute', args, status: 'success', startedAt: 1, completedAt: 2, result: { ok: true, message: JSON.stringify(data), data } }
+
+  it('shows the service, operation and count on persisted execute wrappers', () => {
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call }))
+    expect(html).toContain('Microsoft')
+    expect(html).toContain('List Teams')
+    expect(html).toContain('1 result')
+    expect(getToolCallWrapperIconKind([call])).toBe('mcp')
+    expect(summarizeCollapsedToolCalls([call])).toBe('1 Microsoft tool call')
+    expect(getTerminalOutcomeBadge(call)).toBeNull()
+  })
+
+  it('recognizes qualified names even with an unrelated title argument and message-only output', () => {
+    const direct = { ...call, tool: 'functions.mcp__github__list_issues', args: { title: 'Example' }, result: { ok: true, message: JSON.stringify(data) } }
+    const html = renderToStaticMarkup(createElement(ToolCallCard, { call: direct }))
+    expect(html).toContain('GitHub')
+    expect(html).toContain('List Issues')
+    expect(html).toContain('1 result')
+  })
+
+  it('keeps shell and Jait terminal calls on the terminal path', () => {
+    expect(getToolCallWrapperIconKind([{ ...call, args: { ...args, command: 'pwd' } }])).toBe('terminal')
+    expect(getToolCallWrapperIconKind([{ ...call, args: { server: 'jait_core', tool: 'jait_terminal', arguments: { command: 'pwd' } } }])).toBe('terminal')
+  })
+})

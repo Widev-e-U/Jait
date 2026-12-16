@@ -913,6 +913,12 @@ pub type TerminalOpFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String
 
 /// What surfaces need from the hub (`WsControlPlane` in `ws.ts`).
 pub trait WsControlPlane: Send + Sync {
+    /// Only the connection to which the terminal was originally bound can
+    /// produce output or announce its exit.
+    fn accepts_terminal_source(&self, _client: &str) -> bool {
+        false
+    }
+
     /// Round-trip a terminal op to a node and await its result.
     fn proxy_terminal_op<'a>(
         &'a self,
@@ -1057,6 +1063,7 @@ pub trait WsTerminalReplay: Send + Sync {
         client_id: &str,
         terminal_id: &str,
         range: TerminalReplayRange,
+        acknowledgement: Value,
     ) -> bool;
 }
 
@@ -1268,6 +1275,10 @@ impl Default for WsHubConfig {
 
 struct ClientEntry {
     node: Option<(String, crate::services::node_credentials::NodeIdentity)>,
+    /// Incremented on a terminal grant loss or replacement of this node's
+    /// registered socket. Old surface workers cannot resume after regrant.
+    terminal_grant: tokio::sync::watch::Sender<()>,
+    device_epochs: std::collections::BTreeMap<NodeCapability, u64>,
     id: String,
     /// The app the socket belongs to (`?surface=`), as `ws.ts` `parseClientSurface` reads it.
     surface: &'static str,
@@ -1299,7 +1310,7 @@ pub struct WsClientSnapshot {
     pub dropped: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct PairedNodeSocket {
     node_id: String,
     user_id: String,
@@ -1330,6 +1341,7 @@ struct HubInner {
     node_updates: HashMap<uuid::Uuid, PendingNodeUpdate>,
     filesystem_reads: HashMap<uuid::Uuid, PendingFilesystemRead>,
     remote_ops: HashMap<uuid::Uuid, PendingRemoteOp>,
+    remote_background: HashMap<uuid::Uuid, remote_ops::WatchedCommand>,
     architecture_renders: HashMap<String, (String, oneshot::Sender<Result<(), String>>)>,
     stopped: bool,
 }
@@ -3004,6 +3016,18 @@ impl WsHub {
     pub fn subscribe_terminal(&self, client_id: &str, id: &str) -> bool {
         self.bind_checked(client_id, id, 2, false)
     }
+    pub(crate) fn subscribe_terminal_with_ack(
+        &self,
+        client_id: &str,
+        id: &str,
+        acknowledgement: Value,
+    ) -> bool {
+        // Binding advances the delivery generation. Queue the neutral receipt afterwards,
+        // under the replay lock when present, before the first replay or live chunk.
+        // A denied terminal is indistinguishable from an absent terminal.
+        let admitted = self.subscribe_terminal(client_id, id);
+        self.send_to_client(client_id, acknowledgement) && admitted
+    }
     pub fn unsubscribe_terminal(&self, client_id: &str, id: &str) -> bool {
         let mut inner = self.inner.lock().expect("hub state");
         let Some(c) = inner.clients.get_mut(client_id) else {
@@ -3239,6 +3263,7 @@ impl WsHub {
             inner.node_updates.clear();
             inner.filesystem_reads.clear();
             inner.remote_ops.clear();
+            inner.remote_background.clear();
             inner.architecture_renders.clear();
         }
         let _ = self.shutdown.send("gateway shutting down".into());
@@ -3261,6 +3286,8 @@ impl WsHub {
             id.to_string(),
             ClientEntry {
                 node: None,
+                terminal_grant: tokio::sync::watch::channel(()).0,
+                device_epochs: Default::default(),
                 id: id.to_string(),
                 surface,
                 user_id: None,
@@ -3327,6 +3354,9 @@ impl WsHub {
             .retain(|_, pending| pending.socket.client_id != id);
         inner
             .remote_ops
+            .retain(|_, pending| pending.socket.client_id != id);
+        inner
+            .remote_background
             .retain(|_, pending| pending.socket.client_id != id);
         if let Some(nodes) = &self.config.nodes {
             for (node, filesystem_owner) in nodes.disconnect_client(id) {
@@ -4354,15 +4384,18 @@ async fn handle_message(
             }
         } else if current && kind == Some("terminal.output") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_terminal_output(client_id, payload);
+                hub.receive_remote_terminal_event(client_id, payload, false)
+                    .await;
             }
         } else if current && kind == Some("terminal.exit") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_terminal_exit(client_id, payload);
+                hub.receive_remote_terminal_event(client_id, payload, true)
+                    .await;
             }
         } else if current && kind == Some("tool.background-complete") {
             if let Some(payload) = parsed.get("payload") {
-                hub.receive_remote_tool_background_complete(client_id, payload);
+                hub.receive_remote_tool_background_complete(client_id, payload)
+                    .await;
             }
         } else if current && kind == Some("provider.event") {
             if let Some(payload) = parsed.get("payload") {
@@ -4732,16 +4765,12 @@ async fn handle_message(
                     json!({"terminalId": id, "subscribed": true}),
                 );
                 match hub.config.terminal_replay.clone() {
-                    // The acknowledgement precedes the subscription, so it also precedes the
-                    // replay and every live chunk, as in the reference.
                     Some(replay) => {
-                        let _ = hub.send_to_client(client_id, ack);
                         let range = TerminalReplayRange::from_message(&parsed);
-                        replay.subscribe(hub, client_id, id, range);
+                        replay.subscribe(hub, client_id, id, range, ack);
                     }
                     None => {
-                        hub.subscribe_terminal(client_id, id);
-                        let _ = hub.send_to_client(client_id, ack);
+                        hub.subscribe_terminal_with_ack(client_id, id, ack);
                     }
                 }
             }
@@ -5101,10 +5130,14 @@ async fn handle_paired_node_registration(
                 let Some(node) = publication_nodes.publish_paired(node, registered_filesystem) else {
                     return false;
                 };
+                WsHub::invalidate_device_terminals(&mut inner, &node.id, Some(&client_id));
                 inner.node_updates.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
                 inner.filesystem_reads.retain(|_, pending| {
+                    pending.socket.node_id != node.id || pending.socket.client_id == client_id
+                });
+                inner.remote_background.retain(|_, pending| {
                     pending.socket.node_id != node.id || pending.socket.client_id == client_id
                 });
                 inner.remote_ops.retain(|_, pending| {
@@ -5311,6 +5344,20 @@ async fn handle_node_message(
                         &grants,
                         Box::new(move |capability| {
                             let mut inner = hub.inner.lock().expect("hub state");
+                            for client in inner.clients.values_mut().filter(|c| {
+                                c.node
+                                    .as_ref()
+                                    .is_some_and(|(_, identity)| identity.node_id == node_id)
+                            }) {
+                                let epoch = client.device_epochs.entry(capability).or_default();
+                                *epoch = epoch.wrapping_add(1);
+                            }
+                            if capability == NodeCapability::Terminal {
+                                WsHub::invalidate_device_terminals(&mut inner, &node_id, None);
+                                inner
+                                    .remote_background
+                                    .retain(|_, job| job.socket.node_id != node_id);
+                            }
                             match capability {
                                 NodeCapability::Update => inner
                                     .node_updates
@@ -7367,9 +7414,21 @@ mod tests {
                 expires_at: u64::MAX,
             },
         );
-        assert!(!hub.subscribe_terminal("c", "other"));
         assert!(!hub.subscribe("c", "owned"));
-        assert!(hub.subscribe_terminal("c", "owned"));
+        for (id, allowed) in [("other", false), ("owned", true)] {
+            let ack = envelope(
+                "surface.connected",
+                None,
+                json!({"terminalId":id,"subscribed":true}),
+            );
+            assert_eq!(
+                hub.subscribe_terminal_with_ack("c", id, ack.clone()),
+                allowed
+            );
+            let receipt = rx.try_recv().unwrap();
+            assert!(hub.may_deliver("c", &receipt.scope));
+            assert_eq!(receipt.value, ack);
+        }
         assert_eq!(
             hub.broadcast_to_terminal("owned", "surface.connected", json!({})),
             1

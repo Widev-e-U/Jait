@@ -33,6 +33,13 @@ mod linux {
     pub struct ScopedFileRoot {
         root: File,
     }
+
+    #[derive(PartialEq, Eq)]
+    enum PublishMode {
+        Preserve,
+        PrivateNew,
+        PrivateExisting,
+    }
     impl ScopedFileRoot {
         pub fn open(root: &Path) -> io::Result<Self> {
             use std::os::unix::fs::OpenOptionsExt;
@@ -55,6 +62,9 @@ mod linux {
             Ok(Self {
                 root: self.open_file(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
             })
+        }
+        pub(crate) fn try_clone_directory(&self) -> io::Result<File> {
+            self.root.try_clone()
         }
         pub(crate) fn same_directory(&self, other: &Self) -> io::Result<bool> {
             use std::os::unix::fs::MetadataExt;
@@ -174,6 +184,42 @@ mod linux {
             Ok(())
         }
         pub fn write_existing(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+            self.write_existing_checked(path, data, || Ok(()))
+        }
+
+        pub(crate) fn write_existing_checked(
+            &self,
+            path: &Path,
+            data: &[u8],
+            check: impl FnOnce() -> io::Result<()>,
+        ) -> io::Result<()> {
+            self.publish(path, data, PublishMode::Preserve, check)
+        }
+
+        /// Publish only after revalidating the approved target. A concurrent
+        /// creator wins when the prompt named a new file.
+        pub(crate) fn write_private_checked(
+            &self,
+            path: &Path,
+            data: &[u8],
+            create: bool,
+            check: impl FnOnce() -> io::Result<()>,
+        ) -> io::Result<()> {
+            let mode = if create {
+                PublishMode::PrivateNew
+            } else {
+                PublishMode::PrivateExisting
+            };
+            self.publish(path, data, mode, check)
+        }
+
+        fn publish(
+            &self,
+            path: &Path,
+            data: &[u8],
+            mode: PublishMode,
+            check: impl FnOnce() -> io::Result<()>,
+        ) -> io::Result<()> {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
             if path.as_os_str().is_empty()
                 || !path.components().all(|c| matches!(c, Component::Normal(_)))
@@ -192,14 +238,17 @@ mod linux {
                 }
                 _ => self.root.try_clone()?,
             };
-            let original = self.open_file(path, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
-            let metadata = original.metadata()?;
-            if !metadata.is_file() || metadata.nlink() != 1 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "not a regular file",
-                ));
-            }
+            let permissions = match mode {
+                PublishMode::PrivateNew => 0o600,
+                PublishMode::PrivateExisting | PublishMode::Preserve => {
+                    let metadata = self.open_regular(path)?.metadata()?;
+                    if mode == PublishMode::Preserve {
+                        metadata.mode() & 0o777
+                    } else {
+                        0o600
+                    }
+                }
+            };
             let name = CString::new(name.as_bytes())
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "null byte in path"))?;
             let temporary = CString::new(format!(".jait-write-{}", uuid::Uuid::new_v4())).unwrap();
@@ -223,14 +272,45 @@ mod linux {
             let mut file = unsafe { File::from_raw_fd(fd) };
             let result = (|| {
                 file.write_all(data)?;
-                file.set_permissions(std::fs::Permissions::from_mode(metadata.mode() & 0o777))?;
+                file.set_permissions(std::fs::Permissions::from_mode(permissions))?;
+                if mode != PublishMode::Preserve {
+                    file.sync_all()?;
+                    let entry = Self::open_beneath(
+                        &parent,
+                        Path::new(std::ffi::OsStr::from_bytes(temporary.as_bytes())),
+                        libc::O_RDONLY | libc::O_NONBLOCK,
+                        0,
+                    )?
+                    .metadata()?;
+                    let opened = file.metadata()?;
+                    if !entry.is_file()
+                        || entry.nlink() != 1
+                        || entry.ino() != opened.ino()
+                        || entry.dev() != opened.dev()
+                    {
+                        return Err(io::Error::other("Temporary file changed"));
+                    }
+                }
+                check()?;
+                // SAFETY: parent remains open and both names are single
+                // components, NUL-terminated and relative to that descriptor.
                 let result = unsafe {
-                    libc::renameat(
-                        parent.as_raw_fd(),
-                        temporary.as_ptr(),
-                        parent.as_raw_fd(),
-                        name.as_ptr(),
-                    )
+                    if mode == PublishMode::PrivateNew {
+                        libc::renameat2(
+                            parent.as_raw_fd(),
+                            temporary.as_ptr(),
+                            parent.as_raw_fd(),
+                            name.as_ptr(),
+                            libc::RENAME_NOREPLACE,
+                        )
+                    } else {
+                        libc::renameat(
+                            parent.as_raw_fd(),
+                            temporary.as_ptr(),
+                            parent.as_raw_fd(),
+                            name.as_ptr(),
+                        )
+                    }
                 };
                 if result < 0 {
                     return Err(io::Error::last_os_error());
@@ -315,7 +395,7 @@ mod linux {
         /// Opens `path` as a directory beneath the root, creating each missing component. Each
         /// component is opened with the same no-symlink resolution, so a symlink planted in the
         /// path is refused rather than followed.
-        fn ensure_directory(&self, path: &Path) -> io::Result<File> {
+        pub(crate) fn ensure_directory(&self, path: &Path) -> io::Result<File> {
             let mut current = self.root.try_clone()?;
             for component in path.components() {
                 let Component::Normal(name) = component else {

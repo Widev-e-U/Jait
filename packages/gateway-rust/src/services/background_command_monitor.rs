@@ -311,6 +311,40 @@ impl BackgroundCommandMonitor {
             })
             .collect()
     }
+    /// The scheduler needs references and status only. Do not copy command
+    /// output (or invoke an arbitrary watcher callback) to build the prompt.
+    pub(crate) fn chat_executions(&self, owner: &str, session: &str) -> Vec<ExecutionSnapshot> {
+        let active = self.core.active.lock().unwrap().clone();
+        let mut views = Vec::new();
+        for entry in active {
+            if entry.session == session
+                && let EntryKind::External(w) = &entry.kind
+                && w.owner_id.as_deref() == Some(owner)
+            {
+                views.push(ExecutionSnapshot {
+                    terminal_id: entry.terminal.clone(),
+                    execution_id: entry.execution_id().into(),
+                    status: "running".into(),
+                    output: "".into(),
+                    exit_code: None,
+                    duration_ms: 0.0,
+                });
+            }
+        }
+        let history = self.core.history.lock().unwrap();
+        for (_, view) in history.iter().filter(|(s, _)| s == session) {
+            views.push(ExecutionSnapshot {
+                terminal_id: view.terminal_id.clone(),
+                execution_id: view.execution_id.clone(),
+                status: view.status.clone(),
+                output: "".into(),
+                exit_code: view.exit_code,
+                duration_ms: view.duration_ms,
+            });
+        }
+        views
+    }
+
     pub fn inspect_execution(
         &self,
         session: &str,

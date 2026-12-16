@@ -67,6 +67,7 @@ pub const ENV_KEYS: &[&str] = &[
     "SYSTEM_ONE_API_KEY",
     "SYSTEM_ONE_MODEL",
     "SYSTEM_ONE_TIMEOUT_MS",
+    "ARTIFICIAL_ANALYSIS_API_KEY",
     "JEV_API_KEY",
     "JEV_MODEL",
 ];
@@ -991,6 +992,15 @@ async fn parse_body_with_limit_inner(
 ) -> Result<Value, Box<Response>> {
     let error = |status, body| Box::new(response(status, body));
     let bytes = to_bytes(body, limit).await.map_err(|_| error(413, json!({"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE","error":"Payload Too Large","message":"Request body is too large"})))?;
+    parse_body_bytes(method, &bytes, headers)
+}
+
+pub(crate) fn parse_body_bytes(
+    method: Option<&Method>,
+    bytes: &[u8],
+    headers: &HeaderMap,
+) -> Result<Value, Box<Response>> {
+    let error = |status, body| Box::new(response(status, body));
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -1022,7 +1032,7 @@ async fn parse_body_with_limit_inner(
         };
         // Fastify decodes request bytes as UTF-8 with replacement, strips one
         // leading BOM and rejects prototype/constructor poisoning recursively.
-        let text = String::from_utf8_lossy(&bytes);
+        let text = String::from_utf8_lossy(bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
         if forbidden_json_property(&value) {
@@ -1031,7 +1041,7 @@ async fn parse_body_with_limit_inner(
         return Ok(value);
     }
     if content_type.starts_with("text/plain") {
-        return Ok(Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+        return Ok(Value::String(String::from_utf8_lossy(bytes).into_owned()));
     }
     Err(error(
         415,

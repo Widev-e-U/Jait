@@ -151,6 +151,11 @@ pub trait ImapSession: Send {
         flag: &'a str,
         add: bool,
     ) -> BoxFuture<'a, Result<(), String>>;
+    fn append_draft<'a>(
+        &'a mut self,
+        folder: &'a str,
+        message: Vec<u8>,
+    ) -> BoxFuture<'a, Result<Option<(u32, u32)>, String>>;
     fn move_message<'a>(
         &'a mut self,
         uid: u64,
@@ -199,6 +204,10 @@ pub struct ImapMailboxClient {
 }
 fn summary(state: &MailboxState, m: &HostMessage) -> EmailMessageSummary {
     EmailMessageSummary {
+        is_draft: None,
+        importance: None,
+        folder_id: None,
+        flag_status: None,
         id: message_id(state, m.uid),
         thread_id: None,
         from: m.envelope.from.clone(),
@@ -366,6 +375,7 @@ impl ImapMailboxClient {
         Ok((
             EmailMessageFull {
                 summary,
+                bcc: None,
                 cc: parsed.cc.clone(),
                 body_text: parsed.text.clone(),
                 body_html: parsed.html.clone(),
@@ -506,6 +516,44 @@ impl ImapMailboxClient {
         })
         .await
     }
+    pub async fn create_draft(
+        &self,
+        _token: &str,
+        input: SendMessageInput,
+    ) -> Result<SavedDraft, String> {
+        bounded(async {
+            let bytes = super::draft_mime::serialize(
+                input,
+                Some((self.config.display_name.as_deref(), &self.config.email)),
+            )?;
+            let mut session = self.connect().await?;
+            let folders = session.folders(200).await?;
+            if folders.len() > 200 {
+                return Err("IMAP host exceeded folder limit".into());
+            }
+            let folder = folders
+                .into_iter()
+                .find(|f| f.special_use.as_deref() == Some("\\Drafts"))
+                .ok_or("No IMAP Drafts folder was advertised by this server.")?
+                .path;
+            let id = session
+                .append_draft(&folder, bytes)
+                .await?
+                .map(|(validity, uid)| {
+                    let state = MailboxState {
+                        path: folder.clone(),
+                        uid_validity: validity.to_string(),
+                        exists: 0,
+                    };
+                    message_id(&state, u64::from(uid))
+                });
+            Ok(SavedDraft {
+                folder,
+                message_id: id,
+            })
+        })
+        .await
+    }
     pub async fn delete_message(&self, _token: &str, id: &str) -> Result<(), String> {
         bounded(async {
             let id = parse_imap_message_id(id)?;
@@ -544,6 +592,9 @@ impl ImapMailboxClient {
                     id: f.path,
                     name: f.name,
                     unread_count: None,
+                    parent_folder_id: None,
+                    child_folder_count: None,
+                    total_count: None,
                 })
                 .collect())
         })

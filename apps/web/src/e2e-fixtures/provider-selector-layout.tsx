@@ -9,9 +9,10 @@ import '@/index.css'
 setAuthToken('layout-fixture-token')
 
 function Harness() {
+  const [provider, setProvider] = useState('codex')
   const [model, setModel] = useState<string | null>('gpt-6.1')
-  return <TooltipProvider><ProviderModelSelector provider="codex" model={model}
-    onProviderChange={() => {}} onModelChange={setModel} /></TooltipProvider>
+  return <TooltipProvider><ProviderModelSelector allowAuto provider={provider} model={model}
+    onProviderChange={setProvider} onModelChange={setModel} /></TooltipProvider>
 }
 const mount = document.createElement('div')
 document.body.replaceChildren(mount)

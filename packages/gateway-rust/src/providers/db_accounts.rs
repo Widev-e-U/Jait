@@ -47,6 +47,7 @@ use crate::{
 };
 
 struct PrivateAccountAdapter {
+    modes: Vec<String>,
     id: String,
     owner_user_id: String,
     provider_type: String,
@@ -67,6 +68,7 @@ impl PrivateAccountAdapter {
         let local = lease.map(|home| {
             let scope = AccountScope::new(home);
             AcpAdapter::new(AcpDefinition {
+                modes: launch.modes.clone(),
                 config: AcpProviderConfig {
                     id: launch.account.id.clone(),
                     provider_type: launch.account.provider_type.clone(),
@@ -84,6 +86,7 @@ impl PrivateAccountAdapter {
             .with_account(scope)
         });
         Self {
+            modes: launch.modes,
             id: launch.account.id,
             owner_user_id: launch.account.user_id,
             provider_type: launch.account.provider_type,
@@ -129,7 +132,7 @@ impl ProviderAdapter for PrivateAccountAdapter {
             "nodeId": self.node_id,
             "ownerUserId": self.owner_user_id,
             "available": available,
-            "modes":["full-access","supervised"],
+            "modes":self.modes,
             "auth": {"login":self.auth_enabled,"logout":false,"deviceCode":self.auth_enabled,"authenticated":null},
         })
     }
@@ -281,6 +284,7 @@ fn definitions(acp: Vec<AcpDefinition>) -> Vec<AccountDefinition> {
     let mut list: Vec<AccountDefinition> = acp
         .into_iter()
         .map(|d| AccountDefinition {
+            modes: d.modes,
             id: d.config.id,
             name: d.name,
             description: d.description,
@@ -293,6 +297,7 @@ fn definitions(acp: Vec<AcpDefinition>) -> Vec<AccountDefinition> {
         .collect();
     if !list.iter().any(|d| d.id == "opencode") {
         list.push(AccountDefinition {
+            modes: vec!["full-access".into(), "supervised".into()],
             id: "opencode".into(),
             name: "OpenCode".into(),
             description: "OpenCode via Agent Client Protocol".into(),

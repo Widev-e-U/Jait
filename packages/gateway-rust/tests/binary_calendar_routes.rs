@@ -1,4 +1,6 @@
 //! Calendar routes through the production binary.
+#[path = "calendar/provider.rs"]
+mod provider;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -16,8 +18,11 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::with_provider("")
+    }
+    fn with_provider(origin: &str) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-calendar-tests")
+            .join("../../.jait/artifacts/disposable/binary-calendar-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
@@ -26,6 +31,7 @@ impl Gateway {
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
+            .env("JAIT_CALENDAR_API_BASE", origin)
             .env("JAIT_RUST_PORT", "0")
             .env("JAIT_RUST_PROJECT_ROOT", &directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))

@@ -26822,7 +26822,7 @@
           {
             "result": {
               "ok": true,
-              "message": "Agent created: New. Saved agents use their available tools and run scheduled tasks without asking for approval.",
+              "message": "Agent created: New. Saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly.",
               "changeFields": [
                 "name",
                 "providerId",

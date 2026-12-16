@@ -83,9 +83,9 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
 })
 
 test.describe('mobile chat spacing', () => {
-  test.use({ hasTouch: true })
+  test.use({ hasTouch: true, reducedMotion: 'reduce' })
 
-  test('keeps all dropdowns visible and spaces each row evenly', async ({ page }) => {
+  test('keeps selectors on one line with actions and spaces controls evenly', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await mockMobileProvider(page)
     await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
@@ -99,16 +99,24 @@ test.describe('mobile chat spacing', () => {
     await expect(page.getByRole('button', { name: /Provider usage/ })).toBeVisible()
     for (const width of [320, 360, 384, 390, 430]) {
       await page.setViewportSize({ width, height: 844 })
+      await composer.evaluate(el => {
+        el.getBoundingClientRect()
+        for (const animation of el.getAnimations({ subtree: true })) {
+          if (animation.effect?.getTiming().iterations !== Infinity) animation.finish()
+        }
+      })
       const boxes = await selectors.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()))
       const gaps = boxes.slice(1).map((box, i) => box.left - boxes[i].right)
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0)
       expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1)
       const attach = (await composer.getByRole('button', { name: 'Attach files' }).boundingBox())!
+      expect(boxes[3].top).toBeCloseTo(attach.y, 0)
+      const overflow = await composer.locator('.overflow-x-auto').evaluate(el => el.scrollWidth - el.clientWidth)
       if (width >= 360) {
+        expect(overflow).toBe(0)
         expect(boxes[3].right).toBeLessThanOrEqual(attach.x)
-        expect(boxes[3].top).toBeCloseTo(attach.y, 0)
       } else {
-        expect(boxes[3].bottom).toBeLessThanOrEqual(attach.y)
+        expect(overflow).toBeGreaterThan(0)
       }
       const footer = page.locator('footer')
       const items = await footer.locator('button:not([role=tab]), [role=tablist]').evaluateAll(
@@ -118,10 +126,40 @@ test.describe('mobile chat spacing', () => {
       const footerGaps = items.slice(1).map((box, i) => box.left - items[i].right)
       expect(Math.min(...footerGaps)).toBeGreaterThanOrEqual(0)
       expect(Math.max(...footerGaps) - Math.min(...footerGaps)).toBeLessThanOrEqual(1)
-      for (const row of [composer.locator('.overflow-x-auto'), footer.locator('.overflow-x-auto')]) {
-        expect(await row.evaluate(el => el.scrollWidth - el.clientWidth), `overflow at ${width}px`).toBe(0)
-      }
+      expect(await footer.locator('.overflow-x-auto').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
     }
+  })
+
+  test('personal chat can scroll to the last selector without moving actions', async ({ page, browserName }) => {
+    await page.setViewportSize({ width: 384, height: 844 })
+    await mockMobileProvider(page)
+    await page.goto('/src/e2e-fixtures/index.html?mobile&personal')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+    const composer = page.getByTestId('chat-composer')
+    const selectors = composer.locator('button:has(svg.lucide-chevron-down)')
+    await expect(selectors).toHaveCount(5)
+    const attach = composer.getByRole('button', { name: 'Attach files' })
+    const before = (await attach.boundingBox())!
+    const row = composer.locator('.overflow-x-auto')
+    expect((await selectors.first().boundingBox())!.y).toBeCloseTo(before.y, 0)
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page)
+      const { x, y, width, height } = (await row.boundingBox())!
+      for (const fraction of [0.8, 0.6, 0.4, 0.2]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: fraction === 0.8 ? 'touchStart' : 'touchMove',
+          touchPoints: [{ x: x + width * fraction, y: y + height / 2 }],
+        })
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      await row.evaluate(el => { el.scrollLeft = el.scrollWidth })
+    }
+    await expect.poll(() => row.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    await expect(selectors.last()).toBeInViewport({ ratio: 1 })
+    const last = (await selectors.last().boundingBox())!
+    expect(last.x + last.width).toBeLessThanOrEqual(before.x)
+    expect(await attach.boundingBox()).toEqual(before)
   })
 })
 

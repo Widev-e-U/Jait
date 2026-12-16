@@ -567,6 +567,7 @@ pub struct Application {
     /// Per-chat waiting state, broadcast as `session-wait.updated` and served to the
     /// `root:/session-wait` snapshot.
     session_waits: super::session_waits_host::SessionWaits,
+    external_mcp: super::external_mcp::Hub,
     state_dir: PathBuf,
     devtools: crate::routes::browser_devtools::BrowserDevToolsState,
     /// Shared with the email routes; `serve` owns its background inbox refresh.
@@ -839,6 +840,7 @@ impl Drop for RetentionOwner {
 }
 
 struct SessionRuntimeAdapter {
+    titles: Option<super::session_title::SessionTitles>,
     chat: Option<ChatRoutes>,
     hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
     providers: crate::providers::registry::ProviderRegistry,
@@ -920,13 +922,19 @@ impl crate::routes::sessions::SessionRuntime for SessionRuntimeAdapter {
         })
     }
 
-    /// The reference's `generateTitleViaApi` through the native Jait-backend port. A failure
-    /// returns its message, and the route falls back to a prompt-derived name.
+    /// The selected CLI gets a fresh text-only turn before the existing
+    /// account API and prompt-derived title fallbacks.
     fn title(
         &self,
         request: crate::routes::sessions::TitleRequest,
     ) -> crate::routes::sessions::TitleFuture<'_> {
         Box::pin(async move {
+            if let Some(provider) = request.provider.as_deref().filter(|id| *id != "jait")
+                && let Some(titles) = &self.titles
+                && let Some(title) = titles.selected(&self.providers, &request, provider).await
+            {
+                return Ok(title);
+            }
             let settings = request.settings;
             let options = serde_json::json!({
                 "task": request.prompt,
@@ -1109,7 +1117,7 @@ impl Application {
         let calendar = Arc::new(CalendarService::new(
             auth.worker(),
             crate::services::user_secrets::UserSecretService::new(&secrets_key),
-            crate::services::calendar::native_transport().map_err(ApplicationError::from)?,
+            crate::services::calendar::configured_transport().map_err(ApplicationError::from)?,
         ));
         let profile_store = crate::services::browser_profiles::BrowserProfiles::new(&state_dir);
         let browser_tools =
@@ -1398,9 +1406,122 @@ impl Application {
             ),
             None,
         );
+        let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
+            snapshot: crate::providers::registry_runtime::gateway_snapshot(
+                provider_registry.clone(),
+            ),
+            registry: provider_registry.clone(),
+            settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),
+            fetchers: model_fetchers.clone(),
+            config: crate::services::jait_models::JaitModelsConfig {
+                openai_api_key: std::env::var("OPENAI_API_KEY").unwrap_or_default(),
+                openai_base_url: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| {
+                    crate::services::jait_models::JaitModelsConfig::default().openai_base_url
+                }),
+                ollama_url: std::env::var("OLLAMA_URL").unwrap_or_else(|_| {
+                    crate::services::jait_models::JaitModelsConfig::default().ollama_url
+                }),
+                omniroute_base_url: std::env::var("OMNIROUTE_BASE_URL").unwrap_or_else(|_| {
+                    crate::services::jait_models::JaitModelsConfig::default().omniroute_base_url
+                }),
+                omniroute_api_key: std::env::var("OMNIROUTE_API_KEY").unwrap_or_default(),
+            },
+        });
         // The settings factory needs the opened auth state, so it is built here on request.
         let team_tools = super::team_chat_mount::TeamTools::new(auth.worker());
-        let acp_mcp = super::acp_mcp::Grants::default();
+        let acp_mcp = super::acp_mcp::Grants::with_settings_key(auth.signing_secret());
+        let external_mcp = super::external_mcp::Hub::new(
+            state_dir.clone(),
+            config.project_root.clone(),
+            auth.clone(),
+        );
+        #[cfg(target_os = "linux")]
+        let secret_files = super::secret_files::SecretFiles::new(
+            auth.clone(),
+            config.project_root.clone(),
+            secret_input.clone(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            external_mcp.clone(),
+        );
+        let channel_events_hub = Arc::downgrade(&ws_hub);
+        let channels = super::channels_host::native_channel_host(
+            &auth,
+            Arc::new(move |id| {
+                if let Some(slot) = channel_events_hub.upgrade()
+                    && let Ok(slot) = slot.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_channel_status_changed(id);
+                }
+            }),
+        )
+        .map_err(std::io::Error::other)?;
+        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
+            let hub = ws_hub.clone();
+            Arc::new(move |owner, run_id, plan_id| {
+                if let Ok(slot) = hub.lock()
+                    && let Some(hub) = slot.as_ref()
+                {
+                    hub.broadcast_user_event(
+                        owner,
+                        serde_json::json!({
+                            "type": "plan.run.changed",
+                            "sessionId": "",
+                            "timestamp": crate::security::protocols::now_iso8601(),
+                            "payload": {"runId": run_id, "planId": plan_id},
+                        }),
+                    );
+                }
+            })
+        };
+        let integration =
+            super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir);
+        let graph_routes =
+            composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?;
+        let query_tools = super::query_tools::QueryTools::new(graph_routes.clone());
+        let plan_worker = settings_chat.then(|| {
+            crate::services::plan_worker::PlanWorker::new(
+                auth.worker(),
+                plan_run_events.clone(),
+                consent.clone(),
+                integration.clone(),
+                query_tools.clone(),
+                provider_registry.clone(),
+            )
+        });
+        let plan_routes = crate::routes::plan_runs::PlanRunRoutes {
+            auth: auth.clone(),
+            worker: plan_worker.clone(),
+            events: plan_run_events.clone(),
+            integration,
+            consent: Some(consent.clone()),
+        };
+        let account_tools = super::account_tools::AccountTools::new(
+            auth.clone(),
+            config.project_root.clone(),
+            secret_input.clone(),
+            crate::services::user_secrets::UserSecretService::new(&secrets_key),
+            channels.clone(),
+        );
+        let mut email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
+            .await
+            .map_err(std::io::Error::other)?;
+        email_routes.calendar = Some(calendar.clone());
+        let email = email_routes.email.clone();
+        let personal_tools = super::tools_mount::PersonalTools {
+            account: account_tools,
+            mail: super::mail_tools::MailTools {
+                auth: auth.clone(),
+                root: config.project_root.clone(),
+                email: email.clone(),
+                hub: ws_hub.clone(),
+            },
+            plans: super::plan_tools::PlanTools::new(
+                plan_routes.clone(),
+                repository_events.clone(),
+                config.project_root.clone(),
+            ),
+        };
         let factory = match (factory, settings_chat) {
             (Some(factory), _) => Some(factory),
             (None, true) => Some(Arc::new(
@@ -1411,12 +1532,19 @@ impl Application {
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp.clone())
+                .with_gateway_tools(
+                    external_mcp.clone(),
+                    personal_tools.clone(),
+                    #[cfg(target_os = "linux")]
+                    secret_files.clone(),
+                )
                 .with_registered_acp(provider_registry.clone())
                 .with_model_fetchers(model_fetchers.clone())
                 .with_questions(questions.clone())
                 .with_messenger(messenger_bridge.clone())
                 .with_calendar(calendar_tools.clone())
                 .with_browser_tools(browser_tools.clone())
+                .with_query_tools(query_tools.clone())
                 .with_team_tools(team_tools.clone())
                 .with_saved_loops(
                     repository_events.clone(),
@@ -1497,7 +1625,9 @@ impl Application {
                         ));
                     }
                     chat.team_wake = team_tools.wake.clone();
+                    chat.upload_slots = Some(Arc::new(tokio::sync::Semaphore::new(2)));
                     chat.turn_skills = turn_skills.clone();
+                    chat.auto_provider = Some(provider_runtime.clone());
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
                     chat.consent_claim = consent_routes
@@ -1542,6 +1672,11 @@ impl Application {
         );
         sessions.project_activity = Some(project_activity.clone());
         sessions.runtime = Arc::new(SessionRuntimeAdapter {
+            titles: Some(super::session_title::SessionTitles {
+                auth: auth.clone(),
+                root: config.project_root.clone(),
+                consent: consent.clone(),
+            }),
             chat: chat.clone(),
             hub: ws_hub.clone(),
             providers: provider_registry.clone(),
@@ -1584,27 +1719,6 @@ impl Application {
         let mut repository_routes = RepositoryRoutes::new(auth.clone());
         repository_routes.events = Some(repository_events.clone());
         repository_routes.generator = Some(repo_generator.clone());
-        let provider_runtime = Arc::new(crate::providers::registry_runtime::RegistryRuntime {
-            snapshot: crate::providers::registry_runtime::gateway_snapshot(
-                provider_registry.clone(),
-            ),
-            registry: provider_registry.clone(),
-            settings: Arc::new(crate::routes::providers::DbSettingsStore::new(&auth)),
-            fetchers: model_fetchers,
-            config: crate::services::jait_models::JaitModelsConfig {
-                openai_api_key: std::env::var("OPENAI_API_KEY").unwrap_or_default(),
-                openai_base_url: std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| {
-                    crate::services::jait_models::JaitModelsConfig::default().openai_base_url
-                }),
-                ollama_url: std::env::var("OLLAMA_URL").unwrap_or_else(|_| {
-                    crate::services::jait_models::JaitModelsConfig::default().ollama_url
-                }),
-                omniroute_base_url: std::env::var("OMNIROUTE_BASE_URL").unwrap_or_else(|_| {
-                    crate::services::jait_models::JaitModelsConfig::default().omniroute_base_url
-                }),
-                omniroute_api_key: std::env::var("OMNIROUTE_API_KEY").unwrap_or_default(),
-            },
-        });
         // Consent requests raise "Waiting for approval" and an attention item for the chat's
         // owner until decided; the bridge stops with the scheduler at shutdown.
         use super::session_waits_host::{ConsentAttentionResolver, ConsentAttentionTarget};
@@ -1649,31 +1763,6 @@ impl Application {
             return Err(error.into());
         }
         let meetings = meeting_routes.worker();
-        let plan_run_events: crate::services::plan_worker::PlanRunEvents = {
-            let hub = ws_hub.clone();
-            Arc::new(move |owner, run_id, plan_id| {
-                if let Ok(slot) = hub.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_user_event(
-                        owner,
-                        serde_json::json!({
-                            "type": "plan.run.changed",
-                            "sessionId": "",
-                            "timestamp": crate::security::protocols::now_iso8601(),
-                            "payload": {"runId": run_id, "planId": plan_id},
-                        }),
-                    );
-                }
-            })
-        };
-        let plan_worker = settings_chat.then(|| {
-            crate::services::plan_worker::PlanWorker::new(
-                auth.worker(),
-                plan_run_events.clone(),
-                consent.clone(),
-            )
-        });
         let git_routes = GitRoutes::new(auth.clone())
             .with_device_inventory(Arc::downgrade(&ws_hub))
             .with_authority(super::git_mount::git_authority(
@@ -1691,11 +1780,6 @@ impl Application {
         );
         pull_requests.reads = Some(pull_request_port.clone());
         pull_requests.writes = Some(pull_request_port);
-        let mut email_routes = super::channels_mount::email_routes(&auth, &secrets_key)
-            .await
-            .map_err(std::io::Error::other)?;
-        email_routes.calendar = Some(calendar.clone());
-        let email = email_routes.email.clone();
         let profile_launcher: Arc<dyn crate::routes::browser_profiles::ProfileBrowserLauncher> =
             Arc::new(crate::routes::browser_profiles::EnvOrUnavailableProfileLauncher);
         // Keep explicit command overrides paired. Private setup shares the pinned
@@ -1720,23 +1804,15 @@ impl Application {
         let persona_self_check = Arc::new(
             crate::services::persona_self_check::PersonaSelfCheck::new(auth.worker()),
         );
-        let channel_events_hub = Arc::downgrade(&ws_hub);
-        let channels = super::channels_host::native_channel_host(
-            &auth,
-            Arc::new(move |id| {
-                if let Some(slot) = channel_events_hub.upgrade()
-                    && let Ok(slot) = slot.lock()
-                    && let Some(hub) = slot.as_ref()
-                {
-                    hub.broadcast_channel_status_changed(id);
-                }
-            }),
-        )
-        .map_err(std::io::Error::other)?;
         let provider_updates =
             super::provider_updates::local_service().map_err(ApplicationError::from)?;
         let provider_login_watches = crate::routes::providers::ProviderLoginWatches::default();
         let interactive_tools = super::tools_mount::InteractiveTools {
+            personal_tools,
+            query_tools,
+            #[cfg(target_os = "linux")]
+            secret_files,
+            external_mcp: external_mcp.clone(),
             messenger: messenger_bridge.clone(),
             calendar: calendar_tools.clone(),
             browser_tools: browser_tools.clone(),
@@ -1831,22 +1907,13 @@ impl Application {
                 plans.generator = Some(repo_generator.clone());
                 plans.router()
             })
-            .merge(crate::routes::plan_runs::PlanRunRoutes {
-                auth: auth.clone(),
-                worker: plan_worker.clone(),
-                events: plan_run_events.clone(),
-                integration: super::plan_integration::PlanIntegration::new(config.project_root.clone(), &state_dir),
-                consent: Some(consent.clone()),
-            }.router())
+            .merge(plan_routes.router())
             .merge(meeting_routes.router())
             .merge(super::team_chat_mount::TeamChatRoutes {
                 auth: auth.clone(),
                 wake: chat.as_ref().map(|chat| chat.team_wake.clone()),
             }.router())
-            .merge(
-                composed_code_graph_routes(auth.clone(), &config.project_root, &state_dir)?
-                    .router(),
-            )
+            .merge(graph_routes.router())
             .merge(
                 UpdateRoutes {
                     auth: auth.clone(),
@@ -2352,6 +2419,7 @@ impl Application {
                 scheduler_stop,
                 session_waits,
                 state_dir,
+                external_mcp,
                 devtools,
                 email,
                 channels,
@@ -2733,6 +2801,7 @@ impl Application {
         let recovery_state_dir = self.state_dir.clone();
         let auto_start_channels = self.channels.clone();
         let boot_plugins = self.plugins.clone();
+        let boot_mcp = self.external_mcp.clone();
         let boot_stop = scheduler_stop.clone();
         let startup_recovery = tokio::spawn(async move {
             // channelAutoStart: start persisted channels marked enabled (Node ChannelManager.startEnabled).
@@ -2746,11 +2815,7 @@ impl Application {
             )
             .await;
             // mcpConfiguredConnections: connect configured HTTP MCP servers on boot (Node mcpManager.connectAll).
-            super::boot_services::connect_configured_mcp_servers(
-                recovery_state_dir.clone(),
-                boot_stop,
-            )
-            .await;
+            super::boot_services::connect_configured_mcp_servers(boot_mcp, boot_stop).await;
             // browserSandboxBootCleanup: remove empty stale sandbox directories on boot.
             let sandboxes = recovery_state_dir.join("sandboxes");
             if let Ok(mut entries) = tokio::fs::read_dir(&sandboxes).await {
@@ -2814,6 +2879,7 @@ impl Application {
         let shutdown_browser_profiles = self.browser_profiles.clone();
         let shutdown_persona_self_check = self.persona_self_check.clone();
         let shutdown_channels = self.channels.clone();
+        let shutdown_mcp = self.external_mcp.clone();
         let shutdown_provider_updates = provider_updates.clone();
         let shutdown_provider_login_watches = self.provider_login_watches.clone();
         let shutdown_surfaces = self.terminals.registry().clone();
@@ -2825,6 +2891,7 @@ impl Application {
             shutdown.await;
             shutdown_provider_login_watches.stop();
             shutdown_terminal_monitor.close();
+            shutdown_mcp.close();
             // Signal scheduled work before stopping terminal surfaces so a scheduled
             // command observes cancellation even if its shell exits during shutdown.
             scheduler_stop.cancel();
@@ -3220,6 +3287,7 @@ mod ownership_tests {
             .unwrap();
             let chat = app.chat.as_ref().unwrap().0.clone();
             let runtime = SessionRuntimeAdapter {
+                titles: None,
                 chat: Some(chat.as_ref().clone()),
                 hub: Arc::new(Mutex::new(None)),
                 providers: Default::default(),

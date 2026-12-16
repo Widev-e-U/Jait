@@ -63,13 +63,7 @@ pub fn resolve_command_timeout_ms(value: Option<&Value>) -> i64 {
 
 /// `resolveCommandYieldMs(value, timeoutMs)`.
 pub fn resolve_command_yield_ms(value: Option<&Value>, timeout_ms: i64) -> i64 {
-    let requested = match value {
-        Some(Value::Number(number)) if number.as_f64().unwrap_or(0.0).is_finite() => {
-            (number.as_f64().unwrap_or(0.0).ceil() as i64).max(0)
-        }
-        _ => DEFAULT_COMMAND_YIELD_MS,
-    };
-    requested.clamp(1, MAX_COMMAND_YIELD_MS.min(timeout_ms.max(1)))
+    crate::execution::command_wait::resolve_command_yield_ms(value, timeout_ms as f64) as i64
 }
 
 /// `collapseLongTerminalLines(output, maxLineChars, elisionSuffix)`.
@@ -269,10 +263,23 @@ impl<C: Send + Sync> TerminalTools<C> {
             return Ok(fail("Missing required parameter: command"));
         }
 
-        let timeout_ms = resolve_command_timeout_ms(input.get("timeoutMs"));
-        let yield_ms = resolve_command_yield_ms(input.get("yieldMs"), timeout_ms);
-        let is_background = input.get("background").map(truthy).unwrap_or(false);
-        let sudo = input.get("sudo").map(truthy).unwrap_or(false);
+        // The public schema and older in-process adapters use different names.
+        // Keep the process deadline separate from the initial tool wait.
+        let timeout_ms =
+            resolve_command_timeout_ms(input.get("timeout").or_else(|| input.get("timeoutMs")));
+        let yield_ms = resolve_command_yield_ms(
+            input.get("yieldTimeMs").or_else(|| input.get("yieldMs")),
+            timeout_ms,
+        );
+        let is_background = input
+            .get("isBackground")
+            .or_else(|| input.get("background"))
+            .is_some_and(truthy);
+        let sudo =
+            input.get("elevated").is_some_and(truthy) || input.get("sudo").is_some_and(truthy);
+        if input.get("sandbox").is_some_and(truthy) {
+            return Ok(fail("A sandbox runtime is required for this command."));
+        }
         let workdir = match input.get("workdir") {
             Some(value) if !value.is_null() => js_text(value),
             _ => String::new(),
@@ -326,7 +333,11 @@ impl<C: Send + Sync> TerminalTools<C> {
             return Ok(fail("Cancelled"));
         }
         if let Some(error) = result.get("error").filter(|value| !value.is_null()) {
-            return Ok(fail(js_text(error)));
+            let mut failed = fail(js_text(error));
+            if result["timedOut"] == true {
+                failed["data"] = result;
+            }
+            return Ok(failed);
         }
 
         let raw_output = result.get("output").map(js_text).unwrap_or_default();
@@ -376,56 +387,35 @@ impl<C: Send + Sync> TerminalTools<C> {
             }
         }
 
-        let pending = result.get("pending").map(truthy).unwrap_or(false);
+        let pending = result.get("pending").is_some_and(truthy) && !timed_out && !startup_timed_out;
         if pending {
             data.insert("isBackground".into(), json!(true));
             data.insert("watched".into(), json!(watched));
         }
+        if pending {
+            let message = if is_background && watched {
+                format!(
+                    "Command is running in terminal {}. Completion will be reported automatically.",
+                    js_text(&result_terminal)
+                )
+            } else if !watched {
+                format!(
+                    "Command is running in terminal {} without a completion notification.",
+                    js_text(&result_terminal)
+                )
+            } else {
+                format!(
+                    "Command is still running after the {yield_ms}ms initial wait. Continue independent work or await automatic completion. Use terminal.execution with terminalId and executionId to inspect progress or cancel; do not rerun it."
+                )
+            };
+            return Ok(json!({"ok":true,"message":message,"data":Value::Object(data)}));
+        }
+        let timed_out = timed_out || startup_timed_out;
+        data.insert("timedOut".into(), json!(timed_out));
         if is_background {
-            let message = if startup_timed_out {
-                "Command timed out (execution stopped)".to_string()
-            } else if result.get("exitCode").map(Value::is_null).unwrap_or(true) {
-                "Command completed (exit code unavailable)".to_string()
-            } else {
-                format!("Command completed (exit code {})", js_text(&exit_code))
-            };
-            let hint = if watched {
-                format!(
-                    "Command is running in terminal {}. Output below is a startup snapshot, not completion. Continue independent work; if you need its result, end your turn and completion will resume you automatically. Do not poll or rerun the command.",
-                    js_text(&result_terminal)
-                )
-            } else {
-                format!(
-                    "Command is running in terminal {}, but could not be watched. No automatic completion notification will be sent.",
-                    js_text(&result_terminal)
-                )
-            };
-            let final_message = if startup_timed_out
-                || !result.get("exitCode").map(Value::is_null).unwrap_or(true)
-            {
-                message
-            } else {
-                hint
-            };
-            return Ok(json!({
-                "ok": true,
-                "message": final_message,
-                "data": Value::Object(data),
-            }));
+            data.insert("isBackground".into(), json!(false));
         }
-
-        if pending || timed_out {
-            let message = format!(
-                "Command is still running after the {yield_ms}ms initial wait. Continue independent work or await automatic completion. Use terminal.execution with terminalId and executionId to inspect progress or cancel; do not rerun it."
-            );
-            return Ok(json!({
-                "ok": true,
-                "message": message,
-                "data": Value::Object(data),
-            }));
-        }
-
-        let ok = exit_code.as_i64().map(|code| code == 0).unwrap_or(false);
+        let ok = !timed_out && exit_code.as_i64() == Some(0);
         let reason = if timed_out {
             format!("timed out after {timeout_ms}ms")
         } else if exit_code.is_null() {
@@ -456,5 +446,57 @@ impl<C: Send + Sync> TerminalTools<C> {
     pub async fn stop_execution(&self, terminal_id: &str, host: &C) -> Result<Value, HostError> {
         self.call("terminalExecutionStop", vec![json!(terminal_id)], host)
             .await
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn terminal_wait_matches_both_callers_and_uses_public_fields_first() {
+        for input in [
+            json!({"command":"test","timeout":3100,"yieldTimeMs":0,"isBackground":true}),
+            json!({"command":"test","timeoutMs":3100,"yieldMs":0,"background":true}),
+            json!({"command":"test","timeout":3100,"timeoutMs":100,"yieldTimeMs":0,"yieldMs":100,"isBackground":true,"background":false}),
+        ] {
+            let tools = TerminalTools::<()>::new(Arc::new(|_, args, _| {
+                let options = &args[0];
+                assert_eq!(options["timeoutMs"], 3100);
+                assert_eq!(options["yieldMs"], 1);
+                assert_eq!(options["background"], true);
+                Box::pin(async { Ok(Some(json!({"exitCode":3,"output":"failure"}))) })
+            }));
+            let result = tools.run(&input, &json!({}), &()).await;
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["data"]["isBackground"], false);
+        }
+        assert_eq!(resolve_command_yield_ms(Some(&json!(-1)), 20000), 10000);
+        assert_eq!(resolve_command_yield_ms(Some(&json!(1000)), 250), 250);
+    }
+
+    #[tokio::test]
+    async fn a_finished_timeout_cannot_be_reported_as_running() {
+        for response in [
+            json!({"timedOut":true,"exitCode":null}),
+            json!({"timedOut":true,"pending":true,"exitCode":0}),
+            json!({"startupTimedOut":true,"exitCode":null}),
+            json!({"timedOut":true,"error":"Deadline reached"}),
+        ] {
+            let tools = TerminalTools::<()>::new(Arc::new(move |_, _, _| {
+                let value = response.clone();
+                Box::pin(async move { Ok(Some(value)) })
+            }));
+            let result = tools.run(&json!({"command":"test"}), &json!({}), &()).await;
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["data"]["timedOut"], true);
+            assert!(
+                !result["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("still running")
+            );
+        }
     }
 }

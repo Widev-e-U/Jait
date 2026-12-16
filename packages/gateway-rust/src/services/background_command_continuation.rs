@@ -8,7 +8,7 @@
 //! recorded a pair, the loop stops and asks.
 use super::{
     json_state::SessionStateService,
-    thread_defaults::{normalize_reasoning_effort, resolve_thread_selection_defaults},
+    thread_defaults::{normalize_reasoning_effort, resolve_chat_selection},
 };
 use serde_json::{Value, json};
 use std::fmt;
@@ -95,12 +95,7 @@ pub fn build_background_command_continuation_payload(
 ) -> Result<Value, ContinuationError> {
     // Only the chat's own recorded pair. The account default provider and any
     // model remembered for another provider are intentionally unreachable here.
-    let recorded = resolve_thread_selection_defaults(
-        None,
-        Some(options.session_id),
-        None,
-        options.session_state,
-    )?;
+    let recorded = resolve_chat_selection(Some(options.session_id), options.session_state)?;
     let selection = options.selection.unwrap_or_default();
     let provider = non_empty(selection.provider_id).or_else(|| recorded.provider_id.clone());
     let model = non_empty(selection.model).or_else(|| recorded.model.clone());

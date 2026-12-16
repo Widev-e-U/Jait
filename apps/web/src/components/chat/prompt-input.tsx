@@ -3166,10 +3166,10 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       {!compactLayout && (
         <div className={cn(
           'flex min-w-0 items-center pb-2.5 pt-0.5',
-          compactToolbar ? 'flex-wrap px-2' : 'gap-2 px-3 sm:items-start',
+          compactToolbar ? 'px-2' : 'gap-2 px-3 sm:items-start',
         )}>
           {hasFooterLeftContent && (
-            <div className={compactToolbar ? 'w-max min-w-0 max-w-full grow' : 'min-w-0 flex-1'}>
+            <div className="min-w-0 flex-1">
               {hasFooterControls && (
                 <div className="min-w-0">
                   <div className="-mx-1 -my-1 min-w-0 overflow-x-auto px-1 py-1 scrollbar-none">
@@ -3197,6 +3197,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                               onProviderChange={onProviderChange!}
                               onModelChange={onCliModelChange!}
                               onOpenChange={setProviderPickerOpen}
+                              allowAuto={reconcileProviderModelSelection === true}
                               reconcileSelection={reconcileProviderModelSelection}
                               disabled={selectorsDisabled}
                               loading={providerLoading}
@@ -3246,6 +3247,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
             'flex min-w-0 items-center',
             // Measure from the ghost icons to the filled send button, whose edge extends past its icon.
             alignMicAndSend || alignDictationMicAndSend ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            compactToolbar && 'shrink-0',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>
             <div className={cn('flex min-w-0 items-center', !alignMicAndSend && 'gap-1.5')}>

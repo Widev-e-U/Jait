@@ -4,7 +4,9 @@ use jait_gateway::{
     db,
     services::{
         json_state::SessionStateService,
-        node_permissions::{NodeCapability, NodePermissionsService, is_node_capability},
+        node_permissions::{
+            NodeCapability, NodePermissionsService, PairedNodeReservation, is_node_capability,
+        },
         thread_defaults::{
             SessionTurnSelection, StoredTurnSelection, effective_model, effective_provider_id,
             effective_reasoning_effort, normalize_reasoning_effort, parse_session_turn_selection,
@@ -105,11 +107,18 @@ fn scenario(seed: &str, steps: Vec<Value>, no_db: bool) -> Value {
         let value = (|| -> rusqlite::Result<Value> {
             Ok(match step["op"].as_str().unwrap() {
                 "seen" => {
-                    nodes.ensure_node_seen(
+                    match nodes.ensure_node_seen(
                         &serde_json::from_value(step["hello"].clone()).unwrap(),
+                        step["userId"].as_str(),
                         step["now"].as_str(),
-                    )?;
-                    Value::Null
+                    ) {
+                        Ok(PairedNodeReservation::Registered) => Value::Null,
+                        Ok(PairedNodeReservation::NameTaken) => json!("DEVICE_NAME_TAKEN"),
+                        Err(e @ rusqlite::Error::InvalidParameterName(_)) => return Err(e),
+                        Ok(PairedNodeReservation::Forbidden) | Err(_) => {
+                            json!("DEVICE_REGISTRATION_FAILED")
+                        }
+                    }
                 }
                 "granted" => json!(nodes.is_granted(node, capability())),
                 "permissions" => json!(nodes.get_permissions(node)),
@@ -198,11 +207,46 @@ fn capabilities_are_exact_and_new_nodes_deny_every_capability() {
     );
 }
 #[test]
+fn reservations_normalize_names_per_owner_and_refuse_reassignment() {
+    for no_db in [true, false] {
+        let mut steps = vec![
+            json!({"op":"seen","userId":"owner","hello":{"id":"one","name":"  Ｓtudio   Linux ","platform":"linux","role":"remote"}}),
+            json!({"op":"seen","userId":"owner","hello":{"id":"two","name":"Studio Linux","platform":"windows"}}),
+            json!({"op":"seen","userId":"other","hello":{"id":"three","name":"Studio Linux","platform":"windows"}}),
+            json!({"op":"update","node":"one","grants":{"terminal":true}}),
+            json!({"op":"seen","userId":"owner","hello":{"id":"one","name":"Home","platform":"darwin"},"now":"2026-10-19T13:00:00.000Z"}),
+            json!({"op":"seen","userId":"owner","hello":{"id":"two","name":"Studio Linux","platform":"linux"}}),
+            json!({"op":"seen","hello":{"id":"malformed"}}),
+            json!({"op":"list"}),
+        ];
+        if !no_db {
+            steps.push(json!({"op":"seen","userId":"other","hello":{"id":"one","name":"Hijacked","platform":"windows"}}));
+        }
+        let state = scenario(USERS, steps, no_db);
+        assert_eq!(state["results"][1], "DEVICE_NAME_TAKEN");
+        assert!(state["results"][2].is_null());
+        assert!(state["results"][5].is_null());
+        assert_eq!(state["results"][6], json!({"error":true}));
+        if !no_db {
+            assert_eq!(state["results"][8], "DEVICE_REGISTRATION_FAILED");
+            let owner_row = state["tables"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["node_id"] == "one")
+                .unwrap();
+            assert_eq!(owner_row["name"], "Home");
+            assert_eq!(owner_row["user_id"], "owner");
+        }
+    }
+}
+
+#[test]
 fn no_database_means_denied_and_no_persistence() {
     scenario(
         "",
         vec![
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"update","node":"node","grants":{"terminal":true,"agent":true}}),
             json!({"op":"granted","node":"node","capability":"terminal"}),
             json!({"op":"list"}),
@@ -235,10 +279,10 @@ fn only_integer_one_grants_and_hellos_do_not_regrant_or_backfill_existing_nodes(
     scenario(
         "",
         vec![
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"sql","sql":"UPDATE node_permissions SET granted=2 WHERE capability='terminal'; UPDATE node_permissions SET granted=1.5 WHERE capability='input'; UPDATE node_permissions SET granted=1 WHERE capability='voice'; DELETE FROM node_permissions WHERE capability='screen';"}),
             json!({"op":"permissions","node":"node"}),
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"permissions","node":"node"}),
             json!({"op":"deny","node":"node","capability":"terminal"}),
             json!({"op":"deny","node":"node","capability":"network"}),
@@ -251,7 +295,7 @@ fn forgetting_is_transactional_and_revokes_grants() {
     scenario(
         "",
         vec![
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"update","node":"node","grants":{"terminal":true,"network":true}}),
             json!({"op":"sql","sql":"CREATE TRIGGER cannot_delete BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT,'fixture'); END;"}),
             json!({"op":"forget","node":"node"}),
@@ -270,7 +314,7 @@ fn broken_persistence_fails_closed_and_permission_audit_failures_are_nonfatal() 
     scenario(
         "DROP TABLE node_permissions; DROP TABLE consent_log;",
         vec![
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"update","node":"node","grants":{"terminal":true}}),
             json!({"op":"granted","node":"node","capability":"terminal"}),
             json!({"op":"list"}),
@@ -282,7 +326,7 @@ fn broken_persistence_fails_closed_and_permission_audit_failures_are_nonfatal() 
     scenario(
         "DROP TABLE nodes;",
         vec![
-            json!({"op":"seen","hello":{"id":"node"}}),
+            json!({"op":"seen","hello":{"id":"node","name":"Fixture","platform":"linux"}}),
             json!({"op":"list"}),
             json!({"op":"granted","node":"node","capability":"camera"}),
         ],
@@ -329,7 +373,6 @@ fn session_turn_selection_parsing_and_diff_match_the_reference() {
         provider_id: Some("codex"),
         model: Some("gpt-5-codex"),
         reasoning_effort: Some("high"),
-        runtime_mode: Some("supervised"),
     };
     // Absent fields stay absent, so a plain follow-up keeps the stored selection.
     assert_eq!(
@@ -366,12 +409,18 @@ fn session_turn_selection_parsing_and_diff_match_the_reference() {
         effective_reasoning_effort(stored.reasoning_effort, true, &selection),
         None
     );
-    // Provider, model, effort and runtime changes are all detected; malformed
+    // A turn cannot request a different permission mode.
+    for mode in ["supervised", "full-access"] {
+        assert_eq!(
+            parse_session_turn_selection(&json!({"runtimeMode":mode})),
+            SessionTurnSelection::default()
+        );
+    }
+    // Provider, model and effort changes are detected. Malformed
     // values are dropped (effort normalizes to the null default marker).
     for changed in [
         json!({"model": "other-model"}),
         json!({"reasoningEffort": "low"}),
-        json!({"runtimeMode": "full-access"}),
     ] {
         assert!(session_turn_selection_differs(
             &stored,

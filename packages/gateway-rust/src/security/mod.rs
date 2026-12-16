@@ -2,6 +2,7 @@ mod agent_outgoing;
 pub mod agent_sandbox_owner;
 pub mod control_access;
 pub mod http_auth;
+pub(crate) mod mcp_settings_access;
 pub mod ownership;
 pub mod preview_token;
 pub mod request_origin;

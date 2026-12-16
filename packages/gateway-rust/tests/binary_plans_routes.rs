@@ -1,4 +1,15 @@
 //! Plan routes through the production binary.
+#[cfg(target_os = "linux")]
+#[path = "plans/file_gates.rs"]
+mod file_gates;
+#[cfg(target_os = "linux")]
+#[path = "plans/worker_acp.rs"]
+mod worker_acp;
+#[path = "plans/worker_review.rs"]
+mod worker_review;
+#[cfg(target_os = "linux")]
+#[path = "plans/worker_workspace.rs"]
+mod worker_workspace;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -16,13 +27,16 @@ struct Gateway {
 
 impl Gateway {
     fn start() -> Self {
+        Self::start_with_acp(None)
+    }
+    fn start_with_acp(providers: Option<Value>) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-plans-routes-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
-        let (child, base) = Self::spawn(&directory);
+        let (child, base) = Self::spawn(&directory, providers);
         Self {
             child,
             directory,
@@ -33,10 +47,10 @@ impl Gateway {
     fn restart(&mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();
-        (self.child, self.base) = Self::spawn(&self.directory);
+        (self.child, self.base) = Self::spawn(&self.directory, None);
     }
 
-    fn spawn(directory: &std::path::Path) -> (Child, String) {
+    fn spawn(directory: &std::path::Path, providers: Option<Value>) -> (Child, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
             .env("HOME", directory)
@@ -46,6 +60,10 @@ impl Gateway {
             .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
+            .env(
+                "JAIT_ACP_PROVIDERS",
+                providers.map(|p| p.to_string()).unwrap_or_default(),
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()

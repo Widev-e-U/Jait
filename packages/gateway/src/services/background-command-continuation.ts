@@ -104,7 +104,7 @@ export function buildBackgroundCommandContinuationPayload(options: {
   // not even if a caller sets it by mistake.
   const providerResolvesOwnModel = Boolean(options.allowProviderResolvedModel)
     && defaults.providerId !== "jait";
-  if (!defaults.model && !providerResolvesOwnModel) {
+  if (!defaults.model && defaults.providerId !== "auto" && !providerResolvesOwnModel) {
     throw new LoopSelectionRequiredError(
       `This chat has no model selected for provider '${defaults.providerId}'. Choose a model, then resume the loop.`,
     );

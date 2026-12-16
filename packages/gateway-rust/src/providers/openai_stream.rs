@@ -45,6 +45,10 @@ pub struct ParsedStream {
 }
 #[derive(Debug)]
 pub enum StreamFailure {
+    /// A size rejection before streaming, with no tool or token delivered.
+    ContextTooLarge {
+        reported_window: bool,
+    },
     Http {
         status: u16,
         message: String,
@@ -158,6 +162,9 @@ impl OpenAiHttp {
                 crate::services::model_context_limit::context_rejection(status, &text)
             {
                 on_context_rejection(rejection);
+                return Err(StreamFailure::ContextTooLarge {
+                    reported_window: rejection.window.is_some(),
+                });
             }
             let message = format_llm_error(status, &text);
             // Normalize JSON before redacting the copy used for user-visible retry detail.

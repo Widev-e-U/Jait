@@ -16,6 +16,9 @@ use std::{
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
+#[path = "boot/external_mcp.rs"]
+mod external_mcp;
+
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn reserve_port() -> u16 {
@@ -246,26 +249,7 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
                 async move {
                     let method = body["method"].as_str().unwrap_or("").to_owned();
                     mcp_log.lock().unwrap().push(method.clone());
-                    let result = match method.as_str() {
-                        "initialize" => json!({
-                            "jsonrpc": "2.0",
-                            "id": body["id"],
-                            "result": {
-                                "protocolVersion": "2024-11-05",
-                                "capabilities": {},
-                                "serverInfo": { "name": "boot-mcp", "version": "1.0.0" }
-                            }
-                        }),
-                        "tools/list" => json!({
-                            "jsonrpc": "2.0",
-                            "id": body["id"],
-                            "result": {
-                                "tools": [{ "name": "ping", "description": "Ping", "inputSchema": { "type": "object" } }]
-                            }
-                        }),
-                        _ => json!({ "jsonrpc": "2.0", "id": body["id"], "result": {} }),
-                    };
-                    axum::Json(result)
+                    external_mcp::reply(&body, false)
                 }
             }),
         )
@@ -303,6 +287,16 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
     )
     .unwrap();
 
+    // A group-writable file is intentionally rejected even with a permissive umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            state_dir.join("mcp-servers.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
     let graphify_str = graphify_stub.to_string_lossy().into_owned();
     let gw = Gateway::spawn_in(
         dir,
@@ -363,7 +357,11 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
             && let Ok(status) = serde_json::from_slice::<Value>(&bytes)
             && status["servers"].as_array().is_some_and(|arr| {
                 arr.iter().any(|s| {
-                    s["id"] == "boot-mcp" && s["status"] == "connected" && s["toolCount"] == 1
+                    s["id"] == "boot-mcp"
+                        && s["status"] == "connected"
+                        && s["toolCount"] == 1
+                        && s["publishedToolCount"] == 0
+                        && s["reviewRequired"] == true
                 })
             })
         {
@@ -392,6 +390,10 @@ async fn boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary()
         "mcpConfiguredConnections did not connect boot-mcp"
     );
     let methods = mcp_methods.lock().unwrap().clone();
+    assert!(
+        methods.iter().any(|m| m == "notifications/initialized"),
+        "methods={methods:?}"
+    );
     assert!(
         methods.iter().any(|m| m == "initialize"),
         "methods={methods:?}"

@@ -30,7 +30,85 @@ pub struct PlanRunRoutes {
     pub consent: Option<crate::security::consent_manager::ConsentManager>,
 }
 
+pub(crate) enum IntegrationAdmission {
+    Ready(std::path::PathBuf),
+    Unknown,
+    Refused(&'static str),
+}
+
 impl PlanRunRoutes {
+    /// Cancellation is durable before all active worker handles have drained.
+    /// Both conditions must hold before touching any workflow worktree or ref.
+    pub(crate) fn authorize_integration(
+        &self,
+        db: &rusqlite::Connection,
+        owner: &str,
+        run: &str,
+        partial: bool,
+    ) -> rusqlite::Result<IntegrationAdmission> {
+        use IntegrationAdmission::{Ready, Refused, Unknown};
+        use rusqlite::OptionalExtension;
+        let row=db.query_row("SELECT status, paused,
+            EXISTS(SELECT 1 FROM orchestration_attempts WHERE run_id=r.id AND state IN ('running','verifying')),
+            EXISTS(SELECT 1 FROM orchestration_task_runs WHERE run_id=r.id AND state IN ('running','verifying','ready','interrupted','pending'))
+            FROM orchestration_runs r WHERE r.user_id=?1 AND r.id=?2",rusqlite::params![owner,run],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?))).optional()?;
+        let Some((status, paused, busy, unfinished)) = row else {
+            return Ok(Unknown);
+        };
+        if !matches!(
+            status.as_str(),
+            "passed" | "completed" | "failed" | "cancelled" | "blocked"
+        ) || (paused && status != "cancelled")
+            || busy
+            || unfinished
+            || self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.has_active_attempt(owner, run))
+        {
+            return Ok(Refused(
+                "Wait for the run and its workers to finish before applying or cleaning up.",
+            ));
+        }
+        if !partial && !matches!(status.as_str(), "completed" | "passed") {
+            return Ok(Refused(
+                "This run did not pass. Applying partial results requires allowPartial.",
+            ));
+        }
+        Ok(match PlanRunStore(db).integration_repository(owner, run)? {
+            None => Unknown,
+            Some(IntegrationRepository::Local(path)) => Ready(path),
+            Some(IntegrationRepository::Unavailable) => Refused(
+                "Workflow integration requires an owned gateway-local Git checkout inside the project",
+            ),
+        })
+    }
+
+    async fn finished_checkout(
+        &self,
+        owner: String,
+        id: String,
+        partial: bool,
+    ) -> Result<std::path::PathBuf, Box<Response>> {
+        let service = self.clone();
+        match self
+            .auth
+            .worker()
+            .run(move |db| Ok(service.authorize_integration(db, &owner, &id, partial)?))
+            .await
+        {
+            Ok(IntegrationAdmission::Ready(path)) => Ok(path),
+            Ok(IntegrationAdmission::Unknown) => {
+                Err(Box::new(response(404, json!({"error":"run not found"}))))
+            }
+            Ok(IntegrationAdmission::Refused(message)) => {
+                Err(Box::new(response(409, json!({"error":message}))))
+            }
+            Err(_) => Err(Box::new(internal_error())),
+        }
+    }
+
     pub fn router(self) -> Router {
         Router::new()
             .route("/api/plans/{id}/runs", post(create))
@@ -140,7 +218,8 @@ async fn create(
             if !worker.accepting() {
                 return Ok(None);
             }
-            let result = PlanRunStore(db).create_text_run(&user.id, &id, max_workers)?;
+            let result =
+                PlanRunStore(db).create_text_run(&worker.providers, &user.id, &id, max_workers)?;
             // Notify on the committing job even if the client disconnected.
             if let CreateRun::Created(run) = &result {
                 if let Some(run_id) = run["id"].as_str() {
@@ -165,7 +244,7 @@ async fn create(
         }
         Ok(Some(CreateRun::Unsupported)) => response(
             501,
-            json!({"error":"Native plan execution currently supports Jait workers only"}),
+            json!({"error":"This plan needs a worker, tool or verification gate unavailable in the native queue"}),
         ),
         Ok(Some(CreateRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
         Ok(None) => response(409, json!({"error":"orchestration is shutting down"})),
@@ -285,7 +364,7 @@ fn template_parameters(body: &Value) -> Result<Map<String, Value>, String> {
         .collect()
 }
 
-fn attach_pending_approvals(
+pub(crate) fn attach_pending_approvals(
     db: &rusqlite::Connection,
     owner: &str,
     consent: Option<&crate::security::consent_manager::ConsentManager>,
@@ -448,51 +527,12 @@ async fn apply(
             Err(_) => return response(400, json!({"error": "Invalid apply options"})),
         }
     };
-    let lookup_id = id.clone();
-    let owner = user.id.clone();
-    let run_info = state
-        .auth
-        .worker()
-        .run(move |db| {
-            let status: Option<String> = db
-                .query_row(
-                    "SELECT status FROM orchestration_runs WHERE user_id = ?1 AND id = ?2",
-                    rusqlite::params![&owner, &lookup_id],
-                    |row| row.get(0),
-                )
-                .ok();
-            let repo = PlanRunStore(db).integration_repository(&owner, &lookup_id)?;
-            Ok((status, repo))
-        })
-        .await;
-    let (status, repo) = match run_info {
-        Ok((Some(status), Some(repo))) => (status, repo),
-        Ok(_) => return response(404, json!({"error": "run not found"})),
-        Err(_) => return internal_error(),
-    };
-    let status = status.as_str();
-    if matches!(status, "queued" | "running" | "paused") {
-        return response(
-            409,
-            json!({"error": format!("run is {status}; wait for it to finish before applying")}),
-        );
-    }
-    if !matches!(status, "completed" | "passed") && !body.allow_partial {
-        return response(
-            409,
-            json!({"error": format!("run finished with status {status}; pass allowPartial to apply")}),
-        );
-    }
-    let path = match repo {
-        IntegrationRepository::Local(path) => path,
-        IntegrationRepository::Unavailable => {
-            return response(
-                409,
-                json!({"error":
-                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
-                }),
-            );
-        }
+    let path = match state
+        .finished_checkout(user.id, id.clone(), body.allow_partial)
+        .await
+    {
+        Ok(path) => path,
+        Err(response) => return *response,
     };
     match state.integration.apply(&id, &path, body.cleanup).await {
         Ok(applied) => response(200, json!({"applied": applied})),
@@ -532,25 +572,9 @@ async fn cleanup(
             Err(_) => return response(400, json!({"error": "Invalid cleanup options"})),
         }
     };
-    let lookup_id = id.clone();
-    let owner = user.id.clone();
-    let repo = match state
-        .auth
-        .worker()
-        .run(move |db| Ok(PlanRunStore(db).integration_repository(&owner, &lookup_id)?))
-        .await
-    {
-        Ok(Some(IntegrationRepository::Local(path))) => path,
-        Ok(Some(IntegrationRepository::Unavailable)) => {
-            return response(
-                409,
-                json!({"error":
-                    "Workflow integration requires an owned gateway-local Git checkout inside the project"
-                }),
-            );
-        }
-        Ok(None) => return response(404, json!({"error": "run not found"})),
-        Err(_) => return internal_error(),
+    let repo = match state.finished_checkout(user.id, id.clone(), true).await {
+        Ok(path) => path,
+        Err(response) => return *response,
     };
     match state
         .integration

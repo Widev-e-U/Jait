@@ -436,6 +436,32 @@ describe("chat external provider runtime mode selection", () => {
       expect(provider.sendTurn.mock.calls[0]?.[0]).not.toBe(provider.sendTurn.mock.calls[1]?.[0]);
     } finally { await app.close(); sqlite.close(); }
   });
+  it("resolves Auto to an owned adapter and model while keeping the chat on Auto", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("auto-owner", "password123");
+    const session = sessionService.create({ userId: user.id });
+    sessionState.set(session.id, { "chat.provider": "auto" });
+    const providerRegistry = new ProviderRegistry();
+    const provider = new MockChatProvider();
+    providerRegistry.register(Object.assign(provider, { listModels: async () => [{ id: "chat-model", name: "Chat model" }] }));
+    const app = await createServer(testConfig, { db, sqlite, sessionService, sessionState, userService, providerRegistry });
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    try {
+      const send = () => app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` },
+        payload: { sessionId: session.id, content: "Check my code", provider: "auto", model: "ignored" } });
+      expect((await send()).statusCode).toBe(400);
+      expect(provider.startSession).not.toHaveBeenCalled();
+      userService.updateSettings(user.id, { apiKeys: { JEV_API_KEY: "test-auto" } });
+      expect((await send()).statusCode).toBe(200);
+      expect(provider.startSession.mock.calls[0]?.[0].model).toBe("chat-model");
+      expect(sessionState.get(session.id, ["chat.provider"])["chat.provider"]).toBe("auto");
+    } finally { await app.close(); sqlite.close(); }
+  });
+
   it("restarts a cached CLI when the selected provider adapter changes", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

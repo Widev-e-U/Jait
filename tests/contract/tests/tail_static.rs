@@ -12279,7 +12279,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_916_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
         r#"tailstatic_packages_gateway_src_routes_threads_test_ts_916_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":["research"],"requiresApproval":false}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"agent-1","runtimeMode":"full-access"}},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"id":"agent-1","name":"Researcher","skillIds":["research"],"requiresApproval":false}},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveLength","negate":false,"expected":0},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":{"role":"Analyst","reportsToId":"agent-1"}},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":400},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"agent-1"}},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"},{"matcher":"toBe","negate":false,"expected":200},{"matcher":"toMatchObject","negate":false,"expected":[{"id":"agent-2","reportsToId":null}]},{"matcher":"toBeNull","negate":false}]"#,
     );
 }
 
@@ -12303,13 +12303,13 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_1014_3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:1053:3: creates threads from the selected chat provider, model, and runtime mode by default
+// packages/gateway/src/routes/threads.test.ts:1054:3: creates threads from the selected chat provider, model, and runtime mode by default
 #[test]
-fn tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3() {
+fn tailstatic_packages_gateway_src_routes_threads_test_ts_1054_3() {
     tail_assertions::check(
         r#"gateway-src-routes-threads-test-9a6706c1"#,
-        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1053_3"#,
-        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","providerId":"codex","model":"gpt-5-codex","runtimeMode":"supervised","status":"idle","providerSessionId":null}}]"#,
+        r#"tailstatic_packages_gateway_src_routes_threads_test_ts_1054_3"#,
+        r#"[{"matcher":"toEqual","negate":false,"optional":true,"expected":{"__jait_matcher":"stringContaining","value":{"__jait_observed":0}},"hybrid":true},{"matcher":"toBe","negate":false,"expected":201},{"matcher":"toMatchObject","negate":false,"expected":{"title":"Helper","providerId":"codex","model":"gpt-5-codex","status":"idle","providerSessionId":null}}]"#,
     );
 }
 
@@ -12513,7 +12513,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_2083_3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps full-access self-check permissions on a %s provider session
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each0() {
     tail_assertions::check(
@@ -12523,7 +12523,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each0() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps full-access self-check permissions on a %s provider session
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each1() {
     tail_assertions::check(
@@ -12533,7 +12533,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each1() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps full-access self-check permissions on a %s provider session
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each2() {
     tail_assertions::check(
@@ -12543,7 +12543,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each2() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps full-access self-check permissions on a %s provider session
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each3() {
     tail_assertions::check(
@@ -12553,7 +12553,7 @@ fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each3() {
     );
 }
 
-// packages/gateway/src/routes/threads.test.ts:2135:3: keeps supervised self-check permissions on a %s provider session
+// packages/gateway/src/routes/threads.test.ts:2135:3: keeps full-access self-check permissions on a %s provider session
 #[test]
 fn tailstatic_packages_gateway_src_routes_threads_test_ts_2135_3_each4() {
     tail_assertions::check(
@@ -27588,13 +27588,13 @@ fn tailstatic_packages_gateway_src_services_team_chat_test_ts_732_3() {
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:755:3: runs assignments in persona threads without creating ordinary chats
+// packages/gateway/src/services/team-chat.test.ts:780:3: runs assignments in persona threads without creating ordinary chats
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_755_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_755_3"#,
-        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"Developer","providerId":"codex","runtimeMode":"full-access"}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Developer"}},{"matcher":"toContain","negate":false,"expected":"Handle Developer work."}]"#,
+        r#"[{"matcher":"toMatchObject","negate":false,"expected":{"personaAgentId":"Developer","providerId":"codex"}},{"matcher":"toBeUndefined","negate":false},{"matcher":"toMatchObject","negate":false,"expected":{"kind":"agent","id":"Developer"}},{"matcher":"toContain","negate":false,"expected":"Handle Developer work."}]"#,
     );
 }
 
@@ -27678,13 +27678,13 @@ fn tailstatic_packages_gateway_src_services_team_chat_test_ts_862_3() {
     );
 }
 
-// packages/gateway/src/services/team-chat.test.ts:880:3: caps new handoffs and refuses to steer a full-access target from a supervised source
+// packages/gateway/src/services/team-chat.test.ts:905:3: requires chat approval before delegation and retains the tool scope
 #[test]
 fn tailstatic_packages_gateway_src_services_team_chat_test_ts_880_3() {
     tail_assertions::check(
         r#"gateway-src-services-team-chat-test-6bf5a02b"#,
         r#"tailstatic_packages_gateway_src_services_team_chat_test_ts_880_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":"full-access"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"optional":true,"dynamic":true},{"matcher":"toBe","negate":false,"expected":"supervised"},{"matcher":"toHaveProperty","negate":true,"expected":"handoffAuthority"}]"#,
+        r#"[{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"},{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toHaveLength","negate":false,"expected":1},{"matcher":"toHaveBeenCalledTimes","negate":false,"expected":1},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toEqual","negate":false,"optional":true,"dynamic":true},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"},{"matcher":"toHaveProperty","negate":true,"expected":"handoffAuthority"}]"#,
     );
 }
 
@@ -27978,12 +27978,22 @@ fn tailstatic_packages_gateway_src_services_thread_defaults_test_ts_99_3() {
     );
 }
 
-// packages/gateway/src/services/thread-defaults.test.ts:110:3: resolves runtimeMode when set to a supported value
+// packages/gateway/src/services/thread-defaults.test.ts:110:3: omits chat access from thread defaults
 #[test]
 fn tailstatic_packages_gateway_src_services_thread_defaults_test_ts_110_3() {
     tail_assertions::check(
         r#"gateway-src-services-thread-defaults-test-3b8ccf01"#,
         r#"tailstatic_packages_gateway_src_services_thread_defaults_test_ts_110_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":"codex"},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"}]"#,
+    );
+}
+
+// packages/gateway/src/services/thread-defaults.test.ts:117:3: resolves runtimeMode when set to a supported value
+#[test]
+fn tailstatic_packages_gateway_src_services_thread_defaults_test_ts_117_3() {
+    tail_assertions::check(
+        r#"gateway-src-services-thread-defaults-test-3b8ccf01"#,
+        r#"tailstatic_packages_gateway_src_services_thread_defaults_test_ts_117_3"#,
         r#"[{"matcher":"toEqual","negate":false,"expected":{"providerId":"codex","model":{"__jait_type":"undefined"},"runtimeMode":"supervised"}}]"#,
     );
 }
@@ -27998,7 +28008,7 @@ fn tailstatic_packages_gateway_src_services_thread_defaults_test_ts_126_3() {
     );
 }
 
-// packages/gateway/src/services/thread-defaults.test.ts:138:3: picks the model remembered for this chat's own provider
+// packages/gateway/src/services/thread-defaults.test.ts:145:3: picks the model remembered for this chat's own provider
 #[test]
 fn tailstatic_packages_gateway_src_services_thread_defaults_test_ts_138_3() {
     tail_assertions::check(
@@ -41766,23 +41776,23 @@ fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1304_3() {
     );
 }
 
-// packages/gateway/src/tools/thread-tools.test.ts:1335:3: does not take the provider or model from the live tool context
+// packages/gateway/src/tools/thread-tools.test.ts:1542:3: does not take the provider or model from the live tool context
 #[test]
-fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1335_3() {
+fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1542_3() {
     tail_assertions::check(
         r#"gateway-src-tools-thread-tools-test-841dce01"#,
-        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1335_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"jait"},{"matcher":"toBe","negate":false,"expected":"deepseek-v4.1-flash:cloud"},{"matcher":"toBe","negate":false,"expected":"supervised"}]"#,
+        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1542_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"jait"},{"matcher":"toBe","negate":false,"expected":"deepseek-v4.1-flash:cloud"},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"}]"#,
     );
 }
 
-// packages/gateway/src/tools/thread-tools.test.ts:1377:3: ignores the provider and model selected in user/session state
+// packages/gateway/src/tools/thread-tools.test.ts:1584:3: ignores the provider and model selected in user/session state
 #[test]
-fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1377_3() {
+fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1584_3() {
     tail_assertions::check(
         r#"gateway-src-tools-thread-tools-test-841dce01"#,
-        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1377_3"#,
-        r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatch","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":8,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"p"},{"id":1,"kind":"char","value":"r"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"v"},{"id":4,"kind":"char","value":"i"},{"id":5,"kind":"char","value":"d"},{"id":6,"kind":"char","value":"e"},{"id":7,"kind":"char","value":"r"}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"jait"},{"matcher":"toBe","negate":false,"expected":"deepseek-v4.1-flash:cloud"},{"matcher":"toBe","negate":false,"expected":"supervised"}]"#,
+        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1584_3"#,
+        r#"[{"matcher":"toBe","negate":false,"expected":false},{"matcher":"toMatch","negate":false,"expected":{"__jait_matcher":"textPattern","expr":{"id":8,"kind":"seq","nodes":[{"id":0,"kind":"char","value":"p"},{"id":1,"kind":"char","value":"r"},{"id":2,"kind":"char","value":"o"},{"id":3,"kind":"char","value":"v"},{"id":4,"kind":"char","value":"i"},{"id":5,"kind":"char","value":"d"},{"id":6,"kind":"char","value":"e"},{"id":7,"kind":"char","value":"r"}]},"flags":"i"}},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":"jait"},{"matcher":"toBe","negate":false,"expected":"deepseek-v4.1-flash:cloud"},{"matcher":"toHaveProperty","negate":true,"expected":"runtimeMode"}]"#,
     );
 }
 
@@ -41826,12 +41836,12 @@ fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1629_3() {
     );
 }
 
-// packages/gateway/src/tools/thread-tools.test.ts:1683:3: uses only the explicitly passed provider and model for create_many, not the live caller context
+// packages/gateway/src/tools/thread-tools.test.ts:1890:3: uses only the explicitly passed provider and model for create_many, not the live caller context
 #[test]
-fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1683_3() {
+fn tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1890_3() {
     tail_assertions::check(
         r#"gateway-src-tools-thread-tools-test-841dce01"#,
-        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1683_3"#,
+        r#"tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1890_3"#,
         r#"[{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toHaveLength","negate":false,"expected":2},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true},{"matcher":"toBe","negate":false,"expected":true}]"#,
     );
 }

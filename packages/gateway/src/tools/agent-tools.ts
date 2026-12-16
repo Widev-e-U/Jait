@@ -142,6 +142,7 @@ function renderToolCalls(calls: ExecutedToolCall[]) {
 // ── Factory ──────────────────────────────────────────────────────────
 
 export interface AgentSpawnDeps {
+  selectForTask?: (context: ToolContext, task: string, nativeOnly: boolean) => Promise<ToolContext>;
   toolRegistry: ToolRegistry;
   /** Internal allowlist for an in-process worker. An empty list disables tools. */
   restrictedTools?: readonly string[];
@@ -217,6 +218,15 @@ export function createAgentSpawnTool(deps: AgentSpawnDeps): ToolDefinition<Agent
     async execute(input, context): Promise<ToolResult> {
       const subAgentId = uuidv7();
       const startedAt = Date.now();
+
+      if (deps.selectForTask) {
+        try {
+          context = await deps.selectForTask(context, [input.prompt, input.details].filter(Boolean).join("\n"),
+            deps.restrictedTools !== undefined || Boolean(input.allowedTools));
+        } catch (error) {
+          return { ok: false, message: (error as Error).message };
+        }
+      }
 
       // ── ACP provider path ──
       // The delegating context picked a CLI/ACP provider (Claude Code, Codex,

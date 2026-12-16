@@ -14,6 +14,57 @@ port. A non-loopback `JAIT_RUST_HOST` must be a literal IP address and requires
 the separate opt-in `JAIT_RUST_ALLOW_NON_LOOPBACK=1`. The chat provider,
 managed browser and desktop integrations have additional requirements below.
 
+## External MCP connections during migration
+
+The composed gateway reads `mcp-servers.json` beside `JAIT_RUST_DB` and writes
+a credential-free summary to `mcp-connections-status.json`. The client uses
+[rmcp](https://docs.rs/rmcp/latest/rmcp/) for sessions, requests and tool
+calls. It supports stored Streamable HTTP, legacy two-endpoint SSE via
+[sse-stream](https://docs.rs/sse-stream/0.3.0/sse_stream/) and local stdio
+processes. Rollout still depends on the migration gates.
+
+On Linux use a private file owned by the gateway user (mode `0600`).
+The gateway skips unsafe files, disabled entries and duplicate IDs. Starting a
+process requires private gateway state outside the project. Its working
+directory stays within the project and its environment starts from a small
+allowlist. HTTP uses pinned destination addresses, no proxy and no redirects.
+Only stored operator endpoints may use loopback. A legacy SSE message
+endpoint must have the same origin as its event stream.
+
+An initial connection only discovers tools. The gateway owner can use
+`mcp.review_tools` in an interactive chat to inspect the live names,
+descriptions and schemas. The gateway checks the configuration and the
+manifest again before recording the approved digest. Each external call
+requires a separate decision and a fresh manifest check. An invalidation
+notice or a changed definition prevents further calls. Review the current
+definitions again to restore access.
+
+Server management is restricted to interactive owner sessions. Adding a
+server with `mcp.add_server` requires individual approval, including the
+command that would run on startup. A new endpoint cannot supply a query
+string or a local network address. Server tools are available through
+ordinary owner chat, the tools API and MCP with an explicit owned session.
+They do not extend an ACP session grant or a delegated job's authority.
+A running chat turn retains its initial tool catalog. Start a new turn after
+review to use newly published tools.
+
+### Private file writes
+
+On Linux, `file.write_secret` requires a decision for each write. A second,
+private prompt identifies the plaintext destination. The owner can enter a
+value there or explicitly choose the saved value offered by that prompt.
+Keep secrets out of chat messages and tool arguments. A successful response
+does not return the value. The resulting file contains plaintext and can
+still be read by anyone who has access to that file.
+
+The destination can be a file in the local project, a unique marker or a
+JSON pointer in that file, or a named header of an existing HTTPS MCP server.
+The file writer uses mode `0600` and an existing parent directory. It
+rejects links, reserved paths, and files that change while the prompt is
+open. A server header change invalidates the live connection. Private
+writes are unavailable to ACP clients, background jobs and delegated turns.
+See `tests/boot/secret_files.rs` and `tests/secret_input_requests.rs`.
+
 ## Continuing a chat from Node
 
 Use a consistent SQLite backup of a stopped Node gateway for rehearsal. Set
@@ -40,15 +91,89 @@ outcome and are never executed by import. System notices stay in the display.
 The original transcript remains available when the model receives a shorter
 history. New Rust turns still have the native event and context limits below.
 
-## Individual approval for saved agents and threads
+## Local provider sessions and recovery
 
-A saved agent or thread must obtain separate approval for each message to a
-connected service, browser input or other outgoing action. The executor checks
-the stored session and the registered tool source. `individualApproval` marks
-the request for the client and excludes it from bulk approvals. The gateway
-checks the decision and session authority again before dispatch. Common
-publication commands receive this protection too. Matching command text cannot
-establish that a program is offline. Keep the existing execution isolation.
+A local ACP turn starts a fresh process. To restore context, the gateway
+includes the original task, recent corrections and a bounded selection of
+messages and tool results. The recovery text goes to the provider only.
+The process closes after each turn. The ten-minute idle tracker for reused
+sessions remains separate. Direct child groups currently receive an immediate
+stop when the driver shuts down.
+
+OpenCode receives [permission rules](https://opencode.ai/docs/permissions/)
+in its child environment. The gateway appends restrictions on built-in
+actions such as shell and file edits and describes the available Jait tools
+to the provider. It leaves the user's configuration files alone. This
+overlay depends on the adapter honoring its configuration. The gateway
+separately checks MCP tool permissions and consent.
+
+Session titles can use an explicitly requested local ACP provider and model.
+The title request has no Jait tools, rejects tool requests and has a
+30-second deadline. The completion fallback uses the account settings.
+Remote ACP title generation still needs a device route.
+
+## Background commands and large model requests
+
+The public `terminal.run` fields are `timeout`, `yieldTimeMs` and
+`isBackground`. The older `timeoutMs`, `yieldMs` and `background` names
+remain accepted. The initial wait defaults to ten seconds and can be
+shortened to one millisecond by setting `yieldTimeMs` to zero. The
+background option waits up to five seconds for startup. A command that
+finishes during that wait returns its actual exit status. Only a running
+command with a watcher gets a tracked execution ID for `terminal.execution`.
+Interactive chat commands still have a 120-second deadline cap. Commands
+requesting a sandbox or elevated privileges are refused on this path.
+
+When a native terminal command yields, the chat or thread can keep working
+on other steps. The coordinator builds a temporary summary from the current
+session's terminal handles and todo results. It can retract a premature
+answer, suppress a duplicate launch of a running command and skip repeated
+unchanged status checks. It leaves cancellation available. Existing turn
+limits still apply. The summary is not added to the transcript.
+
+For OpenAI-compatible requests, a smaller advertised or observed context
+window can shorten tool output and conversation summaries, remove older
+rounds, or reduce the advertised tool list. The coordinator preserves the
+latest user request and complete tool pairs. Only tools included in that
+request are callable. A context rejection before streaming allows up to
+three smaller requests without re-executing completed tools. If the required
+text still cannot fit, the turn reports a size error. These changes apply
+to the model input only. Stored messages retain their original contents.
+
+## Explicit Auto selection
+
+A local chat or thread that selects the `auto` provider uses the owner's
+configured System One service. It receives up to 16,000 UTF-16 code units
+of the task and model descriptions from eligible accounts. It chooses among
+at most 32 options per round. An invalid choice or unavailable configuration
+stops the turn. Other provider choices retain their existing behavior.
+
+An optional `ARTIFICIAL_ANALYSIS_API_KEY` enables benchmark data. Only the
+key and page number go to Artificial Analysis. A complete snapshot is reused
+for a day. After a failed refresh, the previous snapshot can be used for up
+to seven days from its successful download. Missing scores stay unknown.
+Paired remote routing and Auto for tool-created child threads remain open.
+
+## Saved agents and outgoing actions
+
+For an ordinary chat, pass the saved agent's `personaAgentId` to use its
+instructions and provider settings. Omit it to keep the current choice. Use
+`null` to detach. Team work keeps its assigned agent. The gateway checks
+ownership, pause state, tool restrictions and the saved profile again before
+recording the turn. Only public identity fields appear in the transcript.
+The supervised runtime is supported. Ordinary chat still refuses a request
+for `full-access`.
+
+When a saved agent or thread sends a message, enters browser input or takes
+another outgoing action, the client receives an `individualApproval` request.
+Bulk and ordinary session approvals cannot resolve it. Where the request
+allows **Approve forever**, that explicit choice stores a fingerprint for
+this owner, chat, agent, thread, project, caller, tool and exact arguments.
+Changing the recipient or message requires a separate decision. Irreversible
+commands, supervised handoffs and unresolved channel destinations still need
+individual review. Common publication commands receive this protection too.
+Matching command text cannot establish that a program is offline. Keep the
+existing execution isolation.
 
 ## Chat uploads and tool access
 
@@ -69,9 +194,91 @@ eligible turn with uploads, the same owner and the same project. Ending the
 turn revokes the token. Rust does not grant access from the Node signature
 header alone. A personal chat on another device cannot execute locally.
 
-The default chat request limit is still 64 KiB, including inline Base64 data
-and repeated display segments. Larger web uploads and thread turns need
-further work before cutover.
+The composed chat endpoint accepts up to 25 MiB per request, including Base64
+and repeated display segments. Only the encoded file data can exceed the
+ordinary 64 KiB budget. Two large requests can be parsed at once. The image
+preview budget for the prompt is 384 KiB. Large history pages show file labels
+and leave the originals available through attachment tools. Thread messages
+use a separate request path.
+
+## Controlling another chat
+
+In an interactive personal chat, `chat.control` can inspect, send, queue,
+steer or stop another active local chat of the same owner.
+`project.chat.create` starts a conversation in an owned project or an
+existing folder under the source project. It uses the choices saved in the
+source chat unless the request explicitly names an override. A missing
+required choice stops admission. A new chat can remain visible if the first
+message fails, so check the returned link before trying again.
+
+The approval shows the destination, message and selected settings. The
+gateway checks ownership, project ancestry, session type and saved settings
+again before dispatch. Direct sends report acceptance after the user message
+commits. A busy chat can acknowledge a durable queue entry. A change to the
+destination settings leaves that entry queued for the owner. Stop and steer
+target the turn shown at review time. These tools currently exclude remote
+projects, delegated work and full-access submissions.
+
+## Account settings tools
+
+`settings.get` reports the signed-in user's saved options and credential
+presence. `settings.update` requires separate approval for every patch.
+Credential values go through the private input prompt. A pending decision
+expires if the affected settings change. Unrelated edits survive.
+Backend replacement retains a credential only for the same ID, type
+and normalized URL. When an endpoint change would redirect an existing
+key, use the account settings page to review the change.
+
+Email signature edits require an owned account. Meeting and channel changes
+require the gateway owner. Meeting endpoints use the existing private service
+URL checks. An Obsidian token must be cleared before changing its URL.
+These tools require a personal interactive chat. Scheduled jobs and team
+handoffs cannot use them. A supervised ACP child can use the deferred MCP
+connection for settings when it has a separate signature for that owner
+and session. The signature cannot revive an expired turn or replace the
+bearer credential. The server checks authorization again before applying
+a change. See `tests/thread/account_settings.rs` and `tests/tools/mcp_settings.rs`
+for isolated examples.
+
+## Mail in personal chats
+
+The Rust chat and authenticated tool endpoint share the Email page's
+mailbox service. `email_accounts`, `email_list`, `email_read` and `email_view`
+operate on the signed-in user's mailboxes. Opening a message returns the
+message card. Navigation, compose and refresh commands go to that user's
+browser session.
+
+Each `email_send`, `email_draft`, `email_tag` and `email_delete` requires its
+own decision. Review shows the resolved mailbox and the composed body
+with any enabled signature. A mailbox change while the prompt is open
+invalidates the decision. Scheduled work, team handoffs and settings-only
+credentials do not authorize mail tools.
+
+A nonempty agent-composed message needs two lines of visible content.
+Drafts can omit the subject and recipient. Gmail receives an in-memory MIME
+message and Outlook receives an unsent message. IMAP requires an advertised,
+selectable Drafts folder. The gateway waits for the server to accept the
+upload and checks the final response. A missing message ID alone is no
+reason to send another copy. If a mail operation times out after submission,
+check the mailbox before retrying.
+
+Outlook also supports folder and inbox rule changes, message moves and
+copies, follow-up flags, conversation drafts and attachment lists. Sending
+an existing draft requires a review of its current contents. If the draft
+changes before approval, the tool asks for a fresh review.
+
+On Linux, `email_attachment_save` creates a private file at a new relative
+path in an owned local project. `email_draft_attachment_add` shows the
+file size and SHA-256 hash for approval and checks both the project and
+the file again before upload. Transfers are limited to 25 MiB. The
+gateway sends large files in order using a short-lived Outlook upload
+URL. It keeps that credential out of tool results. Check the draft
+before retrying a timed-out upload.
+
+`tests/binary_email_refresh.rs` and `tests/email/outlook.rs` use local
+provider fixtures. They exercise owner checks, stale approval, rejection,
+signatures, draft-only delivery and upload failures. Interoperability with
+live providers still needs a separate check.
 
 ## Telegram connector
 
@@ -290,21 +497,54 @@ stored activity. The gateway previews large tool responses and serves the full
 stored calls by row ID to the owning account. The existing history response
 still returns full tool bodies for callers that use it.
 
-## Outbound primary link
+## Pairing a device
 
-Set `JAIT_PRIMARY_GATEWAY` to start the link alongside the HTTP gateway. Enable
-`JAIT_NODE_ONLY` to run the link by itself. A root URL uses `/ws`. The link reuses
-the stored node ID and pairing credential, with `JAIT_PRIMARY_TOKEN` as a
-fallback, and reconnects after disconnects until shutdown.
-A Rust primary can enroll a new node using an authenticated user token. It sends
-`node.credential` only to the enrolling socket, which immediately takes on the
-restricted paired-node identity. New nodes start with all capability grants denied.
+Run `jait-gateway node [gateway-url] [--name <name>] [--pair]` on the device.
+The command connects to one primary without starting a gateway listener.
+It accepts HTTPS or WSS. HTTP and WS require a loopback host. A URL may
+include a base path. The command appends `/ws` when needed.
 
-The advertised filesystem capability serves roots and directory browsing after
-registration is acknowledged. The primary enforces ownership and the filesystem
-grant. Generic filesystem operations, tools, terminals, and updates still need
-outbound adapters. The binary regressions cover both startup modes, filesystem
-grant checks, shutdown, and reconnect using the saved credential.
+On the first connection, use the interactive username and password prompts.
+For an unattended connection, pass an explicit URL or set `JAIT_PRIMARY_GATEWAY`
+and supply `JAIT_PRIMARY_TOKEN` through the environment. The command does
+not save the sign-in token. It waits for the primary to confirm registration
+and stores a scoped credential in `node-pairings` beneath `JAIT_STATE_DIR`
+(default `~/.jait`). The device ID is in `node-id` and the last connection is
+in `node-connection.json`. Run `jait-gateway node` again to reconnect,
+`--pair` to sign in again, or press Ctrl+C to stop.
+
+The primary starts with all device grants denied. The owner can grant access
+in Settings → Nodes. Unix devices offer interactive terminals and read-only
+filesystem discovery. Granting terminal access permits shell execution as
+the account running the node command. Dropping the connection or removing
+the grant closes the associated shells. Only the affected device receives
+its revocation notice.
+
+Linux devices also implement the file tools, project search, system
+information and one-shot commands. A file operation needs an absolute
+project root supplied by the primary. The node refuses the filesystem root,
+the home directory, its state directory, protected paths, symbolic links
+and files with multiple hard links. The system information snapshot needs
+the agent grant. Its scope is limited to platform, CPU, memory, uptime,
+hostname, home and temporary directories.
+
+An authenticated operator can explicitly target a paired device with the
+top-level `nodeId` on `POST /api/tools/execute`. The primary checks session
+ownership, the capability grant and disabled tools. For an interactive
+chat tool, `nodeId` belongs in the tool arguments. An individual decision
+binds that request to the current connection and project. A disconnected
+target never redirects the command to the gateway. The explicit remote
+shell does not have access to gateway secret prompts.
+
+See `tests/nodes/command.rs`, `tests/nodes/files.rs`, `tests/nodes/commands.rs`,
+`tests/nodes/review.rs` and `tests/binary_ws_remote_ops.rs`. The expanded
+device path is still under test. Windows terminals, remote provider hosting,
+updates and automatic target selection for all project types remain open.
+
+The earlier environment-only startup still uses `JAIT_PRIMARY_GATEWAY`
+alongside the HTTP gateway, or `JAIT_NODE_ONLY` to run the link by itself.
+That link advertises filesystem discovery and supports roots, browsing,
+existence checks and Git inventory.
 
 ## Session terminals shared with scheduler and MCP — 2026-12-11
 
@@ -342,8 +582,8 @@ stale and must be regenerated from current source before cutover claims.
 The [API inventory](docs/api-inventory.md) counts HTTP routes, WebSocket
 messages and background services. The [source ledger](native-coverage.json)
 tracks the TypeScript files behind those behaviors separately. At the
-2026-12-15 reconciliation, its 515 entries included 182 with earlier independent
-verification, 120 implemented, 113 partial, 96 absent and four unreviewed.
+2026-12-15 reconciliation, its 517 entries included 181 with earlier independent
+verification, 115 implemented, 168 partial, 50 absent and 3 unreviewed.
 Those labels describe source reviews. A passing binary test for one route
 cannot confirm every mode, platform or side effect of the underlying service.
 
@@ -421,10 +661,9 @@ with `exitCode: null`, as in the reference. `secret.resolved` follows with
 reference, which sends secret events to every socket, they go only to the owner's sockets. The run timeout keeps
 counting while the prompt is open; the reference pauses it.
 
-Not covered: background (`background: true`) and `sudo` commands are still refused in chat. The timeout is still capped
-at 120 s, with no yield-and-continue. The reference's 10-terminal limit (which evicts the oldest terminal) is not
-enforced; chat reuses one terminal per session instead. Scheduled jobs and channel replies still use the one-shot
-runner.
+The newer [background command notes](#background-commands-and-large-model-requests)
+describe current timing controls. Terminal eviction, elevation and sandbox
+behavior still differ from the reference.
 
 Test: `chat_terminal_run_uses_a_session_terminal_and_announces_executions_through_the_binary` in
 `tests/binary_thread_turns.rs` checks the claim and completion frames, the replayed slice, project-root cwd, shell
@@ -624,27 +863,37 @@ restart. It uses a saved attempt with an unknown outcome. Two ownership tests
 also check startup refusal under a live Node lease and verify that Rust retains
 its database lock until admitted SQL finishes after cancellation.
 
-The settings-backed composition can start a saved plan with one approved Jait
-task and explicit empty resource claims. One supervised worker uses the
-owner's saved in-process provider and selected model, with no workspace or
-available tools. Run and attempt state are durable. Cancellation and owner
-halt stop the active request. An interrupted attempt is held for operator
-inspection, and the worker redacts credentials in stored reports.
-`approved_text_plan_dispatch_and_cancel_through_the_binary` checks owner
-isolation, approval and workspace admission, dispatch against a configured
-local fixture, durable cancellation, redacted completion, and owner halt.
+Owners can start approved task graphs, inspect attempts and pending decisions,
+cancel runs and resume interrupted native attempts after recording an inspection
+note. The worker queue respects dependencies, conflicting path and named claims,
+worker limits and the owner halt. A manual retry gets one additional attempt
+beyond the configured maximum. The eleven `plan.*` tools expose templates,
+drafts, execution and Git review to interactive chat. Each mutation requires
+individual approval. The gateway rechecks the approved state before acting.
 
-Owners can resume an interrupted native text-only run by recording a retry or
-fail decision with an inspection note. A retry creates a new attempt and can use
-one additional attempt beyond the configured maximum. Failing after inspection
-closes the run and preserves its attempt history. The gateway enforces the owner
-halt and queue limits before allowing work to resume.
+A task can use the owner's in-process Jait selection, a supervised local ACP
+provider, an eligible saved agent, or just its verification checks. Profile and
+provider changes can stop an attempt. A check-only task never starts a worker
+model. Deterministic file, artifact and approved command checks run before
+model review. The schema validator only accepts the bounded local keyword
+subset. Failed required deterministic checks skip the reviewer.
 
-Dependency graphs, workspace tasks, ACP workers, verification gates, and resume
-for runs created by the Node orchestrator still need native execution paths.
-The start and resume endpoints are recorded as mounted-incomplete in the API
-inventory. History returns an empty `pendingApprovals` array while workflow
-tool approvals are unavailable.
+On Linux, writing tasks with structured gates or write tools get separate Git
+worktrees. The worker checks protected paths and the proposed Git tree before
+and after verification. Only an explicit apply operation changes the owner's
+checkout. Saved local ACP accounts additionally need working user namespaces
+and Bubblewrap. These accounts inherit the provider's allowed modes. The
+launcher binds the pinned account home and the assigned writing task directory
+to the child. Login, discovery and regular account chat retain an empty
+`/work`. Unavailable isolation fails closed.
+
+In-process tools include scoped file operations, search and approved terminal
+commands. The `codegraph.*` tools share the owned code graph service with HTTP.
+The web tools require approval and check their destination before connecting.
+Workflow tasks have a narrower tool list than interactive chat. Further work
+includes legacy Node run recovery, remote workers, and broader comparison
+of parallel writes and provider limits. A mounted route and its mapped test
+do not establish full workflow parity.
 
 The gateway owner can read and update meeting settings, check the configured
 Parakeet, Nemotron, and Obsidian endpoints, and request live audio previews.
@@ -733,9 +982,9 @@ OpenAI-compatible turn the style's `<responseStyle>` block follows the system pr
 the transcript, so the agent sees it on every turn. Any other value returns `INVALID_CHAT_REQUEST`, and nothing
 is substituted.
 
-Still refused with `UNSUPPORTED_CHAT_OPTION`: `personaAgentId` and the internal `_` keys. A
-refused option starts no turn, and the model receives no request. `queuedMessageId` is accepted; see the queue
-section below.
+Internal `_` keys still return `UNSUPPORTED_CHAT_OPTION`. A refused option
+starts no turn. See the saved agent and queue sections for `personaAgentId`
+and `queuedMessageId`.
 
 Evidence: `chat_tests::web_options_are_validated_before_preparation` and
 `chat_tests::web_options_are_explicitly_rejected_before_preparation` (lib, `src/routes/chat_tests.rs`).
@@ -844,12 +1093,11 @@ Identity and choices (2026-11-20):
 - A send may carry `queuedMessageId`, the client's id for its queue entry. A send whose id is already consumed answers
   202 `{"ok":true,"skipped":"queue-already-consumed","queuedMessageId":id}` before admission and starts nothing, as Node
   does: Node makes the same check before its busy branch, and returns the same body.
-- A queue entry keeps the choices its send carried: `provider`, `model`, `reasoningEffort`, `responseStyle`, `attachments` and `displaySegments`. The
-  drain replays the entry through the same validation a send gets. An entry whose options this binary cannot honor (for
-  example `runtimeMode: "full-access"` or `personaAgentId`) stays
-  queued, as a held entry does, and is not run with other settings.
+- A queue entry keeps the provider, model, reasoning effort, response style,
+  selected agent and uploads. The drain validates those choices again and
+  leaves unsupported requests queued.
 - A direct send claims its place only after every check that can refuse it. Its `queuedMessageId` is consumed, and the
-  queued entries with the same text and no attachments leave the queue, in one state write. A send refused before that
+  queued entries with matching text, agent and uploads leave the queue, in one state write. A send refused before that
   point keeps its entry. Node makes this claim after request validation, too.
 - Stop-and-send: `POST /api/sessions/:id/cancel` with `{"queuedMessageId": id}` moves that entry to the head of the queue
   and clears its hold, then cancels the running turn. The turn's end drains the queue, so the selected entry runs next.
@@ -946,11 +1194,8 @@ Open parity questions, not changed in this batch:
   envelope when the subscriber owns it. The snapshot is omitted if it exceeds the WebSocket size limit. The composed
   binary regression covers empty state, owned and foreign projects, forbidden sessions, direct delivery, and the size
   limit. Active preview replay on subscribe and `queued_thread_messages` wakeup remain open.
-- Web-UI choices (the section at the top of this file covers the ones served). `personaAgentId` is refused with 400 `UNSUPPORTED_CHAT_OPTION`. `runtimeMode: "full-access"` is refused with
-  `RUNTIME_MODE_UNSUPPORTED`. The web client sends its
-  runtime mode with each message (`apps/web/src/hooks/useChat.ts:1891`) and defaults to full-access
-  (`apps/web/src/App.tsx:353`), so a fresh web send fails until the posture decision is made. These are the open blockers
-  for criterion 3, a full chat turn from the web UI.
+- This November snapshot predates supervised browser checks with both provider
+  types. See the current integration notes above for supported chat options.
 - `create-pr` is still missing. It belongs to the git PR and forge batch. ACP threads are covered only by the halt test
   in `binary_thread_routes.rs`.
 

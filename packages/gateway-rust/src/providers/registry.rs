@@ -12,6 +12,70 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+/// Shared by supervised workflow workers and isolated title requests. Only
+/// a visible, local adapter can provide a command, environment or account.
+pub(crate) struct SupervisedLaunch {
+    pub adapter: Arc<dyn ProviderAdapter>,
+    pub launch: super::acp_adapter::AcpLaunch,
+    pub stamp: [u8; 32],
+}
+pub(crate) fn supervised_launch(
+    registry: &ProviderRegistry,
+    owner: &str,
+    id: &str,
+) -> Option<SupervisedLaunch> {
+    let adapter = registry.get_for_user(id, owner)?;
+    if adapter
+        .execution_node_id()
+        .is_some_and(|n| !n.is_empty() && n != "gateway")
+        || !adapter.info()["modes"]
+            .as_array()?
+            .iter()
+            .any(|m| m == "supervised")
+    {
+        return None;
+    }
+    let launch = adapter.acp_launch()?;
+    let config = &launch.config;
+    if config.id != id
+        || config
+            .execution_node_id
+            .as_ref()
+            .is_some_and(|n| !n.is_empty() && n != "gateway")
+    {
+        return None;
+    }
+    if let Some(scope) = &launch.account {
+        if !cfg!(target_os = "linux") || adapter.owner_user_id() != Some(owner) {
+            return None;
+        }
+        scope.verify().ok()?;
+    }
+    // Private account environments come from a randomized HashMap. Persist
+    // the same fingerprint across restarts without storing any credentials.
+    let mut env = launch.env.clone();
+    env.sort_by(|a, b| a.0.cmp(&b.0));
+    use sha2::{Digest, Sha256};
+    let stamp = Sha256::digest(
+        json!([
+            id,
+            adapter.owner_user_id(),
+            config.provider_type,
+            config.command,
+            config.args,
+            launch.account.is_some(),
+            env
+        ])
+        .to_string(),
+    )
+    .into();
+    Some(SupervisedLaunch {
+        adapter,
+        launch,
+        stamp,
+    })
+}
+
 pub trait ProviderAdapter: Send + Sync {
     fn id(&self) -> &str;
     fn owner_user_id(&self) -> Option<&str> {

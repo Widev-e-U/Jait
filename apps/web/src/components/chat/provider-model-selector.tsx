@@ -22,7 +22,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { useAuth, type JaitBackend, type ReasoningEffort } from '@/hooks/useAuth'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
 import { useProviders } from '@/hooks/useProviders'
-import { formatModelDisplayLabel } from '@/components/icons/model-icons'
+import { JaitIcon, formatModelDisplayLabel } from '@/components/icons/model-icons'
 import { resolveActiveModel, resolveReasoningEffortOptions, effortSupportedByModel } from '@/lib/reasoning-effort-options'
 import { GATEWAY_NODE_ID, resolveScopedProviderSelection, scopeProviders } from '@/lib/provider-scope'
 import {
@@ -127,6 +127,7 @@ interface ProviderModelSelectorProps {
   compact?: boolean
   triggerLabel?: string
   /** Saved agent profiles change only through explicit selections. */
+  allowAuto?: boolean
   reconcileSelection?: boolean
   repoRuntime?: RepositoryRuntimeInfo | null
   onMoveToGateway?: () => void
@@ -364,6 +365,7 @@ export function ProviderModelSelector({
   className,
   compact = false,
   triggerLabel,
+  allowAuto = false,
   reconcileSelection = true,
   repoRuntime,
   onMoveToGateway,
@@ -377,6 +379,9 @@ export function ProviderModelSelector({
 }: ProviderModelSelectorProps) {
   const isMobile = useIsMobile()
   const { updateSettings, settings } = useAuth()
+  const auto = allowAuto && provider === 'auto'
+  const keys = settings?.api_keys
+  const hasRouter = Boolean(keys?.SYSTEM_ONE_BASE_URL || keys?.SYSTEM_ONE_API_KEY || keys?.JEV_API_KEY)
   const reasoningEffort = controlledReasoningEffort !== undefined
     ? controlledReasoningEffort
     : settings?.reasoning_effort ?? null
@@ -639,13 +644,13 @@ export function ProviderModelSelector({
   const catalogScope = `${activeModelScopeKey}:${activeProviderAuthenticated}`
   const catalogForScope = modelCatalog?.scope === catalogScope ? modelCatalog : null
   const catalog = catalogForScope?.version === modelReloadVersion ? catalogForScope : null
-  const loadingModels = providerScopeResolved && !isProviderLoading && !catalog
+  const loadingModels = !auto && providerScopeResolved && !isProviderLoading && !catalog
   const models = catalog && 'models' in catalog ? catalog.models : EMPTY_MODELS
   const loadedModelScopeKey = catalog && 'models' in catalog ? activeModelScopeKey : null
   const modelError = catalogForScope?.error ?? null
 
   useEffect(() => {
-    if (!providerScopeResolved || isProviderLoading) return
+    if (auto || !providerScopeResolved || isProviderLoading) return
     let cancelled = false
     const request = { scope: catalogScope, version: modelReloadVersion }
     agentsApi.listProviderModels(provider, activeProviderNodeId).then(
@@ -659,7 +664,7 @@ export function ProviderModelSelector({
       },
     )
     return () => { cancelled = true }
-  }, [catalogScope, provider, activeProviderNodeId, providerScopeResolved, isProviderLoading, modelReloadVersion])
+  }, [auto, catalogScope, provider, activeProviderNodeId, providerScopeResolved, isProviderLoading, modelReloadVersion])
 
   useEffect(() => {
     if (!reconcileSelection || isProviderLoading) return
@@ -690,7 +695,7 @@ export function ProviderModelSelector({
   useEffect(() => {
     if (!providersLoaded || isProviderLoading) return
     if (repoRuntime?.loading) return
-    if (!reconcileSelection) return
+    if (!reconcileSelection || auto) return
     const entry = providerEntries.find((item) => item.value === provider)
     // Merely signed out is not a reason to switch: on the gateway the entry
     // stays selected so the user can log in from right here. A provider this
@@ -709,12 +714,14 @@ export function ProviderModelSelector({
     if (nextProvider !== provider) {
       onProviderChange(nextProvider)
     }
-  }, [onProviderChange, provider, providerEntries, providersLoaded, isProviderLoading, refreshProviders, repoRuntime?.loading, scopeNodeId, reconcileSelection])
+  }, [auto, onProviderChange, provider, providerEntries, providersLoaded, isProviderLoading, refreshProviders, repoRuntime?.loading, scopeNodeId, reconcileSelection])
 
-  const currentProvider = providerEntries.find((item) => item.value === provider) ?? providerEntries[0]!
+  const currentProvider = auto
+    ? { ...providerEntries[0]!, value: 'auto', label: 'Auto', icon: JaitIcon, iconUrl: undefined, auth: undefined }
+    : providerEntries.find((item) => item.value === provider) ?? providerEntries[0]!
   const CurrentIcon = currentProvider.icon
   const currentModel = model ? models.find((entry) => entry.id === model) : null
-  const displayModelLabel = currentModel?.name || model
+  const displayModelLabel = auto ? 'Per task' : currentModel?.name || model
     ? formatModelDisplayLabel(currentModel?.name ?? model!)
     : 'Default'
   const locationLabel = currentProvider.nodeLabel
@@ -1317,6 +1324,15 @@ export function ProviderModelSelector({
         />
       )}
       <div role="listbox" aria-labelledby="provider-selector-heading" className="min-h-0 flex-1 overflow-y-auto p-1">
+        {allowAuto && (
+          <button type="button" role="option" aria-selected={auto} onClick={() => handleProviderSelect('auto')}
+            className={cn('flex w-full items-center gap-2.5 rounded-sm px-2 py-2 text-left font-medium hover:bg-accent',
+              isMobile ? 'gap-1.5 px-1.5 text-xs' : 'text-sm', auto && 'bg-accent/50')}>
+            <JaitIcon className="size-icon-md shrink-0" />
+            Auto
+            {auto && <Check className="ml-auto size-icon-md shrink-0 text-primary" />}
+          </button>
+        )}
         {providerEntries.map((entry) => {
           const Icon = entry.icon
           const active = entry.value === provider
@@ -1453,6 +1469,18 @@ export function ProviderModelSelector({
         <div className={cn('flex min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2', isMobile && 'min-h-10 pr-12')}>
           <div id="model-selector-heading" className="shrink-0 text-2xs font-medium uppercase tracking-wider text-muted-foreground">Models</div>
         </div>
+      {auto ? (
+        <div className="min-h-0 overflow-y-auto p-4 text-sm">
+          <p className="font-medium">Choose a model for each task</p>
+          <p className="mt-2 text-muted-foreground">System One picks a model for each request and subagent task based on capability and cost.</p>
+          {!hasRouter && <p className="mt-3 text-amber-600 dark:text-amber-400">Configure a System One model in Settings before using Auto.</p>}
+          <p className="mt-3 text-xs text-muted-foreground">
+            {keys?.ARTIFICIAL_ANALYSIS_API_KEY ? 'Auto checks daily for scores and cost per task from ' : 'For daily scores and costs, add a key in Settings for '}
+            <a className="underline" href="https://artificialanalysis.ai/" target="_blank" rel="noreferrer">Artificial Analysis</a>.
+          </p>
+          <button type="button" className="mt-4 rounded-md bg-primary px-3 py-2 font-medium text-primary-foreground" onClick={() => setOpen(false)}>Done</button>
+        </div>
+      ) : <>
       <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2 focus-within:border-ring">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
@@ -1590,6 +1618,7 @@ export function ProviderModelSelector({
           </label>
         </div>
       )}
+      </>}
       </section>
     </div>
   )

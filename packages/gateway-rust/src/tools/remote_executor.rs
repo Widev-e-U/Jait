@@ -25,6 +25,26 @@ const REMOTE_TOOLS: &[&str] = &[
     "file.search",
     "os.query",
 ];
+pub(crate) fn supports_target(name: &str) -> bool {
+    REMOTE_TOOLS.contains(&name)
+}
+
+/// User settings apply to both the short and dotted forms on a device.
+pub(crate) fn disabled(name: &str, disabled: &std::collections::HashSet<String>) -> bool {
+    let aliases: &[&str] = match name {
+        "read" | "file.read" => &["read", "file.read"],
+        "edit" | "file.write" => &["edit", "file.write"],
+        "file.search" | "search" => &["search", "file.search"],
+        "terminal.run" | "execute" | "jait.terminal" => {
+            &["terminal.run", "execute", "jait.terminal"]
+        }
+        _ => return super::tool_names::is_tool_disabled(name, disabled),
+    };
+    aliases
+        .iter()
+        .any(|alias| super::tool_names::is_tool_disabled(alias, disabled))
+}
+
 fn terminal(name: &str) -> bool {
     matches!(name, "execute" | "terminal.run" | "jait.terminal")
 }
@@ -58,7 +78,7 @@ pub fn resolve_call_node_target(tool: &str, input: &Value) -> Value {
     if LOCAL_NODE_ALIASES.contains(&lower.as_str()) {
         return json!({"nodeId": Value::Null, "forcesLocal": true, "input": rest});
     }
-    if !REMOTE_TOOLS.contains(&tool) {
+    if !supports_target(tool) {
         return json!({
             "nodeId": Value::Null,
             "forcesLocal": false,

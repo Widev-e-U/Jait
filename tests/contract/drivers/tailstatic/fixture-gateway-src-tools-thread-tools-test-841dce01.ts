@@ -4433,7 +4433,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1335_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1542_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4445,6 +4445,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
   readonly listModels = vi.fn(async () => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
@@ -4578,13 +4579,13 @@ await (async()=>{
 
       __jait_capture(0, (result.ok));
       const data = result.data as {
-        thread: { providerId: string; model: string | null; runtimeMode: string };
+        thread: { providerId: string; model: string | null };
       };
       // The live caller context said codex / gpt-5-codex; it is ignored.
       __jait_capture(1, (data.thread.providerId));
       __jait_capture(2, (data.thread.model));
       // Runtime mode is still resolved from context (unchanged behavior).
-      __jait_capture(3, (data.thread.runtimeMode));
+      __jait_capture(3, (data.thread));
     } finally {
       sqlite.close();
     }
@@ -4598,7 +4599,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1377_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1584_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -4610,6 +4611,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
   readonly listModels = vi.fn(async () => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
@@ -4765,13 +4767,13 @@ await (async()=>{
 
       __jait_capture(2, (result.ok));
       const data = result.data as {
-        thread: { providerId: string; model: string | null; runtimeMode: string };
+        thread: { providerId: string; model: string | null };
       };
       // User settings said codex and the session said codex/gpt-5-codex: ignored.
       __jait_capture(3, (data.thread.providerId));
       __jait_capture(4, (data.thread.model));
       // Runtime mode still comes from session state (unchanged behavior).
-      __jait_capture(5, (data.thread.runtimeMode));
+      __jait_capture(5, (data.thread));
     } finally {
       sqlite.close();
     }
@@ -5516,7 +5518,7 @@ await (async()=>{
 
 break;
 }
-case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1683_3": {
+case "tailstatic_packages_gateway_src_tools_thread_tools_test_ts_1890_3": {
 
 
 class MockThreadProvider implements CliProviderAdapter {
@@ -5528,6 +5530,7 @@ class MockThreadProvider implements CliProviderAdapter {
   readonly sendTurn = vi.fn(async (): Promise<void> => {
     return;
   });
+  readonly hasSession = vi.fn((_sessionId: string): boolean => true);
   readonly listModels = vi.fn(async () => []);
 
   constructor(readonly id: "jait" | "codex" | "claude-code" = "jait") {
@@ -5660,14 +5663,14 @@ await (async()=>{
 
       __jait_capture(0, (result.ok));
       const data = result.data as {
-        threads: Array<{ providerId: string; model: string | null; runtimeMode: string }>;
+        threads: Array<{ providerId: string; model: string | null }>;
       };
       __jait_capture(1, (data.threads));
       __jait_capture(2, (data.threads.every((thread) => thread.providerId === "codex")));
       // The caller context said "gpt-5-codex"; the explicit "gpt-5-mini" wins.
       __jait_capture(3, (data.threads.every((thread) => thread.model === "gpt-5-mini")));
       // Runtime mode still follows the caller context (unchanged behavior).
-      __jait_capture(4, (data.threads.every((thread) => thread.runtimeMode === "supervised")));
+      __jait_capture(4, (data.threads.every((thread) => !("runtimeMode" in thread))));
     } finally {
       sqlite.close();
     }

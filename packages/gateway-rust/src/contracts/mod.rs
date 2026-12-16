@@ -3,6 +3,7 @@
 //! No transport, storage or execution dependencies. Domain contracts remain unported.
 
 pub mod bounded_json;
+pub(crate) mod schema;
 
 pub mod ecmascript_json;
 

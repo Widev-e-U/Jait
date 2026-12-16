@@ -55,6 +55,12 @@ pub type AsyncSpawnCheck = dyn for<'a> Fn(&'a ProcessRequest) -> Pin<Box<dyn Fut
     + Send
     + Sync;
 
+enum SpawnReport<'a> {
+    Observed(&'a ProcessObservation),
+    #[cfg(target_os = "linux")]
+    Notify(tokio::sync::oneshot::Sender<()>),
+}
+
 enum SpawnCheck<'a> {
     Sync(&'a (dyn Fn(&ProcessRequest) -> io::Result<()> + Send + Sync)),
     Async(&'a AsyncSpawnCheck),
@@ -333,7 +339,7 @@ impl ProcessPool {
                 cancellation,
                 true,
                 SpawnCheck::Sync(revalidate),
-                Some(observation),
+                Some(SpawnReport::Observed(observation)),
                 None,
             )
             .await;
@@ -394,12 +400,34 @@ impl ProcessPool {
                 cancellation,
                 false,
                 SpawnCheck::Async(revalidate),
-                Some(observation),
+                Some(SpawnReport::Observed(observation)),
                 Some(output),
             )
             .await;
         observation.finish();
         Ok(result?.display)
+    }
+
+    /// Confirm only a successful OS spawn. Dropping the receiver never
+    /// detaches the process from its cancellation handle or process group.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn run_notifying(
+        &self,
+        request: ProcessRequest,
+        cancellation: ProcessCancellation,
+        launched: tokio::sync::oneshot::Sender<()>,
+    ) -> io::Result<ProcessResult> {
+        Ok(self
+            .run_inner(
+                request,
+                cancellation,
+                false,
+                SpawnCheck::Sync(&|_| Ok(())),
+                Some(SpawnReport::Notify(launched)),
+                None,
+            )
+            .await?
+            .display)
     }
 
     async fn run_inner(
@@ -408,7 +436,7 @@ impl ProcessPool {
         cancellation: ProcessCancellation,
         raw: bool,
         revalidate: SpawnCheck<'_>,
-        observation: Option<&ProcessObservation>,
+        observation: Option<SpawnReport<'_>>,
         observer: Option<&ProcessOutputObserver>,
     ) -> io::Result<Completion> {
         if request.argv.is_empty()
@@ -506,8 +534,15 @@ impl ProcessPool {
             }
             match command.spawn() {
                 Ok(child) => {
-                    if let Some(observation) = observation {
-                        observation.0.store(3, Ordering::Release);
+                    match observation {
+                        Some(SpawnReport::Observed(observation)) => {
+                            observation.0.store(3, Ordering::Release)
+                        }
+                        #[cfg(target_os = "linux")]
+                        Some(SpawnReport::Notify(launched)) => {
+                            let _ = launched.send(());
+                        }
+                        None => {}
                     }
                     break child;
                 }

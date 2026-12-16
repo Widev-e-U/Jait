@@ -8,6 +8,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.widget.ScrollView;
+import android.widget.Toast;
+import java.util.UUID;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -38,11 +43,31 @@ public class WearQuestionActivity extends AppCompatActivity {
         CHAT,
         REQUESTS,
         SETTINGS,
-        PROJECT,
         RECORD,
         LIVE_TALK,
         QUESTION
     }
+
+    static final String CHAT_RESULT = "dev.jait.mobile.wear.CHAT_RESULT";
+    private static final int DICTATE = 20;
+    private static final int RECORD_AUDIO = 21;
+    private boolean visible;
+    private String pendingChat = "";
+    private String chatNotice = "";
+    private String lastViewed = "";
+    private String viewedKey = "";
+    private String draft = "";
+    private String speakAfter = "";
+    private TextToSpeech speech;
+    private long snapshotRequested;
+    private final Runnable sync = new Runnable() {
+        @Override public void run() {
+            if (!visible) return;
+            if (screen == Screen.CHAT && page == 0) readChat();
+            if (screen == Screen.HOME || screen == Screen.CHATS) requestSnapshot();
+            answerHandler.postDelayed(this, screen == Screen.CHAT ? 4000 : 15000);
+        }
+    };
 
     private String requestId = "";
     private String pendingAttemptId = "";
@@ -52,7 +77,10 @@ public class WearQuestionActivity extends AppCompatActivity {
     private Screen screen = Screen.HOME;
     private int page = 0;
     private WearSnapshotStore.Chat selectedChat;
-    private WearSnapshotStore.ProjectGroup selectedProject;
+    private final WearDashboardView dashboard = new WearDashboardView(this);
+    private boolean openedFromHome;
+    private int listOffset;
+    private int listPage;
 
     private final WearDashboardView.Listener dashboardListener = new WearDashboardView.Listener() {
         @Override
@@ -62,7 +90,8 @@ public class WearQuestionActivity extends AppCompatActivity {
 
         @Override
         public void onChats() {
-            renderChats(0);
+            if (screen == Screen.CHAT) returnToList();
+            else renderChats(0);
         }
 
         @Override
@@ -78,8 +107,15 @@ public class WearQuestionActivity extends AppCompatActivity {
 
         @Override
         public void onOpenChat(WearSnapshotStore.Chat chat) {
+            openedFromHome = screen == Screen.HOME;
+            ScrollView list = findViewWithTagScroll();
+            listOffset = list == null ? 0 : list.getScrollY();
+            listPage = page;
             selectedChat = chat;
+            lastViewed = viewedKey = pendingChat = speakAfter = "";
+            chatNotice = "Loading…";
             renderChat(0);
+            readChat();
         }
 
         @Override
@@ -109,13 +145,14 @@ public class WearQuestionActivity extends AppCompatActivity {
 
         @Override
         public void onLiveTalk() {
+            if (selectedChat == null) {
+                openedFromHome = true;
+                listOffset = 0;
+            }
+            if (speech != null) speech.stop();
+            draft = pendingChat = chatNotice = "";
             renderLiveTalk();
-        }
-
-        @Override
-        public void onOpenProject(WearSnapshotStore.ProjectGroup project) {
-            selectedProject = project;
-            renderProject();
+            dictate();
         }
 
         @Override
@@ -145,13 +182,17 @@ public class WearQuestionActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        ensureNotificationPermission();
         enableFullscreen();
-        if (screen == Screen.QUESTION) return;
-        // Wrist raised again: re-render current screen (picks up theme/snapshot changes) and
-        // ask the phone for a fresh snapshot so metrics and chats are current.
-        refreshCurrentScreen();
-        requestSnapshot();
+        visible = true;
+        if (screen == Screen.RECORD) renderRecord();
+        sync.run();
+    }
+
+    @Override protected void onPause() {
+        visible = false;
+        answerHandler.removeCallbacks(sync);
+        if (speech != null) speech.stop();
+        super.onPause();
     }
 
     @Override
@@ -171,7 +212,6 @@ public class WearQuestionActivity extends AppCompatActivity {
         String rawRequest = intent.getStringExtra(EXTRA_REQUEST);
         if (rawRequest == null) {
             renderHome();
-            requestSnapshot();
             return;
         }
 
@@ -195,23 +235,39 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void renderHome() {
+        pendingChat = speakAfter = "";
+        if (speech != null) speech.stop();
         requestId = "";
         selectedChat = null;
         screen = Screen.HOME;
         page = 0;
-        setContentView(new WearDashboardView(this).buildHome(
+        setContentView(dashboard.buildHome(
             WearSnapshotStore.read(this),
             WearRequestStore.list(this),
             dashboardListener
         ));
     }
 
+    private void returnToList() {
+        if (openedFromHome) {
+            if (viewedKey.isEmpty()) { snapshotRequested = 0; requestSnapshot(); }
+            renderHome();
+        } else {
+            renderChats(listPage);
+        }
+        ScrollView list = findViewWithTagScroll();
+        if (list != null) list.post(() -> list.scrollTo(0, listOffset));
+    }
+
     private void renderChats(int requestedPage) {
+        pendingChat = speakAfter = "";
+        if (speech != null) speech.stop();
+        if (screen == Screen.CHAT && viewedKey.isEmpty()) { snapshotRequested = 0; requestSnapshot(); }
         requestId = "";
         selectedChat = null;
         screen = Screen.CHATS;
         page = requestedPage;
-        setContentView(new WearDashboardView(this).buildChats(
+        setContentView(dashboard.buildChats(
             WearSnapshotStore.read(this),
             page,
             dashboardListener
@@ -219,6 +275,10 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void renderChat(int requestedPage) {
+        if (screen != Screen.CHAT && visible) {
+            answerHandler.removeCallbacks(sync);
+            answerHandler.postDelayed(sync, 4000);
+        }
         if (selectedChat == null) {
             renderChats(0);
             return;
@@ -226,10 +286,8 @@ public class WearQuestionActivity extends AppCompatActivity {
         requestId = "";
         screen = Screen.CHAT;
         page = requestedPage;
-        setContentView(new WearDashboardView(this).buildChat(
-            selectedChat,
-            page,
-            dashboardListener
+        setContentView(dashboard.buildChat(
+            selectedChat, page, dashboardListener, chatNotice
         ));
     }
 
@@ -238,7 +296,7 @@ public class WearQuestionActivity extends AppCompatActivity {
         selectedChat = null;
         screen = Screen.REQUESTS;
         page = requestedPage;
-        setContentView(new WearDashboardView(this).buildRequests(
+        setContentView(dashboard.buildRequests(
             WearRequestStore.list(this),
             page,
             dashboardListener
@@ -249,36 +307,178 @@ public class WearQuestionActivity extends AppCompatActivity {
         requestId = "";
         selectedChat = null;
         screen = Screen.SETTINGS;
-        setContentView(new WearDashboardView(this).buildSettings(dashboardListener));
-    }
-
-    private void renderProject() {
-        if (selectedProject == null) {
-            renderHome();
-            return;
-        }
-        requestId = "";
-        selectedChat = null;
-        screen = Screen.PROJECT;
-        setContentView(new WearDashboardView(this).buildProjectChats(
-            selectedProject,
-            WearSnapshotStore.read(this),
-            dashboardListener
-        ));
+        setContentView(dashboard.buildSettings(dashboardListener));
     }
 
     private void renderRecord() {
         requestId = "";
         selectedChat = null;
         screen = Screen.RECORD;
-        setContentView(new WearDashboardView(this).buildRecordInfo(dashboardListener));
+        setContentView(dashboard.buildRecording(dashboardListener, this::recordAction,
+            () -> new android.app.AlertDialog.Builder(this).setMessage("Delete this recording?")
+                .setPositiveButton("Delete", (dialog, which) -> WearRecording.discard(this))
+                .setNegativeButton("Keep", null).show()));
+    }
+
+    private void recordAction() {
+        String phase = WearRecording.phase(this);
+        Intent service = new Intent(this, WearRecording.class);
+        if ("recording".equals(phase)) startService(service.setAction(WearRecording.STOP));
+        else if ("ready".equals(phase) || "retry".equals(phase)) WearRecording.upload(getApplicationContext());
+        else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD_AUDIO);
+        } else startForegroundService(service);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code != RECORD_AUDIO || screen != Screen.RECORD) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) recordAction();
+        else Toast.makeText(this, "Allow microphone access in Settings to record", Toast.LENGTH_LONG).show();
     }
 
     private void renderLiveTalk() {
-        requestId = "";
-        selectedChat = null;
         screen = Screen.LIVE_TALK;
-        setContentView(new WearDashboardView(this).buildLiveTalkInfo(dashboardListener));
+        setContentView(dashboard.buildTalk(selectedChat == null ? "New chat" : selectedChat.title,
+            draft, chatNotice, !pendingChat.isEmpty(), this::onBackPressed, this::dictate, text -> {
+                draft = text;
+                chatNotice = "Sending…";
+                chatCommand("send", text);
+                renderLiveTalk();
+            }));
+    }
+
+    private void dictate() {
+        try {
+            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Talk to Jait"), DICTATE);
+        } catch (android.content.ActivityNotFoundException missing) {
+            chatNotice = "Voice input unavailable. Tap to type.";
+            renderLiveTalk();
+        }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != DICTATE || screen != Screen.LIVE_TALK || result != RESULT_OK || data == null) return;
+        List<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (words != null && !words.isEmpty()) draft = words.get(0);
+        renderLiveTalk();
+    }
+
+    private void readChat() {
+        if (selectedChat != null && pendingChat.isEmpty()) chatCommand("read", "");
+    }
+
+    private void chatCommand(String op, String value) {
+        String key = UUID.randomUUID().toString();
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("op", op).put("request", key).put("id", selectedChat == null ? "" : selectedChat.id)
+                .put("room", selectedChat != null && selectedChat.room)
+                .put("viewed".equals(op) ? "lastActiveAt" : "text", value);
+        } catch (JSONException impossible) { return; }
+        if ("viewed".equals(op)) {
+            viewedKey = key;
+            answerHandler.postDelayed(() -> {
+                if (key.equals(viewedKey)) lastViewed = viewedKey = "";
+            }, 20000);
+        } else {
+            pendingChat = key;
+            answerHandler.postDelayed(() -> chatFailed(key, "No reply. Check phone connection."), 30000);
+        }
+        new Thread(() -> {
+            try {
+                Node phone = WearNodes.reachable(this).get(0);
+                Tasks.await(Wearable.getMessageClient(this).sendMessage(phone.getId(), "/jait/chat",
+                    payload.toString().getBytes(StandardCharsets.UTF_8)), 8, TimeUnit.SECONDS);
+            } catch (Exception offline) {
+                runOnUiThread(() -> {
+                    if (key.equals(viewedKey)) viewedKey = lastViewed = "";
+                    else chatFailed(key, "Phone disconnected");
+                });
+            }
+        }, "jait-watch-" + op).start();
+    }
+
+    private void chatFailed(String key, String message) {
+        if (!key.equals(pendingChat)) return;
+        pendingChat = "";
+        chatNotice = message;
+        if (screen == Screen.CHAT || screen == Screen.LIVE_TALK) refreshCurrentScreen();
+    }
+
+    private void chatResult(String payload) {
+        try {
+            JSONObject result = new JSONObject(payload);
+            String key = result.getString("request");
+            if (key.equals(viewedKey)) {
+                viewedKey = "";
+                if (result.has("error")) lastViewed = "";
+                else if (screen == Screen.CHATS || screen == Screen.HOME) {
+                    snapshotRequested = 0;
+                    requestSnapshot();
+                }
+                return;
+            }
+            if (!key.equals(pendingChat)) return;
+            if (result.has("error")) { chatFailed(key, result.getString("error")); return; }
+            pendingChat = "";
+            String id = result.getString("id");
+            if (screen == Screen.LIVE_TALK && "send".equals(result.getString("op"))) {
+                if (selectedChat == null) selectedChat = new WearSnapshotStore.Chat(id, draft, "running", result.optString("providerId", "jait"), "", new java.util.ArrayList<>());
+                speakAfter = draft;
+                draft = "";
+                chatNotice = "Sent";
+                renderChat(0);
+                readChat();
+                return;
+            }
+            if (screen != Screen.CHAT || selectedChat == null || !selectedChat.id.equals(id) || page != 0 || !visible) return;
+            WearSnapshotStore.Chat chat = selectedChat;
+            List<WearSnapshotStore.Message> messages = WearSnapshotStore.parseMessages(result);
+            boolean running = result.optBoolean("streaming");
+            String observed = result.optString("lastActiveAt", "");
+            String status = running ? "running" : "idle";
+            boolean changed = !chatNotice.isEmpty() || !chat.status.equals(status) || messages.size() != chat.messages.size();
+            for (int i = 0; !changed && i < messages.size(); i++) {
+                changed = !messages.get(i).content.equals(chat.messages.get(i).content) || !messages.get(i).role.equals(chat.messages.get(i).role);
+            }
+            chatNotice = "";
+            selectedChat = new WearSnapshotStore.Chat(id, chat.title, status, chat.providerId, observed, messages,
+                chat.agentId, chat.agentName, chat.avatar, false, chat.room);
+            if (changed) {
+                ScrollView before = findViewWithTagScroll();
+                boolean follow = chat.messages.isEmpty() || before == null || !before.canScrollVertically(1);
+                int offset = before == null ? 0 : before.getScrollY();
+                renderChat(0);
+                ScrollView after = findViewWithTagScroll();
+                if (after != null) after.post(() -> after.scrollTo(0, follow ? after.getChildAt(0).getHeight() : offset));
+            }
+            if (!running && !messages.isEmpty() && !chat.room && !observed.isEmpty() && !observed.equals(lastViewed)) {
+                getWindow().getDecorView().post(() -> {
+                    ScrollView scroll = findViewWithTagScroll();
+                    if (visible && screen == Screen.CHAT && selectedChat != null && id.equals(selectedChat.id) && page == 0
+                        && scroll != null && !scroll.canScrollVertically(1)) {
+                        lastViewed = observed;
+                        chatCommand("viewed", observed);
+                    }
+                });
+            }
+            if (!running && !speakAfter.isEmpty() && messages.size() >= 2) {
+                WearSnapshotStore.Message reply = messages.get(messages.size() - 1);
+                WearSnapshotStore.Message question = messages.get(messages.size() - 2);
+                if ("assistant".equals(reply.role) && "user".equals(question.role) && speakAfter.equals(question.content)) {
+                    speakAfter = "";
+                    if (speech != null) speech.shutdown();
+                    speech = new TextToSpeech(this, state -> {
+                        if (state == TextToSpeech.SUCCESS && visible && screen == Screen.CHAT && selectedChat != null && id.equals(selectedChat.id))
+                            speech.speak(reply.content, TextToSpeech.QUEUE_FLUSH, null, id);
+                    });
+                }
+            }
+        } catch (JSONException ignored) { }
     }
 
     private void handleResult(JSONObject result, boolean cancelled) {
@@ -313,6 +513,9 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void requestSnapshot() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (snapshotRequested != 0 && now - snapshotRequested < 2000) return;
+        snapshotRequested = now;
         new Thread(() -> {
             try {
                 byte[] data = new byte[0];
@@ -358,6 +561,12 @@ public class WearQuestionActivity extends AppCompatActivity {
         companionReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (CHAT_RESULT.equals(intent.getAction())) { chatResult(intent.getStringExtra("result")); return; }
+                if (WearRecording.CHANGED.equals(intent.getAction())) {
+                    if (screen == Screen.RECORD) renderRecord();
+                    else if (screen == Screen.HOME) renderHome();
+                    return;
+                }
                 if (WearQuestionListenerService.ACTION_ANSWER_RESULT.equals(intent.getAction())) {
                     receiveAnswerResult(intent);
                     return;
@@ -381,6 +590,8 @@ public class WearQuestionActivity extends AppCompatActivity {
             }
         };
         IntentFilter filter = new IntentFilter(ACTION_DISMISS);
+        filter.addAction(CHAT_RESULT);
+        filter.addAction(WearRecording.CHANGED);
         filter.addAction(WearQuestionListenerService.ACTION_SNAPSHOT_UPDATED);
         filter.addAction(WearQuestionListenerService.ACTION_ANSWER_RESULT);
         ContextCompat.registerReceiver(
@@ -392,25 +603,20 @@ public class WearQuestionActivity extends AppCompatActivity {
     }
 
     private void refreshCurrentScreenAfterSnapshot() {
-        if (screen == Screen.CHAT && selectedChat != null) {
-            WearSnapshotStore.Snapshot snapshot = WearSnapshotStore.read(this);
-            for (WearSnapshotStore.Chat chat : snapshot.chats) {
-                if (selectedChat.id.equals(chat.id)) {
-                    selectedChat = chat;
-                    break;
-                }
-            }
+        if (screen != Screen.HOME && screen != Screen.CHATS) return;
+        ScrollView old = findViewWithTagScroll();
+        if (screen == Screen.HOME && old != null) {
+            dashboard.refreshHome(old, WearSnapshotStore.read(this), WearRequestStore.list(this));
+            return;
         }
-        if (screen == Screen.PROJECT && selectedProject != null) {
-            WearSnapshotStore.Snapshot snapshot = WearSnapshotStore.read(this);
-            for (WearSnapshotStore.ProjectGroup project : snapshot.projects) {
-                if (selectedProject.id.equals(project.id)) {
-                    selectedProject = project;
-                    break;
-                }
-            }
-        }
+        int offset = old == null ? 0 : old.getScrollY();
         refreshCurrentScreen();
+        ScrollView current = findViewWithTagScroll();
+        if (current != null) current.post(() -> current.scrollTo(0, offset));
+    }
+
+    private ScrollView findViewWithTagScroll() {
+        return getWindow().getDecorView().findViewWithTag("wear-scroll");
     }
 
     private void refreshCurrentScreen() {
@@ -419,7 +625,6 @@ public class WearQuestionActivity extends AppCompatActivity {
         else if (screen == Screen.CHAT) renderChat(page);
         else if (screen == Screen.REQUESTS) renderRequests(page);
         else if (screen == Screen.SETTINGS) renderSettings();
-        else if (screen == Screen.PROJECT) renderProject();
         else if (screen == Screen.RECORD) renderRecord();
         else if (screen == Screen.LIVE_TALK) renderLiveTalk();
     }
@@ -458,10 +663,14 @@ public class WearQuestionActivity extends AppCompatActivity {
     public void onBackPressed() {
         if (screen == Screen.QUESTION) {
             handleResult(null, true);
+        } else if (screen == Screen.LIVE_TALK && selectedChat != null) {
+            pendingChat = chatNotice = "";
+            renderChat(0);
+            readChat();
         } else if (screen == Screen.CHAT) {
-            renderChats(0);
+            returnToList();
         } else if (screen == Screen.CHATS || screen == Screen.REQUESTS
-            || screen == Screen.SETTINGS || screen == Screen.PROJECT
+            || screen == Screen.SETTINGS
             || screen == Screen.RECORD || screen == Screen.LIVE_TALK) {
             renderHome();
         } else {
@@ -475,6 +684,7 @@ public class WearQuestionActivity extends AppCompatActivity {
             unregisterReceiver(companionReceiver);
             companionReceiver = null;
         }
+        if (speech != null) speech.shutdown();
         answerHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

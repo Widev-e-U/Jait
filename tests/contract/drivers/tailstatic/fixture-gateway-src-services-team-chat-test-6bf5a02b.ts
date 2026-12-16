@@ -2955,7 +2955,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -2966,8 +2966,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -2982,7 +2982,7 @@ await (async()=>{
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 
@@ -3465,7 +3465,7 @@ let service: TeamChatService;
 let room: TeamRoom;
 let databaseClosed = false;
 const post = (content: string, key: string, recipientIds?: string[]) => service.post(owner, room.id, { content, clientKey: key, sender: human, recipientIds });
-const __jait_hook_1743 = async () => {
+const __jait_hook_1767 = async () => {
     databaseClosed = false;
     opened = await openDatabase(":memory:"); migrateDatabase(opened.sqlite);
     profiles = new ThreadService(opened.db); sessions = new SessionService(opened.db);
@@ -3476,8 +3476,8 @@ const __jait_hook_1743 = async () => {
     service = new TeamChatService(opened.db, sessions, profiles);
     room = service.ensureRoom(owner, "Developer");
   };
-const __jait_hook_2331 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
-await __jait_hook_1743();
+const __jait_hook_2355 = () => { vi.restoreAllMocks(); service.close(); if (!databaseClosed) opened.sqlite.close(); };
+await __jait_hook_1767();
 try {
 await (async()=>{
 
@@ -3492,22 +3492,22 @@ await (async()=>{
       runtimeMode: "supervised", handoffToolScope: ["file.read", "team.chat"] };
     const input = { action: "send" as const, roomId: room.id, content: "Review the changes", kind: "question" as const,
       recipientIds: ["Developer"] };
-    __jait_capture(0, (profiles.getById(fullAccess.sessionId)?.runtimeMode));
+    __jait_capture(0, (profiles.getById(fullAccess.sessionId)));
     __jait_capture(1, ((await tool.execute({ ...input, targetSessionId: fullAccess.sessionId }, context)).ok));
     __jait_capture(2, (service.deliveries(owner, room.id)));
     __jait_capture(3, (dispatch.mock.calls));
-    __jait_capture(4, ((await tool.execute(input, context)).ok));
+    __jait_capture(4, ((await tool.execute(input, { ...context, threadLaunchApproved: true })).ok));
     const scoped = service.deliveries(owner, room.id)[1]!;
     await vi.waitFor(() => __jait_capture(5, (profiles.handoffAuthority(owner, scoped.sessionId)), ({
-      runtimeMode: "supervised", allowedTools: ["file.read", "team.chat"], consentSessionId: source.id,
+      runtimeMode: "full-access", allowedTools: ["file.read", "team.chat"], consentSessionId: source.id,
     })));
-    __jait_capture(6, (profiles.getById(scoped.sessionId)?.runtimeMode));
+    __jait_capture(6, (profiles.getById(scoped.sessionId)));
     __jait_capture(7, (service.history(owner, room.id).find(message => message.id === scoped.messageId)));
 
 })();
 
 } finally {
-await __jait_hook_2331();
+await __jait_hook_2355();
 }
 }
 

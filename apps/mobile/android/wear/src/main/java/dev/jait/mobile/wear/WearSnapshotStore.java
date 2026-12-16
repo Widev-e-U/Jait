@@ -32,6 +32,8 @@ final class WearSnapshotStore {
         final String title;
         final String status;
         final String providerId;
+        final boolean unread;
+        final boolean room;
         final String updatedAt;
         final List<Message> messages;
         /** Owning saved agent when the phone could resolve one (persona thread or agent chat). */
@@ -39,6 +41,10 @@ final class WearSnapshotStore {
         final String agentName;
         /** Agent creature key (persona avatar name or legacy emoji); empty for plain chats. */
         final String avatar;
+
+        boolean isRunning() {
+            return "running".equals(status) || "loop".equals(status);
+        }
 
         Chat(
             String id,
@@ -48,7 +54,7 @@ final class WearSnapshotStore {
             String updatedAt,
             List<Message> messages
         ) {
-            this(id, title, status, providerId, updatedAt, messages, "", "", "");
+            this(id, title, status, providerId, updatedAt, messages, "", "", "", false, false);
         }
 
         Chat(
@@ -60,8 +66,10 @@ final class WearSnapshotStore {
             List<Message> messages,
             String agentId,
             String agentName,
-            String avatar
+            String avatar, boolean unread, boolean room
         ) {
+            this.unread = unread;
+            this.room = room;
             this.id = id;
             this.title = title;
             this.status = status;
@@ -92,6 +100,9 @@ final class WearSnapshotStore {
         final List<String> memberAvatars;
         final List<Message> messages;
 
+        final boolean unread;
+        final String providerId;
+
         RecentEntry(
             String id,
             String title,
@@ -103,8 +114,10 @@ final class WearSnapshotStore {
             String avatar,
             boolean running,
             List<String> memberAvatars,
-            List<Message> messages
+            List<Message> messages, boolean unread, String providerId
         ) {
+            this.unread = unread;
+            this.providerId = providerId;
             this.id = id;
             this.title = title;
             this.status = status;
@@ -120,7 +133,7 @@ final class WearSnapshotStore {
 
         Chat toChat() {
             return new Chat(
-                id, title, status, "jait", updatedAt, messages, agentId, agentName, avatar
+                id, title, status, providerId, updatedAt, messages, agentId, agentName, avatar, unread, "room".equals(kind)
             );
         }
     }
@@ -212,7 +225,9 @@ final class WearSnapshotStore {
 
     static void save(Context context, String rawSnapshot) {
         try {
-            new JSONObject(rawSnapshot);
+            JSONObject next = new JSONObject(rawSnapshot);
+            Snapshot current = read(context);
+            if (next.optLong("syncedAt") < current.syncedAt) return;
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_SNAPSHOT, rawSnapshot)
@@ -232,6 +247,11 @@ final class WearSnapshotStore {
         }
     }
 
+    private static String rowStatus(JSONObject row) {
+        String status = row.optString("status", "idle");
+        return "running".equals(status) && row.optBoolean("loopRunning") ? "loop" : status;
+    }
+
     static Snapshot parse(JSONObject raw) {
         List<Chat> chats = new ArrayList<>();
         JSONArray rawChats = raw.optJSONArray("threads");
@@ -242,13 +262,13 @@ final class WearSnapshotStore {
                 chats.add(new Chat(
                     rawChat.optString("id", ""),
                     rawChat.optString("title", "Untitled chat"),
-                    rawChat.optString("status", "idle"),
+                    rowStatus(rawChat),
                     rawChat.optString("providerId", "jait"),
                     rawChat.optString("updatedAt", ""),
                     parseMessages(rawChat),
                     rawChat.optString("agentId", ""),
                     rawChat.optString("agentName", ""),
-                    rawChat.optString("avatar", "")
+                    rawChat.optString("avatar", ""), rawChat.optBoolean("unread"), false
                 ));
             }
         }
@@ -297,7 +317,7 @@ final class WearSnapshotStore {
                 entries.add(new RecentEntry(
                     rawEntry.optString("id", ""),
                     rawEntry.optString("title", "Untitled session"),
-                    rawEntry.optString("status", "idle"),
+                    rowStatus(rawEntry),
                     rawEntry.optString("updatedAt", ""),
                     rawEntry.optString("kind", "chat"),
                     rawEntry.optString("agentId", ""),
@@ -305,14 +325,14 @@ final class WearSnapshotStore {
                     rawEntry.optString("avatar", ""),
                     rawEntry.optBoolean("running", false),
                     memberAvatars,
-                    parseMessages(rawEntry)
+                    parseMessages(rawEntry), rawEntry.optBoolean("unread"), rawEntry.optString("providerId", "jait")
                 ));
             }
         }
         return entries;
     }
 
-    private static List<Message> parseMessages(JSONObject rawChat) {
+    static List<Message> parseMessages(JSONObject rawChat) {
         List<Message> messages = new ArrayList<>();
         JSONArray rawMessages = rawChat.optJSONArray("messages");
         if (rawMessages != null) {

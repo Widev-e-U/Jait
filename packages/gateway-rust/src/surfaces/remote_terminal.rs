@@ -16,6 +16,7 @@
 //! command slices are produced by the shared
 //! [`terminal_output_slice`](super::terminal_output::terminal_output_slice)
 //! helper (same module that backs the already-ported `terminal-output.ts`).
+mod handle;
 use serde_json::{Map, Value};
 use std::{
     sync::{Arc, Mutex},
@@ -72,6 +73,10 @@ struct State {
     pid: Option<u32>,
     output: Vec<String>,
     output_chunk_count: usize,
+    total_bytes: usize,
+    retained_bytes: usize,
+    exit_code: Option<i32>,
+    exited: bool,
     command_done_end_offset: usize,
     output_listeners: Vec<(u64, OutputListener)>,
     exit_listeners: Vec<(u64, ExitListener)>,
@@ -97,6 +102,10 @@ impl State {
             pid: None,
             output: Vec::new(),
             output_chunk_count: 0,
+            total_bytes: 0,
+            retained_bytes: 0,
+            exit_code: None,
+            exited: false,
             command_done_end_offset: 0,
             output_listeners: Vec::new(),
             exit_listeners: Vec::new(),
@@ -120,6 +129,7 @@ pub struct RemoteTerminalSurface {
     node_id: String,
     shell: Option<String>,
     reuse_only: bool,
+    changed: tokio::sync::Notify,
     state: Mutex<State>,
 }
 
@@ -150,6 +160,7 @@ impl RemoteTerminalSurface {
             node_id: node_id.into(),
             shell: options.shell,
             reuse_only,
+            changed: tokio::sync::Notify::new(),
             state: Mutex::new(initial),
         };
         // A reattached terminal already sits at a prompt from an earlier
@@ -342,6 +353,8 @@ impl RemoteTerminalSurface {
                 state.bracketed_paste_seen = true;
             }
             state.output_chunk_count += 1;
+            state.total_bytes = state.total_bytes.saturating_add(data.len());
+            state.retained_bytes += data.len();
             state.output.push(data.to_string());
             // Pin the lower toolcard boundary at the OSC 633;D marker: shells
             // bundle that marker into the same PTY read as the next prompt
@@ -349,9 +362,34 @@ impl RemoteTerminalSurface {
             if data.contains(SHELL_INTEGRATION_COMMAND_DONE_MARKER) {
                 state.command_done_end_offset = state.output_chunk_count;
             }
-            if state.output.len() > MAX_OUTPUT_CHUNKS {
-                let keep_from = state.output.len() - RETAINED_OUTPUT_CHUNKS;
+            if state.output.len() > MAX_OUTPUT_CHUNKS || state.retained_bytes > handle::BUFFER_BYTES
+            {
+                // Retain whole chunks and amortize compaction for high-volume PTYs.
+                let budget = if state.retained_bytes > handle::BUFFER_BYTES {
+                    handle::BUFFER_BYTES / 2
+                } else {
+                    handle::BUFFER_BYTES
+                };
+                let mut retained = 0;
+                let mut keep_from = state.output.len();
+                for chunk in state.output.iter().rev().take(RETAINED_OUTPUT_CHUNKS) {
+                    if retained + chunk.len() > budget && retained != 0 {
+                        break;
+                    }
+                    retained += chunk.len();
+                    keep_from -= 1;
+                }
                 state.output.drain(..keep_from);
+                if retained > handle::BUFFER_BYTES {
+                    let last = &mut state.output[0];
+                    let mut cut = last.len() - handle::BUFFER_BYTES;
+                    while !last.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    last.drain(..cut);
+                    retained = last.len();
+                }
+                state.retained_bytes = retained;
             }
             let waiters = if became_ready {
                 std::mem::take(&mut state.ready_waiters)
@@ -361,6 +399,7 @@ impl RemoteTerminalSurface {
             let listeners = state.output_listeners.clone();
             (listeners, waiters)
         };
+        self.changed.notify_one();
         for (_, waiter) in became_ready {
             let _ = waiter.send(());
         }
@@ -374,6 +413,11 @@ impl RemoteTerminalSurface {
     pub fn ingest_exit(&self, exit_code: Option<i32>, signal: Option<&str>) {
         let already_stopped = {
             let mut state = self.state.lock().expect("terminal state");
+            if state.exited {
+                return;
+            }
+            state.exited = true;
+            state.exit_code = exit_code;
             state.pid = None;
             state.status == SurfaceState::Stopped
         };
@@ -464,8 +508,12 @@ impl RemoteTerminalSurface {
         let listener = {
             let mut state = self.state.lock().expect("terminal state");
             state.status = status;
+            if matches!(status, SurfaceState::Error | SurfaceState::Stopped) {
+                state.ready_waiters.clear();
+            }
             state.state_listener.clone()
         };
+        self.changed.notify_one();
         if let Some(listener) = listener {
             listener(status);
         }
@@ -529,17 +577,27 @@ impl Surface for RemoteTerminalSurface {
             match result {
                 Ok(result) => {
                     let mut state = self.state.lock().expect("terminal state");
+                    if state.status != SurfaceState::Starting || state.exited {
+                        return Err("Remote terminal closed during startup".to_owned());
+                    }
                     state.pid = result
                         .get("pid")
                         .and_then(Value::as_u64)
-                        .map(|pid| pid as u32);
+                        .and_then(|pid| u32::try_from(pid).ok());
                     if let Some(shell) = result.get("shell").and_then(Value::as_str)
                         && !shell.is_empty()
                     {
                         state.shell = Some(shell.to_string());
                     }
+                    state.status = SurfaceState::Running;
+                    let listener = state.state_listener.clone();
                     drop(state);
-                    self.set_status(SurfaceState::Running);
+                    if result["inputReady"] == true {
+                        self.mark_shell_integration_ready();
+                    }
+                    if let Some(listener) = listener {
+                        listener(SurfaceState::Running);
+                    }
                     Ok(())
                 }
                 Err(error) => {

@@ -182,15 +182,21 @@ async fn dispatch(State(state): State<CalendarRoutes>, request: Request) -> Resp
         if !state.auth.origin_allowed(&headers) {
             return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
         }
+        let token = q("state").filter(|s| !s.is_empty());
         if let Some(error) = q("error").filter(|s| !s.is_empty()) {
+            if let Some(state_id) = token.as_deref() {
+                state.calendar.cancel_connect(state_id)
+            }
             return callback_html(&q("error_description").unwrap_or(error), false);
         }
         let code = q("code").filter(|s| !s.is_empty());
-        let token = q("state").filter(|s| !s.is_empty());
-        let (Some(code), Some(token)) = (code, token) else {
+        let (Some(code), Some(token)) = (code, token.as_deref()) else {
+            if let Some(state_id) = token.as_deref() {
+                state.calendar.cancel_connect(state_id)
+            }
             return callback_html("Missing authorization code.", false);
         };
-        return match state.calendar.complete_connect(&code, &token).await {
+        return match state.calendar.complete_connect(&code, token).await {
             Ok(account) => callback_html(
                 &format!(
                     "Connected {}.",

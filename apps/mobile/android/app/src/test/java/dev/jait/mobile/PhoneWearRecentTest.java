@@ -225,4 +225,47 @@ public class PhoneWearRecentTest {
         assertEquals(Arrays.asList("personal-new", "personal-old"), ids(personal));
         assertEquals("chat", personal.getJSONObject(0).optString("kind"));
     }
+
+    @Test public void prioritizesStreamingAndUnreadSessionsWithoutExecutionThreads() throws Exception {
+        String now = "2026-12-10T12:00:00.000Z";
+        String earlier = "2026-12-10T11:00:00.000Z";
+        JSONArray sessions = new JSONArray()
+            .put(session("read", "Read", now).put("viewedAt", now))
+            .put(session("new", "New", now).put("createdAt", earlier).put("viewedAt", JSONObject.NULL)
+                .put("metadata", "{\"chat\":{\"provider\":\"codex\"}}"))
+            .put(session("stream", "Running", earlier).put("viewedAt", "2026-12-09T12:00:00.000Z"))
+            .put(session("archived", "Old", earlier).put("status", "archived"));
+        JSONArray rows = PhoneWearListenerService.chatIndex(sessions, new JSONArray(), new JSONArray(), new JSONArray().put("stream"), java.util.Collections.emptySet());
+        assertEquals(3, rows.length());
+        assertEquals("stream", rows.getJSONObject(0).getString("id"));
+        assertFalse(rows.getJSONObject(0).getBoolean("unread"));
+        assertEquals("running", rows.getJSONObject(0).getString("status"));
+        assertTrue(rows.getJSONObject(1).getBoolean("unread"));
+        assertEquals("codex", rows.getJSONObject(1).getString("providerId"));
+        assertFalse(rows.getJSONObject(2).getBoolean("unread"));
+    }
+
+    @Test public void sidebarStatesDistinguishLoopsAndFailedRepliesWithoutSendingErrorText() throws Exception {
+        String now = "2026-12-10T12:00:00.000Z";
+        JSONArray sessions = new JSONArray()
+            .put(session("failed", "Failed", now).put("metadata", "{\"chat\":{\"lastError\":\"test detail\"}}"))
+            .put(session("loop", "Loop", now).put("metadata", "{\"loop\":{\"status\":\"running\"}}"));
+        JSONArray rows = PhoneWearListenerService.chatIndex(sessions, new JSONArray(), new JSONArray(),
+            new JSONArray(), java.util.Collections.emptySet());
+        assertTrue(rows.getJSONObject(0).getBoolean("loopRunning"));
+        assertEquals("error", rows.getJSONObject(1).getString("status"));
+        assertFalse(rows.toString().contains("test detail"));
+    }
+
+    @Test public void transcriptContainsConversationWithoutToolOrSystemRecords() throws Exception {
+        JSONArray messages = new JSONArray()
+            .put(new JSONObject().put("role", "system").put("content", "system"))
+            .put(new JSONObject().put("role", "user").put("content", "Hi"))
+            .put(new JSONObject().put("role", "tool").put("content", "tool"))
+            .put(new JSONObject().put("role", "assistant").put("content", new JSONArray().put(new JSONObject().put("text", "Hello"))));
+        JSONArray transcript = PhoneWearListenerService.transcript(new JSONObject().put("messages", messages), false);
+        assertEquals(2, transcript.length());
+        assertEquals("Hi", transcript.getJSONObject(0).getString("content"));
+        assertEquals("Hello", transcript.getJSONObject(1).getString("content"));
+    }
 }

@@ -1,4 +1,8 @@
 //! Paired-node credentials and filesystem registration through the production binary.
+
+#[cfg(unix)]
+#[path = "nodes/command.rs"]
+mod node_command;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},

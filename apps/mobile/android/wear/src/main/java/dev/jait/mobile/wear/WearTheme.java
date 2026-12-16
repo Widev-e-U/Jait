@@ -5,11 +5,7 @@ import android.content.res.Configuration;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
-/**
- * Jait token palette for the watch. Mirrors apps/web/src/index.css, tuned for OLED wrist
- * displays: dark mode goes near-black (darker than the web shell) and cards are a barely-lifted
- * fill — the watch UI deliberately renders without hairline borders.
- */
+/** Sidebar and conversation colors from the Jait theme. */
 final class WearTheme {
     private static final String PREFS = "jait-wear-theme";
     private static final String KEY_DARK = "dark";
@@ -57,19 +53,19 @@ final class WearTheme {
         return night == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** --background (page + notification background); OLED-dark, deeper than the web shell. */
+    /** --background (page + notification background); matches the sidebar. */
     static int background(Context context) {
-        return isDark(context) ? Color.rgb(6, 7, 9) : Color.rgb(222, 229, 237);
+        return isDark(context) ? Color.rgb(10, 12, 14) : Color.rgb(222, 229, 237);
     }
 
     /** --foreground (primary text, icon strokes). */
     static int foreground(Context context) {
-        return isDark(context) ? Color.rgb(235, 240, 247) : Color.rgb(10, 10, 10);
+        return isDark(context) ? Color.rgb(233, 235, 239) : Color.rgb(10, 10, 10);
     }
 
     /** --muted-foreground (secondary text). */
     static int mutedForeground(Context context) {
-        return isDark(context) ? Color.rgb(120, 130, 148) : Color.rgb(115, 115, 115);
+        return isDark(context) ? Color.rgb(156, 166, 181) : Color.rgb(115, 115, 115);
     }
 
     /** --card (raised surfaces: banners, list rows, bubbles) — a barely-lifted fill, no border. */
@@ -106,9 +102,13 @@ final class WearTheme {
         return isDark(context) ? Color.rgb(22, 36, 61) : Color.rgb(214, 230, 252);
     }
 
-    /** Focused chip background: primary at ~24% (web `chip-active`). */
+    /** Selected sidebar row. */
     static int surfaceActive(Context context) {
-        return isDark(context) ? Color.rgb(26, 43, 74) : Color.rgb(202, 223, 249);
+        return isDark(context) ? Color.rgb(24, 34, 49) : Color.rgb(202, 223, 249);
+    }
+
+    static int searchField(Context context) {
+        return isDark(context) ? Color.rgb(29, 32, 38) : Color.rgb(239, 243, 248);
     }
 
     static int success(Context context) {

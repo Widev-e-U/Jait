@@ -11,6 +11,7 @@ import { ChatLoopService, chatLoopInstructions } from "../services/chat-loops.js
 import { terminalCheckRunner } from "../services/loop-checks.js";
 import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
+import { routeAuto } from "../services/auto-provider.js";
 import { resolveChatSelection } from "../services/thread-defaults.js";
 import { createLoopTools, LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { getChatUsageHistory } from "../services/chat-usage-history.js";
@@ -3578,7 +3579,7 @@ export function registerChatRoutes(
         });
         const queuedProvider = nextMessage.provider ?? selection.providerId;
         const queuedModel = nextMessage.model ?? selection.model;
-        if (!queuedProvider || !queuedModel) {
+        if (!queuedProvider || (queuedProvider !== "auto" && !queuedModel)) {
           app.log.warn(
             { sessionId, queuedMessageId: nextMessage.id, hasProvider: Boolean(queuedProvider), hasModel: Boolean(queuedModel) },
             "Queued chat message needs the user to choose a provider and model",
@@ -4211,6 +4212,7 @@ export function registerChatRoutes(
 
   // ══ POST /api/chat — Main chat endpoint with agentic tool loop ═════
 
+  const routingSessions = new Set<string>();
   app.post("/api/chat", async (request, reply) => {
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
@@ -4253,7 +4255,7 @@ export function registerChatRoutes(
     let requestProvider = typeof body["provider"] === "string"
       ? (body["provider"] as ProviderId)
       : undefined;
-    const swarmWorkerProvider = chatMode === "swarm" && requestProvider && requestProvider !== "jait"
+    const swarmWorkerProvider = chatMode === "swarm" && requestProvider && requestProvider !== "auto" && requestProvider !== "jait"
       ? requestProvider
       : undefined;
     if (swarmWorkerProvider) {
@@ -4388,13 +4390,16 @@ export function registerChatRoutes(
       return reply.status(202).send({ ok: true, skipped: "queue-already-consumed", queuedMessageId: deliveryId });
     }
 
-    if (systemNotification && activeStreams.has(sessionId)) {
+    // Auto awaits a catalog and a decision before normal turn admission. Keep
+    // concurrent sends on the same queue during that interval.
+    const busy = activeStreams.has(sessionId) || routingSessions.has(sessionId);
+    if (systemNotification && busy) {
       // A turn is already running — it will pick up the steer. Don't start a
       // duplicate turn for the background-command notification.
       return reply.status(202).send({ ok: true, skipped: "already-streaming" });
     }
 
-    if (!isQueuedDrainRequest && !systemNotification && activeStreams.has(sessionId)) {
+    if (!isQueuedDrainRequest && !systemNotification && busy) {
       if (!sessionStateService) {
         return reply.status(409).send({ error: "CONFLICT", details: "Session is already streaming" });
       }
@@ -4488,6 +4493,37 @@ export function registerChatRoutes(
       if (!requestProvider) requestProvider = recordedSelection.providerId;
       if (!requestBodyModel) requestBodyModel = recordedSelection.model ?? "";
     }
+    const sessionRecord = sessionService?.getById(sessionId);
+    const projectRecord = sessionRecord?.projectId
+      ? projectService?.getById(sessionRecord.projectId, authUser.id)
+      : null;
+    const chatNodeId = projectRecord?.nodeId ?? getPersonalChatNodeId(sessionRecord);
+    const userSettings = userService?.getSettings(authUser.id);
+    const userApiKeys = userSettings?.apiKeys ?? {};
+    const auto = requestProvider === "auto";
+    let autoBackend: ResolvedJaitLlmConfig["backend"] | undefined;
+    if (auto) {
+      if (!providerRegistry) return reply.status(503).send({ error: "Provider registry unavailable" });
+      try {
+        routingSessions.add(sessionId);
+        const nodeId = resolveChatProviderNode(projectRecord?.nodeId, getPersonalChatNodeId(sessionRecord));
+        const choice = await routeAuto({
+          registry: providerRegistry, config, apiKeys: userApiKeys, userId: authUser.id,
+          task: systemNotification ?? content,
+          nativeOnly: chatMode === "swarm" || (nodeId !== "gateway" && !ws),
+          remote: nodeId !== "gateway" && ws ? {
+            nodeId, adapter: account => new RemoteCliProvider(ws, nodeId, account.id, account.providerType ?? account.id),
+          } : undefined,
+        });
+        requestProvider = choice.providerId;
+        requestBodyModel = choice.model;
+        autoBackend = choice.jaitBackend;
+      } catch (error) {
+        return reply.status(400).send({ error: "AUTO_SELECTION_FAILED", details: (error as Error).message });
+      } finally {
+        routingSessions.delete(sessionId);
+      }
+    }
     if (autonomousTurn && (!requestProvider || (!requestBodyModel && !providerResolvesOwnModel))) {
       return reply.status(400).send({
         error: "SELECTION_REQUIRED",
@@ -4495,8 +4531,6 @@ export function registerChatRoutes(
       });
     }
 
-    const userSettings = userService?.getSettings(authUser.id);
-    const userApiKeys = userSettings?.apiKeys ?? {};
     // When the request targets a CLI/ACP provider (Claude Code, Codex, …),
     // the model alias (e.g. "opus") is consumed by the CLI subprocess, not
     // by Jait's HTTP backend. Passing it to resolveJaitLlmConfig would trip
@@ -4523,9 +4557,9 @@ export function registerChatRoutes(
     // when the user still has the initial default ("openai") and the server is
     // configured for a different provider (e.g. ollama-only deployments).
     const userBackend = userSettings?.jaitBackend;
-    const jaitBackend = (userBackend && userBackend !== "openai")
+    const jaitBackend = autoBackend ?? ((userBackend && userBackend !== "openai")
       ? userBackend
-      : (config.llmProvider ?? userBackend ?? "openai");
+      : (config.llmProvider ?? userBackend ?? "openai"));
     let llmRuntime: ResolvedJaitLlmConfig;
     try {
       // CLI adapters own authentication and model resolution. These values
@@ -4593,10 +4627,6 @@ export function registerChatRoutes(
     hydrateSession(sessionId, isCliProviderRequest ? undefined : authUser.id);
 
     // Resolve project root so the system prompt includes it
-    const sessionRecord = sessionService?.getById(sessionId);
-    const projectRecord = sessionRecord?.projectId
-      ? projectService?.getById(sessionRecord.projectId, authUser.id)
-      : null;
     // A folder that only groups chats owns no directory; the nearest ancestor
     // that does supplies it, so tools never silently run in the gateway's own
     // working directory.
@@ -4614,7 +4644,7 @@ export function registerChatRoutes(
     const projectInstructions = sessionRecord?.projectId
       ? projectService?.resolveInstructionChain(sessionRecord.projectId, authUser.id) ?? undefined
       : undefined;
-    const chatNodeId = projectRecord?.nodeId ?? getPersonalChatNodeId(sessionRecord);
+
     const projectNode = chatNodeId && chatNodeId !== "gateway"
       ? ws?.findNodeByDeviceId(chatNodeId)
       : undefined;
@@ -6133,7 +6163,7 @@ export function registerChatRoutes(
               auth: {
                 userId: authUser.id,
                 apiKeys: userApiKeys,
-                providerId: swarmWorkerProvider ?? requestProvider,
+                providerId: auto ? "auto" : swarmWorkerProvider ?? requestProvider,
                 model: requestBodyModel || undefined,
                 jaitBackend,
                 runtimeMode: requestRuntimeMode ?? undefined,

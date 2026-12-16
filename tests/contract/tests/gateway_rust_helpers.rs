@@ -172,17 +172,24 @@ fn published_tool_schemas_match_typescript_depth_limits_and_keep_originals() {
     };
 
     let mut deep = json!({
+        "type":["string","null"],
         "description": "Keep this description",
         "properties": {"discarded": {"type": "string"}},
     });
     for _ in 0..7 {
         deep = json!({"nested": deep});
     }
+    let mut arrays = json!(["enum",1,null,[[{"discard":true}]],
+        {"type":"number","description":"keep","minimum":2},{"type":[true],"description":false}]);
+    for _ in 0..7 {
+        arrays = json!({"items":arrays});
+    }
     let shallow = json!({"type":"object","properties":{"text":{"type":"string"}}});
     let nested = json!({
         "type": "object",
         "properties": {
             "deep": deep,
+            "arrays": arrays,
             "alternatives": {"anyOf": [{"type": "string"}, {"type": "integer"}, deep]},
         },
         "required": ["deep"],

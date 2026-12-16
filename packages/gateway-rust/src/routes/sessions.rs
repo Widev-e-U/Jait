@@ -31,6 +31,9 @@ pub struct SessionNode {
     pub is_gateway: bool,
 }
 pub struct TitleRequest {
+    pub owner: String,
+    pub session: String,
+    pub provider: Option<String>,
     pub prompt: String,
     pub model: Option<String>,
     pub settings: Option<UserSettings>,
@@ -873,7 +876,7 @@ fn parse_limit(value: &str) -> Option<usize> {
         Some(n.min(100.0) as usize)
     }
 }
-fn user_named(s: &SessionRecord) -> bool {
+pub(crate) fn user_named(s: &SessionRecord) -> bool {
     let n = crate::text::js_trim(s.name.as_deref().unwrap_or(""));
     !n.is_empty() && n != "New Chat" && !n.starts_with("Session ")
 }
@@ -912,6 +915,13 @@ async fn title(state: SessionRoutes, user: AuthUser, id: String, body: Value) ->
     let (name, generated) = match state
         .runtime
         .title(TitleRequest {
+            owner: user.id.clone(),
+            session: id.clone(),
+            provider: body["provider"]
+                .as_str()
+                .map(crate::text::js_trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
             prompt: prompt.clone(),
             model: model.clone(),
             settings,

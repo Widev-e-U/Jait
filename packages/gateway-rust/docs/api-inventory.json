@@ -11855,7 +11855,7 @@
       "kind": "service",
       "nodeSites": [
         "server.ts:552 personaSelfCheck?.start",
-        "services/persona-self-check.ts:102 setInterval"
+        "services/persona-self-check.ts:104 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11906,7 +11906,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3196 wakeLoop"
+        "routes/chat.ts:3197 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12453,14 +12453,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:4968 setInterval",
-        "routes/chat.ts:7242 setInterval",
-        "routes/chat.ts:7356 setInterval",
-        "routes/chat.ts:7364 setInterval",
-        "routes/chat.ts:7452 setInterval",
-        "routes/chat.ts:7486 setInterval",
-        "routes/chat.ts:7564 setInterval",
-        "routes/chat.ts:7580 setInterval"
+        "routes/chat.ts:4998 setInterval",
+        "routes/chat.ts:7272 setInterval",
+        "routes/chat.ts:7386 setInterval",
+        "routes/chat.ts:7394 setInterval",
+        "routes/chat.ts:7482 setInterval",
+        "routes/chat.ts:7516 setInterval",
+        "routes/chat.ts:7594 setInterval",
+        "routes/chat.ts:7610 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12503,7 +12503,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5852 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5882 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12518,7 +12518,7 @@
     {
       "key": "tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion",
       "sites": [
-        "tools/thread-tools.ts:473 while (!context.signal?.aborted)"
+        "tools/thread-tools.ts:485 while (!context.signal?.aborted)"
       ],
       "reason": "waits for one thread tool call, bounded by deadline and cancellation"
     },

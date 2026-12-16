@@ -5,14 +5,70 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Actor {
+    pub(crate) persona: Option<String>,
+    pub(crate) thread: Option<String>,
+}
+
+impl Actor {
+    /// Match the Node digest for explicit destinations. The authenticated
+    /// owner is also part of the approval table's primary key.
+    pub(super) fn approval_key(
+        &self,
+        ctx: &super::consent_executor::ToolExecutionContext,
+        name: &str,
+        input: &Value,
+    ) -> Option<String> {
+        use super::consent_executor::ExecutionOrigin;
+        use sha2::{Digest, Sha256};
+        let origin = match ctx.origin {
+            ExecutionOrigin::Agent => "agent",
+            ExecutionOrigin::User => "api",
+            ExecutionOrigin::Mcp => "mcp-client",
+            _ => return None,
+        };
+        // The channel's final target is not part of the tool arguments.
+        // Keep those requests individual until a resolved target is supplied.
+        if ctx.user_id.is_empty()
+            || ctx.session_id.is_empty()
+            || ctx.session_id.starts_with("channel:")
+            || (self.persona.is_none() && self.thread.is_none())
+            || matches!(
+                name,
+                "settings.update" | "browser.eval" | "channel.send" | "channel.remind"
+            )
+        {
+            return None;
+        }
+        let payload = serde_json::json!([
+            ctx.session_id,
+            self.persona,
+            self.thread,
+            ctx.project_root.to_str()?,
+            origin,
+            name,
+            input,
+            null
+        ]);
+        let encoded =
+            crate::contracts::bounded_json::JsonGraph::from_value(&payload).stringify()?;
+        // Never allow two distinct Rust inputs to share an approval through
+        // JavaScript number rounding. A one-time review still works.
+        if serde_json::from_str::<Value>(&encoded).ok()? != payload {
+            return None;
+        }
+        Some(format!("outgoing:{name}:{:x}", Sha256::digest(encoded)))
+    }
+}
+
 pub(super) fn outgoing(name: &str, input: &Value, external: bool) -> bool {
-    if external {
+    if external || crate::tools::email_tools::is_change(name) {
         return true;
     }
     match name {
-        "email_send" | "email_draft" | "email_tag" | "email_delete" | "channel.send"
-        | "channel.remind" | "messenger.send" | "messenger.open" | "browser.eval"
-        | "browser.type" | "browser.press" | "browser.select" => true,
+        "channel.send" | "channel.remind" | "messenger.send" | "messenger.open"
+        | "browser.eval" | "browser.type" | "browser.press" | "browser.select" => true,
         "web" | "web.fetch" => {
             !input["body"].is_null()
                 || match &input["method"] {
@@ -62,6 +118,106 @@ fn outgoing_command(command: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn approval_matches_node_and_binds_the_actor_caller_and_exact_action() {
+        use crate::security::consent_executor::{
+            ExecutionOrigin, RuntimeMode, ToolExecutionContext,
+        };
+        let ctx = ToolExecutionContext {
+            user_id: "owner".into(),
+            session_id: "session".into(),
+            project_root: "/project".into(),
+            origin: ExecutionOrigin::Agent,
+            action_id: "call".into(),
+            runtime_mode: RuntimeMode::Guarded,
+            cancellation: Default::default(),
+            on_output: None,
+        };
+        let actor = Actor {
+            persona: Some("captain".into()),
+            thread: None,
+        };
+        let args = json!({"to":"alex@example.test","body":"Ready"});
+        let key = actor.approval_key(&ctx, "email_send", &args);
+        assert!(
+            actor
+                .approval_key(&ctx, "email_send", &json!({"id":9_007_199_254_740_993_u64}))
+                .is_none()
+        );
+        // Node createHash("sha256") over the JSON.stringify payload.
+        assert_eq!(
+            key.as_deref(),
+            Some(
+                "outgoing:email_send:6f091ba25e4cd51dff1b5fa40379eca79d08cc5758ba69838a0494f4bb953ee3"
+            )
+        );
+        for other in [
+            Actor {
+                persona: Some("crew".into()),
+                ..actor.clone()
+            },
+            Actor {
+                thread: Some("worker".into()),
+                ..actor.clone()
+            },
+            Actor::default(),
+        ] {
+            assert_ne!(key, other.approval_key(&ctx, "email_send", &args));
+        }
+        for other in [
+            ToolExecutionContext {
+                project_root: "/other".into(),
+                ..ctx.clone()
+            },
+            ToolExecutionContext {
+                session_id: "other".into(),
+                ..ctx.clone()
+            },
+            ToolExecutionContext {
+                origin: ExecutionOrigin::Mcp,
+                ..ctx.clone()
+            },
+            ToolExecutionContext {
+                origin: ExecutionOrigin::User,
+                ..ctx.clone()
+            },
+        ] {
+            assert_ne!(key, actor.approval_key(&other, "email_send", &args));
+        }
+        for changed in [
+            json!({"to":"blair@example.test","body":"Ready"}),
+            json!({"to":"alex@example.test","body":"Sent"}),
+        ] {
+            assert_ne!(key, actor.approval_key(&ctx, "email_send", &changed));
+        }
+        for origin in [
+            ExecutionOrigin::Workflow,
+            ExecutionOrigin::Scheduler,
+            ExecutionOrigin::AcpTerminal,
+        ] {
+            assert!(
+                actor
+                    .approval_key(
+                        &ToolExecutionContext {
+                            origin,
+                            ..ctx.clone()
+                        },
+                        "email_send",
+                        &args
+                    )
+                    .is_none()
+            );
+        }
+        for name in [
+            "browser.eval",
+            "settings.update",
+            "channel.send",
+            "channel.remind",
+        ] {
+            assert!(actor.approval_key(&ctx, name, &args).is_none());
+        }
+    }
 
     #[test]
     fn distinguishes_outside_writes_from_reads_and_internal_messages() {

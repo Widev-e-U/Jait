@@ -633,7 +633,7 @@ pub fn screen_share_routes(
                     .await
                     .map_err(|_| "Chat is unavailable for screen control.".to_owned())?;
                 hub.request_tool_op_with_timeout(
-                    &owner, node_id, tool, value, chat_id, None, timeout,
+                    &owner, node_id, tool, value, chat_id, None, timeout, None,
                 )
                 .await
                 .map_err(|err| err.message(node_id))
@@ -679,8 +679,24 @@ pub fn screen_share_routes(
             service
                 .sessions_for_node(node_id)
                 .iter()
-                .filter_map(ShareView::from_json)
-                .collect()
+                .map(ShareView::from_json)
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        }
+        fn sole_session(&self, id: &str) -> Option<ShareView> {
+            // Inspect both indexes under one lock. Missing, malformed or
+            // conflicting entries are never evidence of a unique share.
+            let service = self.service.lock().ok()?;
+            let row = service.session(id)?;
+            let share = ShareView::from_json(&row)?;
+            if share.id != id || share.node_id.is_empty() {
+                return None;
+            }
+            let live = service.sessions_for_node(&share.node_id);
+            let [only] = live.as_slice() else {
+                return None;
+            };
+            (only == &row).then_some(share)
         }
     }
 
@@ -999,9 +1015,12 @@ pub async fn email_routes(
             MailAuthorization, MailEffect, NativeProtocolHost, loopback_transport, native_transport,
         },
     };
-    let http = match std::env::var("JAIT_EMAIL_API_BASE") {
-        Ok(raw) if !raw.trim().is_empty() => loopback_transport(&raw)?,
-        _ => native_transport()?,
+    let testing = std::env::var("JAIT_EMAIL_API_BASE")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let http = match testing.as_deref() {
+        Some(base) => loopback_transport(base)?,
+        None => native_transport()?,
     };
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     let authorize: MailAuthorization = std::sync::Arc::new(|effect: MailEffect| {
@@ -1072,21 +1091,22 @@ pub async fn email_routes(
             );
         }
     };
+    let email = EmailService::new(
+        auth.worker(),
+        crate::services::user_secrets::UserSecretService::new(secrets_key),
+        http,
+        std::sync::Arc::new(GatewayMailProtocolHost {
+            inner: protocol_host,
+            _cancel_tx: cancel_tx,
+        }),
+        resolver,
+    )
+    .with_loopback_test_host(loopback_test_host);
+    #[cfg(target_os = "linux")]
+    let email = email.with_attachment_transport(testing.as_deref())?;
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
-        email: std::sync::Arc::new(
-            EmailService::new(
-                auth.worker(),
-                crate::services::user_secrets::UserSecretService::new(secrets_key),
-                http,
-                std::sync::Arc::new(GatewayMailProtocolHost {
-                    inner: protocol_host,
-                    _cancel_tx: cancel_tx,
-                }),
-                resolver,
-            )
-            .with_loopback_test_host(loopback_test_host),
-        ),
+        email: std::sync::Arc::new(email),
         calendar: None,
         public_base: None,
         image_resolver: base_resolver,
@@ -1365,6 +1385,44 @@ struct McpBearerAuth {
     acp: super::acp_mcp::Grants,
 }
 
+/// Conflicting header/query scope must never grant settings access.
+/// In particular no legacy inferred session is eligible.
+fn exact_settings_scope(
+    headers: &axum::http::HeaderMap,
+    query: &std::collections::HashMap<String, String>,
+    owner: &str,
+    session: &str,
+    root: &str,
+) -> bool {
+    !session.is_empty()
+        && !session.starts_with("channel:")
+        && std::path::Path::new(root).is_absolute()
+        && headers
+            .get_all(axum::http::header::AUTHORIZATION)
+            .iter()
+            .count()
+            <= 1
+        && headers
+            .get_all("x-jait-session-id")
+            .iter()
+            .all(|v| v.to_str().ok() == Some(session))
+        && [
+            ("userId", owner),
+            ("sessionId", session),
+            ("projectRoot", root),
+            ("runtimeMode", crate::security::mcp_settings_access::MODE),
+        ]
+        .into_iter()
+        .all(|(field, expected)| query.get(field).is_none_or(|v| v == expected))
+}
+
+fn account_name(name: &str) -> bool {
+    matches!(
+        name,
+        super::account_tools::GET | super::account_tools::UPDATE
+    )
+}
+
 impl McpBearerAuth {
     async fn resolve_acp(
         &self,
@@ -1384,9 +1442,25 @@ impl McpBearerAuth {
         if wrong_session || grant.revoked.is_cancelled() {
             return Err(denied());
         }
+        let signed = grant.settings
+            && query.get("toolSet").is_some_and(|s| s == "deferred")
+            && exact_settings_scope(
+                headers,
+                query,
+                &grant.owner,
+                &grant.session,
+                &grant.scope.project_root,
+            )
+            && crate::security::mcp_settings_access::verify(
+                headers,
+                &self.auth.signing_secret(),
+                &grant.owner,
+                &grant.session,
+                &grant.scope.project_root,
+            );
         let scope = grant.clone();
         let default_root = self.project_root.clone();
-        let (allowed, attachments) = self
+        let (allowed, attachments, settings_access) = self
             .auth
             .with_database(move |db| {
                 use crate::services::{sessions::SessionService, users::UserService};
@@ -1394,7 +1468,7 @@ impl McpBearerAuth {
                     .get(&scope.session, Some(&scope.owner))?
                     .filter(|s| s.status.as_deref() == Some("active"))
                 else {
-                    return Ok((false, false));
+                    return Ok((false, false, false));
                 };
                 let root = session
                     .project_path
@@ -1408,7 +1482,15 @@ impl McpBearerAuth {
                 let uploads = allowed
                     && scope.attachments
                     && super::chat_attachments::available(db, &scope.session)?;
-                Ok((allowed, uploads))
+                let settings = signed
+                    && allowed
+                    && crate::routes::chat::actions::personal_session(
+                        db,
+                        &scope.owner,
+                        &scope.session,
+                    )
+                    .is_some();
+                Ok((allowed, uploads, settings))
             })
             .await
             .map_err(|_| internal_error())?;
@@ -1420,6 +1502,7 @@ impl McpBearerAuth {
             session_id: Some(grant.session),
             project_root: Some(grant.scope.project_root.clone()),
             question_resume: Some(grant.scope),
+            settings_access,
             acp_terminal: grant.terminal,
             acp_attachments: attachments,
             acp_revoked: Some(grant.revoked),
@@ -1461,27 +1544,38 @@ impl crate::routes::mcp_server::McpAuthenticator for McpBearerAuth {
                 .map(str::to_owned);
             if let Some(session_id) = requested {
                 let (owner, lookup) = (user.id, session_id.clone());
-                let session = self
+                let (session, personal) = self
                     .auth
                     .with_database(move |db| {
-                        Ok(crate::services::sessions::SessionService::new(db)
+                        let session = crate::services::sessions::SessionService::new(db)
                             .get(&lookup, Some(&owner))?
-                            .filter(|s| s.status.as_deref() == Some("active")))
+                            .filter(|s| s.status.as_deref() == Some("active"));
+                        let personal = session.is_some()
+                            && crate::routes::chat::actions::personal_session(db, &owner, &lookup)
+                                .is_some();
+                        Ok((session, personal))
                     })
                     .await
-                    .map_err(|_| crate::routes::auth::internal_error())?
-                    .ok_or_else(|| {
-                        crate::routes::auth::response(
-                            404,
-                            serde_json::json!({"error": "Resource not found"}),
-                        )
-                    })?;
+                    .map_err(|_| crate::routes::auth::internal_error())?;
+                let session = session.ok_or_else(|| {
+                    crate::routes::auth::response(
+                        404,
+                        serde_json::json!({"error": "Resource not found"}),
+                    )
+                })?;
+                let root = session
+                    .project_path
+                    .unwrap_or_else(|| self.project_root.display().to_string());
+                context.settings_access = personal
+                    && exact_settings_scope(
+                        headers,
+                        query,
+                        context.user_id.as_deref().unwrap_or_default(),
+                        &session_id,
+                        &root,
+                    );
                 context.session_id = Some(session_id);
-                context.project_root = Some(
-                    session
-                        .project_path
-                        .unwrap_or_else(|| self.project_root.display().to_string()),
-                );
+                context.project_root = Some(root);
             }
             Ok(context)
         })
@@ -1504,6 +1598,7 @@ pub(crate) fn project_mcp_tool_definitions()
 -> Result<impl Iterator<Item = serde_json::Value>, String> {
     Ok(super::chat_tools::project_tool_definitions()?
         .into_iter()
+        .chain(super::account_tools::definitions())
         .chain(std::iter::once(crate::tools::user_ask::metadata().clone())))
 }
 
@@ -1547,6 +1642,7 @@ impl ProjectMcpTools {
                     | "calendar_list"
                     | "calendar_events"
                     | "chat.attachment.list"
+                    | super::account_tools::GET
                     | "chat.attachment.read" => "read",
                     "terminal.run" => "execute",
                     "user.ask" => "low",
@@ -1560,7 +1656,7 @@ impl ProjectMcpTools {
                     d["parameters"].clone(),
                     risk,
                     d["category"].as_str().unwrap_or("core"),
-                    true,
+                    !account_name(name),
                 )
             })
             .collect();
@@ -1586,10 +1682,37 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
         Box::pin(async move {
             let user_id = ctx.user_id.as_deref().ok_or("Authentication required")?;
             let disabled = self.disabled_tools(user_id).await?;
-            Ok(self
-                .descriptors
+            let mut descriptors = self.descriptors.clone();
+            if ctx.acp_revoked.is_none() && ctx.session_id.is_some() && !ctx.session_id_inferred {
+                descriptors.extend(
+                    self.services
+                        .external_mcp
+                        .tools(user_id)
+                        .await
+                        .into_iter()
+                        .map(|tool| {
+                            let d = tool.definition;
+                            let name = d["name"].as_str().unwrap_or_default();
+                            crate::routes::mcp_server::McpToolDescriptor::from_registry_entry(
+                                name,
+                                name,
+                                d["description"].as_str().unwrap_or_default(),
+                                d["parameters"].clone(),
+                                "execute",
+                                "external",
+                                true,
+                            )
+                        }),
+                );
+            }
+            Ok(descriptors
                 .iter()
                 .filter(|tool| {
+                    if account_name(&tool.name) {
+                        return ctx.settings_access
+                            && !ctx.session_id_inferred
+                            && ctx.session_id.is_some();
+                    }
                     if tool.name.starts_with("chat.attachment.")
                         && (ctx.session_id.is_none() || ctx.session_id_inferred)
                     {
@@ -1623,10 +1746,26 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
         ctx: crate::routes::mcp_server::McpToolContext,
     ) -> BoxFuture<'a, Result<crate::routes::mcp_server::McpToolOutcome, String>> {
         Box::pin(async move {
-            if self.get(name).is_none()
+            let external = if ctx.acp_revoked.is_none()
+                && ctx.session_id.is_some()
+                && !ctx.session_id_inferred
+            {
+                self.services
+                    .external_mcp
+                    .tools(ctx.user_id.as_deref().unwrap_or_default())
+                    .await
+            } else {
+                Vec::new()
+            };
+            let account = account_name(name);
+            if (account
+                && (!ctx.settings_access || ctx.session_id_inferred || ctx.session_id.is_none()))
+                || (self.get(name).is_none()
+                    && !external.iter().any(|tool| tool.definition["name"] == name))
                 || (name.starts_with("chat.attachment.")
                     && (ctx.session_id.is_none() || ctx.session_id_inferred))
-                || (ctx.acp_revoked.is_some()
+                || (!account
+                    && ctx.acp_revoked.is_some()
                     && !super::acp_mcp::session_tool(
                         name,
                         ctx.acp_terminal && self.services.chat_terminals.is_some(),
@@ -1651,7 +1790,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                         .and_then(|scope| scope.project_id.clone())
                         .ok_or("Missing ACP project")?,
                 )
-            } else if ctx.acp_revoked.is_some() && name.starts_with("chat.attachment.") {
+            } else if ctx.acp_revoked.is_some() && (account || name.starts_with("chat.attachment."))
+            {
                 ctx.question_resume
                     .as_ref()
                     .and_then(|scope| scope.project_id.clone())
@@ -1721,6 +1861,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     proposal_db: Some(self.auth.worker()),
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
+                    personal_tools: account.then(|| self.services.personal_tools.clone()),
+                    external,
                     ..self.services.options(&self.auth)
                 },
             )?;
@@ -1736,7 +1878,9 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                 session_id,
                 action_id: ctx.action_id,
                 project_root,
-                origin: if acp_terminal {
+                origin: if account {
+                    ExecutionOrigin::McpAccount
+                } else if acp_terminal {
                     ExecutionOrigin::AcpTerminal
                 } else {
                     ExecutionOrigin::Mcp

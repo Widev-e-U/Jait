@@ -1064,18 +1064,15 @@ pub static AGENT_THREADS: Table = Table {
         Column::text("title", "title").not_null(),
         Column::text("providerId", "provider_id").not_null(),
         Column::text("model", "model").doc("\"jait\" | \"codex\" | \"claude-code\""),
-        Column::text("reasoningEffort", "reasoning_effort"),
-        Column::text("runtimeMode", "runtime_mode")
-            .not_null()
-            .default_text("supervised")
+        Column::text("reasoningEffort", "reasoning_effort")
             .doc("Provider-specific effort (\"high\", \"xhigh\", …)"),
         Column::text("kind", "kind")
             .not_null()
             .default_text("delivery")
-            .doc("\"full-access\" | \"supervised\""),
-        Column::text("skillIds", "skill_ids").doc("delivery | delegation"),
-        Column::text("workingDirectory", "working_directory")
+            .doc("delivery | delegation"),
+        Column::text("skillIds", "skill_ids")
             .doc("JSON string[] override; null => use global enabled skills"),
+        Column::text("workingDirectory", "working_directory"),
         Column::text("branch", "branch"),
         Column::text("status", "status")
             .not_null()
@@ -1992,7 +1989,8 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_and_index_inventory_matches_source() {
         let columns = all_columns();
-        assert_eq!(columns.len(), 520);
+        assert_eq!(columns.len(), 519);
+        assert!(AGENT_THREADS.column("runtimeMode").is_none());
         let extra: Vec<&TableIndex> = TABLES.iter().flat_map(|table| table.extra.iter()).collect();
         assert_eq!(extra.len(), 85);
         let kind_count = |kind: IndexKind| extra.iter().filter(|entry| entry.kind == kind).count();
@@ -2013,15 +2011,15 @@ browserWorkflows,browserWorkflowRuns"
     #[test]
     fn column_modifiers_match_source() {
         let columns = all_columns();
-        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 336);
+        assert_eq!(columns.iter().filter(|(_, c)| c.not_null).count(), 335);
         assert_eq!(columns.iter().filter(|(_, c)| c.unique).count(), 2);
-        assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 95);
+        assert_eq!(columns.iter().filter(|(_, c)| c.doc.is_some()).count(), 94);
         assert_eq!(
             columns
                 .iter()
                 .filter(|(_, c)| matches!(c.default, Some(ColumnDefault::Text(_))))
                 .count(),
-            46
+            45
         );
         // the two `.unique()` columns
         let unique: Vec<(&str, &str)> = columns

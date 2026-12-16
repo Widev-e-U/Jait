@@ -1,5 +1,7 @@
 //! Microsoft Graph calendar OAuth and event client for Teams calendar authorization.
 //! Mirrors `packages/gateway/src/services/calendar/microsoft.ts`.
+#[cfg(test)]
+mod tests;
 use super::{Request, Transport, oauth::CalendarOAuthCredentials};
 use crate::time::Clock;
 use serde_json::{Map, Value, json};
@@ -120,7 +122,10 @@ pub async fn microsoft_tokens(
 }
 
 async fn graph_get(transport: &Transport, url: &str, token: &str) -> Result<Value, String> {
-    if !url.starts_with(&format!("{GRAPH}/")) && !url.starts_with(&format!("{GRAPH}?")) {
+    let allowed = ["", "/calendar", "/calendarView"]
+        .iter()
+        .any(|path| url.starts_with(&format!("{GRAPH}{path}?")));
+    if !allowed || url.len() > 16_384 || url.contains('#') || url.chars().any(char::is_control) {
         return Err("Invalid calendar page.".into());
     }
     let mut headers = Map::new();
@@ -179,9 +184,12 @@ fn identity(person: &Value) -> String {
         .to_owned()
 }
 
-fn format_ms_date(value: &str, all_day: bool) -> String {
+fn format_ms_date(value: &str, all_day: bool) -> Result<String, String> {
+    const INVALID: &str = "Invalid Microsoft calendar event date.";
     if all_day {
-        return value.chars().take(10).collect();
+        let date = value.get(..10).ok_or(INVALID)?;
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| INVALID)?;
+        return Ok(date.to_owned());
     }
     let with_tz = if value.ends_with('Z')
         || value
@@ -198,7 +206,7 @@ fn format_ms_date(value: &str, all_day: bool) -> String {
             dt.with_timezone(&chrono::Utc)
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
         })
-        .unwrap_or(with_tz)
+        .map_err(|_| INVALID.to_owned())
 }
 
 pub async fn microsoft_events(
@@ -219,6 +227,9 @@ pub async fn microsoft_events(
             "$select",
             "id,subject,bodyPreview,location,start,end,isAllDay,isCancelled,organizer,attendees,webLink",
         );
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
     let mut next_url = Some(url.to_string());
     let mut events = Vec::new();
     let search = query
@@ -230,8 +241,13 @@ pub async fn microsoft_events(
         let Some(current_url) = next_url.take() else {
             break;
         };
+        if !current_url.starts_with(&format!("{GRAPH}/calendarView?")) {
+            return Err("Invalid calendar page.".into());
+        }
         let data = graph_get(transport, &current_url, token).await?;
-        let items = data["value"].as_array().cloned().unwrap_or_default();
+        let items = data["value"]
+            .as_array()
+            .ok_or("Invalid Microsoft calendar events.")?;
         for item in items {
             if item["isCancelled"].as_bool() == Some(true) {
                 continue;
@@ -253,15 +269,19 @@ pub async fn microsoft_events(
                 .as_array()
                 .map(|arr| arr.iter().map(identity).collect())
                 .unwrap_or_default();
+            let id = item["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Invalid Microsoft calendar event id.")?;
             let mut event = json!({
-                "id": item["id"].as_str().unwrap_or(""),
+                "id":id,
                 "calendarId": cal["id"],
                 "calendarName": cal["name"],
                 "title": title,
                 "description": description,
                 "location": location,
-                "start": format_ms_date(item["start"]["dateTime"].as_str().unwrap_or(""), all_day),
-                "end": format_ms_date(item["end"]["dateTime"].as_str().unwrap_or(""), all_day),
+                "start": format_ms_date(item["start"]["dateTime"].as_str().unwrap_or(""), all_day)?,
+                "end": format_ms_date(item["end"]["dateTime"].as_str().unwrap_or(""), all_day)?,
                 "allDay": all_day,
                 "status": "confirmed",
                 "organizer": identity(&item["organizer"]),
@@ -275,7 +295,11 @@ pub async fn microsoft_events(
                 return Ok(events);
             }
         }
-        next_url = data["@odata.nextLink"].as_str().map(str::to_owned);
+        next_url = match data.get("@odata.nextLink") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(cursor)) if !cursor.is_empty() => Some(cursor.clone()),
+            _ => return Err("Invalid calendar page.".into()),
+        };
     }
     Ok(events)
 }

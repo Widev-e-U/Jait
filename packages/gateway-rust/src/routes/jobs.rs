@@ -246,11 +246,11 @@ fn map_job(job: ScheduledJobRecord, review: Option<Value>) -> Value {
     let meta = job_meta(&job.input, &job.tool_name);
     let kind = meta["jobType"].as_str().unwrap_or("system_job");
     let mut payload = record(&job.input);
-    payload.remove("__jaitJobMeta");
+    payload.shift_remove("__jaitJobMeta");
     let payload = if kind == "system_job" {
         json!({"command":job.tool_name,"args":payload})
     } else {
-        payload.remove("title");
+        payload.shift_remove("title");
         if payload.is_empty() {
             Value::Null
         } else {
@@ -373,25 +373,46 @@ fn sql_error(error: &crate::db::worker::OperationError) -> Response {
     }
     server_error(&error.to_string())
 }
+// Job approval hashes JSON.stringify(input). JavaScript preserves the
+// position of an overwritten field, and omits undefined fields. In particular,
+// deleting a title must not move the final field into its old position.
 fn agent_payload(mut payload: Map<String, Value>, meta: &Value, root: &str, text: &str) -> Value {
-    payload.remove("title");
+    payload.shift_remove("title");
     for (key, value) in [
-        ("action", json!("create")),
-        ("kind", json!("delivery")),
-        ("prompt", json!(text)),
-        ("workingDirectory", json!(root)),
-        ("start", json!(true)),
-        ("detach", json!(true)),
+        ("action", Some(json!("create"))),
+        ("kind", Some(json!("delivery"))),
+        ("prompt", Some(json!(text))),
+        ("providerId", meta.get("provider").cloned()),
+        ("model", meta.get("model").cloned()),
+        ("workingDirectory", Some(json!(root))),
+        ("start", Some(json!(true))),
+        ("detach", Some(json!(true))),
     ] {
-        payload.insert(key.into(), value);
-    }
-    for (from, to) in [("provider", "providerId"), ("model", "model")] {
-        payload.remove(to);
-        if let Some(v) = meta.get(from) {
-            payload.insert(to.into(), v.clone());
+        if let Some(value) = value {
+            payload.insert(key.into(), value);
+        } else {
+            payload.shift_remove(key);
         }
     }
     Value::Object(payload)
+}
+
+fn job_input_meta(body: &Value, kind: &str, previous: &Value) -> Value {
+    let mut meta = json!({"jobType":kind});
+    for key in ["description", "prompt", "provider", "model"] {
+        if key == "model" && body.get(key) == Some(&Value::Null) {
+            continue;
+        }
+        let supplied = if key == "prompt" {
+            prompt(body.get(key)).map(Value::String)
+        } else {
+            body.get(key).filter(|v| v.is_string()).cloned()
+        };
+        if let Some(v) = supplied.or_else(|| previous.get(key).cloned()) {
+            meta[key] = v;
+        }
+    }
+    meta
 }
 fn create_request(body: &Value, owner: &str, root: &str) -> Result<CreateJob, Box<Response>> {
     let name = optional_string(body, "name").unwrap_or_default();
@@ -414,15 +435,7 @@ fn create_request(body: &Value, owner: &str, root: &str) -> Result<CreateJob, Bo
         .as_str()
         .filter(|v| matches!(*v, "agent_task" | "system_job"))
         .unwrap_or("system_job");
-    let mut meta = json!({"jobType":kind});
-    for key in ["description", "provider", "model"] {
-        if let Some(v) = optional_string(body, key) {
-            meta[key] = json!(v)
-        }
-    }
-    if let Some(v) = prompt(body.get("prompt")) {
-        meta["prompt"] = json!(v)
-    }
+    let meta = job_input_meta(body, kind, &Value::Null);
     let payload = record(&body["payload"]);
     let (tool, input) = if kind == "agent_task" {
         let Some(text) = meta["prompt"].as_str() else {
@@ -493,27 +506,9 @@ fn patch_job(body: &Value, job: &ScheduledJobRecord) -> Result<Value, Box<Respon
         .filter(|v| matches!(*v, "agent_task" | "system_job"))
         .or_else(|| existing["jobType"].as_str())
         .unwrap_or("system_job");
-    let mut meta = json!({"jobType":kind});
-    for key in ["description", "provider", "model"] {
-        if key == "model" && body.get(key) == Some(&Value::Null) {
-            continue;
-        }
-        if let Some(v) = body
-            .get(key)
-            .filter(|v| v.is_string())
-            .or_else(|| existing.get(key))
-        {
-            meta[key] = v.clone()
-        }
-    }
-    if let Some(v) = prompt(body.get("prompt"))
-        .map(Value::String)
-        .or_else(|| existing.get("prompt").cloned())
-    {
-        meta["prompt"] = v
-    }
+    let meta = job_input_meta(body, kind, &existing);
     let mut payload = record(&job.input);
-    payload.remove("__jaitJobMeta");
+    payload.shift_remove("__jaitJobMeta");
     let mut tool = job.tool_name.clone();
     if kind == "agent_task" {
         let Some(text) = meta["prompt"].as_str().filter(|s| !s.is_empty()) else {

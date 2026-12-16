@@ -1,5 +1,13 @@
 //! The configured primary owns remote admission and filesystem grants. This
-//! runtime serves the read-only filesystem discovery messages on that link.
+//! environment-configured link stays read-only. The explicit node command
+//! pairs with one authenticated primary without starting an HTTP listener.
+mod command;
+#[cfg(target_os = "linux")]
+mod commands;
+#[cfg(target_os = "linux")]
+mod files;
+#[cfg(unix)]
+mod terminals;
 use super::{
     application::local_filesystem_environment, blocking::BlockingLane,
     git_mount::read_device_inventory,
@@ -16,6 +24,7 @@ use crate::{
     },
     state_directory::state_directory,
 };
+pub use command::node;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -97,11 +106,11 @@ impl PrimaryLink {
         let mut backoff = INITIAL_RECONNECT_DELAY_MS;
         loop {
             if let Ok(mut socket) = self.connect().await
-                && self.register(&mut socket).await.is_ok()
+                && self.register(&mut socket, None).await.is_ok()
             {
                 backoff = INITIAL_RECONNECT_DELAY_MS;
                 eprintln!("{}", json!({"event":"primary-link.registered"}));
-                self.serve_socket(&mut socket).await;
+                self.serve_socket(&mut socket, false).await;
                 eprintln!("{}", json!({"event":"primary-link.disconnected"}));
             } else {
                 eprintln!("{}", json!({"event":"primary-link.unavailable"}));
@@ -116,15 +125,38 @@ impl PrimaryLink {
         let token = paired_token(stored.as_deref(), &self.id, Some(&self.configured_token))
             .filter(|value| !value.is_empty())
             .ok_or(())?;
+        self.open_socket(&token, false).await
+    }
+
+    async fn open_socket(&self, token: &str, bearer: bool) -> Result<Socket, ()> {
+        use tokio_tungstenite::tungstenite::{
+            client::IntoClientRequest,
+            http::{HeaderValue, header::AUTHORIZATION},
+        };
         let mut endpoint = self.endpoint.clone();
-        endpoint.query_pairs_mut().append_pair("token", &token);
+        if !bearer {
+            endpoint.query_pairs_mut().append_pair("token", token);
+        }
+        let mut request = endpoint.as_str().into_client_request().map_err(|_| ())?;
+        if bearer {
+            let mut value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| ())?;
+            value.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, value);
+        }
+        // The explicit CLI accepts up to 1 MiB of terminal input, including
+        // the worst-case JSON escaping and envelope. Other links stay small.
+        let limit = if bearer && cfg!(unix) {
+            6 * 1024 * 1024 + MAX_INBOUND_BYTES
+        } else {
+            MAX_INBOUND_BYTES
+        };
         let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_INBOUND_BYTES))
-            .max_frame_size(Some(MAX_INBOUND_BYTES));
+            .max_message_size(Some(limit))
+            .max_frame_size(Some(limit));
         // Socket errors can include the request URL. Only log static events.
         timeout(
             IO_TIMEOUT,
-            connect_async_with_config(endpoint.as_str(), Some(config), true),
+            connect_async_with_config(request, Some(config), true),
         )
         .await
         .map_err(|_| ())?
@@ -132,75 +164,242 @@ impl PrimaryLink {
         .map_err(|_| ())
     }
 
-    async fn register(&self, socket: &mut Socket) -> Result<(), ()> {
+    async fn register(
+        &self,
+        socket: &mut Socket,
+        command_token: Option<&str>,
+    ) -> Result<Option<String>, ()> {
         timeout(IO_TIMEOUT, async {
+            // The explicit CLI must see authenticated admission before disclosing
+            // any machine identity. Legacy links can send hello immediately.
+            if command_token.is_some() {
+                let ready = registration_message(socket).await?;
+                if ready["type"] != "session.created" || ready["payload"]["authenticated"] != true {
+                    return Err(());
+                }
+            }
             send(socket, &self.hello).await?;
             send(socket, &self.registration).await?;
-            while let Some(frame) = socket.next().await {
-                let message = frame.map_err(|_| ())?;
-                match message {
-                    Message::Text(text) => {
-                        let Ok(message) = serde_json::from_str::<Value>(&text) else {
-                            continue;
-                        };
-                        let payload = &message["payload"];
-                        match message["type"].as_str() {
-                            Some("node.credential") if payload["nodeId"] == self.id => {
-                                if payload["credential"]
-                                    .as_str()
-                                    .is_some_and(|token| !token.is_empty())
-                                {
-                                    let path = self.pairing_path.clone();
-                                    let contents = payload.to_string();
-                                    self.filesystem_lane
-                                        .run(move || write_private(&path, &contents))
-                                        .await
-                                        .map_err(|_| ())?
-                                        .map_err(|_| ())?;
-                                }
-                            }
-                            Some("node.registration") if payload["id"] == self.id => {
-                                return if payload["ok"] == true {
-                                    Ok(())
-                                } else {
-                                    Err(())
-                                };
-                            }
-                            _ => {}
+            let mut issued = None;
+            loop {
+                let message = registration_message(socket).await?;
+                let payload = &message["payload"];
+                match message["type"].as_str() {
+                    Some("node.credential") => {
+                        let token = payload["credential"].as_str().ok_or(())?;
+                        if payload["nodeId"] != self.id
+                            || !command::is_credential(token)
+                            || issued.is_some()
+                        {
+                            return Err(());
                         }
+                        issued = Some(token.to_owned());
                     }
-                    Message::Ping(_) => socket.flush().await.map_err(|_| ())?,
-                    Message::Close(_) => break,
+                    Some("node.registration") => {
+                        if payload["id"] != self.id || payload["ok"] != true {
+                            return Err(());
+                        }
+                        break;
+                    }
+                    Some("error") => return Err(()),
                     _ => {}
                 }
             }
-            Err(())
+            // Never replace a working credential on a failed registration or
+            // save the user access token, even if the primary responds early.
+            if let Some(token) = command_token
+                && issued.is_none()
+            {
+                if !command::is_credential(token) {
+                    return Err(());
+                }
+                return Ok(None);
+            }
+            if let Some(token) = &issued {
+                self.save_credential(token).await?;
+            }
+            Ok(issued)
         })
         .await
         .map_err(|_| ())?
     }
 
-    async fn serve_socket(&self, socket: &mut Socket) {
+    async fn save_credential(&self, token: &str) -> Result<(), ()> {
+        let path = self.pairing_path.clone();
+        let contents = json!({"nodeId":self.id,"credential":token}).to_string();
+        self.filesystem_lane
+            .run(move || write_private(&path, &contents))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())
+    }
+
+    async fn serve_socket(&self, socket: &mut Socket, _explicit: bool) {
+        #[cfg(unix)]
+        let mut device = _explicit.then(|| terminals::Terminals::new(&self.id));
+        #[cfg(target_os = "linux")]
+        let mut commands = commands::Commands::new();
+        let mut deadline = tokio::time::Instant::now() + IDLE_BEFORE_PING;
+        let mut waiting = false;
         loop {
-            let frame = match timeout(IDLE_BEFORE_PING, socket.next()).await {
-                Ok(frame) => frame,
-                Err(_) => {
+            let frame = tokio::time::timeout_at(deadline, socket.next());
+            #[cfg(unix)]
+            let frame = if let Some(terminals) = device.as_mut() {
+                #[cfg(target_os = "linux")]
+                let command = commands.next();
+                #[cfg(not(target_os = "linux"))]
+                let command = std::future::pending::<Option<Value>>();
+                tokio::select! {
+                    incoming = frame => incoming,
+                    completed=command=>{
+                        let Some(message)=completed else {break;};
+                        if send(socket,&message).await.is_err(){break;}
+                        continue;
+                    }
+                    event = terminals.output.recv() => {
+                        let Some(event) = event else { break };
+                        if let Some(message) = terminals.event(event).await
+                            && send(socket, &message).await.is_err() { break; }
+                        continue;
+                    }
+                }
+            } else {
+                frame.await
+            };
+            #[cfg(not(unix))]
+            let frame = frame.await;
+            let frame = match frame {
+                Ok(Some(Ok(frame))) => frame,
+                Err(_) if !waiting => {
                     if !matches!(
                         timeout(IO_TIMEOUT, socket.send(Message::Ping(Vec::new().into()))).await,
                         Ok(Ok(()))
                     ) {
                         break;
                     }
-                    timeout(IO_TIMEOUT, socket.next()).await.ok().flatten()
+                    waiting = true;
+                    deadline = tokio::time::Instant::now() + IO_TIMEOUT;
+                    continue;
                 }
+                _ => break,
             };
-            let Some(Ok(frame)) = frame else { break };
+            waiting = false;
+            deadline = tokio::time::Instant::now() + IDLE_BEFORE_PING;
             match frame {
                 Message::Text(text) => {
                     let Ok(message) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
-                    if let Some(reply) = self.reply(parse_inbound(&message)).await
+                    if text.len() > MAX_INBOUND_BYTES
+                        && !matches!(
+                            message["type"].as_str(),
+                            Some("terminal.op-request" | "tool.op-request" | "fs.op-request")
+                        )
+                    {
+                        break;
+                    }
+                    #[cfg(unix)]
+                    if device.is_some()
+                        && message["type"] == "nodes.permissions"
+                        && message["payload"]["nodes"].as_array().is_some_and(|nodes| {
+                            nodes.iter().any(|node| {
+                                node["id"] == self.id && node["permissions"]["terminal"] == false
+                            })
+                        })
+                    {
+                        // Closing the old receiver first drops stale output
+                        // and stops every shell before newly granted work.
+                        #[cfg(target_os = "linux")]
+                        {
+                            commands = commands::Commands::new();
+                        }
+                        drop(device.take());
+                        device = Some(terminals::Terminals::new(&self.id));
+                        continue;
+                    }
+                    #[cfg(target_os = "linux")]
+                    if _explicit && message["type"] == "tool.op-cancel" {
+                        if let Some(id) = message["payload"]["requestId"].as_str() {
+                            commands.cancel(id);
+                        }
+                        continue;
+                    }
+                    let reply = match parse_inbound(&message) {
+                        #[cfg(unix)]
+                        Inbound::TerminalOpRequest {
+                            request_id,
+                            op,
+                            params,
+                        } => match &device {
+                            Some(terminals) => terminals.reply(request_id, &op, params).await,
+                            None => None,
+                        },
+                        #[cfg(target_os = "linux")]
+                        Inbound::ToolOpRequest {
+                            request_id: Some(request),
+                            tool,
+                            args,
+                            project_root,
+                            background_id,
+                        } if _explicit
+                            && request
+                                .as_str()
+                                .is_some_and(|s| !s.is_empty() && s.len() <= 256) =>
+                        {
+                            let id = request.as_str().expect("checked request");
+                            if matches!(tool.as_str(), "terminal.run" | "execute" | "jait.terminal")
+                            {
+                                commands
+                                    .start(self, id, args, project_root, background_id)
+                                    .await
+                            } else if tool == "os.query" && background_id.is_none() {
+                                Some(commands::os_query(id))
+                            } else if !files::TOOLS.contains(&tool.as_str())
+                                || background_id.is_some()
+                            {
+                                Some(error_response(
+                                    ResponseKind::ToolOp,
+                                    Some(request),
+                                    "Unsupported device tool",
+                                ))
+                            } else {
+                                Some(
+                                    self.files(
+                                        ResponseKind::ToolOp,
+                                        request,
+                                        tool,
+                                        args,
+                                        project_root,
+                                    )
+                                    .await,
+                                )
+                            }
+                        }
+                        #[cfg(target_os = "linux")]
+                        Inbound::FsOpRequest {
+                            request_id: Some(request),
+                            op,
+                            args,
+                        } if _explicit
+                            && !matches!(op.as_str(), "exists" | "git-inventory")
+                            && request
+                                .as_str()
+                                .is_some_and(|s| !s.is_empty() && s.len() <= 256) =>
+                        {
+                            // Discovery has its own read-only path. File contents
+                            // and mutations require an explicit project boundary.
+                            let root = args
+                                .get("projectRoot")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned);
+                            Some(
+                                self.files(ResponseKind::FsOp, request, op, args, root)
+                                    .await,
+                            )
+                        }
+                        inbound => self.reply(inbound).await,
+                    };
+                    if let Some(reply) = reply
                         && send(socket, &reply).await.is_err()
                     {
                         break;
@@ -309,6 +508,18 @@ impl PrimaryLink {
             _ => None,
         }
     }
+}
+
+async fn registration_message(socket: &mut Socket) -> Result<Value, ()> {
+    while let Some(frame) = socket.next().await {
+        match frame.map_err(|_| ())? {
+            Message::Text(text) => return serde_json::from_str(&text).map_err(|_| ()),
+            Message::Ping(_) => socket.flush().await.map_err(|_| ())?,
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+    Err(())
 }
 
 async fn send(socket: &mut Socket, message: &Value) -> Result<(), ()> {

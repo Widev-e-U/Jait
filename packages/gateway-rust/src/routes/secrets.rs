@@ -72,64 +72,130 @@ async fn handle(State(state): State<SecretRoutes>, request: Request) -> Response
             .decode_utf8_lossy()
             .into_owned();
         if operation == "submit" {
-            let value = body["value"].as_str().unwrap_or("").to_string();
-            if value.is_empty() {
-                return response(400, json!({"error": "Secret value is required"}));
-            }
-            if body["remember"].as_bool() == Some(true)
-                && let Some(secrets) = &state.user_secrets
-            {
-                let pending = state.secret_input.list_pending(None, Some(&user.id));
-                if let Some(request) = pending.iter().find(|entry| entry.id == id)
-                    && request.details.get("rememberable").and_then(Value::as_bool) == Some(true)
-                    && let Some(secret_type) = request
+            let Some(request) = state
+                .secret_input
+                .list_pending(None, Some(&user.id))
+                .into_iter()
+                .find(|r| r.id == id)
+            else {
+                return response(404, json!({"error":"Secret request not found"}));
+            };
+            let mut value = body["value"].as_str().unwrap_or_default().to_owned();
+            let saved = body["useSaved"] == true;
+            if saved {
+                let unavailable = || {
+                    response(
+                        400,
+                        json!({"error":"Saved secret is unavailable for this request"}),
+                    )
+                };
+                if !value.is_empty() || request.user_id.as_deref() != Some(&user.id) {
+                    return unavailable();
+                }
+                let (Some(vault), Some(saved_id), Some(kind), Some(key)) = (
+                    state.user_secrets.clone(),
+                    request
+                        .details
+                        .get("savedSecretId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    request
                         .details
                         .get("secretType")
                         .and_then(Value::as_str)
-                        .map(str::to_string)
-                    && let Some(secret_key) = request
+                        .map(str::to_owned),
+                    request
                         .details
                         .get("secretKey")
                         .and_then(Value::as_str)
-                        .map(str::to_string)
-                {
-                    let label = request
-                        .details
-                        .get("rememberLabel")
-                        .and_then(Value::as_str)
-                        .filter(|value| !value.is_empty())
-                        .or_else(|| {
-                            request
-                                .details
-                                .get("prompt")
-                                .and_then(Value::as_str)
-                                .filter(|value| !value.is_empty())
-                        })
-                        .map(String::from)
-                        .unwrap_or_else(|| request.title.clone());
-                    let secrets = secrets.clone();
-                    let owner = user.id.clone();
-                    let value = value.clone();
-                    let result = state
-                        .auth
-                        .with_database(move |db| {
-                            secrets
-                                .save(
-                                    db,
-                                    SaveSecretParams {
-                                        user_id: Some(owner),
-                                        r#type: secret_type,
-                                        key: secret_key,
-                                        label,
-                                        value,
-                                    },
-                                )
-                                .map(|_| ())
-                        })
-                        .await;
-                    if let Err(error) = result {
-                        return auth::database_failure(&error);
-                    }
+                        .map(str::to_owned),
+                ) else {
+                    return unavailable();
+                };
+                let owner = user.id.clone();
+                let result = state
+                    .auth
+                    .with_database(move |db| {
+                        let tx = db.unchecked_transaction()?;
+                        if !vault
+                            .list(&tx, Some(&owner), Some(&kind))?
+                            .iter()
+                            .any(|r| r.id == saved_id && r.key == key)
+                        {
+                            return Ok(None);
+                        }
+                        let value = vault.get_value(&tx, Some(&owner), &kind, &key)?;
+                        tx.commit()?;
+                        Ok(value)
+                    })
+                    .await;
+                let Ok(Some(key)) = result else {
+                    return unavailable();
+                };
+                value = key;
+            }
+            if value.is_empty() {
+                return response(400, json!({"error":"Secret value is required"}));
+            }
+            if request.requested_by.as_deref() == Some("file.write_secret")
+                && !crate::services::input_requests::valid_file_secret(&value)
+            {
+                return response(
+                    400,
+                    json!({"error":"Enter a single-line API key of up to 8192 characters"}),
+                );
+            }
+            if !saved
+                && body["remember"].as_bool() == Some(true)
+                && let Some(secrets) = &state.user_secrets
+                && request.details.get("rememberable").and_then(Value::as_bool) == Some(true)
+                && let Some(secret_type) = request
+                    .details
+                    .get("secretType")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                && let Some(secret_key) = request
+                    .details
+                    .get("secretKey")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            {
+                let label = request
+                    .details
+                    .get("rememberLabel")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        request
+                            .details
+                            .get("prompt")
+                            .and_then(Value::as_str)
+                            .filter(|value| !value.is_empty())
+                    })
+                    .map(String::from)
+                    .unwrap_or_else(|| request.title.clone());
+                let secrets = secrets.clone();
+                let owner = user.id.clone();
+                let value = value.clone();
+                let result = state
+                    .auth
+                    .with_database(move |db| {
+                        secrets
+                            .save(
+                                db,
+                                SaveSecretParams {
+                                    user_id: Some(owner),
+                                    r#type: secret_type,
+                                    key: secret_key,
+                                    label,
+                                    value,
+                                },
+                            )
+                            .map(|_| ())
+                    })
+                    .await;
+                if result.is_err() {
+                    return auth::internal_error();
                 }
             }
             let ok = state.secret_input.submit(&id, value, Some(&user.id));

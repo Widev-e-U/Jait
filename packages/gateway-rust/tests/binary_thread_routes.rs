@@ -1,4 +1,6 @@
 //! Thread and persona-agent routes through the production binary.
+#[path = "thread/chat_actions.rs"]
+mod chat_actions;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -669,7 +671,9 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
     let created = client
         .post(format!("{}/api/threads", gateway.base))
         .bearer_auth(token)
-        .json(&json!({"title":"From team handoff", "providerId":"jait"}))
+        .json(
+            &json!({"title":"From team handoff", "providerId":"jait","runtimeMode":"full-access"}),
+        )
         .send()
         .await
         .unwrap()
@@ -700,7 +704,25 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
             .bearer_auth(token)
             .json(&json!({"runtimeMode":"full-access"}))
     };
-    assert_eq!(full_access().send().await.unwrap().status(), 200);
+    assert!(created.get("runtimeMode").is_none());
+    let response = full_access()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(response.get("runtimeMode").is_none());
+    let saved: String = db
+        .query_row(
+            "SELECT runtime_mode FROM agent_threads WHERE id=?1",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, "supervised");
     db.execute(
         "UPDATE team_rooms SET user_id = (SELECT user_id FROM agent_threads WHERE id = ?1)",
         [thread_id],
@@ -1962,6 +1984,178 @@ async fn offline_node_history_import_preserves_old_rows_and_continues_the_chat()
 }
 
 #[tokio::test]
+async fn auto_provider_uses_only_owner_models_and_rejects_an_invented_choice() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!([])).await;
+    let chat = |content: &str| {
+        client.post(format!("{}/api/chat",gateway.base)).bearer_auth(&token)
+        .json(&json!({"sessionId":session["id"],"content":content,"provider":"auto","mode":"ask","model":"ignore-stale-choice"}))
+    };
+    let refused = chat("No decision configuration").send().await.unwrap();
+    assert_eq!(refused.status(), 400);
+    let error = refused.json::<Value>().await.unwrap();
+    assert_eq!(error["error"], "AUTO_SELECTION_FAILED");
+    assert!(error["details"].as_str().unwrap().contains("System One"));
+    let (capture, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let decisions = capture.clone();
+    let app=Router::new()
+        .route("/v1/models",get(||async{
+            Json(json!({"data":(0..33).map(|id|json!({"id":format!("fixture-{id:02}"),"object":"model"})).collect::<Vec<_>>()}))
+        }))
+        .route("/decision/chat/completions",post(move |Json(body):Json<Value>|{
+            let decisions=decisions.clone();
+            async move {
+                let prompt=body["messages"][1]["content"].as_str().unwrap();
+                let choice=if prompt.starts_with("Out of range") {"injected-provider"}
+                    else if prompt.contains("m31 = ") {"m0"} else {"m1"};
+                let _=decisions.send(body);
+                Json(json!({"choices":[{"message":{"content":{"answers":{"route":{"type":"choice","choice":choice}}}}}]}))
+            }
+        }))
+        .route("/v1/chat/completions",post(move |Json(body):Json<Value>|{
+            let capture=capture.clone();
+            async move {
+                if body["stream"]==false {
+                    return ([("content-type","application/json")],json!({"choices":[{"message":{"content":"Answered."}}]}).to_string());
+                }
+                let _=capture.send(body);
+                let frame=json!({"choices":[{"delta":{"content":"Routed answer"},"finish_reason":"stop"}]});
+                ([("content-type","text/event-stream")],format!("data: {frame}\n\ndata: [DONE]\n\n"))
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let backends = json!([{"id":"local","name":"Fixture","type":"openai","baseUrl":format!("{base}/v1"),"apiKey":"private-test-token"}]);
+    client.patch(format!("{}/api/auth/settings",gateway.base)).bearer_auth(&token)
+        .json(&json!({"api_keys":{"JAIT_BACKEND_INSTANCES":backends.to_string(),"SYSTEM_ONE_MODEL":"decision-fixture","SYSTEM_ONE_BASE_URL":format!("{base}/decision")}}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let response = chat("Choose for this task").send().await.unwrap();
+    let status = response.status();
+    let answer = response.text().await.unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("Routed answer"), "{answer}");
+    let first = requests.try_recv().unwrap();
+    let second = requests.try_recv().unwrap();
+    for decision in [&first, &second] {
+        assert_eq!(decision["model"], "decision-fixture");
+        let text = decision["messages"][1]["content"].as_str().unwrap();
+        assert!(text.starts_with("Choose for this task"));
+        assert!(!text.contains("private-test-token") && !text.contains("ignore-stale-choice"));
+    }
+    assert!(
+        first["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("m31 = ")
+    );
+    let winner = requests.try_recv().unwrap();
+    assert_eq!(winner["model"], "fixture-32");
+    assert!(requests.try_recv().is_err());
+    let failed = chat("Out of range").send().await.unwrap();
+    assert_eq!(failed.status(), 400);
+    assert_eq!(
+        failed.json::<Value>().await.unwrap()["error"],
+        "AUTO_SELECTION_FAILED"
+    );
+    assert_eq!(requests.try_recv().unwrap()["model"], "decision-fixture");
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn selected_chat_persona_is_owned_scoped_inherited_and_detachable() {
+    let (base, mut requests, model) = recorded_model().await;
+    let gateway = Gateway::start();
+    let (client, token, session) = team_tools_fixture(&gateway, json!(["file.read"])).await;
+    let id = session["id"].as_str().unwrap();
+    let url = |path: &str| format!("{}/api/{path}", gateway.base);
+    client.patch(url("auth/settings")).bearer_auth(&token)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
+        .send().await.unwrap().error_for_status().unwrap();
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    let chat = |payload: Value| client.post(url("chat")).bearer_auth(&token).json(&payload);
+    for (value, status, error) in [
+        (json!(" "), 400, "VALIDATION_ERROR"),
+        (json!(true), 400, "VALIDATION_ERROR"),
+        (json!("missing"), 404, "NOT_FOUND"),
+    ] {
+        let response = chat(json!({"sessionId":id,"content":"Start","personaAgentId":value}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], error);
+    }
+    assert!(requests.try_recv().is_err());
+    let set_paused = |paused: bool| {
+        assert_eq!(db.execute("UPDATE persona_agents SET data=json_set(data,'$.paused',json(?1)) WHERE id='worker'",[paused.to_string()]).unwrap(),1);
+    };
+    set_paused(true);
+    let response = chat(json!({"sessionId":id,"content":"Start","personaAgentId":"worker"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["error"],
+        "AGENT_PAUSED"
+    );
+    assert!(requests.try_recv().is_err());
+    set_paused(false);
+    for (index,body) in [
+        json!({"sessionId":id,"content":"First","personaAgentId":" worker ","provider":"unknown-provider","model":"unselected"}),
+        json!({"sessionId":id,"content":"Second"}),
+        json!({"sessionId":id,"content":"Third","personaAgentId":null}),
+        json!({"sessionId":id,"content":"Fourth"}),
+    ].into_iter().enumerate() {
+        let response=chat(body).send().await.unwrap();
+        let status=response.status();
+        let stream=response.text().await.unwrap();
+        assert_eq!(status,200,"{stream}");
+        assert!(stream.contains("Direct answer"),"{stream}");
+        assert!(!stream.contains("Review the assigned project"));
+        let sent=tokio::time::timeout(Duration::from_secs(5),requests.recv()).await.unwrap().unwrap();
+        assert_eq!(sent["model"],"fixture-model");
+        let system=sent["messages"][0]["content"].as_str().unwrap();
+        assert_eq!(system.contains("You are Keeper. Review the assigned project"),index<2);
+        if index<2 {
+            let names=sent["tools"].as_array().unwrap().iter().map(|tool|tool["function"]["name"].as_str().unwrap()).collect::<Vec<_>>();
+            assert_eq!(names,["file_read"]);
+        }
+        let binding:Option<String>=db.query_row("SELECT json_extract(metadata,'$.chatPersonaAgentId') FROM sessions WHERE id=?1",[id],|row| row.get(0)).unwrap();
+        assert_eq!(binding.as_deref(),(index<2).then_some("worker"));
+    }
+    let identities=db.prepare("SELECT json_extract(persona,'$.id') FROM messages WHERE session_id=?1 AND role='assistant' ORDER BY created_at,id").unwrap()
+        .query_map([id],|row|row.get::<_,Option<String>>(0)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+    assert_eq!(
+        identities,
+        vec![Some("worker".into()), Some("worker".into()), None, None]
+    );
+    let history = client
+        .get(url(&format!("sessions/{id}/messages")))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(history.contains("Keeper"));
+    assert!(!history.contains("Review the assigned project"));
+    assert!(!history.contains("allowedTools"));
+    assert!(!history.contains("handoffAuthority"));
+    assert!(requests.try_recv().is_err());
+    model.abort();
+}
+
+#[tokio::test]
 async fn agent_outgoing_approval_tracks_the_stored_agent_and_never_batches() {
     let gateway = Gateway::start();
     let (client, token, _) = team_tools_fixture(&gateway, json!([])).await;
@@ -2012,7 +2206,29 @@ async fn agent_outgoing_approval_tracks_the_stored_agent_and_never_batches() {
         assert_eq!(prompt["individualApproval"], true, "{prompt}");
         assert_eq!(prompt["risk"], "high");
         assert_eq!(prompt["preview"]["command"], command);
-        assert_ne!(prompt["canApproveForever"], true);
+        assert_eq!(prompt["canApproveForever"], true);
+        let id = prompt["id"].as_str().unwrap();
+        let batch = post(&format!("consent/{id}/approve-all"), json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(batch.status(), 409);
+        assert_eq!(
+            batch.json::<Value>().await.unwrap()["error"],
+            "INDIVIDUAL_APPROVAL_REQUIRED"
+        );
+        let remaining = client
+            .get(url("consent/pending"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(remaining["requests"][0]["id"], id);
         post(
             &format!("consent/{}/reject", prompt["id"].as_str().unwrap()),
             json!({}),
@@ -2186,12 +2402,22 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
     client.patch(url("auth/settings")).bearer_auth(&token)
         .json(&json!({"api_keys":{"OPENAI_API_KEY":"fixture-key","OPENAI_BASE_URL":base},"selected_model":"fixture-model"}))
         .send().await.unwrap().error_for_status().unwrap();
-    let bytes = format!("{}🍏 needle", "x".repeat(4096)).into_bytes();
+    const PREFIX: usize = 256 * 1024;
+    let bytes = format!("{}🍏 needle", "x".repeat(PREFIX)).into_bytes();
     let file =
         json!({"name":"../../report.CSV","mimeType":"text/csv","data":STANDARD.encode(&bytes)});
     let image =
         json!({"name":"test.png","mimeType":"image/png","data":"data:image/png;base64,AQID"});
     let post = |path: &str, v: Value| client.post(url(path)).bearer_auth(&token).json(&v);
+    for outside in [
+        json!({"sessionId":id,"content":"x".repeat(70000)}),
+        json!({"sessionId":id,"content":"short","attachments":[file],"unknown":"x".repeat(70000)}),
+        json!({"sessionId":id,"content":"short","displaySegments":[{"type":"text","data":"x".repeat(70000)}]}),
+    ] {
+        let error = post("chat", outside).send().await.unwrap();
+        assert_eq!(error.status(), 413);
+    }
+    assert!(requests.try_recv().is_err());
     let response=post("chat",json!({
         "sessionId":id,"content":"Only describe my upload.","clientMessageId":"user-12345678",
         "attachments":[file,image],"displaySegments":[
@@ -2251,7 +2477,7 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
         .json::<Value>()
         .await
         .unwrap();
-    assert_eq!(page["data"]["offset"], 4099, "{page}");
+    assert_eq!(page["data"]["offset"], PREFIX + 3, "{page}");
     assert_eq!(page["data"]["content"], "needle");
     let rpc=client.post(format!("{}/mcp",gateway.base)).bearer_auth(&token).header("x-jait-session-id",id)
         .json(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"chat_attachment_read","arguments":args}}))
@@ -2347,7 +2573,10 @@ async fn chat_uploads_reach_the_model_and_remain_scoped_to_the_originating_sessi
         )
     );
     assert_eq!(path.extension().unwrap(), "CSV");
-    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert!(
+        std::fs::read(path).unwrap() == bytes,
+        "saved file must equal the original"
+    );
     assert!(!gateway.directory.join("report.CSV").exists());
     model.abort();
 }

@@ -188,6 +188,56 @@ async fn secret_prompts_are_answered_and_cancelled_by_their_owner_only() {
         "values are never listed"
     );
 
+    // The web client can choose a stored key only when the prompt names
+    // that exact vault entry. Its value never appears in the response.
+    let saved_id = stored["secrets"][0]["id"].as_str().unwrap();
+    let reuse = |id: &str| {
+        prompts
+            .request_secret(SecretInput {
+                session_id: "s1".into(),
+                user_id: Some(alice_id.clone()),
+                title: "Destination".into(),
+                prompt: "Write privately".into(),
+                requested_by: Some("file.write_secret".into()),
+                secret_type: Some("api-key".into()),
+                secret_key: Some("example".into()),
+                saved_secret_id: Some(id.to_owned()),
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let stale = reuse("missing");
+    assert_eq!(
+        post(
+            format!("/api/secrets/requests/{}/submit", stale.id),
+            alice.clone(),
+            serde_json::json!({"useSaved":true})
+        )
+        .await
+        .status(),
+        400
+    );
+    assert!(prompts.cancel(&stale.id, Some(&alice_id)));
+    let use_saved = reuse(saved_id);
+    let path = format!("/api/secrets/requests/{}/submit", use_saved.id);
+    for invalid in [
+        serde_json::json!({"value":"bad\nline"}),
+        serde_json::json!({"value":"😀".repeat(4097)}),
+        serde_json::json!({"useSaved":true,"value":"conflicting"}),
+    ] {
+        assert_eq!(
+            post(path.clone(), alice.clone(), invalid).await.status(),
+            400
+        );
+    }
+    assert_eq!(listed(alice.clone()).await, 1);
+    let reply = post(path, alice.clone(), serde_json::json!({"useSaved":true})).await;
+    assert_eq!(reply.status(), 200);
+    assert!(!reply.text().await.unwrap().contains("s3cret"));
+    assert_eq!(
+        use_saved.result.await.unwrap().unwrap(),
+        serde_json::json!("s3cret")
+    );
     let second = ask("second");
     assert_eq!(
         post(

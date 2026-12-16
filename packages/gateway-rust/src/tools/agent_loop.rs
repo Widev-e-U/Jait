@@ -262,15 +262,7 @@ impl AgentMessage {
     pub fn conversation_content_text(&self) -> String {
         match &self.content_parts {
             None => self.content.clone(),
-            Some(parts) => parts
-                .iter()
-                .filter_map(|part| match part.get("type").and_then(Value::as_str) {
-                    Some("text") => part.get("text").and_then(Value::as_str),
-                    Some("image_url") => Some("[image attached]"),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
+            Some(parts) => conversation_parts_text(parts),
         }
     }
 
@@ -2652,33 +2644,81 @@ fn balanced_object_end(text: &str) -> Option<usize> {
 
 // ── Conversation summarisation / compaction ─────────────────────────────
 
+/// Text-only view of stored messages. Never replay an image URL as text.
+fn conversation_parts_text(parts: &[Value]) -> String {
+    parts
+        .iter()
+        .filter_map(|part| match part.get("type").and_then(Value::as_str) {
+            Some("text") => part.get("text").and_then(Value::as_str),
+            Some("image_url") => Some("[image attached]"),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn conversation_text(content: &Value) -> std::borrow::Cow<'_, str> {
+    match content {
+        Value::String(s) => std::borrow::Cow::Borrowed(s),
+        Value::Array(parts) => std::borrow::Cow::Owned(conversation_parts_text(parts)),
+        _ => std::borrow::Cow::Borrowed(""),
+    }
+}
+
+/// Keep task selection identical in history pruning and fresh provider prompts.
+pub(crate) fn substantive_text(content: &str) -> bool {
+    let normal = content
+        .split(crate::text::js_whitespace)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if normal.is_empty() {
+        return false;
+    }
+    let trivial = |s: &str| {
+        matches!(
+            s,
+            "continue"
+                | "continue?"
+                | "continue."
+                | "cont"
+                | "go"
+                | "go?"
+                | "go on"
+                | "go on?"
+                | "keep going"
+                | "keep going?"
+                | "carry on"
+                | "proceed"
+                | "resume"
+                | "next"
+                | "more"
+                | "and?"
+                | "?"
+                | "yes"
+                | "y"
+                | "yep"
+                | "yeah"
+                | "ok"
+                | "okay"
+                | "k"
+                | "yes please"
+                | "please continue"
+                | "continue please"
+                | "keep going please"
+        )
+    };
+    !trivial(&normal)
+        && !trivial(normal.trim_end_matches(['?', '.', '!', ',']))
+        && (normal.contains(' ') || normal.encode_utf16().take(12).count() >= 12)
+}
+
 /// A user message that carries real task content (not an ack, not synthetic).
 pub fn is_substantive_user_message(message: &AgentMessage) -> bool {
-    if message.role != "user" || message.is_synthetic() {
-        return false;
-    }
-    let content = message.conversation_content_text();
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_lowercase();
-    let acknowledgements = [
-        "ok",
-        "okay",
-        "thanks",
-        "thank you",
-        "yes",
-        "no",
-        "continue",
-        "go on",
-        "sure",
-        "k",
-    ];
-    if trimmed.chars().count() < 40 && acknowledgements.contains(&lower.as_str()) {
-        return false;
-    }
-    true
+    message.role == "user"
+        && !message.is_synthetic()
+        && substantive_text(&message.conversation_content_text())
 }
 
 /// One-line description of a tool message for the summary.

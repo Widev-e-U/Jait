@@ -27,7 +27,8 @@ use crate::{
     time::{Clock, default_clock, iso},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use futures_util::{StreamExt, stream::FuturesUnordered};
+use futures_util::{StreamExt, stream};
+mod storage;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -64,6 +65,7 @@ pub struct CalendarService {
     env: CredentialSource,
     pending: Mutex<HashMap<String, PendingConnect>>,
     teams_pending: Arc<Mutex<HashMap<String, PendingTeamsCalendar>>>,
+    refreshes: storage::Refreshes,
 }
 fn fail(message: impl Into<String>) -> Error {
     std::io::Error::other(message.into()).into()
@@ -156,6 +158,7 @@ impl CalendarService {
             env,
             pending: Mutex::new(HashMap::new()),
             teams_pending: Arc::new(Mutex::new(HashMap::new())),
+            refreshes: storage::Refreshes::default(),
         }
     }
     async fn microsoft_credentials(
@@ -306,61 +309,30 @@ impl CalendarService {
                 return false;
             };
             let access = tokens["accessToken"].as_str().unwrap_or("");
-            if entry.cancel.is_cancelled() { return false; }
+            if entry.cancel.is_cancelled() {
+                return false;
+            }
             let Ok(email) = microsoft_email(&self.http, access).await else {
                 return false;
             };
             if entry.cancel.is_cancelled() {
                 return false;
             }
-            let now = match iso((self.clock)()) {
-                Ok(ts) => ts,
-                Err(_) => return false,
-            };
-            let user = Some(entry.user_id.clone());
-            let Ok(account) = self
-                .run(move |db| {
-                    if let Some(mut existing) =
-                        find_account(db, user.as_deref(), "microsoft", &email)?
-                    {
-                        db.execute(
-                            "UPDATE calendar_accounts SET status='connected',error=NULL,updated_at=? WHERE id=?",
-                            params![now, existing["id"].as_str()],
-                        )?;
-                        existing["status"] = json!("connected");
-                        existing["error"] = Value::Null;
-                        existing["updatedAt"] = json!(now);
-                        return Ok(existing);
-                    }
-                    let id = uuidv7().to_string();
-                    db.execute(
-                        "INSERT INTO calendar_accounts(id,user_id,provider,email,display_name,status,error,created_at,updated_at)VALUES(?,?,'microsoft',?,?,'connected',NULL,?,?)",
-                        params![id, user, email, email, now, now],
-                    )?;
-                    Ok(json!({
-                        "id": id,
-                        "userId": user,
-                        "provider": "microsoft",
-                        "email": email,
-                        "displayName": email,
-                        "status": "connected",
-                        "error": null,
-                        "createdAt": now,
-                        "updatedAt": now,
-                    }))
-                })
-                .await
-            else {
-                return false;
-            };
-            let Some(account_id) = account["id"].as_str() else {
-                return false;
-            };
-            self.store_tokens(account_id, Some(&entry.user_id), &tokens)
-                .await
-                .is_ok()
-        }
-        .await;
+            self.save_connection(
+                Some(entry.user_id.clone()),
+                "microsoft",
+                email,
+                tokens,
+                Some(entry.cancel.clone()),
+            )
+            .await
+            .is_ok()
+        };
+        let connected = tokio::select! {
+            biased;
+            ()=entry.cancel.wait_cancelled()=>false,
+            success=connected=>success,
+        };
         if let Some(tx) = entry.result_tx.take() {
             let _ = tx.send(connected);
         }
@@ -437,6 +409,7 @@ impl CalendarService {
         let user = user.map(String::from);
         let secrets = self.secrets.clone();
         self.run(move |db| {
+            let tx = db.unchecked_transaction()?;
             for (key, label, value) in [
                 (
                     "google-client-id",
@@ -450,7 +423,7 @@ impl CalendarService {
                 ),
             ] {
                 secrets.save(
-                    db,
+                    &tx,
                     SaveSecretParams {
                         user_id: user.clone(),
                         r#type: "calendar-oauth-app".into(),
@@ -460,6 +433,7 @@ impl CalendarService {
                     },
                 )?;
             }
+            tx.commit()?;
             Ok(())
         })
         .await
@@ -488,6 +462,12 @@ impl CalendarService {
         Ok(
             json!({"redirectUri":redirect,"authUrl":build_calendar_authorize_url(&credentials,redirect,&state,pkce["challenge"].as_str().unwrap())}),
         )
+    }
+    pub(crate) fn cancel_connect(&self, state: &str) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(state);
     }
     pub async fn complete_connect(&self, code: &str, state: &str) -> Result<Value, Error> {
         let pending =
@@ -518,25 +498,8 @@ impl CalendarService {
             .as_str()
             .ok_or_else(|| fail("Invalid provider response shape"))?
             .to_string();
-        let now = iso((self.clock)()).map_err(fail)?;
-        let user = pending.user_id.clone();
-        let account=self.run(move|db|{
-            if let Some(mut existing)=find_account(db,user.as_deref(),"google",&email)?{
-                db.execute("UPDATE calendar_accounts SET status='connected',error=NULL,updated_at=? WHERE id=?",params![now,existing["id"].as_str()])?;
-                existing["status"]=json!("connected");existing["error"]=Value::Null;existing["updatedAt"]=json!(now);
-                return Ok(existing);
-            }
-            let id=uuidv7().to_string();
-            db.execute("INSERT INTO calendar_accounts(id,user_id,provider,email,display_name,status,error,created_at,updated_at)VALUES(?,?,'google',?,?,'connected',NULL,?,?)",params![id,user,email,email,now,now])?;
-            Ok(json!({"id":id,"userId":user,"provider":"google","email":email,"displayName":email,"status":"connected","error":null,"createdAt":now,"updatedAt":now}))
-        }).await?;
-        self.store_tokens(
-            account["id"].as_str().unwrap(),
-            pending.user_id.as_deref(),
-            &tokens,
-        )
-        .await?;
-        Ok(account)
+        self.save_connection(pending.user_id, "google", email, tokens, None)
+            .await
     }
     pub async fn list_accounts(&self, user: Option<&str>) -> Result<Vec<Value>, Error> {
         let user = user.map(String::from);
@@ -597,6 +560,8 @@ impl CalendarService {
         let id = id.to_string();
         let secrets = self.secrets.clone();
         self.run(move |db| {
+            let tx = db.unchecked_transaction()?;
+            let db = &tx;
             if get_account(db, user.as_deref(), &id)?.is_none() {
                 return Ok(false);
             }
@@ -612,38 +577,19 @@ impl CalendarService {
             {
                 secrets.delete(db, &secret.id, user.as_deref())?;
             }
+            tx.commit()?;
             Ok(true)
-        })
-        .await
-    }
-    async fn store_tokens(
-        &self,
-        id: &str,
-        user: Option<&str>,
-        tokens: &Value,
-    ) -> Result<(), Error> {
-        let id = id.to_string();
-        let user = user.map(String::from);
-        let tokens = serde_json::to_string(tokens)?;
-        let secrets = self.secrets.clone();
-        self.run(move |db| {
-            secrets.save(
-                db,
-                SaveSecretParams {
-                    user_id: user,
-                    r#type: "calendar-account".into(),
-                    key: id.clone(),
-                    label: format!("Calendar tokens ({id})"),
-                    value: tokens,
-                },
-            )?;
-            Ok(())
         })
         .await
     }
     async fn valid_access_token(&self, account: &Value) -> Result<String, Error> {
         let user = account["userId"].as_str().map(String::from);
-        let id = account["id"].as_str().unwrap().to_string();
+        let id = account["id"]
+            .as_str()
+            .ok_or("Missing calendar account id")?
+            .to_owned();
+        let lock = self.refreshes.for_account(&id);
+        let _guard = lock.lock().await;
         let secrets = self.secrets.clone();
         let tokens = self
             .run(move |db| {
@@ -692,13 +638,7 @@ impl CalendarService {
                 .await
                 .map_err(fail)?
         };
-        self.store_tokens(
-            account["id"].as_str().unwrap(),
-            account["userId"].as_str(),
-            &refreshed,
-        )
-        .await?;
-        Ok(refreshed["accessToken"].as_str().unwrap_or("").into())
+        self.save_refresh(account, tokens, refreshed).await
     }
     pub async fn list_calendars(
         &self,
@@ -791,10 +731,7 @@ impl CalendarService {
                 .collect::<Vec<_>>()
         } else if account["provider"] == "microsoft" {
             if calendar_id.is_some_and(|id| id != "primary") {
-                return Err(fail(format!(
-                    "Calendar {} not found.",
-                    calendar_id.unwrap()
-                )));
+                return Err(fail("Calendar not found."));
             }
             let token = token.unwrap();
             let max_items = if limit.is_nan() { 0 } else { limit as usize };
@@ -828,35 +765,34 @@ impl CalendarService {
             if let Some(id) = calendar_id.filter(|_| targets.is_empty()) {
                 return Err(fail(format!("Calendar {id} not found.")));
             }
-            let mut pending = FuturesUnordered::new();
-            let count = targets.len();
-            for (i, calendar) in targets.into_iter().enumerate() {
-                let http = self.http.clone();
-                let token = token.clone();
-                let mut options = options.clone();
-                if !options.is_object() {
-                    options = json!({});
-                }
-                options["timeMin"] = json!(min);
-                options["timeMax"] = json!(max);
-                options["limit"] = if limit.is_nan() {
-                    json!("NaN")
-                } else {
-                    json!(limit)
-                };
-                pending.push(tokio::spawn(async move {
-                    (
-                        i,
+            // Keep the provider's order for ties. Dropping this stream also
+            // cancels all in-flight reads if the client leaves or a page fails.
+            let mut options = options.clone();
+            if !options.is_object() {
+                options = json!({});
+            }
+            options["timeMin"] = json!(min);
+            options["timeMax"] = json!(max);
+            options["limit"] = if limit.is_nan() {
+                json!("NaN")
+            } else {
+                json!(limit)
+            };
+            let mut pending = stream::iter(targets)
+                .map(|calendar| {
+                    let http = self.http.clone();
+                    let token = token.clone();
+                    let options = options.clone();
+                    async move {
                         GoogleCalendarClient::new(http)
                             .list_events(&token, &calendar, &options)
-                            .await,
-                    )
-                }));
-            }
-            let mut batches = vec![Value::Null; count];
-            while let Some(task) = pending.next().await {
-                let (i, result) = task.map_err(|e| fail(e.to_string()))?;
-                batches[i] = result.map_err(fail)?;
+                            .await
+                    }
+                })
+                .buffered(4);
+            let mut batches = Vec::new();
+            while let Some(result) = pending.next().await {
+                batches.push(result.map_err(fail)?);
             }
             batches
                 .into_iter()
