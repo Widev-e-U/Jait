@@ -745,6 +745,25 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         }
     };
     let verification = parse_verification(task.get("verification"), id)?;
+    if matches!(worker, TextWorker::Agent { .. }) {
+        if verification.is_empty() {
+            return Err(invalid(
+                "missing_verification",
+                Some(id),
+                "every task needs at least one verification gate".into(),
+            ));
+        }
+        // An omitted claim grants workspace writes in the reference gateway.
+        if !task.contains_key("resources")
+            || !claims.reads.is_empty()
+            || !claims.writes.is_empty()
+            || task
+                .get("tools")
+                .is_some_and(|tools| tools.as_array().is_none_or(|tools| !tools.is_empty()))
+        {
+            return Err(CreateRun::Unsupported);
+        }
+    }
     if matches!(worker, TextWorker::CheckOnly) {
         if !claims.writes.is_empty() || !task.contains_key("resources") {
             return Err(invalid("invalid_worker", Some(id), "worker none runs no agent, so it cannot declare writes; use reads for the files its gates check".into()));
@@ -1032,16 +1051,8 @@ impl PlanRunStore<'_> {
             Err(result) => return Ok(result),
         };
         let mut agent_issues = Vec::new();
-        for ((task, _), raw) in parsed_tasks.iter_mut().zip(&plan.tasks) {
+        for (task, _) in &mut parsed_tasks {
             if let TextWorker::Agent { agent_id, snapshot } = &mut task.worker {
-                if !task.claims.reads.is_empty()
-                    || !task.claims.writes.is_empty()
-                    || raw
-                        .get("tools")
-                        .is_some_and(|tools| tools.as_array().is_none_or(|tools| !tools.is_empty()))
-                {
-                    return Ok(CreateRun::Unsupported);
-                }
                 match resolve_saved_text_agent(&tx, owner, agent_id)? {
                     Ok(resolved) => *snapshot = Some(resolved),
                     Err(reason) => agent_issues.push(issue(

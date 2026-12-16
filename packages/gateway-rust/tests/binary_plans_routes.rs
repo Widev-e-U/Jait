@@ -2638,6 +2638,9 @@ async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binar
             format!("/api/plans/{}/runs", plan["plan"]["id"].as_str().unwrap())
         }
     };
+    let verification = json!([
+        {"id":"notes","label":"Check notes","check":{"kind":"artifact","path":"notes.txt"}},
+    ]);
     for (agent, code, message) in [
         (
             "missing-agent",
@@ -2661,7 +2664,7 @@ async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binar
         ),
     ] {
         let plan = create_plan(json!([{"id":"review","title":"Review","status":"approved",
-            "resources":{}, "worker":{"kind":"agent","agentId":agent}}]))
+            "resources":{}, "worker":{"kind":"agent","agentId":agent}, "verification":verification}]))
         .await;
         let (status, error) = call(M::POST, plan, &owner, Some(json!({}))).await;
         assert_eq!(status, 400, "{error}");
@@ -2670,10 +2673,25 @@ async fn approved_saved_agent_plan_uses_owned_profile_snapshot_through_the_binar
             json!([{"code":code,"taskId":"review","message":message}])
         );
     }
+    let plan_without_resources = create_plan(json!([
+        {"id":"review","title":"Review","status":"approved", "verification":verification,
+            "worker":{"kind":"agent","agentId":"saved-agent"}},
+    ]))
+    .await;
+    let (status, error) = call(M::POST, plan_without_resources, &owner, Some(json!({}))).await;
+    assert_eq!(status, 501, "{error}");
+    let plan_without_checks = create_plan(json!([
+        {"id":"review","title":"Review","status":"approved", "resources":{},
+            "worker":{"kind":"agent","agentId":"saved-agent"}},
+    ]))
+    .await;
+    let (status, error) = call(M::POST, plan_without_checks, &owner, Some(json!({}))).await;
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["issues"][0]["code"], "missing_verification");
     let plan = create_plan(json!([
-        {"id":"prepare","title":"Prepare","status":"approved","resources":{}},
+        {"id":"prepare","title":"Prepare","status":"approved","resources":{},"verification":verification},
         {"id":"review","title":"Review","status":"approved","resources":{},"tools":[],"dependsOn":["prepare"],
-            "worker":{"kind":"agent","agentId":"saved-agent","name":"Forged reviewer","base":{"kind":"jait","model":"forged-model"}}},
+            "verification":verification, "worker":{"kind":"agent","agentId":"saved-agent","name":"Forged reviewer","base":{"kind":"jait","model":"forged-model"}}},
     ])).await;
     let (status, started) = call(M::POST, plan, &owner, Some(json!({}))).await;
     assert_eq!(status, 201, "{started}");
