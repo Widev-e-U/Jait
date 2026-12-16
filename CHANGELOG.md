@@ -4,6 +4,31 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.6](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.6) — 2026-12-16
+
+- test: align voice approval, thread and panel tests with main and record Code Mode inventory — fd46b245d
+- feat(gateway): support isolated MCP Code Mode across Jait providers — dac2d25eb
+- Show Approve forever as muted text on the left of consent actions — 966fa1101
+- chore(contracts): refresh pending gateway inventory without new verified claims — 2e4e463b9
+- feat: separate chat supervision from threads and save scoped outgoing approvals — cb29376f2
+- feat(gateway-rust): synchronize Matrix reactions and redactions through Ruma — 5d4fe417c
+- Fix agent self-check recovery and mobile controls, refresh usage reports and update gateway contracts — 57cc0263e
+- test(gateway-rust): measure API mappings against one completed Cargo run — 8332a24a5
+- test(gateway-rust): exercise managed Chromium through a private gateway — 38a467d6c
+- test(gateway-rust): check ACP terminal replay and record live browser turns — ebe69af98
+- fix(gateway-rust): set the private Chromium startup page through container policy — be9c3e638
+- fix(web): balance mobile header and composer spacing and transcription controls — 6ef0379c5
+- feat(gateway-rust): launch private browser profile setup in managed containers — 3867a65cd
+- fix(usage): handle Codex connection failures and preserve saved usage — 72ba3eb0d
+- feat(chat): persist compaction checkpoints across turns and restarts — f1858f35b
+- fix(agents): fall back to the assigned model for System One self-checks — 2b2ebb557
+- Serve legacy-device Git inventory via fixed read-only commands — d295438d6
+- Record binary test evidence for persona self-check and teams calendar authorization — 41a9a4e19
+- Route private browser profile live view through the viewer proxy and revoke relayed sockets when the grant ends — cc5b7364f
+- Use service-specific emoji artwork in messenger and clamp the reaction bar to the viewport — 0e3169cc8
+- Remove the team activity header from chat and simplify loop goal placement — 92dff226c
+- Notify agents in chat when their 30-minute self-check fails and check every agent each tick — d7fbb2147
+
 ## [v0.2.5](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.5) — 2026-12-14
 
 - Exercise voice Assist with a live chat and approval callback — e08758811
