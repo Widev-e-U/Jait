@@ -217,7 +217,7 @@ mod tests {
         struct Invoker<'a>(&'a mut usize);
         impl Invoke for Invoker<'_> {
             fn invoke(&mut self, name: String, args: Value) -> InvokeFuture<'_> {
-                let calls = self.0;
+                let calls = &mut *self.0;
                 Box::pin(async move {
                     *calls += 1;
                     assert_eq!(name, "file.read");
@@ -276,7 +276,7 @@ mod tests {
         struct Counting<'a>(&'a mut usize);
         impl Invoke for Counting<'_> {
             fn invoke(&mut self, _name: String, _args: Value) -> InvokeFuture<'_> {
-                let calls = self.0;
+                let calls = &mut *self.0;
                 Box::pin(async move {
                     *calls += 1;
                     Ok(ToolResult::message(true, "ok"))
