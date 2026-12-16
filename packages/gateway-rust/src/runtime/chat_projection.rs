@@ -1144,16 +1144,33 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         row.created_at = next_stamp(millis, &mut last_stamp)?;
     }
     let prefix = prefix(session);
-    db.execute(
-        "DELETE FROM messages WHERE session_id=? AND substr(id,1,length(?))=?",
-        params![session, prefix, prefix],
-    )?;
+    let mut existing_sql =
+        String::from("SELECT id FROM messages WHERE session_id=?1 AND (substr(id,1,length(?2))=?2");
     if client_ids {
-        db.execute(
-            "DELETE FROM messages WHERE session_id=?1 AND id IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)",
-            params![session],
-        )?;
+        existing_sql
+            .push_str(" OR id IN (SELECT client_id FROM rust_chat_client_ids WHERE session_id=?1)");
     }
+    existing_sql.push(')');
+    let mut stale = db
+        .prepare(&existing_sql)?
+        .query_map(params![session, prefix], |row| row.get::<_, String>(0))?
+        .collect::<Result<HashSet<_>, _>>()?;
+
+    // Keep unchanged rows in place so checkpoint foreign keys survive appends.
+    // The reference migration invalidates the checkpoint when covered rows change.
+    let mut insert = db.prepare(
+        "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+    )?;
+    let mut update_message = db.prepare(
+        "UPDATE messages SET role=?3,content=?4,tool_calls=?5,created_at=?6
+         WHERE id=?1 AND session_id=?2
+           AND (role,content,tool_calls,created_at) IS NOT (?3,?4,?5,?6)",
+    )?;
+    let mut update_metadata = db.prepare(
+        "UPDATE messages SET segments=?3,thinking=?4 WHERE id=?1 AND session_id=?2
+           AND (segments,thinking) IS NOT (?3,?4)",
+    )?;
     for row in projected {
         let id = row.client_id.clone().unwrap_or_else(|| row.id.clone());
         let segments = if let Some(log) = row.segment_log {
@@ -1827,6 +1844,83 @@ mod tests {
         .await
         .unwrap()
     }
+    #[tokio::test]
+    async fn appending_preserves_history_checkpoint_until_a_covered_message_changes() {
+        const SUMMARY: &str = "[conversation-summary]\nFirst request\n[/conversation-summary]";
+        let (auth, store) = setup();
+        for content in ["First request", "Retained request", "Source request"] {
+            store
+                .append(TurnEvent::User {
+                    content: content.into(),
+                })
+                .await
+                .unwrap();
+        }
+        auth.with_database(|db| {
+            db.execute(
+                "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                 VALUES ('u','owner','unused','1','1')",
+                [],
+            )?;
+            db.execute(
+                "INSERT INTO chat_history_checkpoints (session_id,user_id,first_retained_id,source_prompt_id,summary)
+                 VALUES ('s','u',(SELECT id FROM messages WHERE session_id='s' AND content='Retained request'),
+                                 (SELECT id FROM messages WHERE session_id='s' AND content='Source request'),?1)",
+                [SUMMARY],
+            )?;
+            Ok(())
+        }).await.unwrap();
+        store
+            .append(TurnEvent::Assistant {
+                content: "An answer".into(),
+                thinking: String::new(),
+                tool_calls: vec![],
+            })
+            .await
+            .unwrap();
+        store
+            .append(TurnEvent::User {
+                content: "A follow-up".into(),
+            })
+            .await
+            .unwrap();
+        let saved_summary = || {
+            auth.with_database(|db| {
+                Ok(db
+                    .query_row(
+                        "SELECT summary FROM chat_history_checkpoints WHERE session_id='s'",
+                        [],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?)
+            })
+        };
+        assert_eq!(saved_summary().await.unwrap().as_deref(), Some(SUMMARY));
+        assert_eq!(
+            page(&auth, 10, None).await["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+
+        auth.with_database(|db| {
+            let tx = db.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE session_events SET payload=json_set(payload,'$.event.content','Edited first request')
+                 WHERE session_id='s' AND type=?1 AND json_extract(payload,'$.event.content')='First request'",
+                [EVENT_TYPE],
+            )?;
+            assert_eq!(changed, 1);
+            project_log(&tx, "s")?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        assert!(saved_summary().await.unwrap().is_none());
+        let visible = page(&auth, 10, None).await;
+        assert_eq!(visible["messages"][0]["content"], "Edited first request");
+    }
+
     #[tokio::test]
     async fn terminal_receipt_survives_projection_without_entering_model_history() {
         let (auth, store) = setup();
