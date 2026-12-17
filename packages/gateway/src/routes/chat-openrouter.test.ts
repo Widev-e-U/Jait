@@ -253,7 +253,8 @@ describe("chat route OpenRouter backend selection", () => {
       expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
         kind: "completion",
         title: failSummary ? "Response ready" : "Confirmed the connection works",
-        body: "",
+        body: failSummary ? "New reply in chat." : "",
+        includeToast: true,
         ...(failSummary ? {} : { expandedBody: summary }),
         agentName: "James",
       }));
