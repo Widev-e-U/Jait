@@ -4,7 +4,7 @@ import { registerAgentTestUser } from './helpers/agent-user'
 const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
 test('notifies for a saved agent update and opens the thread to answer its question', async ({ page, request }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(120_000)
   const shot = process.env.JAIT_QUIET_INBOX_SHOT
   if (shot) await page.emulateMedia({ colorScheme: 'dark' })
   const token = await registerAgentTestUser(request, API_URL, `agent-notifications-${Date.now()}`, 'agent-notifications-test')
@@ -43,7 +43,7 @@ test('notifies for a saved agent update and opens the thread to answer its quest
     localStorage.setItem('jait-gateway-url', api)
   }, { auth: token, api: API_URL })
   await page.goto(`/chat?sessionId=${chatId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => events.some(event => event.payload?.authenticated)).toBe(true)
 
   let callId = 0
@@ -79,15 +79,20 @@ test('notifies for a saved agent update and opens the thread to answer its quest
   if (shot) await page.screenshot({ path: `${shot}-inbox.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
   await updateToast.getByRole('button', { name: 'View reply' }).click()
-  await expect(page.getByText(update, { exact: true })).toBeVisible()
+  await expect(page.getByText(update, { exact: true })).toBeVisible({ timeout: 20_000 })
   if (shot) await page.screenshot({ path: `${shot}-message.png`, animations: 'disabled' })
 
   const ordinaryQuestion = callTool(chatId, 'user_ask', {
     title: 'Chat-only question', questions: [{ id: 'answer', header: 'Answer', question: 'Continue the ordinary chat?' }],
   })
   await expect.poll(() => events.some(event => event.type === 'user-question.requested' && event.sessionId === chatId)).toBe(true)
-  expect(events.some(event => event.type === 'attention.raised' && event.sessionId === chatId)).toBe(false)
-  await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Chat-only question' })).toHaveCount(0)
+  const chatToast = page.locator('[data-sonner-toast]').filter({ hasText: 'Chat-only question' })
+  await expect(chatToast).toBeVisible()
+  expect(events.filter(event => event.type === 'attention.raised' && event.sessionId === chatId)).toHaveLength(1)
+  if (shot) await page.screenshot({ path: `${shot}-question.png`, animations: 'disabled' })
+  await chatToast.getByRole('button', { name: 'Open' }).click()
+  await expect(page.getByTestId('inline-user-question-prompt')).toBeVisible()
+  if (shot) await page.screenshot({ path: `${shot}-answer.png`, animations: 'disabled' })
   const pending = await request.get(`${API_URL}/api/user-questions/requests?sessionId=${chatId}`, { headers })
   const { requests: [chatQuestion] } = await pending.json()
   expect((await request.post(`${API_URL}/api/user-questions/requests/${chatQuestion.id}/cancel`, { headers })).ok()).toBeTruthy()

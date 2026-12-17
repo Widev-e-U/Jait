@@ -616,7 +616,8 @@ describe("chat external provider runtime mode selection", () => {
     }
   });
 
-  it.each([true, false])("summarizes a CLI reply only in saved-agent chats (saved agent=%s)", async (savedAgent) => {
+  it.each(["saved agent", "ordinary chat", "failed chat"])("sends the appropriate chat alert for a %s", async (chatKind) => {
+    const savedAgent = chatKind === "saved agent";
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const userService = new UserService(db);
@@ -634,6 +635,7 @@ describe("chat external provider runtime mode selection", () => {
       : sessionService.create({ userId: user.id, name: "Chat without an agent" });
     const provider = new MockChatProvider();
     provider.sendTurn.mockImplementation(async (sessionId) => {
+      if (chatKind === "failed chat") throw new Error("Private provider failure");
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
       provider.emitForTest({ type: "turn.completed", sessionId });
     });
@@ -652,12 +654,20 @@ describe("chat external provider runtime mode selection", () => {
         payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
       });
       expect(response.statusCode).toBe(200);
-      expect(response.body).toContain("Connection worked");
       if (!savedAgent) {
-        expect(provider.startSession).toHaveBeenCalledOnce();
-        expect(sendChatCompleted).not.toHaveBeenCalled();
+        const failed = chatKind === "failed chat";
+        await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
+        expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
+          kind: "completion", sessionId: session.id, includeToast: true,
+          level: failed ? "error" : "success",
+          body: failed ? "Open the chat to review the error." : "New reply in chat.",
+          link: `/chat?sessionId=${session.id}`,
+        }));
+        if (!failed) expect(provider.startSession).toHaveBeenCalledOnce();
+        expect(JSON.stringify(sendChatCompleted.mock.calls)).not.toContain("Private provider failure");
         return;
       }
+      expect(response.body).toContain("Connection worked");
       await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledWith(
         user.id, expect.objectContaining({
           kind: "completion", title: "Checked the connection", body: "", agentName: "James", sessionId: session.id,
@@ -1752,7 +1762,9 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     expect(surfaceRegistry.getBySession(session.id).map((s) => s.type)).toEqual(personal ? [] : ["remote-filesystem"]);
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("OS: Windows");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Shell: PowerShell");
-    expect(ws.publishChatNotification).not.toHaveBeenCalled();
+    expect(ws.publishChatNotification).toHaveBeenCalledExactlyOnceWith(user.id, expect.objectContaining({
+      sessionId: session.id, includeToast: true, level: "success", body: "New reply in chat.",
+    }));
     expect(provider.startSession).toHaveBeenCalledOnce();
     expect(gatewayProvider.startSession).not.toHaveBeenCalled();
     if (personal) {

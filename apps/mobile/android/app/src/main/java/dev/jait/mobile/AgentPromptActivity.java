@@ -67,8 +67,6 @@ public class AgentPromptActivity extends AppCompatActivity {
                 finish();
                 return;
             }
-            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE))
-                .cancel(notificationId(requestId));
             promptView = new AgentPromptView(this, this::handleResult);
             setContentView(promptView.build(request), new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

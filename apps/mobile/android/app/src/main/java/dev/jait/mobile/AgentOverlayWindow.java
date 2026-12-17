@@ -55,6 +55,8 @@ final class AgentOverlayWindow {
 
         AgentPromptView promptView = new AgentPromptView(appContext, (result, cancelled) -> {
             listener.onResult(result, cancelled);
+            appContext.getSystemService(NotificationManager.class)
+                .cancel(AgentPromptActivity.notificationId(requestId));
             WearBridge.relayDismiss(appContext, requestId);
             dismiss(appContext);
         });
@@ -108,9 +110,6 @@ final class AgentOverlayWindow {
         windowManager = wm;
         currentView = scrim;
         currentRequestId = requestId;
-
-        ((NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE))
-            .cancel(AgentPromptActivity.notificationId(requestId));
 
         dismissReceiver = new BroadcastReceiver() {
             @Override

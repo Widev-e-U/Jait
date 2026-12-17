@@ -1,6 +1,5 @@
 package dev.jait.mobile;
 
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
@@ -19,12 +18,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public class JaitMessagingService extends FirebaseMessagingService {
-    // Notification channel sound/vibration settings are locked in the first time Android
-    // creates a channel with a given ID and can never be changed afterward for an existing
-    // install - only a new channel ID picks up new settings, so this was bumped when the
-    // alarm-style ringtone was replaced with silence.
-    private static final String CHANNEL_ID = "jait-agent-questions-v2";
-
     @Override
     public void onNewToken(String token) {
         super.onNewToken(token);
@@ -183,8 +176,8 @@ public class JaitMessagingService extends FirebaseMessagingService {
         boolean launchActivityFallback = mode == AgentQuestionPresentation.Mode.DIRECT_ACTIVITY;
         boolean allowFullScreenIntent = launchActivityFallback;
         if (mode == AgentQuestionPresentation.Mode.SYSTEM_OVERLAY) {
-            if (AgentOverlayWindow.show(getApplicationContext(), request)) return;
-            launchActivityFallback = AgentDeviceState.isActive(this);
+            boolean overlayShown = AgentOverlayWindow.show(getApplicationContext(), request);
+            launchActivityFallback = !overlayShown && AgentDeviceState.isActive(this);
             allowFullScreenIntent = launchActivityFallback;
         }
 
@@ -225,7 +218,7 @@ public class JaitMessagingService extends FirebaseMessagingService {
         boolean allowFullScreenIntent,
         boolean quiet
     ) {
-        createChannel();
+        QuestionNotifications.ensureChannel(this);
         int notificationId = AgentPromptActivity.notificationId(requestId);
         String link = "/chat?sessionId=" + android.net.Uri.encode(item.optString("sessionId", ""));
         String id = item.optString("key");
@@ -241,7 +234,7 @@ public class JaitMessagingService extends FirebaseMessagingService {
         );
 
         String body = item.optString("body", "Jait needs your input to continue.");
-        NotificationCompat.Builder notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder notification = new NotificationCompat.Builder(this, QuestionNotifications.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_jait_notification)
             .setColor(Color.rgb(59, 130, 246))
             .setContentTitle(AgentQuestionPresentation.titleFor(item.optString("title")))
@@ -249,11 +242,13 @@ public class JaitMessagingService extends FirebaseMessagingService {
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(quiet ? NotificationCompat.CATEGORY_MESSAGE : NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
             .setDeleteIntent(PendingIntent.getBroadcast(this, 0, dismissed,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setLocalOnly(true)
             .setTimeoutAfter(300_000L);
         if (allowFullScreenIntent) {
@@ -324,16 +319,5 @@ public class JaitMessagingService extends FirebaseMessagingService {
         if (intent == null) intent = new Intent(this, MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return intent;
-    }
-
-    private void createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationChannel channel = new NotificationChannel(
-            CHANNEL_ID, "Agent questions", NotificationManager.IMPORTANCE_HIGH
-        );
-        channel.setDescription("Questions from your Jait agents");
-        channel.enableVibration(true);
-        channel.setSound(null, null);
-        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(channel);
     }
 }

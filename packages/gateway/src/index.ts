@@ -19,7 +19,7 @@ import { SessionStateService } from "./services/session-state.js";
 import { ProjectStateService } from "./services/project-state.js";
 import { AuditWriter } from "./services/audit.js";
 import { SurfaceRegistry, TerminalSurfaceFactory, FileSystemSurfaceFactory, RemoteFileSystemSurfaceFactory, BrowserSurfaceFactory, BrowserSurface, RemoteTerminalSurface } from "./surfaces/index.js";
-import { attentionKey, chatNotificationLink, getPersonalChatNodeId, jaitDestinationHref, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
+import { attentionKey, chatNotificationLink, getPersonalChatNodeId, mergeSavedProjectLayout, notificationAgentContext, notificationTitleWithAgent, resolveProjectPanelOpen, type SurfaceRegistrySnapshot } from "@jait/shared";
 import { threadCompletionNotificationId } from "./tools/user-notify-tool.js";
 import { shouldSyncProjectSurfaceUi } from "./surfaces/project-ui-sync.js";
 import { createToolRegistry, type ToolRegistryDeps } from "./tools/index.js";
@@ -667,9 +667,8 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
           console.warn("Team room question post failed", request.id, error instanceof Error ? error.message : String(error));
         }
       }
-      // Chat questions stay inline. Saved agents and browser handoffs can alert devices.
       // Send native-surface ownership before the prompt event that triggers the client's alert.
-      if (request.agentNotification || request.requestedBy === "browser.handoff") {
+      if (!request.roomId || request.agentNotification || request.requestedBy === "browser.handoff") {
         attention.raise({
           kind: "question",
           requestId: request.id,
@@ -699,21 +698,6 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         sessionId: request.sessionId,
         detail: request.questions[0]?.question ?? request.title,
       });
-      if (!request.roomId) {
-        attention.raise({
-          kind: "question",
-          requestId: request.id,
-          sessionId: request.sessionId,
-          userId: request.userId,
-          title: request.title,
-          body: request.questions[0]?.question ?? "Jait needs your input to continue.",
-          urgent: request.attention === "urgent",
-          actions: attentionActionsForQuestion(request),
-          link: request.roomId ? `${jaitDestinationHref("agents.team", { teamRoom: request.roomId })}&question=${encodeURIComponent(request.id)}` : `/?session=${encodeURIComponent(request.sessionId)}&question=${encodeURIComponent(request.id)}`,
-          detail: request as unknown as Record<string, unknown>,
-          expiresAt: request.expiresAt,
-        });
-      }
     },
     onResolved: (request) => {
       if (request.roomId && request.userId) {
@@ -781,7 +765,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
         urgent: request.risk === "high",
         actions: !thread && !request.individualApproval && workflowRunIdOf(request.sessionId) === null ? CONSENT_ATTENTION_ACTIONS : WORKER_CONSENT_ATTENTION_ACTIONS,
         link: thread ? `/threads?threadId=${encodeURIComponent(thread.id)}`
-          : `/?session=${encodeURIComponent(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
+          : `${chatNotificationLink(originSessionId ?? request.sessionId)}&consent=${encodeURIComponent(request.id)}`,
         detail: request as unknown as Record<string, unknown>,
         expiresAt: request.expiresAt,
       });

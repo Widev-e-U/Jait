@@ -95,9 +95,17 @@ describe('user question chat scoping', () => {
     })).toBe(true)
   })
 
-  it('keeps ordinary chat questions inline even while the app is backgrounded', () => {
+  it('alerts for ordinary chat questions while the app is backgrounded', () => {
     expect(shouldNotifyForUserQuestion({
       request: { sessionId: 'chat-other', requestedBy: 'user.ask' },
+      activeSessionId: 'chat-active',
+      appIsBackgrounded: true,
+    })).toBe(true)
+  })
+
+  it('leaves room-only questions in the team room', () => {
+    expect(shouldNotifyForUserQuestion({
+      request: { sessionId: 'thread', roomId: 'room', requestedBy: 'user.ask' },
       activeSessionId: 'chat-active',
       appIsBackgrounded: true,
     })).toBe(false)

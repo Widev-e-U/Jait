@@ -6552,37 +6552,53 @@ export function registerChatRoutes(
     const loopAtCompletion = chatLoops?.get(sessionId) ?? null;
     const isGoalLoopTurn = loopAtTurnStart?.status === "running"
       || (loopAtCompletion !== null && (loopAtCompletion.id !== loopAtTurnStart?.id || loopAtCompletion.revision !== loopAtTurnStart?.revision));
-    if (personaProfile && teamChat?.isDirectProfileChat(authUser.id, sessionId)
-      && (ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage && !turnCancelledOrErrored && !hitMaxRounds) {
+    if ((ws || mobilePush) && !isGoalLoopTurn && (turnErrorMessage || loopErrorMessage)
+      && !streamAbort.signal.aborted && !teamChat?.workForSession(authUser.id, sessionId)) {
+      // Keep raw provider errors (which may contain private details) off lock screens.
+      const failure = {
+        id: `chat-error:${sessionId}:${randomUUID()}`, replaceId: `chat-complete:${sessionId}`,
+        kind: "completion" as const, sessionId, level: "error" as const, includeToast: true,
+        title: "Chat failed", body: "Open the chat to review the error.",
+        link: chatNotificationLink(sessionId, completedSession?.projectId),
+        ...notificationAgentContext(personaProfile),
+      };
+      ws?.publishChatNotification(authUser.id, failure);
+      void mobilePush?.sendChatCompleted(authUser.id, failure).catch(() => { /* best effort */ });
+    }
+    if ((ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage
+      && !turnCancelledOrErrored && !hitMaxRounds && !teamChat?.workForSession(authUser.id, sessionId)) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
       if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
         const cli = summaryProvider;
         const summary = new AbortController();
         pendingNotificationSummaries.set(sessionId, summary);
-        void generateChatNotificationDetail({
-          signal: summary.signal,
-          task: content,
-          response: fullContent,
-          ...(cli ? {
-            complete: (prompt, signal) => waitForCliProviderRequest(async () => {
-              const session = await cli.adapter.startSession({
-                threadId: uuidv7(),
-                workingDirectory: cli.workingDirectory,
-                mode: "supervised",
-                model: requestBodyModel || undefined,
-                mcpServers: [],
-              });
-              try {
-                signal.throwIfAborted();
-                return await collectProviderTurnText(cli.adapter, session.id, prompt, CHAT_NOTIFICATION_TIMEOUT_MS, signal);
-              } finally {
-                void cli.adapter.stopSession(session.id).catch((err) => {
-                  request.log.debug({ err }, "Could not stop the chat notification provider session");
+        const detailPromise = personaProfile && teamChat?.isDirectProfileChat(authUser.id, sessionId)
+          ? generateChatNotificationDetail({
+            signal: summary.signal,
+            task: content,
+            response: fullContent,
+            ...(cli ? {
+              complete: (prompt, signal) => waitForCliProviderRequest(async () => {
+                const session = await cli.adapter.startSession({
+                  threadId: uuidv7(),
+                  workingDirectory: cli.workingDirectory,
+                  mode: "supervised",
+                  model: requestBodyModel || undefined,
+                  mcpServers: [],
                 });
-              }
-            }, signal),
-          } : { llm: llmRuntime }),
-        }).then((detail) => {
+                try {
+                  signal.throwIfAborted();
+                  return await collectProviderTurnText(cli.adapter, session.id, prompt, CHAT_NOTIFICATION_TIMEOUT_MS, signal);
+                } finally {
+                  void cli.adapter.stopSession(session.id).catch((err) => {
+                    request.log.debug({ err }, "Could not stop the chat notification provider session");
+                  });
+                }
+              }, signal),
+            } : { llm: llmRuntime }),
+          })
+          : Promise.resolve(null);
+        void detailPromise.then((detail) => {
           if (summary.signal.aborted) return;
           const notification = {
             id: `chat-complete:${sessionId}:${randomUUID()}`,
@@ -6591,10 +6607,10 @@ export function registerChatRoutes(
             sessionId,
             link: chatNotificationLink(sessionId, completedSession?.projectId),
             title: detail?.title ?? "Response ready",
-            body: "",
+            body: detail ? "" : "New reply in chat.",
             ...(detail ? { expandedBody: detail.expandedBody } : {}),
             level: "success" as const,
-            includeToast: false,
+            includeToast: true,
             ...notificationAgentContext(personaProfile),
           };
           ws?.publishChatNotification(authUser.id, notification);
