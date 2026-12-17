@@ -75,10 +75,10 @@ test('notifies for a saved agent update and opens the thread to answer its quest
     return !!bellBox && !!accountBox && bellBox.y + bellBox.height <= accountBox.y
   }).toBe(true)
   await bell.click()
-  await expect(page.getByRole('dialog').getByText(update)).toBeVisible()
+  const inboxReply = page.getByRole('dialog').getByText(update)
+  await expect(inboxReply).toBeVisible()
   if (shot) await page.screenshot({ path: `${shot}-inbox.png`, animations: 'disabled' })
-  await page.keyboard.press('Escape')
-  await updateToast.getByRole('button', { name: 'View reply' }).click()
+  await inboxReply.click()
   await expect(page.getByText(update, { exact: true })).toBeVisible({ timeout: 20_000 })
   if (shot) await page.screenshot({ path: `${shot}-message.png`, animations: 'disabled' })
 
@@ -89,7 +89,6 @@ test('notifies for a saved agent update and opens the thread to answer its quest
   const chatToast = page.locator('[data-sonner-toast]').filter({ hasText: 'Chat-only question' })
   await expect(chatToast).toBeVisible()
   expect(events.filter(event => event.type === 'attention.raised' && event.sessionId === chatId)).toHaveLength(1)
-  if (shot) await page.screenshot({ path: `${shot}-question.png`, animations: 'disabled' })
   await chatToast.getByRole('button', { name: 'Open' }).click()
   await expect(page.getByTestId('inline-user-question-prompt')).toBeVisible()
   if (shot) await page.screenshot({ path: `${shot}-answer.png`, animations: 'disabled' })
