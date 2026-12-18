@@ -2010,7 +2010,7 @@
     },
     {
       "path": "packages/gateway/package.json",
-      "fingerprint": "bcc8f71e24fd3562",
+      "fingerprint": "656733696f026170",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
@@ -2059,15 +2059,15 @@
         "packages/gateway/package.json#dependency:yaml",
         "packages/gateway/package.json#dependency:zod"
       ],
-      "claims_fingerprint": "543c184afa1a7c88",
+      "claims_fingerprint": "3a8991e7f7ada65c",
       "claims": [
         {
           "id": "packages/gateway/package.json#dependency:@agentclientprotocol/claude-agent-acp",
           "kind": "dependency",
           "name": "@agentclientprotocol/claude-agent-acp",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "0.107.1"
           },
@@ -2080,8 +2080,8 @@
           "kind": "dependency",
           "name": "@agentclientprotocol/codex-acp",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "2.6.0"
           },
@@ -2094,8 +2094,8 @@
           "kind": "dependency",
           "name": "@agentclientprotocol/sdk",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.9.0"
           },
@@ -2108,8 +2108,8 @@
           "kind": "dependency",
           "name": "@browserbasehq/stagehand",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "4.4.0"
           },
@@ -2122,8 +2122,8 @@
           "kind": "dependency",
           "name": "@fastify/cookie",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^11.1.5"
           },
@@ -2136,8 +2136,8 @@
           "kind": "dependency",
           "name": "@fastify/cors",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^11.4.3"
           },
@@ -2150,8 +2150,8 @@
           "kind": "dependency",
           "name": "@fastify/static",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^10.1.12"
           },
@@ -2164,8 +2164,8 @@
           "kind": "dependency",
           "name": "@fastify/websocket",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^11.3.7"
           },
@@ -2178,8 +2178,8 @@
           "kind": "dependency",
           "name": "@jait/screen-share",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "workspace:*"
           },
@@ -2192,8 +2192,8 @@
           "kind": "dependency",
           "name": "@jait/shared",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "workspace:*"
           },
@@ -2206,8 +2206,8 @@
           "kind": "dependency",
           "name": "@matrix-org/matrix-sdk-crypto-nodejs",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "0.6.1"
           },
@@ -2220,8 +2220,8 @@
           "kind": "dependency",
           "name": "@matrix-org/matrix-sdk-crypto-wasm",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^18.9.2"
           },
@@ -2234,8 +2234,8 @@
           "kind": "dependency",
           "name": "@modelcontextprotocol/sdk",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.32.2"
           },
@@ -2248,8 +2248,8 @@
           "kind": "dependency",
           "name": "@openai/codex",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "0.177.4"
           },
@@ -2262,8 +2262,8 @@
           "kind": "dependency",
           "name": "@parcel/watcher",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^2.6.0"
           },
@@ -2276,8 +2276,8 @@
           "kind": "dependency",
           "name": "@simplewebauthn/server",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^13"
           },
@@ -2290,8 +2290,8 @@
           "kind": "dependency",
           "name": "baileys",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^7.0.0-rc14"
           },
@@ -2304,8 +2304,8 @@
           "kind": "dependency",
           "name": "bun-pty",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^0.4.11"
           },
@@ -2318,8 +2318,8 @@
           "kind": "dependency",
           "name": "dotenv",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^16.6.1"
           },
@@ -2332,8 +2332,8 @@
           "kind": "dependency",
           "name": "drizzle-orm",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^0.45.4"
           },
@@ -2346,8 +2346,8 @@
           "kind": "dependency",
           "name": "fast-xml-parser",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^5.12.1"
           },
@@ -2360,8 +2360,8 @@
           "kind": "dependency",
           "name": "fastify",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^5.12.8"
           },
@@ -2374,8 +2374,8 @@
           "kind": "dependency",
           "name": "htmlparser2",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^12.0.0"
           },
@@ -2388,8 +2388,8 @@
           "kind": "dependency",
           "name": "imapflow",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^2.12.2"
           },
@@ -2402,8 +2402,8 @@
           "kind": "dependency",
           "name": "jose",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^6.2.18"
           },
@@ -2416,8 +2416,8 @@
           "kind": "dependency",
           "name": "mailparser",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^3.15.0"
           },
@@ -2430,8 +2430,8 @@
           "kind": "dependency",
           "name": "matrix-bot-sdk",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^0.8.0"
           },
@@ -2444,8 +2444,8 @@
           "kind": "dependency",
           "name": "matrix-encrypt-attachment",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.0.3"
           },
@@ -2458,8 +2458,8 @@
           "kind": "dependency",
           "name": "nanoid",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^5.1.16"
           },
@@ -2472,8 +2472,8 @@
           "kind": "dependency",
           "name": "node-pty",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.1.0"
           },
@@ -2486,8 +2486,8 @@
           "kind": "dependency",
           "name": "nodemailer",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^10.6.1"
           },
@@ -2500,8 +2500,8 @@
           "kind": "dependency",
           "name": "openid-client",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^6"
           },
@@ -2514,8 +2514,8 @@
           "kind": "dependency",
           "name": "pino",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^9.14.0"
           },
@@ -2528,8 +2528,8 @@
           "kind": "dependency",
           "name": "playwright",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.65.1"
           },
@@ -2542,8 +2542,8 @@
           "kind": "dependency",
           "name": "qrcode",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^1.5.4"
           },
@@ -2556,8 +2556,8 @@
           "kind": "dependency",
           "name": "quickjs-wasi",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "3.0.0"
           },
@@ -2570,8 +2570,8 @@
           "kind": "dependency",
           "name": "sharp",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "0.35.5"
           },
@@ -2584,8 +2584,8 @@
           "kind": "dependency",
           "name": "ws",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^8.23.0"
           },
@@ -2598,8 +2598,8 @@
           "kind": "dependency",
           "name": "yaml",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^2.9.1"
           },
@@ -2612,8 +2612,8 @@
           "kind": "dependency",
           "name": "zod",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "version": "^4.6.7"
           },
@@ -2626,8 +2626,8 @@
           "kind": "cli",
           "name": "jait",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "entry": "./bin/jait.mjs"
           },
@@ -2640,8 +2640,8 @@
           "kind": "cli",
           "name": "jait-matrix",
           "start": 0,
-          "end": 3006,
-          "fingerprint": "bcc8f71e24fd3562",
+          "end": 3007,
+          "fingerprint": "656733696f026170",
           "details": {
             "entry": "./bin/matrix-stack.mjs"
           },
