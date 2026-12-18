@@ -204,6 +204,7 @@ import {
 import { createOsQueryTool, createOsInstallTool } from "./os-tools.js";
 import { createOsControlToolset } from "./os-control-tools.js";
 import { createComputerTools } from "./computer-tools.js";
+import { createResourceWorkerTool } from "./resource-worker.js";
 import { createOsControlResolver } from "../os-control/resolver.js";
 import { SandboxManager } from "../security/sandbox-manager.js";
 import {
@@ -505,6 +506,7 @@ export function createToolRegistry(
   tools.register(createOsInstallTool());
   const computerTools = deps.ws ? createComputerTools(deps.ws, deps.computerSessions, deps.screenShare) : [];
   for (const tool of computerTools) tools.register(tool);
+  if (deps.ws) tools.register(createResourceWorkerTool(deps.ws));
 
   // Surface self-control tools
   tools.register(createSurfacesListTool(surfaceRegistry));

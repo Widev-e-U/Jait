@@ -103,3 +103,14 @@ to exercise crash recovery and restart against that executable.
 - Windows Tauri shell cross-compilation check with `shell,frontend`.
 
 Local runtime/lifecycle execution was verified on Linux. Native Windows runtime tests are wired into release CI; an installed Windows GUI session has not been exercised in this workspace.
+
+## Share a Windows PC for resource jobs
+
+The Windows tray has **Share with Jait** and **Stop sharing this PC**. Sharing starts off after each desktop launch. Stop sharing denies new work and terminates the dedicated `JaitWorker` WSL distribution, including processes the job launched inside it. The tray and gateway remain connected. Only put Jait work in this distribution. Its checkout and build cache persist between runs.
+
+1. Install WSL 2 and create a fresh Linux distribution named `JaitWorker`. On current WSL releases, for example, use `wsl --install Ubuntu --name JaitWorker`. Verify the name and version with `wsl --list --verbose`. Use a separate unprivileged user without passwordless `sudo` for jobs.
+2. In `JaitWorker`, set `[automount]` with `enabled=false` and `[interop]` with `enabled=false` and `appendWindowsPath=false` in `/etc/wsl.conf`. Set `[user]` with `default=<worker-user>` if needed. Restart that distribution with `wsl --terminate JaitWorker` so WSL reloads its configuration. Keep personal credentials and files outside the worker.
+3. Set up the project's checkout, toolchain and build cache inside the Linux filesystem. Grant the paired desktop's Terminal permission in Jait, then click **Share with Jait** in the Windows tray.
+4. Use `resource.worker` with `list` to identify the PC, `start` to run a command and `result` to inspect its outcome. Run one job at a time. Pin the source revision before running verification and record it with the result. Builds can use the PC's CPU and RAM. GPU workloads can use WSL GPU support when the Windows driver, hardware and Linux runtime support them.
+
+To verify your stop switch, start a long test command that spawns a child in `JaitWorker`, click **Stop sharing this PC**, and check that `wsl --list --running` no longer lists `JaitWorker`. The job should report `interrupted`, and a fresh start should be rejected until you share again. A job that already exited keeps its original result.

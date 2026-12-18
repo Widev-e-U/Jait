@@ -34,6 +34,11 @@ use crate::updater::{self, desktop_update_check, desktop_update_download, deskto
 /// First-launch login-item takeover (adopt the legacy desktop shell install's autostart).
 pub mod login_item;
 
+#[cfg(windows)]
+mod resource_worker;
+#[cfg(windows)]
+use resource_worker::ResourceWorker;
+
 /// Glue host shared between the setup hook (sink installation) and commands.
 pub struct GlueHost(pub Arc<HostState>);
 #[derive(Default)]
@@ -325,6 +330,34 @@ fn tray_icon() -> tauri::Result<tauri::image::Image<'static>> {
         .map_err(|e| tauri::Error::AssetNotFound(format!("tray-icon.png: {e}").into()))
 }
 
+/// Add a sync badge to the Windows worker tray icon.
+#[cfg(windows)]
+fn worker_tray_icon() -> tauri::Result<tauri::image::Image<'static>> {
+    let logo = tray_icon()?;
+    let mut rgba = logo.rgba().to_vec();
+    let glyph = [
+        "............", "............", "....####....", "..##...###..",
+        "..#.....##..", ".......###..", "..###.......", "..##.....#..",
+        "..###...##..", "....####....", "............", "............",
+    ];
+    let width = logo.width() as usize;
+    let height = logo.height() as usize;
+    for (y, row) in glyph.iter().enumerate() {
+        for (x, pixel) in row.bytes().enumerate() {
+            let distance = (x as i32 * 2 - 11).pow(2) + (y as i32 * 2 - 11).pow(2);
+            let color = match (distance, pixel) {
+                (0..=124, b'#') => [255, 255, 255, 255],
+                (0..=124, _) => [14, 108, 168, 255],
+                (125..=146, _) => [255, 255, 255, 255],
+                _ => continue,
+            };
+            let offset = ((height - 12 + y) * width + width - 12 + x) * 4;
+            rgba[offset..offset + 4].copy_from_slice(&color);
+        }
+    }
+    Ok(tauri::image::Image::new_owned(rgba, logo.width(), logo.height()))
+}
+
 /// Tray icon + background-runtime menu, mirroring `createTray` in
 /// the legacy desktop shell: Show Jait / Screen Share submenu (Start/Stop Sharing →
 /// `screenshare-start|stop` window events, the names the shim subscribes to) /
@@ -362,8 +395,14 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
     )
     .build(app)?;
     let quit = MenuItemBuilder::with_id("tray-quit", "Quit").build(app)?;
-    let menu = MenuBuilder::new(app)
-        .item(&show)
+    #[cfg(windows)]
+    let worker_share = MenuItemBuilder::with_id("tray-worker-share", "Share with Jait").build(app)?;
+    #[cfg(windows)]
+    let worker_stop = MenuItemBuilder::with_id("tray-worker-stop", "Stop sharing this PC").enabled(false).build(app)?;
+    let menu = MenuBuilder::new(app).item(&show);
+    #[cfg(windows)]
+    let menu = menu.separator().item(&worker_share).item(&worker_stop);
+    let menu = menu
         .separator()
         .item(&share_submenu)
         .separator()
@@ -373,8 +412,12 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
         .build()?;
 
     let glue_for_menu = glue.clone();
+    #[cfg(windows)]
+    let icon = worker_tray_icon()?;
+    #[cfg(not(windows))]
+    let icon = tray_icon()?;
     TrayIconBuilder::with_id("jait-tray")
-        .icon(tray_icon()?)
+        .icon(icon)
         .tooltip("Jait Desktop")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -387,6 +430,28 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
                 let _ = app.emit("screenshare-stop", json!({}));
             }
             "tray-revoke-computer-control" => revoke_computer_control(&glue_for_menu),
+            #[cfg(windows)]
+            id @ ("tray-worker-share" | "tray-worker-stop") => {
+                let worker = app.state::<ResourceWorker>();
+                let sharing = id == "tray-worker-share";
+                let result = if sharing { worker.share() } else { worker.stop() };
+                let sharing = sharing && result.is_ok();
+                let _ = worker_share.set_enabled(!sharing && (id == "tray-worker-share" || result.is_ok()));
+                let _ = worker_stop.set_enabled(sharing || (id == "tray-worker-stop" && result.is_err()));
+                if let Some(tray) = app.tray_by_id("jait-tray") {
+                    let label = match &result {
+                        Err(error) => error.as_str(),
+                        Ok(()) if sharing => "Jait Desktop · Sharing PC resources",
+                        Ok(()) => "Jait Desktop · Resource sharing off",
+                    };
+                    let _ = tray.set_tooltip(Some(label));
+                }
+                if let Err(error) = &result {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = app.notification().builder().title("Jait PC resource sharing").body(error).show();
+                }
+                let _ = app.emit("gateway:event", json!({"type": "resource.worker-changed"}));
+            }
             "tray-quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
                 app.exit(0);
@@ -471,6 +536,24 @@ pub async fn desktop_ipc(
             return Ok(json!({"ok": true}));
         }
         _ => {}
+    }
+    #[cfg(windows)]
+    if channel == "desktop:tool-op" && args.first().and_then(Value::as_str) == Some("resource.worker") {
+        let empty = Value::Null;
+        let input = args.get(1).unwrap_or(&empty);
+        let owner = args.get(2).and_then(|meta| meta.get("sessionId")).and_then(Value::as_str);
+        let background_id = args.get(2).and_then(|meta| meta.get("backgroundId")).and_then(Value::as_str).map(str::to_owned);
+        let event_app = app.clone();
+        return app.state::<ResourceWorker>().dispatch(input, owner, move |result| {
+            if let Some(background_id) = background_id {
+                let status = result["status"].as_str().unwrap_or("unknown");
+                let output = result["outputTail"].as_str().unwrap_or_default();
+                let _ = event_app.emit("gateway:event", json!({
+                    "type": "tool.background-complete-from-child", "backgroundId": background_id,
+                    "exitCode": result["exitCode"], "output": format!("PC worker {status}.\n{output}"),
+                }));
+            }
+        });
     }
     if !ALLOWED_CHANNELS.contains(&channel.as_str()) {
         return Err(format!("unknown desktop channel: {channel}"));
@@ -769,6 +852,8 @@ pub fn run() {
             let gateway = config.url().unwrap_or_else(gateway_url);
             let gateway_configured = config.url().is_some() || gateway_url_is_configured();
             app.manage(DesktopGateway(host.clone()));
+            #[cfg(windows)]
+            app.manage(ResourceWorker::default());
             let weak = Arc::downgrade(&host);
             std::thread::spawn(move || {
                 if let Some(host) = weak.upgrade() {
@@ -869,6 +954,10 @@ pub fn run() {
             // teardown at exit; HostState has no stop_all() yet — tracked in
             // the legacy desktop shell-parity gap report.
             if let RunEvent::Exit = event {
+                #[cfg(windows)]
+                if let Some(worker) = app_handle.try_state::<ResourceWorker>() {
+                    let _ = worker.stop();
+                }
                 if let Some(host) = app_handle.try_state::<DesktopGateway>() {
                     host.0.lock().stop();
                 }

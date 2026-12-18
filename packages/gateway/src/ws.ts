@@ -100,6 +100,7 @@ export function nodeCapabilityForTool(
 ): NodeCapability | undefined {
   if (tool === "computer.session") return args.action === "stop" ? undefined : "input";
   if (tool === "computer.observe") return "screen";
+  if (tool === "resource.worker" && args.action === "start") return "terminal";
   if (tool.startsWith("computer.")) return "input";
   if (/^(terminal|shell|command)\./.test(tool)) return "terminal";
   if (/^(file|fs|read|write|search)\./.test(tool)) return "filesystem";
@@ -216,6 +217,7 @@ export class WsControlPlane {
   /** Pending remote tool execution requests */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private pendingToolOps = new Map<string, {
+    clientId: string;
     resolve: (value: any) => void;
     reject: (reason: Error) => void;
     timer: ReturnType<typeof setTimeout>;
@@ -1271,7 +1273,7 @@ export class WsControlPlane {
         } | undefined;
         if (resp?.requestId) {
           const pending = this.pendingToolOps.get(resp.requestId);
-          if (pending) {
+          if (pending?.clientId === client.id) {
             this.pendingToolOps.delete(resp.requestId);
             clearTimeout(pending.timer);
             if (resp.error) {
@@ -1300,7 +1302,7 @@ export class WsControlPlane {
         } | undefined;
         if (outPayload?.requestId && outPayload.chunk) {
           const pending = this.pendingToolOps.get(outPayload.requestId);
-          if (pending?.onOutputChunk) {
+          if (pending?.clientId === client.id && pending.onOutputChunk) {
             const metadata = this.nextOrderedStreamEvent(this.toolStreamState, "tool", outPayload.requestId);
             pending.onOutputChunk(outPayload.chunk, metadata);
           }
@@ -1897,6 +1899,20 @@ export class WsControlPlane {
     return this.nodeStates.getSnapshot();
   }
 
+  listResourceWorkers(userId: string) {
+    return this.nodeStates.listNodes().flatMap((node) => {
+      if (node.role !== "desktop" || node.platform !== "windows" || node.lifecycle !== "ready"
+        || !node.capabilities.tools.includes("resource.worker")) return [];
+      const remote = this.fsNodes.get(node.id);
+      const client = remote && this.clients.get(remote.clientId);
+      if (!client || client.userId !== userId || !this.hasAuthority(client) || client.ws.readyState !== 1) return [];
+      return [{ id: node.id, name: node.name,
+        sharing: node.capabilities.tools.includes("resource.worker.sharing"),
+        terminalGranted: this.nodePermissions.isGranted(node.id, "terminal"),
+      }];
+    });
+  }
+
   listUpdateNodes(userId: string) {
     return this.nodeStates.listNodes().filter((node) => this.nodeCredentials.owner(node.id) === userId && node.capabilities.gatewayUpdate).map((node) => ({
       id: node.id, name: node.name, appVersion: node.appVersion, online: node.lifecycle === "ready",
@@ -2139,6 +2155,7 @@ export class WsControlPlane {
     options: {
       timeoutMs?: number;
       sessionId?: string;
+      userId?: string;
       projectRoot?: string;
       onOutputChunk?: (chunk: string, metadata?: ToolOutputStreamMetadata) => void;
       /** Correlation id for a background command the node should report back on. */
@@ -2158,13 +2175,17 @@ export class WsControlPlane {
     if (!client || !this.hasAuthority(client) || client.ws.readyState !== 1) {
       return Promise.reject(new Error(`Node ${nodeId} is not connected`));
     }
+    if (tool === "resource.worker" && (!options.userId || client.userId !== options.userId
+      || !this.nodeStates.getNode(nodeId)?.capabilities.tools.includes(tool))) {
+      return Promise.reject(new Error("PC resource worker is unavailable"));
+    }
     const requestId = nanoid();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingToolOps.delete(requestId);
         reject(new Error(`Tool '${tool}' timed out on node ${nodeId}`));
       }, timeoutMs);
-      this.pendingToolOps.set(requestId, { resolve: resolve as (v: unknown) => void, reject, timer, onOutputChunk });
+      this.pendingToolOps.set(requestId, { clientId: client.id, resolve: resolve as (v: unknown) => void, reject, timer, onOutputChunk });
       this.send(client.ws, {
         type: "tool.op-request" as WsEvent["type"],
         sessionId: sessionId ?? "",
