@@ -103,14 +103,26 @@ it('renders completion identity through the gateway hook despite includeToast:fa
     expect(html).toContain('data-agent-avatar="Pixel"')
     expect(html).toContain('Lady Merge-a-Lot')
 
-    // Suppression still applies to ordinary completions.
+    // Legacy gateway flags must not silence ordinary chat replies.
     toastSuccess.mockClear()
     await deliver({ ...payload, id: 'hook:plain:false' })
-    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(toastSuccess).toHaveBeenCalledOnce()
+    toastSuccess.mockClear()
     await deliver({ ...payload, id: 'hook:plain:true', includeToast: true })
     expect(toastSuccess.mock.calls).toEqual([
       ['Response ready', expect.objectContaining({ id: 'hook:plain:true', description: 'Refactor complete' })],
     ])
+
+    const { toast } = await import('sonner')
+    const approval = { kind: 'consent', key: 'consent:check', title: 'Approval needed', body: 'Run tool?', link: '/?session=chat&consent=check', native: false }
+    receive!({ data: JSON.stringify({ type: 'attention.raised', payload: approval }) })
+    expect(toast.warning).toHaveBeenCalledWith('Approval needed', expect.objectContaining({
+      id: approval.key, description: approval.body, action: expect.objectContaining({ label: 'Open' }),
+    }))
+    receive!({ data: JSON.stringify({ type: 'attention.cleared', payload: approval }) })
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(toast.dismiss).toHaveBeenCalledWith(approval.key)
+    setNativeNotificationsEnabled(true)
   } finally {
     for (const cleanup of cleanups.reverse()) cleanup()
     effects.length = 0

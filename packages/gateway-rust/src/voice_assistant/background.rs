@@ -168,6 +168,7 @@ mod tests {
                 model: None,
                 runtime_mode: "read-only".into(),
             },
+            reasoning_effort: None,
             context: ToolContext {
                 session_id: "voice-user".into(),
                 action_id: "a".into(),

@@ -11,9 +11,10 @@
 //!
 //! This module is not yet wired into ACP. It requires a live Tokio runtime until
 //! cleanup completes; runtime shutdown may abort cleanup and only the direct child
-//! has Tokio's kill-on-drop protection. There is no natural-exit notification:
-//! a naturally exited child remains a zombie until its owner requests cleanup
-//! or drops the handle. An integration must resolve this lifetime limitation.
+//! has Tokio's kill-on-drop protection. Natural leader exit is detected with
+//! `waitid(..., WNOWAIT)` after a `SIGCHLD` wake-up, keeping the leader unreaped
+//! until group cleanup finishes. If the runtime cannot install the signal stream,
+//! the child falls back to explicit cleanup and a natural exit remains a zombie.
 //! A failed kill or a reap timeout is reported; the process may remain alive
 //! and the runtime's drop/reaper behavior is not proof of descendant cleanup.
 
@@ -59,8 +60,25 @@ impl SessionSupervisor {
         let (stop, mut stop_rx) = mpsc::unbounded_channel();
         let (result_tx, result) = watch::channel(None);
         tokio::spawn(async move {
-            // Either an explicit request or the last sender disappearing stops the group.
-            let _ = stop_rx.recv().await;
+            // Either an explicit request, the last sender disappearing, or a
+            // natural leader exit starts cleanup. Detect the latter without
+            // reaping so the unreaped leader pins its process-group ID while
+            // cleanup sends group signals.
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()) {
+                Ok(mut leader_exit) => loop {
+                    match leader_exited_unreaped(pid) {
+                        Ok(true) | Err(_) => break,
+                        Ok(false) => {}
+                    }
+                    tokio::select! {
+                        _ = stop_rx.recv() => break,
+                        Some(()) = leader_exit.recv() => {}
+                    }
+                },
+                Err(_) => {
+                    let _ = stop_rx.recv().await;
+                }
+            }
             let term = signal_group(pid, libc::SIGTERM);
             let term_error = term.as_ref().err().filter(|e| e.raw_os_error() != Some(libc::ESRCH)).map(ToString::to_string);
             let mut kill_error = None;
@@ -127,6 +145,27 @@ async fn bounded_reap(
     tokio::time::timeout(timeout, child.wait()).await.map_err(|_| {
         io::Error::new(io::ErrorKind::TimedOut, "session leader did not exit after kill")
     })?
+}
+
+fn leader_exited_unreaped(pid: u32) -> io::Result<bool> {
+    let pid = i32::try_from(pid).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid session leader process ID"))?;
+    if pid <= 1 { return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid session leader process ID")); }
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // WNOWAIT reports the state change without reaping the leader. The PID
+        // and group ID therefore stay reserved until cleanup finishes below.
+        let result = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if result == 0 { return Ok(info.si_signo == libc::SIGCHLD); }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted { return Err(error); }
+    }
 }
 
 fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
@@ -212,6 +251,15 @@ while True: time.sleep(1)
         let result = bounded_reap(&mut child, Ok(()), Duration::from_millis(50)).await;
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         child.kill().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn natural_leader_exit_completes_observation_with_its_status() {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("exit 7");
+        let (mut supervisor, _pipes) = SessionSupervisor::spawn(&mut command, Duration::from_millis(40)).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(2), supervisor.observe()).await.unwrap().unwrap();
+        assert_eq!(result.exit.as_ref().unwrap().code(), Some(7));
     }
 
     #[tokio::test]

@@ -533,6 +533,7 @@ impl crate::routes::environment::EnvironmentControlPlane for EnvironmentNodes {
 pub struct Application {
     gateway: Gateway,
     auth: AuthState,
+    providers: crate::providers::registry::ProviderRegistry,
     chat: Option<ChatOwner>,
     loop_wakeups: Option<crate::routes::chat::loops::WakeReceiver>,
     terminal_monitor: crate::services::background_command_monitor::BackgroundCommandMonitor,
@@ -1422,6 +1423,7 @@ impl Application {
                 omniroute_api_key: std::env::var("OMNIROUTE_API_KEY").unwrap_or_default(),
             },
         });
+        auth.configure_auto_warm(provider_runtime.clone());
         // The settings factory needs the opened auth state, so it is built here on request.
         let repository_events: crate::routes::repositories::RepositoryEventSink = {
             let hub = ws_hub.clone();
@@ -1435,6 +1437,7 @@ impl Application {
         };
         let team_tools = super::team_chat_mount::TeamTools::new(auth.worker());
         let acp_mcp = super::acp_mcp::Grants::with_settings_key(auth.signing_secret());
+        let acp_sessions = super::chat_acp::AcpSessionPool::new();
         let external_mcp = super::external_mcp::Hub::new(
             state_dir.clone(),
             config.project_root.clone(),
@@ -1541,6 +1544,7 @@ impl Application {
                 )
                 .with_acp(super::chat_settings::SettingsChatFactory::acp_from_env())
                 .with_acp_mcp(acp_mcp.clone())
+                .with_acp_sessions(acp_sessions.clone())
                 .with_gateway_tools(
                     external_mcp.clone(),
                     personal_tools.clone(),
@@ -1639,6 +1643,7 @@ impl Application {
                     chat.upload_slots = Some(Arc::new(tokio::sync::Semaphore::new(2)));
                     chat.turn_skills = turn_skills.clone();
                     chat.auto_provider = Some(provider_runtime.clone());
+                    chat.provider_directory = Some(provider_directory.clone());
                     chat.project_activity = Some(project_activity.clone());
                     chat.consent = Some(consent.clone());
                     chat.consent_claim = consent_routes
@@ -1660,6 +1665,7 @@ impl Application {
                     ));
                     chat.session_waits = Some(session_waits.clone());
                     chat.paired_mcp = paired_mcp.clone();
+                    chat.filesystem_nodes = Some(filesystem_nodes.clone());
                     if settings_chat {
                         chat.loop_wake = Some(loop_wake.clone());
                     }
@@ -1688,6 +1694,8 @@ impl Application {
                 auth: auth.clone(),
                 root: config.project_root.clone(),
                 consent: consent.clone(),
+                hub: ws_hub.clone(),
+                directory: provider_directory.clone(),
             }),
             chat: chat.clone(),
             hub: ws_hub.clone(),
@@ -1727,7 +1735,13 @@ impl Application {
         project_collection.filesystem_hub = Some(ws_hub.clone());
         project_collection.project_activity = Some(project_activity);
         project_collection.project_events = Some(owner_events.clone());
-        let repo_generator = super::repository_generation::strategy_generator(&auth);
+        let repo_generator = super::repository_generation::strategy_generator(
+            &auth,
+            ws_hub.clone(),
+            provider_directory.clone(),
+            provider_registry.clone(),
+            filesystem_nodes.clone(),
+        );
         let mut repository_routes = RepositoryRoutes::new(auth.clone());
         repository_routes.events = Some(repository_events.clone());
         repository_routes.generator = Some(repo_generator.clone());
@@ -2432,6 +2446,7 @@ impl Application {
                 gateway,
                 _database_admission: DatabaseAdmission(auth.worker()),
                 auth,
+                providers: provider_registry,
                 chat: chat.map(|routes| {
                     let owner = ChatOwner(Arc::new(routes));
                     team_tools.bind(&owner.0);
@@ -2609,6 +2624,8 @@ impl Application {
             self.auth.clone(),
             transport.hub(),
             |key| std::env::var(key).ok(),
+            self.consent.clone(),
+            self.providers.clone(),
         );
         self.gateway
             .mount_router(transport.voice_assistant_router(Arc::new(voice)));

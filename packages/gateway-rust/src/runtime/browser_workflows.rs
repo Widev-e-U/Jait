@@ -33,6 +33,13 @@ pub(super) struct Workflows {
     active: Arc<Mutex<HashMap<String, Active>>>,
     continuations: task::Continuations,
     discovery: discovery::Discovery,
+    turn_model: Option<Arc<TurnModel>>,
+}
+
+struct TurnModel {
+    user: String,
+    session: String,
+    model: crate::services::jait_llm::ResolvedJaitLlmConfig,
 }
 struct Active {
     session: String,
@@ -52,11 +59,19 @@ impl Drop for Lease<'_> {
     }
 }
 
-fn interactive(ctx: &ToolExecutionContext) -> bool {
-    matches!(
-        ctx.origin,
-        ExecutionOrigin::Agent | ExecutionOrigin::User | ExecutionOrigin::Mcp
-    ) && !ctx.session_id.starts_with("channel:")
+fn step_context(
+    parent: &ToolExecutionContext,
+    cancellation: ProcessCancellation,
+) -> ToolExecutionContext {
+    let mut child = parent.clone();
+    if matches!(
+        parent.origin,
+        ExecutionOrigin::Agent | ExecutionOrigin::Mcp | ExecutionOrigin::User
+    ) {
+        child.origin = ExecutionOrigin::InteractiveBrowser;
+    }
+    child.cancellation = cancellation;
+    child
 }
 
 fn owner(ctx: &ToolExecutionContext) -> Checked<Scope> {
@@ -100,7 +115,27 @@ impl Workflows {
             active: Default::default(),
             continuations: Default::default(),
             discovery: Default::default(),
+            turn_model: None,
         }
+    }
+
+    pub(super) fn bind_jait_turn_model(
+        &mut self,
+        user: &str,
+        session: &str,
+        model: crate::services::jait_llm::ResolvedJaitLlmConfig,
+    ) {
+        self.turn_model = Some(Arc::new(TurnModel {
+            user: user.to_owned(),
+            session: session.to_owned(),
+            model,
+        }));
+    }
+
+    fn model_for(&self, ctx: &ToolExecutionContext) -> Option<&crate::services::jait_llm::ResolvedJaitLlmConfig> {
+        self.turn_model.as_deref()
+            .filter(|turn| turn.user == ctx.user_id && turn.session == ctx.session_id)
+            .map(|turn| &turn.model)
     }
 
     fn acquire(&self, id: &str, session: &str) -> Checked<Lease<'_>> {
@@ -255,9 +290,6 @@ impl Workflows {
         if !definition::shape(input, &["id", "expectedRevision", "values"]) {
             return Err(INVALID);
         }
-        if !interactive(ctx) {
-            return Err("A visible browser workflow requires interactive approval.");
-        }
         let scope = owner(ctx)?;
         let workflow = self
             .get(&scope, optional_id(input, "id")?.ok_or(INVALID)?)
@@ -283,9 +315,7 @@ impl Workflows {
             .map_err(|_| STORAGE)?
             .then_some(())
             .ok_or(CHANGED)?;
-        let mut child = ctx.clone();
-        child.origin = ExecutionOrigin::InteractiveBrowser;
-        child.cancellation = lease.cancel.clone();
+        let mut child = step_context(ctx, lease.cancel.clone());
         let mut outputs = Vec::new();
         for (index, mut step) in steps.into_iter().enumerate() {
             if child.cancellation.is_cancelled()
@@ -323,6 +353,18 @@ impl Workflows {
                 ));
             }
             child.action_id = format!("{}-{index}", run.id);
+            if let Some(emit) = &ctx.on_nested_event {
+                let visible = if tool == "browser.type" {
+                    let mut value = step.clone();
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("text".into(), json!("[provided text]"));
+                    }
+                    value
+                } else {
+                    step.clone()
+                };
+                emit(json!({"type":"tool_start","tool":tool,"args":visible,"call_id":child.action_id}));
+            }
             // Cancel via the normal child token and wait for cleanup. Dropping
             // a click future alone cannot establish whether the effect happened.
             let nested = executor.execute(&tool, &step, &child, Default::default());
@@ -333,6 +375,21 @@ impl Workflows {
                 ()=tokio::time::sleep_until(deadline)=>{child.cancellation.cancel();nested.await},
                 result=&mut nested=>result,
             };
+            if let Ok(result) = &result
+                && let Some(emit) = &ctx.on_nested_event
+            {
+                let mut event = json!({
+                    "type":"tool_result",
+                    "tool":tool,
+                    "call_id":child.action_id,
+                    "ok":result.ok,
+                    "message":result.message,
+                });
+                if let Some(data) = &result.data {
+                    event["data"] = data.clone();
+                }
+                emit(event);
+            }
             if child.cancellation.is_cancelled() || ctx.cancellation.is_cancelled() {
                 run.status = "cancelled".into();
             } else if let Ok(result) = result

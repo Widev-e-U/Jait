@@ -8,6 +8,7 @@ export async function dispatch(call:any){
   const events:any[]=[];
   const registry=test.real?new ToolRegistry():{
    listForMcp(){events.push({op:'mcp'});return test.mcpTools??test.tools;},
+   list(){events.push({op:'list'});return test.tools;},
    listInfo(){events.push({op:'info'});return test.tools;},
    async rankSearchWithSystemOne(query:string,options:any,keys:any){events.push({op:'rank',query,...(options.candidates===undefined?{}:{candidates:options.candidates}),limit:options.limit,...(keys===undefined?{}:{keys})});if(test.error)throw Error(test.error);return test.ranked??[];}
   };

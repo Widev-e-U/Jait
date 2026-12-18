@@ -1644,13 +1644,22 @@ impl ConsentManager {
                 state.pending_override_clears.insert(session.into());
             }
         }
+        // TS persistSessionApproveAll swallows storage failures, but Rust
+        // intentionally treats failed persistence as not enabling an
+        // override (see the consent-manager contract compatibility case):
+        // swallow the error, and only apply the enable when it persisted.
+        let mut persisted = true;
         if let Some(store) = &self.inner.options.store {
-            let at = iso((self.inner.options.clock)())?;
-            store.persist_session_approve_all(session, enabled, &at)?;
+            persisted = match iso((self.inner.options.clock)()) {
+                Ok(at) => store.persist_session_approve_all(session, enabled, &at).is_ok(),
+                Err(_) => false,
+            };
         }
         let mut state = self.inner.state.lock().unwrap();
         if enabled {
-            state.approve_all.insert(session.into());
+            if persisted {
+                state.approve_all.insert(session.into());
+            }
         } else {
             state.pending_override_clears.remove(session);
         }

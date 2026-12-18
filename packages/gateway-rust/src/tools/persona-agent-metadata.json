@@ -3,7 +3,7 @@
     "name": "agent.profiles",
     "displayName": "Manage Jait agents",
     "page": "agents",
-    "description": "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
+    "description": "Manage persistent people and teams on Jait's Agents page. List/get/create/update/delete saved profiles, roles, reporting lines, personas, provider/model, skills, repositories, tool preferences, notifications, and pause state. This does not spawn temporary workers. Updates preserve omitted fields. Before creating a profile, tell the user that saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly. Saving schedule/task preferences does not create executable jobs: use cron tools and thread.control with personaAgentId for execution.",
     "tier": "standard",
     "category": "agent",
     "source": "builtin",

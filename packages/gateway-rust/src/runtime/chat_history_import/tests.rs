@@ -155,6 +155,115 @@ fn owner_and_checkpoint_boundaries_cannot_cross_chats_or_be_serialized() {
 }
 
 #[test]
+fn checkpoint_summary_accepts_plain_text_and_rejects_corrupt_metadata() {
+    let db = fixture();
+    let plain = "[conversation-summary]\nprior decisions\n[/conversation-summary]";
+    let insert = |summary: &str| {
+        db.execute(
+            "INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+             VALUES('s','u','c','c',?1)
+             ON CONFLICT(session_id) DO UPDATE SET summary=excluded.summary",
+            [summary],
+        )
+        .unwrap();
+    };
+    insert(plain);
+    let parsed = checkpoint(&db, "u", "s", false).unwrap().unwrap();
+    assert_eq!(parsed.summary, plain);
+    assert_eq!(parsed.summarized_prompts, 0);
+    insert(&json!({"summary": plain, "summarizedPrompts": 3}).to_string());
+    let parsed = checkpoint(&db, "u", "s", false).unwrap().unwrap();
+    assert_eq!(parsed.summary, plain);
+    assert_eq!(parsed.summarized_prompts, 3);
+    insert(&json!({"summary": plain, "summarizedPrompts": -1}).to_string());
+    assert!(checkpoint(&db, "u", "s", false).unwrap().is_none());
+    insert(&json!({"summary": plain, "summarizedPrompts": 1.0}).to_string());
+    let parsed = checkpoint(&db, "u", "s", false).unwrap().unwrap();
+    assert_eq!(parsed.summarized_prompts, 1);
+    insert(&json!({"summary": plain, "summarizedPrompts": 9_007_199_254_740_992u64}).to_string());
+    assert!(checkpoint(&db, "u", "s", false).unwrap().is_none());
+    let cjk = format!(
+        "[conversation-summary]\n{}\n[/conversation-summary]",
+        "界".repeat(200_000)
+    );
+    assert!(cjk.len() > 384 * 1024);
+    insert(&json!({"summary": cjk, "summarizedPrompts": 1}).to_string());
+    assert_eq!(
+        checkpoint(&db, "u", "s", false).unwrap().unwrap().summary,
+        cjk
+    );
+    let overlong = format!(
+        "[conversation-summary]\n{}\n[/conversation-summary]",
+        "a".repeat(256_000)
+    );
+    insert(&json!({"summary": overlong, "summarizedPrompts": 1}).to_string());
+    assert!(checkpoint(&db, "u", "s", false).unwrap().is_none());
+    insert("[conversation-summary]\nunterminated");
+    assert!(checkpoint(&db, "u", "s", false).unwrap().is_none());
+}
+
+#[test]
+fn generated_checkpoint_survives_restart_for_native_continuation() {
+    let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/gateway-rust");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!(
+        "chat-history-checkpoint-{}.sqlite",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    struct RemoveOnDrop<'a>(&'a std::path::Path);
+    impl Drop for RemoveOnDrop<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
+        }
+    }
+    let _cleanup = RemoveOnDrop(&path);
+    {
+        let db = db::open_database(&path).unwrap();
+        db::migrate_database(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+             VALUES('u','owner','fixture','old','old');
+             INSERT INTO sessions(id,user_id,created_at,last_active_at,status)
+             VALUES('s','u','2025-01-01T00:00:00Z','2025-01-01T00:00:00Z','active');
+             INSERT INTO messages(id,session_id,role,content,created_at) VALUES
+             ('a','s','user','old request','2025-01-01T00:00:00Z'),
+             ('b','s','assistant','old answer','2025-01-01T00:00:01Z'),
+             ('c','s','user','current request','2025-01-01T00:00:02Z');",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO chat_history_checkpoints(session_id,user_id,first_retained_id,source_prompt_id,summary)
+             VALUES('s','u','c','c',?1)",
+            [json!({
+                "summary": "[conversation-summary]\nearlier exchange answered\n[/conversation-summary]",
+                "summarizedPrompts": 1
+            })
+            .to_string()],
+        )
+        .unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    }
+    let mut db = db::open_database(&path).unwrap();
+    db::migrate_database(&db).unwrap();
+    // Native load only replays registered history (chat_store enforces this
+    // via require_native_history); register like the explicit conversion do.
+    run(&mut db, true).unwrap();
+    let mut history = crate::runtime::chat_turn::TurnHistory::new(Vec::new());
+    load(&db, "u", "s", &mut history).unwrap();
+    let messages = history
+        .messages
+        .iter()
+        .map(TurnEvent::to_message)
+        .collect::<Vec<_>>();
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[1]["content"], "current request");
+    assert!(!json!(messages).to_string().contains("old request"));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn bounded_replay_excludes_external_provider_cards_and_handles_long_histories() {
     let mut db = fixture();
     db.execute(

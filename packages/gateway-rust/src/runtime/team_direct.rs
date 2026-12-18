@@ -168,23 +168,16 @@ impl Host<'_> {
             }
         }
         let privileged = self.ctx.runtime_mode == RuntimeMode::FullAccess && !scope.supervised;
-        if agent.provider_id != "jait" && (!privileged || scope.allowed.is_some()) {
-            return Err(error(
-                "The selected provider cannot enforce this handoff's permissions.",
-            ));
-        }
-        let grant = (agent.provider_id == "jait").then(|| {
-            ThreadHandoff::relay(
-                privileged,
-                scope.allowed.map(|names| {
-                    let mut items = names.into_iter().collect::<Vec<_>>();
-                    items.sort();
-                    items
-                }),
-                scope.consent_session.as_deref().unwrap_or(&source.id),
-                None,
-            )
-        });
+        let grant = Some(ThreadHandoff::relay(
+            privileged,
+            scope.allowed.map(|names| {
+                let mut items = names.into_iter().collect::<Vec<_>>();
+                items.sort();
+                items
+            }),
+            scope.consent_session.as_deref().unwrap_or(&source.id),
+            None,
+        ));
         let user = UserService::new(self.db)
             .find_by_id(owner)
             .map_err(invalid)?

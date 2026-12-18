@@ -33,12 +33,17 @@ struct Gateway {
 
 impl Gateway {
     fn start(realtime_url: &str) -> Self {
+        Self::start_with_env(realtime_url, &[])
+    }
+
+    fn start_with_env(realtime_url: &str, extra_env: &[(&str, &str)]) -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.jait/artifacts/binary-voice-assistant-ws-tests")
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jait-gateway"));
+        command
             .env_clear()
             .env("HOME", &directory)
             .env("JAIT_RUST_APPLICATION", "1")
@@ -47,7 +52,11 @@ impl Gateway {
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-voice-assistant-secret")
             .env("JAIT_RUST_OPENAI_REALTIME_URL", realtime_url)
-            .env("LANG", "de_AT.UTF-8")
+            .env("LANG", "de_AT.UTF-8");
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -166,7 +175,11 @@ where
         loop {
             match socket.next().await {
                 Some(Ok(Message::Text(text))) => {
-                    return serde_json::from_str(text.as_str()).unwrap();
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if std::env::var_os("WS_TRACE").is_some() {
+                        eprintln!("frame: {frame}");
+                    }
+                    return frame;
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 other => panic!("expected a JSON frame, got {other:?}"),
@@ -507,15 +520,15 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
         json!({"type": "status", "status": "listening"})
     );
 
-    // Tools the Rust host does not offer answer as unknown and the model continues.
+    // Unknown tool names answer as unknown and the model continues.
     send(
         &mut upstream,
-        json!({"type": "response.function_call_arguments.done", "call_id": "call_1", "name": "search_web", "arguments": "{\"query\":\"x\"}"}),
+        json!({"type": "response.function_call_arguments.done", "call_id": "call_1", "name": "no_such_voice_tool", "arguments": "{\"query\":\"x\"}"}),
     )
     .await;
     assert_eq!(
         next_json(&mut client).await,
-        json!({"type": "tool_call", "name": "search_web", "status": "running"})
+        json!({"type": "tool_call", "name": "no_such_voice_tool", "status": "running"})
     );
     assert_eq!(
         next_json(&mut client).await,
@@ -523,11 +536,11 @@ async fn voice_assistant_relays_realtime_frames_with_the_owners_settings() {
     );
     assert_eq!(
         next_json(&mut client).await,
-        json!({"type": "tool_call", "name": "search_web", "status": "completed", "result": "Unknown tool: search_web"})
+        json!({"type": "tool_call", "name": "no_such_voice_tool", "status": "completed", "result": "Unknown tool: no_such_voice_tool"})
     );
     assert_eq!(
         next_json(&mut upstream).await,
-        json!({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": "call_1", "output": "Unknown tool: search_web"}})
+        json!({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": "call_1", "output": "Unknown tool: no_such_voice_tool"}})
     );
     assert_eq!(
         next_json(&mut upstream).await,
@@ -1038,4 +1051,341 @@ async fn voice_assistant_scopes_workspace_context_and_navigation_to_the_calling_
         send(&mut upstream, json!({"type":"response.done"})).await;
         assert_eq!(next_json(&mut client).await, json!({"type":"status","status":"listening"}));
     }
+}
+
+async fn mock_openai(answer: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let read = socket.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..read]);
+                    if let Some(position) = buf.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        break position + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let content_length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + content_length {
+                    let read = socket.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..read]);
+                }
+                let first = head.lines().next().unwrap_or("");
+                let (status, body) = if first.starts_with("GET /v1/models ") {
+                    (
+                        "200 OK",
+                        json!({
+                            "object": "list",
+                            "data": [{
+                                "id": "mock-voice-model",
+                                "object": "model",
+                                "created": 0,
+                                "owned_by": "test"
+                            }]
+                        })
+                        .to_string(),
+                    )
+                } else if first.starts_with("POST /v1/chat/completions ") {
+                    (
+                        "200 OK",
+                        json!({
+                            "id": "chatcmpl-test",
+                            "object": "chat.completion",
+                            "created": 0,
+                            "model": "mock-voice-model",
+                            "choices": [{
+                                "index": 0,
+                                "message": {"role": "assistant", "content": answer},
+                                "finish_reason": "stop"
+                            }],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    ("404 Not Found", json!({"error": "not found"}).to_string())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    base
+}
+
+#[tokio::test]
+async fn ask_agent_about_request_starts_approved_thread_and_streams_mock_answer() {
+    let (realtime_url, _, mut upstreams) = mock_realtime().await;
+    let openai_base = mock_openai("42 from mock").await;
+    let gateway = Gateway::start_with_env(
+        &realtime_url,
+        &[
+            ("OPENAI_API_KEY", "owner-key"),
+            ("OPENAI_BASE_URL", &openai_base),
+        ],
+    );
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    http.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"owner-key"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    send(
+        &mut upstream,
+        json!({
+            "type": "response.function_call_arguments.done",
+            "call_id": "delegate-1",
+            "name": "ask_agent_about_request",
+            "arguments": json!({
+                "question": "Why is the sky blue?",
+                "provider": "jait",
+                "model": "mock-voice-model"
+            })
+            .to_string()
+        }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"tool_call","name":"ask_agent_about_request","status":"running"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"status","status":"thinking"})
+    );
+
+    let mut approved = false;
+    for _ in 0..200 {
+        let listed: Value = http
+            .get(format!("{}/api/consent/pending", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(request) = listed["requests"]
+            .as_array()
+            .and_then(|requests| {
+                requests
+                    .iter()
+                    .find(|request| request["toolName"] == "ask_agent_about_request")
+            })
+            .cloned()
+        {
+            assert_eq!(request["preview"]["providerId"], "jait");
+            assert_eq!(request["preview"]["model"], "mock-voice-model");
+            assert_eq!(request["preview"]["question"], "Why is the sky blue?");
+            let id = request["id"].as_str().unwrap();
+            let decided = http
+                .post(format!("{}/api/consent/{id}/approve", gateway.base))
+                .bearer_auth(&owner)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(decided.status(), 200);
+            approved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(approved, "timed out waiting for delegation consent request");
+
+    let completion = next_json(&mut client).await;
+    assert_eq!(completion["type"], "tool_call");
+    assert_eq!(completion["name"], "ask_agent_about_request");
+    assert_eq!(completion["status"], "completed");
+    assert_eq!(completion["result"], "42 from mock");
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({
+            "type": "conversation.item.create",
+            "item": {
+                "type": "function_call_output",
+                "call_id": "delegate-1",
+                "output": "42 from mock"
+            }
+        })
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.create"})
+    );
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
+}
+
+const DELEGATED_ACP_AGENT: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agent"}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Delegated provider reply"}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn ask_agent_about_request_executes_registered_acp_provider() {
+    let (realtime_url, _, mut upstreams) = mock_realtime().await;
+    let openai_base = mock_openai("42 from mock").await;
+    let providers = json!([{
+        "id": "fake-acp",
+        "name": "Fake ACP",
+        "command": "/bin/sh",
+        "args": ["-c", DELEGATED_ACP_AGENT, "fake-acp"],
+        "providerType": "fake-acp",
+    }])
+    .to_string();
+    let gateway = Gateway::start_with_env(
+        &realtime_url,
+        &[
+            ("OPENAI_API_KEY", "owner-key"),
+            ("OPENAI_BASE_URL", &openai_base),
+            ("JAIT_ACP_PROVIDERS", &providers),
+        ],
+    );
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let owner = register(&http, &gateway.base, "owner", None).await;
+    http.patch(format!("{}/api/auth/settings", gateway.base))
+        .bearer_auth(&owner)
+        .json(&json!({"api_keys":{"OPENAI_API_KEY":"owner-key"}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (mut client, mut upstream, _) = open_session(&gateway.base, &owner, &mut upstreams).await;
+    send(
+        &mut upstream,
+        json!({
+            "type": "response.function_call_arguments.done",
+            "call_id": "delegate-acp-1",
+            "name": "ask_agent_about_request",
+            "arguments": json!({
+                "question": "Why is the sky blue?",
+                "provider": "fake-acp"
+            })
+            .to_string()
+        }),
+    )
+    .await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"tool_call","name":"ask_agent_about_request","status":"running"})
+    );
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type":"status","status":"thinking"})
+    );
+
+    let mut approved = false;
+    for _ in 0..200 {
+        let listed: Value = http
+            .get(format!("{}/api/consent/pending", gateway.base))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(request) = listed["requests"]
+            .as_array()
+            .and_then(|requests| {
+                requests
+                    .iter()
+                    .find(|request| request["toolName"] == "ask_agent_about_request")
+            })
+            .cloned()
+        {
+            assert_eq!(request["preview"]["providerId"], "fake-acp");
+            assert_eq!(request["preview"]["question"], "Why is the sky blue?");
+            let id = request["id"].as_str().unwrap();
+            let decided = http
+                .post(format!("{}/api/consent/{id}/approve", gateway.base))
+                .bearer_auth(&owner)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(decided.status(), 200);
+            approved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        approved,
+        "timed out waiting for provider delegation consent"
+    );
+
+    let completion = next_json(&mut client).await;
+    assert_eq!(completion["type"], "tool_call");
+    assert_eq!(completion["name"], "ask_agent_about_request");
+    assert_eq!(completion["status"], "completed");
+    assert_eq!(completion["result"], "Delegated provider reply");
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({
+            "type": "conversation.item.create",
+            "item": {
+                "type": "function_call_output",
+                "call_id": "delegate-acp-1",
+                "output": "Delegated provider reply"
+            }
+        })
+    );
+    assert_eq!(
+        next_json(&mut upstream).await,
+        json!({"type": "response.create"})
+    );
+    send(&mut upstream, json!({"type": "response.done"})).await;
+    assert_eq!(
+        next_json(&mut client).await,
+        json!({"type": "status", "status": "listening"})
+    );
 }

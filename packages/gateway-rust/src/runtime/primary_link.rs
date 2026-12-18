@@ -47,9 +47,61 @@ const IDLE_BEFORE_PING: Duration = Duration::from_secs(30);
 const MAX_INBOUND_BYTES: usize = 64 * 1024;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// Detect provider CLIs available on this node so the primary gateway can host
+/// remote provider sessions here. `JAIT_NODE_PROVIDERS` can override the probe.
+fn detect_node_providers() -> Vec<String> {
+    if let Ok(raw) = std::env::var("JAIT_NODE_PROVIDERS") {
+        return raw
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("codex", "codex"),
+        ("claude-code", "claude"),
+        ("gemini", "gemini"),
+        ("opencode", "opencode"),
+        ("pi", "pi"),
+    ];
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let directories: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    CANDIDATES
+        .iter()
+        .filter(|(_, command)| executable_on_path(&directories, command))
+        .map(|(provider, _)| (*provider).to_owned())
+        .collect()
+}
+
+fn executable_on_path(directories: &[PathBuf], command: &str) -> bool {
+    directories.iter().any(|directory| {
+        if directory.join(command).is_file() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            for extension in ["exe", "cmd", "bat"] {
+                if directory
+                    .join(format!("{command}.{extension}"))
+                    .is_file()
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
 pub struct PrimaryLink {
     endpoint: Url,
     pairing_path: PathBuf,
+    state_dir: PathBuf,
+    update_port: Option<u16>,
+    update_in_progress: std::sync::atomic::AtomicBool,
     configured_token: String,
     id: String,
     hello: Value,
@@ -82,14 +134,20 @@ impl PrimaryLink {
         })?;
         let name = node_name(Some(&config.node_name), &environment.hostname);
         let platform = detect_platform(&environment.platform);
-        let mut hello = hello_payload(&id, &name, platform, &[]);
+        let update_port = Some(config.port);
+        let gateway_update = crate::services::primary_link::gateway_update_capable(update_port);
+        let providers = detect_node_providers();
+        let mut hello = hello_payload(&id, &name, platform, &providers, true, gateway_update);
         hello["capabilities"]["surfaces"] = json!(["filesystem"]);
         hello["capabilities"]["tools"] = json!([]);
-        let mut registration = register_node_payload(&id, &name, platform, &[]);
+        let mut registration = register_node_payload(&id, &name, platform, &providers, true);
         registration["confirmRegistration"] = json!(true);
         Ok(Some(Self {
             endpoint,
             pairing_path: credential_path(&state, &config.primary_gateway),
+            state_dir: state,
+            update_port,
+            update_in_progress: std::sync::atomic::AtomicBool::new(false),
             configured_token: config.primary_token,
             id,
             hello: json!({"type":"node.hello","payload":hello}),
@@ -241,6 +299,8 @@ impl PrimaryLink {
         let mut commands = commands::Commands::new();
         let mut deadline = tokio::time::Instant::now() + IDLE_BEFORE_PING;
         let mut waiting = false;
+        let paired_provider = std::sync::Arc::new(crate::runtime::paired_provider::PairedProviderHost::new());
+        let (provider_out, mut provider_frames) = tokio::sync::mpsc::unbounded_channel::<Value>();
         loop {
             let frame = tokio::time::timeout_at(deadline, socket.next());
             #[cfg(unix)]
@@ -262,12 +322,31 @@ impl PrimaryLink {
                             && send(socket, &message).await.is_err() { break; }
                         continue;
                     }
+                    outbound = provider_frames.recv() => {
+                        let Some(message) = outbound else { break };
+                        if send(socket, &message).await.is_err() { break; }
+                        continue;
+                    }
                 }
             } else {
-                frame.await
+                tokio::select! {
+                    incoming = frame => incoming,
+                    outbound = provider_frames.recv() => {
+                        let Some(message) = outbound else { break };
+                        if send(socket, &message).await.is_err() { break; }
+                        continue;
+                    }
+                }
             };
             #[cfg(not(unix))]
-            let frame = frame.await;
+            let frame = tokio::select! {
+                incoming = frame => incoming,
+                outbound = provider_frames.recv() => {
+                    let Some(message) = outbound else { break };
+                    if send(socket, &message).await.is_err() { break; }
+                    continue;
+                }
+            };
             let frame = match frame {
                 Ok(Some(Ok(frame))) => frame,
                 Err(_) if !waiting => {
@@ -293,7 +372,12 @@ impl PrimaryLink {
                     if text.len() > MAX_INBOUND_BYTES
                         && !matches!(
                             message["type"].as_str(),
-                            Some("terminal.op-request" | "tool.op-request" | "fs.op-request")
+                            Some(
+                                "terminal.op-request"
+                                    | "tool.op-request"
+                                    | "fs.op-request"
+                                    | "provider.op-request"
+                            )
                         )
                     {
                         break;
@@ -325,6 +409,19 @@ impl PrimaryLink {
                         continue;
                     }
                     let reply = match parse_inbound(&message) {
+                        Inbound::ProviderOpRequest {
+                            request_id,
+                            op,
+                            params,
+                        } => {
+                            paired_provider.dispatch(
+                                request_id,
+                                op,
+                                params,
+                                provider_out.clone(),
+                            );
+                            None
+                        }
                         #[cfg(unix)]
                         Inbound::TerminalOpRequest {
                             request_id,
@@ -505,9 +602,79 @@ impl PrimaryLink {
                     Err(error) => error_response(ResponseKind::FsOp, request_id, error),
                 })
             }
+            Inbound::NodeUpdateRequest {
+                request_id: Some(request_id),
+                version,
+            } => self.node_update(request_id, version).await,
             _ => None,
         }
     }
+
+    async fn node_update(&self, request_id: Value, version: Option<Value>) -> Option<Value> {
+        use std::sync::atomic::Ordering;
+        let allow_remote_update = std::env::var("JAIT_ALLOW_REMOTE_UPDATE").as_deref() == Ok("1");
+        let has_invocation_id = std::env::var("INVOCATION_ID")
+            .map(|value| !value.is_empty())
+            .unwrap_or(false);
+        let version = match node_update_preflight(
+            allow_remote_update,
+            self.update_port,
+            has_invocation_id,
+            version.as_ref(),
+            &self.update_in_progress,
+        ) {
+            Ok(version) => version,
+            Err(error) => {
+                return Some(error_response(
+                    ResponseKind::NodeUpdate,
+                    Some(request_id),
+                    error,
+                ));
+            }
+        };
+        let result = async {
+            let latest = crate::routes::update::latest_release_version().await?;
+            crate::routes::update::validate_remote_update_version(
+                env!("CARGO_PKG_VERSION"),
+                &version,
+                &latest,
+            )
+            .map_err(str::to_owned)?;
+            crate::routes::update::apply_node_update_version(&version, &self.state_dir).await
+        }
+        .await;
+        self.update_in_progress.store(false, Ordering::SeqCst);
+        Some(match result {
+            Ok(new_version) => result_response(
+                ResponseKind::NodeUpdate,
+                Some(request_id),
+                json!({"ok": true, "newVersion": new_version}),
+            ),
+            Err(error) => error_response(ResponseKind::NodeUpdate, Some(request_id), &error),
+        })
+    }}
+
+/// Gate a primary-link remote update before any release lookup or apply work.
+/// The in-flight flag is taken only after capability, invocation and version
+/// checks, so rejected requests can never wedge a later valid update.
+fn node_update_preflight(
+    allow_remote_update: bool,
+    update_port: Option<u16>,
+    has_invocation_id: bool,
+    version: Option<&Value>,
+    update_in_progress: &std::sync::atomic::AtomicBool,
+) -> Result<String, &'static str> {
+    use std::sync::atomic::Ordering;
+    let version = crate::services::primary_link::node_update_request_version(
+        allow_remote_update,
+        update_port,
+        has_invocation_id,
+        version,
+    )?;
+    if update_in_progress.swap(true, Ordering::SeqCst) {
+        return Err("An update is already in progress");
+    }
+    Ok(version)
 }
 
 async fn registration_message(socket: &mut Socket) -> Result<Value, ()> {
@@ -602,4 +769,113 @@ fn write_private(path: &Path, contents: &str) -> io::Result<()> {
         let _ = fs::remove_file(pending);
     }
     result
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn detects_executables_only_in_supplied_directories() {
+        let root = std::env::temp_dir().join(format!("jait-node-provider-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = if cfg!(windows) { "codex.exe" } else { "codex" };
+        std::fs::write(root.join(executable), b"stub").unwrap();
+
+        assert!(executable_on_path(std::slice::from_ref(&root), "codex"));
+        assert!(!executable_on_path(std::slice::from_ref(&root), "claude"));
+        assert!(!executable_on_path(&[], "codex"));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn preflight(
+        allow_remote_update: bool,
+        update_port: Option<u16>,
+        has_invocation_id: bool,
+        version: Option<&Value>,
+        update_in_progress: &AtomicBool,
+    ) -> Result<String, &'static str> {
+        node_update_preflight(
+            allow_remote_update,
+            update_port,
+            has_invocation_id,
+            version,
+            update_in_progress,
+        )
+    }
+
+    #[test]
+    fn refuses_updates_without_the_env_opt_in_before_taking_the_lock() {
+        let lock = AtomicBool::new(false);
+        let version = json!("1.2.4");
+        assert_eq!(
+            preflight(false, Some(4310), true, Some(&version), &lock),
+            Err("Remote updates are not enabled on this node")
+        );
+        assert!(!lock.load(Ordering::SeqCst));
+        assert_eq!(
+            preflight(false, None, false, Some(&json!("bad")), &lock),
+            Err("Remote updates are not enabled on this node")
+        );
+        assert!(!lock.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn refuses_non_systemd_links_with_the_web_update_message() {
+        let lock = AtomicBool::new(false);
+        let version = json!("1.2.4");
+        for (port, invocation) in [(None, true), (Some(0), true), (Some(4310), false)] {
+            assert_eq!(
+                preflight(true, port, invocation, Some(&version), &lock),
+                Err("Web updates require a systemd-managed gateway with an HTTP health endpoint"),
+                "{port:?} {invocation}"
+            );
+            assert!(!lock.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn refuses_invalid_or_missing_versions_before_taking_the_update_lock() {
+        let lock = AtomicBool::new(false);
+        for version in [
+            None,
+            Some(json!(null)),
+            Some(json!(42)),
+            Some(json!("")),
+            Some(json!("v1.2.3")),
+            Some(json!("1.2.3 ")),
+            Some(json!(" 1.2.4")),
+            Some(json!("1.2")),
+        ] {
+            assert_eq!(
+                preflight(true, Some(4310), true, version.as_ref(), &lock),
+                Err("Invalid version"),
+                "{version:?}"
+            );
+            assert!(!lock.load(Ordering::SeqCst), "{version:?}");
+        }
+    }
+
+    #[test]
+    fn valid_update_takes_lock_and_a_second_update_is_refused() {
+        let lock = AtomicBool::new(false);
+        let version = json!("1.2.4");
+        assert_eq!(
+            preflight(true, Some(4310), true, Some(&version), &lock),
+            Ok("1.2.4".to_owned())
+        );
+        assert!(lock.load(Ordering::SeqCst));
+        assert_eq!(
+            preflight(true, Some(4310), true, Some(&version), &lock),
+            Err("An update is already in progress")
+        );
+        assert!(lock.load(Ordering::SeqCst));
+    }
 }

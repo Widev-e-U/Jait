@@ -343,6 +343,61 @@ describe("chat loop automatic continuation", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("resumes a saved quota failure before the first Continue turn without a model tool call", async () => {
+    const goal = loops.goal(sessionId, "Finish the saved migration", ["Regression passes"]);
+    loops.finishTurn(sessionId, "Rate limited by the model provider. Please wait a moment and try again.\nOpenCode Go usage limit reached (weekly)");
+    state.set(sessionId, { "chat.cliModels": { jait: "replacement-model" } });
+    const statuses: string[] = [];
+    onTurn = () => {
+      const current = loops.get(sessionId)!;
+      statuses.push(current.status);
+      if (current.status !== "running") return;
+      if (calls.length === 1) {
+        loops.check(sessionId, { revision: current.revision, outcome: "continue", summary: "Recovered", nextMessage: "Run the remaining regression" });
+      } else {
+        sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
+      }
+    };
+    await app.inject({ method: "POST", url: "/api/chat", headers, payload: {
+      sessionId, content: "Continue from where you left off.", provider: "jait", model: "replacement-model",
+    } });
+    expect(statuses[0]).toBe("running");
+    expect(JSON.stringify(calls[0])).toContain("chat goal loop is active");
+    expect(JSON.stringify(calls[0])).toContain("Finish the saved migration");
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ id: goal.id, status: "waiting", iteration: 3 }), { timeout: 10000 });
+    expect(statuses).toEqual(["running", "running"]);
+    expect(JSON.stringify(calls[1])).toContain("Run the remaining regression");
+    expect(calls.map(call => call.model)).toEqual(["replacement-model", "replacement-model"]);
+  });
+
+  it("resumes on typed Continue after a provider failure and stops again if it still fails", async () => {
+    responseStatus = 400;
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("error"), { timeout: 10000 });
+    await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Continue" } });
+    expect(JSON.stringify(calls[1])).toContain("chat goal loop is active");
+    expect(loops.get(sessionId)).toMatchObject({ status: "error", iteration: 2 });
+  });
+
+  it("leaves an unrelated message, a non-provider failure and explicit controls alone", async () => {
+    loops.goal(sessionId, "Fix", ["Pass"]);
+    const send = async (content: string) => {
+      const before = loops.get(sessionId);
+      const response = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content } });
+      expect(response.statusCode).toBe(200);
+      expect(loops.get(sessionId)).toEqual(before);
+    };
+    loops.finishTurn(sessionId, "Loop continuation failed. Review the chat before resuming.");
+    await send("Continue");
+    loops.control(sessionId, "resume");
+    loops.finishTurn(sessionId, "Rate limited by the model provider. Please wait a moment and try again.");
+    await send("Continue explaining the error");
+    loops.control(sessionId, "pause");
+    await send("Continue");
+    loops.control(sessionId, "stop");
+    await send("Continue");
+  });
+
   it("exposes a stopped goal on a manual retry and continues automatically after resume", async () => {
     responseStatus = 400;
     loops.goal(sessionId, "Finish the saved migration", ["Regression passes"]);

@@ -1432,6 +1432,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transcribe_audio_sends_gpt_multipart_request() {
+        let fix = fixture();
+        let token = fix.token.clone();
+        let mut cfg = config(None);
+        cfg.openai_api_key = Some("fixture-key".into());
+        cfg.openai_base_url = Some("http://127.0.0.1:9999/v1/".into());
+        let http = FakeHttp::answering("from gpt");
+        let routes = wired(
+            fix,
+            cfg,
+            settings_with(Some("gpt"), &[("STT_PROMPT", "  Jait  ")]),
+            http.clone(),
+        );
+        let (status, body) = read(
+            routes
+                .post_transcribe_audio(
+                    authed_headers(&token),
+                    json_body(json!({ "audioBase64": "aGk=" })),
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "text": "from gpt" }));
+        let seen = http.seen.lock().unwrap();
+        let req = seen.last().expect("provider request recorded");
+        assert_eq!(req.url, "http://127.0.0.1:9999/v1/audio/transcriptions");
+        assert!(req.multipart);
+        assert_eq!(req.file_field, "file");
+        assert_eq!(req.audio, b"hi");
+        assert!(
+            req.headers
+                .contains(&("Authorization".into(), "Bearer fixture-key".into()))
+        );
+        assert!(
+            req.fields
+                .contains(&("model".into(), DEFAULT_OPENAI_TRANSCRIBE_MODEL.into()))
+        );
+        assert!(req.fields.contains(&("prompt".into(), "Jait".into())));
+    }
+
+    #[tokio::test]
+    async fn transcribe_audio_sends_elevenlabs_multipart_request() {
+        let fix = fixture();
+        let token = fix.token.clone();
+        let mut cfg = config(None);
+        cfg.elevenlabs_api_key = Some("el-key".into());
+        cfg.elevenlabs_stt_url = Some("http://127.0.0.1:9998/v1/speech-to-text/".into());
+        cfg.elevenlabs_stt_model = Some("scribe_v2".into());
+        cfg.elevenlabs_language_code = Some("de".into());
+        let http = FakeHttp::answering("from elevenlabs");
+        let routes = wired(
+            fix,
+            cfg,
+            settings_with(Some("elevenlabs"), &[("STT_PROMPT", "ignored")]),
+            http.clone(),
+        );
+        let (status, body) = read(
+            routes
+                .post_transcribe_audio(
+                    authed_headers(&token),
+                    json_body(json!({ "audioBase64": "aGk=" })),
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "text": "from elevenlabs" }));
+        let seen = http.seen.lock().unwrap();
+        let req = seen.last().expect("provider request recorded");
+        assert_eq!(req.url, "http://127.0.0.1:9998/v1/speech-to-text");
+        assert!(req.multipart);
+        assert_eq!(req.file_field, "file");
+        assert_eq!(req.audio, b"hi");
+        assert!(
+            req.headers
+                .contains(&("xi-api-key".into(), "el-key".into()))
+        );
+        assert!(
+            req.fields
+                .contains(&("model_id".into(), "scribe_v2".into()))
+        );
+        assert!(req.fields.contains(&("language_code".into(), "de".into())));
+        assert!(!req.fields.iter().any(|(name, _)| name == "prompt"));
+    }
+
+    #[tokio::test]
+    async fn transcribe_audio_sends_whisper_prompt_multipart_request() {
+        let fix = fixture();
+        let token = fix.token.clone();
+        let mut cfg = config(None);
+        cfg.whisper_url = Some("http://127.0.0.1:9997/".into());
+        let http = FakeHttp::answering("from whisper");
+        let routes = wired(
+            fix,
+            cfg,
+            settings_with(Some("whisper"), &[("STT_PROMPT", "  Jait  ")]),
+            http.clone(),
+        );
+        let (status, body) = read(
+            routes
+                .post_transcribe_audio(
+                    authed_headers(&token),
+                    json_body(json!({ "audioBase64": "aGk=" })),
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "text": "from whisper" }));
+        let seen = http.seen.lock().unwrap();
+        let req = seen.last().expect("provider request recorded");
+        assert_eq!(req.url, "http://127.0.0.1:9997/transcribe");
+        assert!(req.multipart);
+        assert_eq!(req.file_field, "audio");
+        assert_eq!(req.audio, b"hi");
+        assert_eq!(req.fields, vec![("prompt".into(), "Jait".into())]);
+        assert!(
+            req.headers
+                .iter()
+                .all(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
+        );
+    }
+
+    #[tokio::test]
     async fn gpt_transcription_model_prefers_saved_settings_then_environment() {
         let fix = fixture();
         let mut cfg = config(None);

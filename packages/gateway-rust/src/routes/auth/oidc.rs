@@ -10,6 +10,8 @@ pub struct OidcSettings {
     pub client_secret: String,
     pub label: Option<String>,
     pub endpoint_hosts: Vec<String>,
+    pub allowed_group: Option<String>,
+    pub auto_provision: bool,
 }
 
 impl OidcSettings {
@@ -24,6 +26,8 @@ impl OidcSettings {
             client_id: read("JAIT_OIDC_CLIENT_ID")?,
             client_secret: read("JAIT_OIDC_CLIENT_SECRET")?,
             label: read("JAIT_OIDC_LABEL"),
+            allowed_group: read("JAIT_OIDC_ALLOWED_GROUP"),
+            auto_provision: read("JAIT_OIDC_AUTO_PROVISION").as_deref() == Some("true"),
             endpoint_hosts: read("JAIT_OIDC_ENDPOINT_HOSTS")
                 .unwrap_or_default()
                 .split(',')
@@ -50,6 +54,9 @@ impl OidcSettings {
         }
         if self.client_id.is_empty() || self.client_secret.is_empty() {
             return Err("OIDC requires a client ID and secret");
+        }
+        if self.auto_provision && self.allowed_group.is_none() {
+            return Err("JAIT_OIDC_AUTO_PROVISION requires JAIT_OIDC_ALLOWED_GROUP");
         }
         Ok(())
     }
@@ -315,8 +322,8 @@ async fn finish_callback(
         return callback_redirect(failure);
     }
     let redirect = format!("{origin}{CALLBACK_PATH}");
-    let Ok(subject) = provider
-        .verified_subject(
+    let Ok(identity) = provider
+        .verified_identity(
             query,
             &redirect,
             &attempt.state,
@@ -332,7 +339,7 @@ async fn finish_callback(
             .with_database(move |db| {
                 Ok(UserService::new(db).link_oidc_user(
                     &provider.settings.issuer,
-                    &subject,
+                    &identity.subject,
                     &link.user_id,
                     &link.verified_hash,
                 )?)
@@ -346,7 +353,17 @@ async fn finish_callback(
     }
     let user = match state
         .with_database(move |db| {
-            Ok(UserService::new(db).find_oidc_user(&provider.settings.issuer, &subject)?)
+            let users = UserService::new(db);
+            let issuer = &provider.settings.issuer;
+            if provider.settings.auto_provision && provider.settings.allowed_group.is_some() {
+                users.provision_oidc_user(
+                    issuer,
+                    &identity.subject,
+                    identity.preferred_username.as_deref(),
+                )
+            } else {
+                Ok(users.find_oidc_user(issuer, &identity.subject)?)
+            }
         })
         .await
     {

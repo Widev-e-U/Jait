@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildCatalogueGraph, getCatalogueBranch, getCataloguePath, type CatalogueSkill, type CatalogueTool } from './catalogue-graph'
+import { buildCatalogueGraph, getCatalogueBranch, getCataloguePath, layoutCatalogueBranch, type CatalogueSkill, type CatalogueTool } from './catalogue-graph'
 
 const tools: CatalogueTool[] = [
   { name: 'agent.profiles', description: 'Manage saved people and teams', page: 'agents' },
@@ -8,6 +8,22 @@ const tools: CatalogueTool[] = [
   { name: 'custom.new.tool', description: 'A newly registered capability', page: 'agents' },
 ]
 describe('live catalogue graph', () => {
+  it('matches separate server and tool words without returning unrelated siblings', () => {
+    const external = ['list_stacks', 'list_servers'].map(name => ({
+      name: `mcp.komodo.${name}`, category: 'external', source: 'mcp', description: 'List resources',
+    }))
+    const graph = buildCatalogueGraph(external, 'all', 'Stacks KOMODO')
+    expect(graph.nodes.filter(node => node.match).map(node => node.label)).toEqual(['mcp.komodo.list_stacks'])
+    expect(getCataloguePath(graph, 'tool:mcp.komodo.list_stacks').map(node => node.label))
+      .toEqual(['Jait', 'Settings', 'komodo', 'mcp.komodo.list_stacks'])
+  })
+  it('wraps a large inventory and gives each feature its own position', () => {
+    const inventory = Array.from({ length: 100 }, (_, i) => ({ name: `example.${i}`, description: '', page: 'agents' as const }))
+    const { nodes } = buildCatalogueGraph(inventory, 'agents')
+    layoutCatalogueBranch(nodes)
+    expect(new Set(nodes.map(node => `${node.fx},${node.fy}`)).size).toBe(nodes.length)
+    expect(Math.max(...nodes.map(node => Math.abs(node.fy!)))).toBeLessThan(900)
+  })
   it('groups plugin and MCP tools by integration, searches their names, and removes disconnected tools', () => {
     const external: CatalogueTool[] = [
       { name: 'rea.inspect', description: 'Inspect binaries', category: 'external', source: 'plugin:rea', sourceMetadata: { kind: 'plugin', pluginId: 'rea', pluginDisplayName: 'Reverse Engineer Anything' } },

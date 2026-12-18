@@ -683,6 +683,7 @@ impl PlanWorker {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: cancelled.clone(),
             on_output: None,
+            on_nested_event: None,
         };
         executor
             .execute(

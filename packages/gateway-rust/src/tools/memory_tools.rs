@@ -18,12 +18,15 @@ pub struct MemoryToolResult {
     pub message: Utf16Text,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+    #[serde(rename = "changeFields", skip_serializing_if = "Option::is_none")]
+    pub change_fields: Option<Value>,
 }
 fn output(ok: bool, message: impl Into<String>, data: Option<Value>) -> MemoryToolResult {
     MemoryToolResult {
         ok: json!(ok),
         message: Utf16Text::from(message.into()),
         data,
+        change_fields: None,
     }
 }
 fn fields(input: &Value, names: &[&str]) -> Value {
@@ -123,7 +126,11 @@ impl MemoryTool {
                     ));
                 }
                 let mut args = fields(input, &["scope", "content"]);
-                args["source"] = json!({"type": "agent", "id": source_id, "surface": "chat"});
+                let mut source = json!({"type": "agent", "surface": "chat"});
+                if !source_id.is_empty() {
+                    source["id"] = json!(source_id);
+                }
+                args["source"] = source;
                 if truthy(&input["ttlSeconds"]) {
                     let ttl = input["ttlSeconds"].as_f64().unwrap_or(f64::NAN);
                     let ms = (self.clock)() as f64 + ttl * 1000.0;
@@ -192,6 +199,7 @@ impl MemoryTool {
                         None,
                     ),
                     data: Some(json!({"memories":memories,"reminders":reminders})),
+                    change_fields: None,
                 })
             }
             "forget" => {
@@ -305,6 +313,7 @@ impl MemoryTool {
                         None,
                     ),
                     data: Some(json!({"memories":rows})),
+                    change_fields: None,
                 })
             }
             "update" => {

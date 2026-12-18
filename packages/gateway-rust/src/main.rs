@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod desktop_host;
 
 /// Concurrent websocket upgrades the hub serves before refusing new ones.
@@ -243,11 +243,126 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("{report}");
         return Ok(());
     }
+    if command.as_deref().is_some_and(|arg| arg == "__jait-activate-update") {
+        // Detached update controller launched by the web/remote updater via a
+        // transient systemd unit (see routes/update.rs). Give the HTTP
+        // response time to reach the client before stopping the gateway.
+        let plan_path = args
+            .next()
+            .ok_or("__jait-activate-update requires a plan path")?;
+        let unit = args
+            .next()
+            .ok_or("__jait-activate-update requires a unit name")?
+            .to_string_lossy()
+            .into_owned();
+        let port: u16 = args
+            .next()
+            .and_then(|value| value.to_string_lossy().parse().ok())
+            .ok_or("__jait-activate-update requires a valid port")?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let plan: jait_gateway::update::safe_update::UpdatePlan = serde_json::from_slice(
+            &std::fs::read(std::path::Path::new(&plan_path))?,
+        )?;
+        let systemctl = std::env::var("JAIT_UPDATE_SYSTEMCTL_BIN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "systemctl".to_owned());
+        jait_gateway::update::safe_update::activate_update_systemd(
+            &plan, &unit, port, &systemctl,
+        )?;
+        println!(
+            "Updated Jait to {}. Previous version retained in {}",
+            plan.new_version,
+            plan.backup.display()
+        );
+        return Ok(());
+    }
     if command.is_some_and(|arg| arg == "--desktop-host") {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         return desktop_host::run(args, shutdown).await;
-        #[cfg(not(target_os = "linux"))]
-        return Err("The native desktop gateway host currently requires Linux".into());
+        #[cfg(not(any(target_os = "linux", windows)))]
+        return Err("The native desktop gateway host currently requires Linux or Windows".into());
+    }
+    // Native gateway CLI host. Existing node/history/desktop paths above keep
+    // precedence; `Serve` continues into the normal server below.
+    let cli_args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut host_env = jait_gateway::cli_host::HostEnv::from_process();
+    let cli_runtime = jait_gateway::cli_host::NativeRuntime::new();
+    let cli_outcome = {
+        let mut stdout = std::io::stdout().lock();
+        let mut stderr = std::io::stderr().lock();
+        jait_gateway::cli_host::run_cli(
+            &cli_args,
+            &mut host_env,
+            &cli_runtime,
+            &mut stdout,
+            &mut stderr,
+        )
+    };
+    match cli_outcome {
+        jait_gateway::cli_host::CliOutcome::Exit(code) => {
+            if code == 0 {
+                return Ok(());
+            }
+            std::process::exit(code);
+        }
+        jait_gateway::cli_host::CliOutcome::Serve(serve) => {
+            // Loaded .env values and CLI overrides become the server's
+            // environment. This runs before config loading on the main task.
+            for (key, value) in host_env.env_vars() {
+                if std::env::var(key).ok().as_deref() != Some(value) {
+                    // SAFETY: startup hook runs before the async gateway starts
+                    // any workers that read or mutate the environment.
+                    unsafe { std::env::set_var(key, value) };
+                }
+            }
+            // SAFETY: as above; these are the resolved CLI/listener values.
+            unsafe {
+                std::env::set_var("PORT", &serve.port);
+                std::env::set_var("HOST", &serve.host);
+            }
+        }
+        jait_gateway::cli_host::CliOutcome::Doctor(request) => {
+            use std::io::Write as _;
+            print!("{}", jait_gateway::cli_host::banner());
+            if let Some(path) = &request.env_file {
+                println!("  Config loaded from {}", path.display());
+            }
+            println!();
+            let port = request
+                .flags
+                .port
+                .as_deref()
+                .filter(|port| !port.is_empty());
+            let env_flag = request
+                .env_file
+                .as_ref()
+                .and_then(|path| path.to_str());
+            match jait_gateway::cli_doctor::run_native_doctor(&host_env, env_flag, port).await {
+                Ok(result) => {
+                    print!("{}", result.render());
+                    let _ = std::io::stdout().flush();
+                    if result.exit_code() != 0 {
+                        std::process::exit(result.exit_code());
+                    }
+                    return Ok(());
+                }
+                Err(issue) => {
+                    eprintln!("  Doctor diagnostics failed: {}", issue.code);
+                    std::process::exit(1);
+                }
+            }
+        }
+        jait_gateway::cli_host::CliOutcome::Update(_) => {
+            return Err(
+                "native update requires a trusted sandbox supervisor, which is unavailable in this host; refusing an unsafe update fallback"
+                    .into(),
+            );
+        }
     }
     let config = jait_gateway::app_config::load();
     let node_only = config.node_only;

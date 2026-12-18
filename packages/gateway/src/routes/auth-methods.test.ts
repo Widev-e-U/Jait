@@ -13,7 +13,10 @@ const issuer = "https://identity.example.test";
 const password = "fixture-account-password";
 const postHeaders = { origin };
 
-async function openFixture(provider: { issuer: string; label?: string } = { issuer, label: "Work SSO" }) {
+type FixtureProvider = Pick<NonNullable<ReturnType<typeof loadConfig>["authOidc"]>,
+  "issuer" | "label" | "allowedGroup" | "autoProvision">;
+
+async function openFixture(provider: FixtureProvider = { issuer, label: "Work SSO" }) {
   const { db, sqlite } = await openDatabase(":memory:");
   migrateDatabase(sqlite);
   const users = new UserService(db);
@@ -152,6 +155,41 @@ describe("gateway sign-in methods", () => {
     expect((await provider.callback(fixture, await startOidc(fixture))).headers.location).toBe("/?sign-in=unlinked");
   });
 
+  it("provisions only signed-in group members and never adopts an existing account by name", async () => {
+    await fixture.close();
+    fixture = await openFixture({ issuer, allowedGroup: "jait-members", autoProvision: true });
+    const { app, owner, users } = fixture;
+    const provider = await useIdentityProvider({ basicOnly: true });
+    const initialCount = users.countUsers();
+
+    for (const groups of [undefined, "jait-members", ["another-group"]]) {
+      const denied = await provider.callback(fixture, await startOidc(fixture), undefined, { groups });
+      expect(denied.headers.location).toBe("/?sign-in=failed");
+    }
+    expect(users.countUsers()).toBe(initialCount);
+
+    const attempt = await startOidc(fixture);
+    expect(attempt.url.searchParams.get("scope")).toBe("openid profile");
+    const membership = { groups: ["jait-members"], preferredUsername: owner.username };
+    const accepted = await provider.callback(fixture, attempt, undefined, membership);
+    expect(provider.requests.at(-1)).toEqual({ hadBasic: true, hadSecretInBody: false });
+    expect(accepted.headers.location).toBe("/");
+    const member = users.findOidcUser(issuer, "provider-subject-987")!;
+    expect(member.username).toMatch(/^workstation-owner-[a-f0-9]{12}$/);
+    expect(users.isOwner(member.id)).toBe(false);
+    expect(users.isOwner(owner.id)).toBe(true);
+    expect(users.verifyCredentials(member.username, password)).toBeNull();
+
+    const again = await provider.callback(fixture, await startOidc(fixture), undefined, membership);
+    expect(again.headers.location).toBe("/");
+    const token = again.cookies.find(entry => entry.name === "jait_token")!;
+    const session = await app.inject({ url: "/api/auth/me", cookies: { jait_token: token.value } });
+    expect(session.json().id).toBe(member.id);
+    expect(users.countUsers()).toBe(initialCount + 1);
+    const removed = await provider.callback(fixture, await startOidc(fixture));
+    expect(removed.headers.location).toBe("/?sign-in=failed");
+  });
+
   it("rejects unexpected OIDC state, nonce, signing key and replayed callbacks", async () => {
     const { owner, login } = fixture;
     const provider = await useIdentityProvider();
@@ -185,21 +223,27 @@ async function startOidc({ app }: Fixture, session?: string) {
   return { url, cookie: res.cookies[0]! };
 }
 
-async function useIdentityProvider({ tokenEndpoint = `${issuer}/token` } = {}) {
+async function useIdentityProvider({ tokenEndpoint = `${issuer}/token`, basicOnly = false } = {}) {
   const keys = await generateKeyPair("RS256", { extractable: true });
   const untrusted = await generateKeyPair("RS256");
   const jwk = { ...await exportJWK(keys.publicKey), kid: "id-signing", alg: "RS256", use: "sig" };
   let tokenResponse: { challenge: string; token: string } | undefined;
+  const requests: { hadBasic: boolean; hadSecretInBody: boolean }[] = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     switch (String(input)) {
       case `${issuer}/.well-known/openid-configuration`:
         return Response.json({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: tokenEndpoint,
           jwks_uri: `${issuer}/jwks`, response_types_supported: ["code"], id_token_signing_alg_values_supported: ["RS256"],
+          ...(basicOnly ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] } : {}),
         });
       case `${issuer}/jwks`:
         return Response.json({ keys: [jwk] });
       case `${issuer}/token`: {
         const body = new URLSearchParams(String(init?.body));
+        requests.push({
+          hadBasic: new Headers(init?.headers).get("authorization") === `Basic ${Buffer.from("jait%2Dtest:fixture%2Donly").toString("base64")}`,
+          hadSecretInBody: body.has("client_secret"),
+        });
         const challenge = createHash("sha256").update(body.get("code_verifier") ?? "").digest("base64url");
         if (body.get("code") !== "confirmed" || challenge !== tokenResponse?.challenge) {
           return Response.json({ error: "invalid_grant" }, { status: 400 });
@@ -211,13 +255,15 @@ async function useIdentityProvider({ tokenEndpoint = `${issuer}/token` } = {}) {
     }
   });
   return {
+    requests,
     async callback({ app, owner }: Fixture, attempt: Awaited<ReturnType<typeof startOidc>>, session?: string,
-      overrides: { state?: string; nonce?: string; untrustedKey?: boolean } = {},
+      overrides: { state?: string; nonce?: string; untrustedKey?: boolean; groups?: unknown; preferredUsername?: string } = {},
     ) {
       const params = attempt.url.searchParams;
       tokenResponse = {
         challenge: params.get("code_challenge")!,
-        token: await new SignJWT({ nonce: overrides.nonce ?? params.get("nonce"), email: `${owner.username}@example.test` })
+        token: await new SignJWT({ nonce: overrides.nonce ?? params.get("nonce"), email: `${owner.username}@example.test`,
+          groups: overrides.groups, preferred_username: overrides.preferredUsername })
           .setProtectedHeader({ alg: "RS256", kid: "id-signing" })
           .setIssuer(issuer).setSubject("provider-subject-987").setAudience("jait-test")
           .setIssuedAt().setExpirationTime("5m").sign(overrides.untrustedKey ? untrusted.privateKey : keys.privateKey),

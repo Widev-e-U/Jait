@@ -1,7 +1,8 @@
 //! Unregistered draft: bounded ownership and draining for Unix session supervisors.
 //!
 //! The caller must retain this registry until drain completes, and keep the Tokio
-//! runtime alive. Natural child exits are not observed by the underlying supervisor.
+//! runtime alive. Naturally exited children complete through the supervisor and
+//! remain accounted until their result is retired.
 #![cfg(unix)]
 
 use std::{collections::BTreeMap, io, sync::{Arc, Mutex}, time::Duration};
@@ -35,13 +36,18 @@ struct State {
     draining: bool,
     next_id: u64,
     entries: BTreeMap<u64, Entry>,
+    memory_by_id: BTreeMap<u64, u64>,
+    aggregate_memory_bytes: u64,
 }
 
 /// Retains all admitted supervisors and their outcomes until the registry drops.
 /// Capacity bounds both active and completed entries; callers must explicitly
-/// retrieve and retire completed results to reclaim capacity.
+/// retrieve and retire completed results to reclaim capacity. An optional memory
+/// budget bounds the sum of memory bytes reported for retained entries and is
+/// released only when an entry is retired, not when its child happens to exit.
 pub struct SessionSupervisorRegistry {
     capacity: usize,
+    memory_budget: Option<u64>,
     state: Mutex<State>,
 }
 
@@ -53,22 +59,99 @@ pub struct DrainReport {
 
 impl SessionSupervisorRegistry {
     pub fn new(capacity: usize) -> Self {
-        Self { capacity, state: Mutex::new(State { draining: false, next_id: 1, entries: BTreeMap::new() }) }
+        Self::with_memory_budget(capacity, None)
+    }
+
+    /// Construct a registry whose retained sessions may collectively report at
+    /// most `memory_budget` bytes. Child processes are not inspected by this
+    /// registry; callers report their admitted or estimated footprint.
+    pub fn with_memory_budget(capacity: usize, memory_budget: Option<u64>) -> Self {
+        Self {
+            capacity,
+            memory_budget,
+            state: Mutex::new(State {
+                draining: false,
+                next_id: 1,
+                entries: BTreeMap::new(),
+                memory_by_id: BTreeMap::new(),
+                aggregate_memory_bytes: 0,
+            }),
+        }
     }
 
     /// Spawn and admit atomically against drain. No child is spawned once drain
     /// starts or the registry is full. The mutex is held only during spawn/setup.
     pub fn spawn(&self, command: &mut tokio::process::Command, escalation_delay: Duration) -> io::Result<(u64, SessionPipes)> {
+        self.spawn_inner(command, escalation_delay, None)
+    }
+
+    /// Atomically admit and spawn only if charging `memory_bytes` keeps the
+    /// aggregate footprint within the configured budget. The charge is retained
+    /// until `take_completed` retires the entry.
+    pub fn spawn_with_memory(
+        &self,
+        command: &mut tokio::process::Command,
+        escalation_delay: Duration,
+        memory_bytes: u64,
+    ) -> io::Result<(u64, SessionPipes)> {
+        self.spawn_inner(command, escalation_delay, Some(memory_bytes))
+    }
+
+    fn spawn_inner(
+        &self,
+        command: &mut tokio::process::Command,
+        escalation_delay: Duration,
+        memory_bytes: Option<u64>,
+    ) -> io::Result<(u64, SessionPipes)> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.draining { return Err(io::Error::new(io::ErrorKind::BrokenPipe, "session registry is draining")); }
         if state.entries.len() >= self.capacity { return Err(io::Error::new(io::ErrorKind::WouldBlock, "session registry is full")); }
         if state.next_id == u64::MAX { return Err(io::Error::new(io::ErrorKind::Other, "session IDs exhausted")); }
+        let charge = memory_bytes.unwrap_or(0);
+        let aggregate = state.aggregate_memory_bytes.checked_add(charge)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"))?;
+        if self.memory_budget.is_some_and(|budget| aggregate > budget) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"));
+        }
         tokio::runtime::Handle::try_current().map_err(|_| io::Error::new(io::ErrorKind::Other, "session registry requires a Tokio runtime"))?;
         let (supervisor, pipes) = SessionSupervisor::spawn(command, escalation_delay)?;
         let id = state.next_id;
         state.next_id += 1;
         state.entries.insert(id, track(supervisor));
+        if charge != 0 {
+            state.memory_by_id.insert(id, charge);
+            state.aggregate_memory_bytes = aggregate;
+        }
         Ok((id, pipes))
+    }
+
+    /// Record the current aggregate footprint of one retained session. A revised
+    /// charge is accepted only when all charges still fit the configured budget;
+    /// rejected updates leave the prior charge intact.
+    pub fn set_memory_bytes(&self, id: u64, memory_bytes: u64) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if !state.entries.contains_key(&id) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "session is not owned by this registry"));
+        }
+        let current = state.memory_by_id.get(&id).copied().unwrap_or(0);
+        let without_current = state.aggregate_memory_bytes - current;
+        let aggregate = without_current.checked_add(memory_bytes)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"))?;
+        if self.memory_budget.is_some_and(|budget| aggregate > budget) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "session memory budget exceeded"));
+        }
+        if memory_bytes == 0 {
+            state.memory_by_id.remove(&id);
+        } else {
+            state.memory_by_id.insert(id, memory_bytes);
+        }
+        state.aggregate_memory_bytes = aggregate;
+        Ok(())
+    }
+
+    /// Current sum of memory bytes reported for retained sessions.
+    pub fn aggregate_memory_bytes(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|error| error.into_inner()).aggregate_memory_bytes
     }
 
     /// Retrieve and retire a completed entry. Pending or unknown IDs return
@@ -87,6 +170,9 @@ impl SessionSupervisorRegistry {
             None => return None,
         };
         state.entries.remove(&id);
+        if let Some(charge) = state.memory_by_id.remove(&id) {
+            state.aggregate_memory_bytes -= charge;
+        }
         Some(result)
     }
 
@@ -139,6 +225,18 @@ mod tests {
         let mut command = Command::new("sh");
         command.arg("-c").arg("exec sleep 30");
         registry.spawn(&mut command, delay).map(|(id, _)| id)
+    }
+
+    fn spawn_with_memory(
+        registry: &SessionSupervisorRegistry,
+        delay: Duration,
+        memory_bytes: u64,
+    ) -> io::Result<u64> {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("exec sleep 30");
+        registry
+            .spawn_with_memory(&mut command, delay, memory_bytes)
+            .map(|(id, _)| id)
     }
 
     #[tokio::test]
@@ -247,5 +345,68 @@ mod tests {
             Err(error) => assert_eq!(error.kind(), io::ErrorKind::BrokenPipe),
         }
         assert!(report.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn aggregate_memory_budget_rejects_updates_and_releases_on_retire() {
+        let registry = SessionSupervisorRegistry::with_memory_budget(3, Some(10));
+        let first = spawn_with_memory(&registry, Duration::from_millis(1), 6).unwrap();
+        assert_eq!(registry.aggregate_memory_bytes(), 6);
+        let rejected = spawn_with_memory(&registry, Duration::from_millis(1), 5).unwrap_err();
+        assert_eq!(rejected.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(registry.state.lock().unwrap().entries.len(), 1);
+        assert_eq!(registry.aggregate_memory_bytes(), 6);
+
+        let second = spawn_with_memory(&registry, Duration::from_millis(1), 4).unwrap();
+        assert_eq!(registry.aggregate_memory_bytes(), 10);
+        assert_eq!(
+            registry.set_memory_bytes(first, 7).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(registry.aggregate_memory_bytes(), 10);
+        registry.set_memory_bytes(first, 3).unwrap();
+        assert_eq!(registry.aggregate_memory_bytes(), 7);
+        assert_eq!(
+            registry.set_memory_bytes(u64::MAX, 1).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+
+        assert!(registry.request_stop(first));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let first_result = loop {
+            if let Some(result) = registry.take_completed(first) { break result; }
+            assert!(tokio::time::Instant::now() < deadline);
+            tokio::task::yield_now().await;
+        };
+        assert!(first_result.unwrap().exit.is_ok());
+        assert_eq!(registry.aggregate_memory_bytes(), 4);
+
+        let third = spawn_with_memory(&registry, Duration::from_millis(1), 6).unwrap();
+        assert_eq!(registry.aggregate_memory_bytes(), 10);
+        assert!(registry.request_stop(second));
+        assert!(registry.request_stop(third));
+        let report = registry.drain(Duration::from_secs(2)).await;
+        assert!(report.pending.is_empty());
+        assert_eq!(registry.aggregate_memory_bytes(), 10);
+        assert!(registry.take_completed(second).unwrap().unwrap().exit.is_ok());
+        assert!(registry.take_completed(third).unwrap().unwrap().exit.is_ok());
+        assert_eq!(registry.aggregate_memory_bytes(), 0);
+    }
+
+    #[tokio::test]
+    async fn aggregate_memory_budget_rejects_overflow_without_wrapping() {
+        let registry = SessionSupervisorRegistry::with_memory_budget(2, Some(u64::MAX));
+        let first = spawn_with_memory(&registry, Duration::from_millis(1), 1).unwrap();
+        let second = spawn_with_memory(&registry, Duration::from_millis(1), 1).unwrap();
+        let error = registry.set_memory_bytes(second, u64::MAX).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(registry.aggregate_memory_bytes(), 2);
+        assert!(registry.request_stop(first));
+        assert!(registry.request_stop(second));
+        let report = registry.drain(Duration::from_secs(2)).await;
+        assert!(report.pending.is_empty());
+        assert!(registry.take_completed(first).unwrap().unwrap().exit.is_ok());
+        assert!(registry.take_completed(second).unwrap().unwrap().exit.is_ok());
+        assert_eq!(registry.aggregate_memory_bytes(), 0);
     }
 }

@@ -1016,16 +1016,19 @@ fn strip_osc(input: &str, keep: impl Fn(&str) -> bool) -> String {
             let body_start = index + 2;
             let mut cursor = body_start;
             let mut end = None;
-            while cursor < bytes.len() {
-                if bytes[cursor] == 0x07 {
-                    end = Some((cursor + 1, cursor));
-                    break;
-                }
-                if bytes[cursor] == 0x1b && bytes.get(cursor + 1) == Some(&b'\\') {
-                    end = Some((cursor + 2, cursor));
-                    break;
-                }
+            // Payload stops at BEL or ESC (TS `[^\x07\x1b]*`): a bare ESC not
+            // followed by `\` makes the sequence unterminated, leaving the
+            // payload in place rather than consuming past the ESC.
+            while cursor < bytes.len() && bytes[cursor] != 0x07 && bytes[cursor] != 0x1b {
                 cursor += 1;
+            }
+            if cursor < bytes.len() && bytes[cursor] == 0x07 {
+                end = Some((cursor + 1, cursor));
+            } else if cursor < bytes.len()
+                && bytes[cursor] == 0x1b
+                && bytes.get(cursor + 1) == Some(&b'\\')
+            {
+                end = Some((cursor + 2, cursor));
             }
             if let Some((next, body_end)) = end {
                 if keep(&input[body_start..body_end]) {
@@ -1049,46 +1052,62 @@ fn strip_osc633(input: &str) -> String {
     strip_osc(input, |body| !body.starts_with("633;"))
 }
 
-/// Drop every ANSI/CSI/OSC escape sequence.
+/// Length of the TS-regex escape starting at `bytes[i]` (which is ESC), if
+/// any: OSC `ESC ] ... (BEL|ESC \)`, CSI `ESC [ params intermediates final`,
+/// or single-char `ESC [@-Z\\-_]`. Malformed/unterminated sequences do not
+/// match the TS regex and are preserved verbatim.
+fn ansi_escape_len(bytes: &[u8], i: usize) -> Option<usize> {
+    let next = *bytes.get(i + 1)?;
+    if next == b']' {
+        let mut j = i + 2;
+        while j < bytes.len() && bytes[j] != 0x07 && bytes[j] != 0x1b {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == 0x07 {
+            return Some(j + 1 - i);
+        }
+        if j < bytes.len() && bytes[j] == 0x1b && bytes.get(j + 1) == Some(&b'\\') {
+            return Some(j + 2 - i);
+        }
+        // Unterminated OSC: fall through — `]` is in the single-char set, so
+        // only the introducer is consumed, matching the TS regex.
+    } else if next == b'[' {
+        let mut j = i + 2;
+        while j < bytes.len() && (0x30..=0x3f).contains(&bytes[j]) {
+            j += 1;
+        }
+        while j < bytes.len() && (0x20..=0x2f).contains(&bytes[j]) {
+            j += 1;
+        }
+        if j < bytes.len() && (0x40..=0x7e).contains(&bytes[j]) {
+            return Some(j + 1 - i);
+        }
+        return None;
+    }
+    if (0x40..=0x5a).contains(&next) || (0x5c..=0x5f).contains(&next) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// Drop every ANSI/CSI/OSC escape sequence, mirroring the TS stripAnsi
+/// regex (OSC branch first so title payloads do not leak).
 pub(crate) fn strip_ansi(input: &str) -> String {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut index = 0usize;
     while index < bytes.len() {
-        if bytes[index] == 0x1b {
-            match bytes.get(index + 1) {
-                Some(b'[') => {
-                    let mut cursor = index + 2;
-                    while cursor < bytes.len() && !(0x40..=0x7e).contains(&bytes[cursor]) {
-                        cursor += 1;
-                    }
-                    index = (cursor + 1).min(bytes.len());
-                }
-                Some(b']') => {
-                    let mut cursor = index + 2;
-                    while cursor < bytes.len() {
-                        if bytes[cursor] == 0x07 {
-                            cursor += 1;
-                            break;
-                        }
-                        if bytes[cursor] == 0x1b && bytes.get(cursor + 1) == Some(&b'\\') {
-                            cursor += 2;
-                            break;
-                        }
-                        cursor += 1;
-                    }
-                    index = cursor;
-                }
-                Some(_) => index = (index + 2).min(bytes.len()),
-                None => index = bytes.len(),
-            }
+        if bytes[index] == 0x1b
+            && let Some(len) = ansi_escape_len(bytes, index)
+        {
+            index += len;
             continue;
         }
-        let character = input[index..].chars().next().unwrap_or('\u{fffd}');
-        out.push(character);
-        index += character.len_utf8();
+        out.push(bytes[index]);
+        index += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn remove_marker(text: &str, marker: &str) -> String {
@@ -1512,6 +1531,18 @@ mod tests {
         assert_eq!(outcome.exit_code, Some(0), "{:?}", outcome.raw_output);
         assert!(!outcome.timed_out);
         assert!(outcome.raw_output.contains("pty wiring"));
+    }
+
+    #[test]
+    fn strip_ansi_preserves_malformed_escapes_like_ts_regex() {
+        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m"), "red");
+        assert_eq!(strip_ansi("\u{1b}]0;user@host: ~\u{7}prompt$ "), "prompt$ ");
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{1b}\\done"), "done");
+        assert_eq!(strip_ansi("\u{1b}]0;unterminated"), "0;unterminated");
+        assert_eq!(strip_ansi("a\u{1b}b"), "a\u{1b}b");
+        assert_eq!(strip_ansi("\u{1b}(Bplain"), "\u{1b}(Bplain");
+        assert_eq!(strip_ansi("\u{1b}[31"), "\u{1b}[31");
+        assert_eq!(strip_ansi("plain"), "plain");
     }
 
     #[test]

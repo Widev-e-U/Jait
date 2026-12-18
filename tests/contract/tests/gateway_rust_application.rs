@@ -839,7 +839,7 @@ async fn native_history_tool_previews_match_typescript_and_keep_full_details() {
         }
     }
     assert_eq!(tool_calls[1]["detailsDeferred"], true);
-    assert!(tool_calls[2].get("detailsDeferred").is_none());
+    assert_eq!(tool_calls[2]["detailsDeferred"], true);
     let detail_url = format!("{url}/history-row/tool-call?callId=large");
     let response = client
         .get(&detail_url)

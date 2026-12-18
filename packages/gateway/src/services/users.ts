@@ -244,14 +244,36 @@ export class UserService {
     };
   }
 
+  provisionOidcUser(issuer: string, subject: string, preferredUsername: unknown): UserRecord | null {
+    return this.db.transaction(tx => {
+      const service = new UserService(tx);
+      const existing = service.findOidcUser(issuer, subject);
+      if (existing) return existing;
+      if (!service.countUsers()) return null;
+
+      const prefix = typeof preferredUsername === "string"
+        ? preferredUsername.split("@", 1)[0]?.slice(0, 40).replace(/[^a-zA-Z0-9_-]/g, "") ?? ""
+        : "";
+      const id = uuidv7();
+      const user = service.insertUser(`${prefix || "sso"}-${id.slice(-12)}`, "!", id);
+      if (service.isOwner(user.id) || !service.linkOidcUser(user.id, issuer, subject)) {
+        throw new Error("Could not provision the OIDC account");
+      }
+      return user;
+    }, { behavior: "immediate" });
+  }
+
   createUser(username: string, password: string): UserRecord {
+    return this.insertUser(username, hashPassword(password), uuidv7());
+  }
+
+  private insertUser(username: string, passwordHash: string, id: string): UserRecord {
     const normalized = normalizeUsername(username);
     const now = new Date().toISOString();
-    const id = uuidv7();
     this.db.insert(users).values({
       id,
       username: normalized,
-      passwordHash: hashPassword(password),
+      passwordHash,
       createdAt: now,
       updatedAt: now,
     }).run();

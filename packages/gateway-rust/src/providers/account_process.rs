@@ -33,6 +33,9 @@ struct State {
 }
 
 impl AccountScope {
+    pub(crate) fn identity_key(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
     pub(crate) fn new(home: AccountHomeLease) -> Self {
         Self(Arc::new(State {
             home: Mutex::new(Some(home)),
@@ -532,6 +535,113 @@ mod linux {
                     .is_err()
                 );
             }
+        }
+
+        #[tokio::test]
+        async fn acp_account_bubblewrap_isolates_home_work_and_processes() {
+            // Hosts without bubblewrap cannot run the check at all. Hosts that
+            // deny unprivileged user namespaces (for example Ubuntu's AppArmor
+            // restriction) are handled below: the launch must fail closed and
+            // never execute the provider unsandboxed.
+            if !std::path::Path::new("/usr/bin/bwrap").exists() {
+                eprintln!("bubblewrap not installed; isolation check skipped");
+                return;
+            }
+            let artifacts = std::env::var_os("JAIT_PREVIEW_TEST_ARTIFACTS")
+                .expect("run the isolation check with packages/gateway-rust/run.mjs");
+            struct Fixture(std::path::PathBuf);
+            impl Drop for Fixture {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
+            let path = std::path::PathBuf::from(artifacts)
+                .join(format!("private-account-isolation-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).unwrap();
+            let fixture = Fixture(path);
+            let home = fixture.0.join("account");
+            let work = fixture.0.join("work");
+            let other = fixture.0.join("other-account");
+            for path in [&home, &work, &other] {
+                std::fs::create_dir(path).unwrap();
+            }
+            std::fs::write(home.join("fixture"), "account-marker").unwrap();
+            std::fs::write(work.join("fixture"), "work-marker").unwrap();
+            std::fs::write(other.join("fixture"), "other-marker").unwrap();
+            let host_user_namespace = std::fs::read_link("/proc/self/ns/user").unwrap();
+            let host_pid_namespace = std::fs::read_link("/proc/self/ns/pid").unwrap();
+            let args = [
+                "-eu".into(),
+                "-c".into(),
+                r#"
+                    test "$HOME" = /home/agent
+                    test "$(cat "$HOME/fixture")" = account-marker
+                    test "$PWD" = /work
+                    test "$(cat fixture)" = work-marker
+                    test ! -e "$1"
+                    user_ns=$(readlink /proc/self/ns/user)
+                    pid_ns=$(readlink /proc/self/ns/pid)
+                    test "$user_ns" != "$2"
+                    test "$pid_ns" != "$3"
+                    printf scoped > "$HOME/result"
+                "#
+                .into(),
+                "account-isolation-test".into(),
+                other
+                    .join("fixture")
+                    .into_os_string()
+                    .into_string()
+                    .unwrap(),
+                host_user_namespace.into_os_string().into_string().unwrap(),
+                host_pid_namespace.into_os_string().into_string().unwrap(),
+            ];
+            let (mut child, _, mut lifetime) = command(
+                "/bin/sh",
+                Some(&args),
+                &[],
+                AgentIsolationKind::Agent,
+                File::open(&home).unwrap(),
+                Some(File::open(&work).unwrap()),
+            )
+            .unwrap();
+            let output = timeout(Duration::from_secs(10), child.output())
+                .await
+                .expect("bubblewrap did not exit")
+                .unwrap();
+            drop(child);
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                // Bubblewrap itself refused to create the user namespace
+                // (the host kernel/AppArmor policy, not the sandbox script):
+                // the provider must not run at all, in or out of the sandbox.
+                assert!(
+                    stderr.contains("Permission denied")
+                        && (stderr.contains("uid map")
+                            || stderr.contains("user namespace")
+                            || stderr.contains("namespace")),
+                    "bubblewrap launch failed for an unexpected reason: {stderr}"
+                );
+                assert!(
+                    !home.join("result").exists(),
+                    "provider ran despite bubblewrap refusing the namespace"
+                );
+                eprintln!(
+                    "host denies bubblewrap user namespaces; verified fail-closed launch: {stderr}"
+                );
+                return;
+            }
+            timeout(
+                Duration::from_secs(5),
+                tokio::io::copy(&mut lifetime, &mut tokio::io::sink()),
+            )
+            .await
+            .expect("bubblewrap retained its lifetime descriptor")
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(home.join("result")).unwrap(),
+                "scoped"
+            );
+            assert!(!other.join("result").exists());
         }
 
         #[tokio::test]

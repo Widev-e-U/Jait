@@ -40,11 +40,6 @@ import org.json.JSONObject;
     }
 )
 public class AgentOverlayPlugin extends Plugin {
-    // Bumped from "jait-agent-questions": channel sound is locked in permanently the first
-    // time Android creates a channel with a given ID, so replacing the alarm-style ringtone
-    // with silence required a new channel ID to actually take effect on existing installs.
-    private static final String CHANNEL_ID = "jait-agent-questions-v2";
-
     private PluginCall activeCall;
     private String activeRequestId;
     private BroadcastReceiver resultReceiver;
@@ -52,7 +47,7 @@ public class AgentOverlayPlugin extends Plugin {
     @Override
     public void load() {
         registerResultReceiver();
-        createNotificationChannel();
+        QuestionNotifications.ensureChannel(getContext());
         NotificationNavigation.capture(getContext(), getActivity().getIntent());
     }
 
@@ -395,22 +390,6 @@ public class AgentOverlayPlugin extends Plugin {
             Intent.FLAG_ACTIVITY_SINGLE_TOP
         );
         return intent;
-    }
-
-    private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-
-        NotificationManager manager =
-            (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
-        NotificationChannel channel = new NotificationChannel(
-            CHANNEL_ID,
-            "Agent questions",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        channel.setDescription("Questions from your Jait agents");
-        channel.enableVibration(true);
-        channel.setSound(null, null);
-        manager.createNotificationChannel(channel);
     }
 
     private void registerResultReceiver() {

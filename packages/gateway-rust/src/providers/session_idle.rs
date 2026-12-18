@@ -12,11 +12,11 @@
 //! returned to the caller as [`Expired`] (the reference stores an `expire`
 //! closure; `acp-provider.ts` passes `() => this.stopSession(sessionId)`).
 //! The returned IDs do not prove registry ownership if a session is replaced
-//! before teardown; integration must provide that authority. The current native
-//! ACP provider does not own a session registry or a driver supervisor. An
-//! eventual owner must atomically check the registry entry identity at removal
-//! and prevent driver restart during shutdown. Timer cancellation arrives as a
-//! [`watch`] receiver. Tests do not spawn a process.
+//! before teardown; the owner supplies that authority. Production ownership
+//! is `AcpSessionPool` in `runtime/chat_acp.rs`: it registers each pooled
+//! session with this tracker, drives expiry through `drive`, re-checks entry
+//! identity at removal, and stops the drivers at pool shutdown. Timer
+//! cancellation arrives as a [`watch`] receiver. Tests do not spawn a process.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};

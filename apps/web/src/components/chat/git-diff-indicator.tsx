@@ -43,10 +43,10 @@ export function GitDiffIndicator({ projectRoot, nodeId, refreshSignal, onOpen, c
       aria-label={`${fileCount} changed file${fileCount === 1 ? '' : 's'}. Open source control.`}
       className={cn(
         'flex items-center gap-1 rounded-md hover:bg-muted/50 cursor-pointer transition-colors',
-        compact ? 'px-1 py-0.5' : 'px-1.5 py-1',
+        compact ? 'px-1 py-0.5' : 'h-8 px-2',
       )}
     >
-      <FileDiff className={cn('shrink-0 text-muted-foreground', compact ? 'h-3 w-3' : 'h-3.5 w-3.5')} />
+      <FileDiff aria-hidden="true" className={cn('shrink-0 text-muted-foreground', compact ? 'h-3 w-3' : 'size-icon-md')} />
       {hasChanges ? (
         <>
           <span className="flex items-center gap-0.5 tabular-nums">

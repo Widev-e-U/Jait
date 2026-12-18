@@ -4,6 +4,7 @@ import { subscribeGatewayEvents } from '@/lib/gateway-events'
  */
 import { isCodexUsageConnectionError, type OllamaUsageSetup } from '@jait/shared'
 import { OllamaUsageSetupPanel } from './ollama-usage-setup'
+import { ChatUsagePanel } from './chat-usage-panel'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { CircleAlert, Loader2, RefreshCw } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -407,6 +408,9 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
   const [error, setError] = useState<string | null>(null)
   const [selectedDeviceId, setSelectedDeviceId] = useState('gateway')
   const [selectedProfiles, setSelectedProfiles] = useState<Record<string, string>>({})
+  const [activeSection, setActiveSection] = useState<'providers' | 'chat'>('providers')
+  const [chatRefreshNonce, setChatRefreshNonce] = useState(0)
+  const [chatLoading, setChatLoading] = useState(false)
 
   const load = useCallback(async (force = true, quiet = false) => {
     if (!getAuthToken()) return
@@ -468,139 +472,174 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
   if (!devices.get('gateway')?.profiles.length) devices.delete('gateway')
   const deviceId = devices.has(selectedDeviceId) ? selectedDeviceId : devices.keys().next().value
   const busy = loading || refreshing
+  const refreshBusy = activeSection === 'chat' ? chatLoading : busy
+  const isRefreshing = activeSection === 'chat' ? chatLoading : refreshing
+
+  const renderDeviceUsage = (id: string, device: { name: string; profiles: UsageProfile[] }) => {
+    const selected = device.profiles.find((profile) => profile.id === selectedProfiles[id]) ?? device.profiles[0]!
+    return (
+      <>
+        {error && (
+          <p role="status" className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {device.profiles.map((profile) => {
+            // Same resolution as the provider selector: bundled brand
+            // glyph first, then the registry logo, then the generic
+            // fallback — so future providers icon correctly here too.
+            const { icon: Icon, remoteIconUrl } = resolveProviderIcon(profile.providerType, profile.iconUrl)
+            const active = profile.id === selected.id
+            const profileRefreshing = refreshingProfiles.has(profile.id)
+            const bestPercent = Math.max(
+              -1,
+              ...profile.quotas
+                .map((quota) => quota.utilization)
+                .filter((value): value is number => value != null),
+            )
+            // A workspace can be blocked while its windows are below 100%
+            // (e.g. exhausted credits), so the stored status is authoritative.
+            const exhausted = profile.quotas.some((quota) => quota.status === 'rejected')
+            return (
+              <button
+                type="button"
+                key={profile.id}
+                aria-pressed={active}
+                aria-busy={profileRefreshing || undefined}
+                onClick={() => setSelectedProfiles(previous => ({ ...previous, [id]: profile.id }))}
+                className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
+                  active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                }`}
+              >
+                <span aria-hidden="true">
+                  {remoteIconUrl
+                    ? <RemoteProviderLogo url={remoteIconUrl} className="size-[17px] shrink-0" />
+                    : <Icon size={17} className="shrink-0" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
+                </span>
+                {profileRefreshing ? (
+                  <Loader2
+                    aria-hidden="true"
+                    data-testid="usage-profile-spinner"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground"
+                  />
+                ) : exhausted ? (
+                  <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
+                    Full
+                  </span>
+                ) : bestPercent >= 0 && (
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {Math.round(bestPercent * 100)}%
+                  </span>
+                )}
+                {!profileRefreshing && profile.error && (
+                  <span title="Refresh issue" className="shrink-0 text-amber-600 dark:text-amber-400">
+                    <CircleAlert aria-hidden="true" className="size-3.5" />
+                    <span className="sr-only">Refresh issue</span>
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        <ProfileUsage key={selected.id} profile={selected} retry={load} busy={busy} refreshing={refreshingProfiles.has(selected.id)} />
+
+        <p aria-live="polite" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          {refreshing ? (
+            <>
+              <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin" />
+              Refreshing providers…
+            </>
+          ) : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
+        </p>
+      </>
+    )
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85vh] min-h-[26rem] flex-col overflow-hidden sm:max-w-2xl">
-        <DialogHeader>
+        <DialogHeader className="text-left">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <DialogTitle>Provider usage</DialogTitle>
+              <DialogTitle>Usage</DialogTitle>
               <DialogDescription>
-                Subscription limits by device and provider profile.
+                Subscription limits and chat token history.
               </DialogDescription>
             </div>
             <button
               type="button"
-              onClick={() => void load()}
-              disabled={busy}
+              onClick={() => activeSection === 'chat' ? setChatRefreshNonce((n) => n + 1) : void load()}
+              disabled={refreshBusy}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshBusy ? 'animate-spin' : ''}`} />
+              {isRefreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
         </DialogHeader>
 
-        {loading && !summary ? (
-          <UsageModalSkeleton />
-        ) : error && !summary ? (
-          <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
-            <p className="text-sm text-destructive">{error}</p>
-            <button className="mt-2 text-sm underline underline-offset-4" onClick={() => void load()}>
-              Retry
-            </button>
+        <Tabs
+          value={activeSection}
+          onValueChange={(value) => setActiveSection(value as 'providers' | 'chat')}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+        >
+          <div className="shrink-0 overflow-x-auto p-0.5">
+            <TabsList aria-label="Usage sections" className="w-max justify-start">
+              <TabsTrigger value="providers">Provider limits</TabsTrigger>
+              <TabsTrigger value="chat">Chat usage</TabsTrigger>
+            </TabsList>
           </div>
-        ) : profiles.length === 0 ? (
-          <p className="flex flex-1 items-center justify-center py-10 text-center text-sm text-muted-foreground">
-            No provider profiles are configured.
-          </p>
-        ) : (
-          <Tabs value={deviceId} onValueChange={setSelectedDeviceId} className="flex min-h-0 flex-1 flex-col gap-4">
-            <div className="shrink-0 overflow-x-auto p-0.5">
-              <TabsList aria-label="Devices" className="w-max justify-start">
+
+          <TabsContent value="providers" className="mt-0 min-h-0 flex-1 flex-col gap-4 overflow-hidden data-[state=active]:flex">
+            {loading && !summary ? (
+              <UsageModalSkeleton />
+            ) : error && !summary ? (
+              <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+                <p className="text-sm text-destructive">{error}</p>
+                <button className="mt-2 text-sm underline underline-offset-4" onClick={() => void load()}>
+                  Retry
+                </button>
+              </div>
+            ) : profiles.length === 0 ? (
+              <p className="flex flex-1 items-center justify-center py-10 text-center text-sm text-muted-foreground">
+                No provider profiles are configured.
+              </p>
+            ) : devices.size > 1 ? (
+              <Tabs value={deviceId} onValueChange={setSelectedDeviceId} className="flex min-h-0 flex-1 flex-col gap-4">
+                <div className="shrink-0 overflow-x-auto p-0.5">
+                  <TabsList aria-label="Devices" className="w-max justify-start">
+                    {[...devices].map(([id, device]) => (
+                      <TabsTrigger key={id} value={id}>{device.name}</TabsTrigger>
+                    ))}
+                  </TabsList>
+                </div>
                 {[...devices].map(([id, device]) => (
-                  <TabsTrigger key={id} value={id}>{device.name}</TabsTrigger>
+                  <TabsContent key={id} value={id} className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 py-1 data-[state=active]:flex">
+                    {renderDeviceUsage(id, device)}
+                  </TabsContent>
                 ))}
-              </TabsList>
-            </div>
-            {[...devices].map(([id, device]) => {
-              const selected = device.profiles.find((profile) => profile.id === selectedProfiles[id]) ?? device.profiles[0]!
-              return (
-                <TabsContent key={id} value={id} className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 pb-1 data-[state=active]:flex">
-                  {error && (
-                    <p role="status" className="rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">
-                      {error}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {device.profiles.map((profile) => {
-                      // Same resolution as the provider selector: bundled brand
-                      // glyph first, then the registry logo, then the generic
-                      // fallback — so future providers icon correctly here too.
-                      const { icon: Icon, remoteIconUrl } = resolveProviderIcon(profile.providerType, profile.iconUrl)
-                      const active = profile.id === selected.id
-                      const profileRefreshing = refreshingProfiles.has(profile.id)
-                      const bestPercent = Math.max(
-                        -1,
-                        ...profile.quotas
-                          .map((quota) => quota.utilization)
-                          .filter((value): value is number => value != null),
-                      )
-                      // A workspace can be blocked while its windows are below 100%
-                      // (e.g. exhausted credits), so the stored status is authoritative.
-                      const exhausted = profile.quotas.some((quota) => quota.status === 'rejected')
-                      return (
-                        <button
-                          type="button"
-                          key={profile.id}
-                          aria-pressed={active}
-                          aria-busy={profileRefreshing || undefined}
-                          onClick={() => setSelectedProfiles(previous => ({ ...previous, [id]: profile.id }))}
-                          className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
-                            active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
-                          }`}
-                        >
-                          <span aria-hidden="true">
-                            {remoteIconUrl
-                              ? <RemoteProviderLogo url={remoteIconUrl} className="size-[17px] shrink-0" />
-                              : <Icon size={17} className="shrink-0" />}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium">{profile.providerLabel}</span>
-                            <span className="block truncate text-xs text-muted-foreground">{profile.profileLabel}</span>
-                          </span>
-                          {profileRefreshing ? (
-                            <Loader2
-                              aria-hidden="true"
-                              data-testid="usage-profile-spinner"
-                              className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground"
-                            />
-                          ) : exhausted ? (
-                            <span className="shrink-0 rounded-full bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
-                              Full
-                            </span>
-                          ) : bestPercent >= 0 && (
-                            <span className="text-xs tabular-nums text-muted-foreground">
-                              {Math.round(bestPercent * 100)}%
-                            </span>
-                          )}
-                          {!profileRefreshing && profile.error && (
-                            <span title="Refresh issue" className="shrink-0 text-amber-600 dark:text-amber-400">
-                              <CircleAlert aria-hidden="true" className="size-3.5" />
-                              <span className="sr-only">Refresh issue</span>
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
+              </Tabs>
+            ) : (
+              <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-1 py-1">
+                {deviceId && devices.get(deviceId) ? renderDeviceUsage(deviceId, devices.get(deviceId)!) : null}
+              </div>
+            )}
+          </TabsContent>
 
-                  <ProfileUsage key={selected.id} profile={selected} retry={load} busy={busy} refreshing={refreshingProfiles.has(selected.id)} />
-
-                  <p aria-live="polite" className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    {refreshing ? (
-                      <>
-                        <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin" />
-                        Refreshing providers…
-                      </>
-                    ) : <>Last checked {formatDateTime(summary?.generatedAt ?? null)}</>}
-                  </p>
-                </TabsContent>
-              )
-            })}
-          </Tabs>
-        )}
+          <TabsContent value="chat" className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-1 data-[state=active]:flex">
+            <ChatUsagePanel
+              token={token}
+              refreshNonce={chatRefreshNonce}
+              onLoadingChange={setChatLoading}
+            />
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   )

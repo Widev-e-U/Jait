@@ -976,9 +976,21 @@ impl ProviderAccountService {
         transport: &UsageTransport,
         force: bool,
     ) -> Result<BTreeMap<String, String>, String> {
+        self.refresh_usage_for_profile(user, usage, transport, force, None).await
+    }
+
+    pub(crate) async fn refresh_usage_for_profile(
+        &self,
+        user: String,
+        usage: &ProviderUsageService,
+        transport: &UsageTransport,
+        force: bool,
+        profile: Option<&str>,
+    ) -> Result<BTreeMap<String, String>, String> {
         let accounts = self.list(user).await?;
         let refreshes = accounts.into_iter().filter(|account| {
             account.node_id == "gateway"
+                && profile.is_none_or(|id| id == account.id)
                 && matches!(account.provider_type.as_str(), "codex" | "opencode")
         });
         let results = futures_util::future::join_all(refreshes.map(|account| async move {

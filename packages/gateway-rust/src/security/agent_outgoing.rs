@@ -133,6 +133,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let actor = Actor {
             persona: Some("captain".into()),

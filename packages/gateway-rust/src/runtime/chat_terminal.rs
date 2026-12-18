@@ -222,6 +222,10 @@ impl ChatTerminals {
         self
     }
 
+    pub(super) fn secrets(&self) -> Option<SecretInputService> {
+        self.secrets.clone()
+    }
+
     /// Run one command and return the host result `TerminalTools` shapes: `output`, `exitCode`,
     /// `timedOut`, `terminalId` and the offsets, or `error` when the command was stopped.
     pub(crate) async fn run(

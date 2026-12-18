@@ -37,6 +37,10 @@ impl DiscoveryRegistry for Mock {
             .unwrap()
             .clone()
     }
+    fn list(&self) -> Vec<Value> {
+        self.events.borrow_mut().push(json!({"op":"list"}));
+        self.test["tools"].as_array().unwrap().clone()
+    }
     fn list_info(&self) -> Vec<Value> {
         self.events.borrow_mut().push(json!({"op":"info"}));
         self.test["tools"].as_array().unwrap().clone()

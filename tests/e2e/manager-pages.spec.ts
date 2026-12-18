@@ -68,3 +68,120 @@ test('manager pages have separate routes and keep server saved agents', async ({
   await mainNav.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(page).toHaveURL(/\/agents$/)
 })
+
+test('clicking a linked thread in an agent opens that specific thread', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  const registration = await registerTestUser(request, API_URL, {
+    data: { username: `agent-linked-thread-${Date.now()}`, password: 'agent-linked-thread-password' },
+  })
+  expect(registration.ok()).toBeTruthy()
+  const { access_token: token } = await registration.json()
+  const headers = { Authorization: `Bearer ${token}` }
+
+  const agent = {
+    id: `linked-agent-${Date.now()}`,
+    name: 'Briefing Agent',
+    role: 'Research assistant',
+    avatar: 'Nova',
+    providerId: 'jait',
+    persona: 'Prepare briefings and summarize updates.',
+    repositoryIds: [],
+    skillIds: [],
+    allowedTools: [],
+    paused: false,
+    requiresApproval: false,
+    schedule: { kind: 'adaptive', rules: '' },
+    notificationChannels: [],
+    notificationEvents: ['task_done', 'blocked', 'question'],
+  }
+  expect((await request.put(`${API_URL}/api/persona-agents/${agent.id}`, { headers, data: agent })).ok()).toBeTruthy()
+
+  const threadTitle = 'Quarterly release checklist'
+  const createdThread = await request.post(`${API_URL}/api/threads`, {
+    headers,
+    data: { title: threadTitle, providerId: agent.providerId, personaAgentId: agent.id },
+  })
+  expect(createdThread.ok()).toBeTruthy()
+  const { id: threadId } = await createdThread.json()
+
+  // Post a work-thread update into the agent's chat so the "Work thread" link renders in chat.
+  const notifyResponse = await request.post(`${API_URL}/mcp`, {
+    headers: { ...headers, 'x-jait-session-id': threadId },
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'user_notify', arguments: { message: 'Checklist update ready to inspect.' } },
+    },
+  })
+  expect(notifyResponse.ok()).toBeTruthy()
+  const notifyBody = await notifyResponse.json()
+  expect(notifyBody.error).toBeUndefined()
+  expect(notifyBody.result?.isError).toBe(false)
+
+  await page.context().addCookies([{ name: 'jait_token', value: token, url: API_URL, httpOnly: true, sameSite: 'Lax' }])
+  await page.addInitScript(({ auth, api }) => {
+    localStorage.setItem('jait-auth-token', auth)
+    sessionStorage.setItem('jait-auth-token', auth)
+    localStorage.setItem('token', auth)
+    localStorage.setItem('jait-gateway-url', api)
+  }, { auth: token, api: API_URL })
+
+  await page.addLocatorHandler(page.getByRole('heading', { name: 'Set up your first project', exact: true }), async () => { await page.getByRole('button', { name: 'Skip for now', exact: true }).click() })
+  await page.addLocatorHandler(page.getByText('A node needs your permission', { exact: true }), async () => { await page.getByRole('button', { name: 'Dismiss', exact: true }).click() })
+
+  const openAgentButton = page.getByRole('button', { name: 'Open Briefing Agent', exact: true })
+  await loadFrontend(page, () => page.goto('/agents', { waitUntil: 'domcontentloaded' }), openAgentButton)
+  await openAgentButton.click()
+  await expect(page.getByRole('heading', { name: 'Briefing Agent', exact: true })).toBeVisible()
+
+  // 1. Open the linked thread from the agent's Tasks & runs history.
+  const runHistory = page.locator('details').filter({ hasText: 'Run history' })
+  await runHistory.locator('summary').click()
+  const runButton = runHistory.getByRole('button', { name: new RegExp(`^${threadTitle}`) })
+  await expect(runButton).toBeVisible()
+  await runButton.click()
+
+  await expect(page).toHaveURL(new RegExp(`/threads\\?threadId=${threadId}$`))
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+  await expect(page.getByText(threadTitle, { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toHaveCount(0)
+
+  // 2. Cold-loading /threads?threadId=... directly also opens that specific thread.
+  await loadFrontend(
+    page,
+    () => page.goto(`/threads?threadId=${encodeURIComponent(threadId)}`, { waitUntil: 'domcontentloaded' }),
+    page.getByText(threadTitle, { exact: true }),
+  )
+  await expect(page).toHaveURL(new RegExp(`/threads\\?threadId=${threadId}$`))
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toHaveCount(0)
+
+  if (process.env.JAIT_LINKED_THREAD_SHOT) {
+    await expect(page.getByText('Loading activity', { exact: true })).toBeHidden()
+    await page.screenshot({ path: process.env.JAIT_LINKED_THREAD_SHOT, animations: 'disabled' })
+  }
+
+  // 3. Clicking Back returns to the Threads overview and clears ?threadId.
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page).toHaveURL(/\/threads$/)
+  await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
+
+  // 4. Clicking the agent's "Work thread" link inside chat navigates directly to that specific thread.
+  const workThreadLink = page.getByRole('link', { name: /work thread/i })
+  const agentProfileRes = await request.get(`${API_URL}/api/persona-agents`, { headers })
+  expect(agentProfileRes.ok()).toBeTruthy()
+  const agentsList = await agentProfileRes.json()
+  const savedAgent = (Array.isArray(agentsList) ? agentsList : agentsList.agents ?? []).find((entry: { id: string }) => entry.id === agent.id)
+  expect(savedAgent?.chatSessionId).toBeTruthy()
+  await loadFrontend(
+    page,
+    () => page.goto(`/chat?sessionId=${encodeURIComponent(savedAgent.chatSessionId)}`, { waitUntil: 'domcontentloaded' }),
+    workThreadLink,
+  )
+  await workThreadLink.click()
+  await expect(page).toHaveURL(new RegExp(`/threads\\?threadId=${threadId}$`))
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
+  await expect(page.getByText(threadTitle, { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toHaveCount(0)
+})

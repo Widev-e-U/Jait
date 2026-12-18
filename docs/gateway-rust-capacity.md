@@ -204,6 +204,21 @@ thousands or beyond-10,000 targets in this investigation. Native component
 coverage, test reconstruction and these capacity stages remain separate
 measurements.
 
+Implementation status: the external harness under
+`packages/gateway-rust/tooling/capacity/` measures staged streaming delivery,
+authenticated control probes and cancel/reconnect cleanup against an isolated
+loopback provider. It is measurement tooling, not evidence that the documented
+profile passed: no matched TypeScript/Rust 25/100/250/500-session runs, full
+workload matrix or 60-minute soak has produced accepted results, so
+`full_workload_matrix_qualified` remains false. Mixed resident sessions,
+subscriber fan-out, quota and slow-reader/approval/history phases, fair
+scheduling, durable event commit latency, database admission wait, restart,
+replay and recovery still need measurements. The live ACP path keeps guarded
+handles through `SessionProcessTable`; the separate Unix `session_supervisor`
+draft is not mounted because it assumes exclusive child-reaping and `SIGCHLD`
+ownership. That ownership gap is part of capacity parity, not an implementation
+detail that can be skipped by mounting a competing reaper.
+
 ## Primary references
 
 Library semantics were checked against official documentation. The recommendations

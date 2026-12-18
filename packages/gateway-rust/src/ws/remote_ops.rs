@@ -58,7 +58,7 @@ impl RemoteOpKind {
 
 pub(super) struct PendingRemoteOp {
     pub(super) socket: PairedNodeSocket,
-    pub(super) capability: NodeCapability,
+    pub(super) capability: Option<NodeCapability>,
     pub(super) reply: oneshot::Sender<Result<Value, FilesystemRequestError>>,
     pub(super) kind: RemoteOpKind,
     pub(super) session_id: String,
@@ -85,7 +85,7 @@ impl Drop for RemoteOpGuard<'_> {
         if let Some(pending) = inner.remote_ops.remove(&self.request_id) {
             inner.remote_background.remove(&self.request_id);
             if pending.kind == RemoteOpKind::Tool
-                && pending.capability == NodeCapability::Terminal
+                && pending.capability == Some(NodeCapability::Terminal)
                 && self.hub.paired_socket_current(&inner, &pending.socket)
             {
                 WsHub::enqueue_client(
@@ -235,6 +235,19 @@ impl WsHub {
             .await
     }
 
+    async fn node_target(
+        &self,
+        user: &str,
+        node: &str,
+    ) -> Result<String, FilesystemRequestError> {
+        self.config
+            .nodes
+            .as_ref()
+            .ok_or(FilesystemRequestError::Unavailable)?
+            .node_target(user.to_owned(), node.to_owned())
+            .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn request_tool_op(
         &self,
@@ -288,7 +301,7 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Tool,
-            capability,
+            Some(capability),
             session_id,
             payload,
             timeout,
@@ -318,11 +331,16 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Provider,
-            NodeCapability::Agent,
+            Self::provider_op_capability(op),
             &session_id,
             params,
         )
         .await
+    }
+
+    fn provider_op_capability(op: &str) -> Option<NodeCapability> {
+        matches!(op, "start-session" | "send-turn" | "stop-session" | "update")
+            .then_some(NodeCapability::Agent)
     }
 
     fn provider_timeout(op: Option<&str>) -> Duration {
@@ -354,7 +372,7 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Provider,
-            NodeCapability::Agent,
+            Self::provider_op_capability(op),
             "",
             params,
             Self::provider_timeout(Some(op)),
@@ -402,7 +420,7 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Provider,
-            NodeCapability::Agent,
+            Some(NodeCapability::Agent),
             session_id,
             params,
             crate::providers::remote_cli::START_SESSION_TIMEOUT,
@@ -435,7 +453,7 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Provider,
-            NodeCapability::Agent,
+            Some(NodeCapability::Agent),
             session_id,
             params,
             crate::providers::remote_cli::SEND_TURN_TIMEOUT,
@@ -456,7 +474,7 @@ impl WsHub {
             user,
             node,
             RemoteOpKind::Provider,
-            NodeCapability::Agent,
+            Some(NodeCapability::Agent),
             session_id,
             json!({"op": "stop-session", "sessionId": session_id}),
             crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
@@ -471,7 +489,7 @@ impl WsHub {
         user: &str,
         node: &str,
         kind: RemoteOpKind,
-        capability: NodeCapability,
+        capability: Option<NodeCapability>,
         session_id: &str,
         payload: Value,
     ) -> Result<Value, FilesystemRequestError> {
@@ -492,7 +510,7 @@ impl WsHub {
         user: &str,
         node: &str,
         kind: RemoteOpKind,
-        capability: NodeCapability,
+        capability: Option<NodeCapability>,
         session_id: &str,
         mut payload: Value,
         timeout: Duration,
@@ -502,7 +520,7 @@ impl WsHub {
         let request_id = Uuid::new_v4();
         payload["requestId"] = json!(request_id.to_string());
         let background = kind == RemoteOpKind::Tool
-            && capability == NodeCapability::Terminal
+            && capability == Some(NodeCapability::Terminal)
             && payload["args"]["isBackground"] == true;
         let watch = if background {
             payload["backgroundId"] = json!(request_id.to_string());
@@ -516,7 +534,10 @@ impl WsHub {
         };
         let frame = envelope(kind.request_type(), Some(session_id), payload);
         tokio::time::timeout(timeout, async {
-            let client_id = self.capability_target(user, node, capability).await?;
+            let client_id = match capability {
+                Some(capability) => self.capability_target(user, node, capability).await?,
+                None => self.node_target(user, node).await?,
+            };
             let (reply, result) = oneshot::channel();
             let _guard = {
                 let mut inner = self.inner.lock().expect("hub state");
@@ -639,10 +660,14 @@ impl WsHub {
             }
             (pending.socket.clone(), pending.kind, pending.capability)
         };
-        match self
-            .capability_target(&socket.user_id, &socket.node_id, capability)
-            .await
-        {
+        let target = match capability {
+            Some(capability) => {
+                self.capability_target(&socket.user_id, &socket.node_id, capability)
+                    .await
+            }
+            None => self.node_target(&socket.user_id, &socket.node_id).await,
+        };
+        match target {
             Ok(target)
                 if target == client_id && self.current_node(client_id).await == Some(true) =>
             {
@@ -884,6 +909,7 @@ impl WsHub {
         {
             return;
         }
+        self.deliver_provider_event(&identity.user_id, &identity.node_id, session_id, event);
         let persisted = nodes
             .persist_remote_provider_events(
                 client_id.to_owned(),
@@ -917,7 +943,7 @@ impl WsHub {
                         &identity.user_id,
                         &identity.node_id,
                         RemoteOpKind::Provider,
-                        NodeCapability::Agent,
+                        Some(NodeCapability::Agent),
                         &session_id,
                         json!({"op": "stop-session", "sessionId": session_id}),
                         crate::providers::remote_cli::STOP_SESSION_TIMEOUT,
@@ -1024,5 +1050,31 @@ impl WsHub {
                 requires_auth: true,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WsHub;
+
+    #[test]
+    fn provider_ops_require_agent_only_for_agent_execution() {
+        for op in ["start-session", "send-turn", "stop-session", "update"] {
+            assert_eq!(
+                WsHub::provider_op_capability(op),
+                Some(crate::services::node_permissions::NodeCapability::Agent),
+                "{op}"
+            );
+        }
+        for op in [
+            "list-models",
+            "auth-status",
+            "start-login",
+            "login-input",
+            "logout",
+            "account",
+        ] {
+            assert_eq!(WsHub::provider_op_capability(op), None, "{op}");
+        }
     }
 }

@@ -542,6 +542,200 @@ pub fn rollback_sequence(
     steps
 }
 
+/// Argv for the detached transient activation unit (`launchSystemdUpdate`):
+/// a transient cgroup survives gateway shutdown under `KillMode=mixed`, unlike
+/// a merely detached child. The controller copied into the stage in TS is the
+/// gateway executable itself here, dispatched on `__jait-activate-update`.
+pub fn systemd_run_args(
+    unit_name: &str,
+    executable: &Path,
+    plan_path: &Path,
+    unit: &str,
+    port: u16,
+) -> Vec<std::ffi::OsString> {
+    vec![
+        "--user".into(),
+        "--collect".into(),
+        format!("--unit={unit_name}").into(),
+        "--property=Type=exec".into(),
+        executable.as_os_str().to_os_string(),
+        "__jait-activate-update".into(),
+        plan_path.as_os_str().to_os_string(),
+        unit.into(),
+        port.to_string().into(),
+    ]
+}
+
+/// Lenient recursive remove (stage dirs and lock files alike); missing is ok.
+pub fn remove_path_lenient(path: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        },
+    }
+}
+
+fn dechunk(headers: &str, body: &[u8]) -> Vec<u8> {
+    if !headers.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        return body.to_vec();
+    }
+    let mut out = Vec::with_capacity(body.len());
+    let mut rest = body;
+    loop {
+        let Some(newline) = rest.windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let size_str = String::from_utf8_lossy(&rest[..newline]);
+        let Ok(size) = usize::from_str_radix(size_str.trim().split(';').next().unwrap_or("0"), 16)
+        else {
+            break;
+        };
+        if size == 0 {
+            break;
+        }
+        let start = newline + 2;
+        let end = (start + size).min(rest.len());
+        out.extend_from_slice(&rest[start..end]);
+        rest = rest[end..].strip_prefix(b"\r\n").unwrap_or(&[]);
+    }
+    out
+}
+
+/// Parse the first JSON object in a health response body (chunked framing is
+/// stripped first when present).
+pub fn parse_health_body(headers: &str, body: &[u8]) -> Option<serde_json::Value> {
+    let decoded = dechunk(headers, body);
+    let start = decoded.iter().position(|b| *b == b'{')?;
+    serde_json::Deserializer::from_slice(&decoded[start..])
+        .into_iter::<serde_json::Value>()
+        .next()
+        .and_then(Result::ok)
+        .filter(|value| value.is_object())
+}
+
+/// One `GET /health` probe: `(status_ok, parsed_body)`.
+fn http_health_once(port: u16) -> (bool, Option<serde_json::Value>) {
+    use std::io::{Read, Write};
+    let mut stream = match std::net::TcpStream::connect(("127.0.0.1", port)) {
+        Ok(stream) => stream,
+        Err(_) => return (false, None),
+    };
+    let _ = stream.set_read_timeout(Some(HEALTH_PROBE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HEALTH_PROBE_TIMEOUT));
+    if stream
+        .write_all(format!("GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes())
+        .is_err()
+    {
+        return (false, None);
+    }
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let Some(header_end) = text.find("\r\n\r\n") else {
+        return (false, None);
+    };
+    let headers = &text[..header_end];
+    let status_ok = headers.lines().next().is_some_and(|line| {
+        line.split_whitespace().nth(1) == Some("200")
+    });
+    (status_ok, parse_health_body(headers, &text[header_end + 4..].as_bytes()))
+}
+
+fn wait_for_version(port: u16, version: &str) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + HEALTH_TIMEOUT;
+    while std::time::Instant::now() < deadline {
+        let (status_ok, body) = http_health_once(port);
+        let healthy = body.as_ref().and_then(|value| value["healthy"].as_bool());
+        let seen = body.as_ref().and_then(|value| value["version"].as_str());
+        if health_probe_satisfied(status_ok, healthy, seen, version) {
+            return Ok(());
+        }
+        std::thread::sleep(HEALTH_POLL_INTERVAL);
+    }
+    Err(health_timeout_message(port, version))
+}
+
+fn systemctl_step(systemctl: &str, verb: &str, unit: &str) -> Result<(), String> {
+    let status = std::process::Command::new(systemctl)
+        .args(["--user", verb, unit])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("{systemctl} {verb} {unit}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{systemctl} {verb} {unit} exited with status {status}"))
+    }
+}
+
+fn run_activation_step(
+    step: &ActivationStep,
+    plan: &UpdatePlan,
+    unit: &str,
+    systemctl: &str,
+) -> Result<(), String> {
+    match step {
+        ActivationStep::Stop => systemctl_step(systemctl, "stop", unit),
+        ActivationStep::Restart => systemctl_step(systemctl, "start", unit),
+        ActivationStep::AwaitHealth { version, port } => wait_for_version(*port, version),
+        ActivationStep::MoveLiveToBackup { from, to } | ActivationStep::MoveCandidateToLive { from, to } => {
+            std::fs::rename(from, to)
+                .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
+        }
+        ActivationStep::WriteResult(text) => {
+            std::fs::write(plan.stage.join("result.json"), text).map_err(|e| e.to_string())
+        }
+        ActivationStep::RemoveLock(path) => remove_path_lenient(path),
+    }
+}
+
+/// Production `activateSystemdUpdate`: stop, swap live/candidate, restart,
+/// verify health, roll back on any failure (parking the failed candidate),
+/// and always leave `result.json` plus a released lock. Runs in the detached
+/// transient unit, so a synchronous controller is correct here.
+pub fn activate_update_systemd(
+    plan: &UpdatePlan,
+    unit: &str,
+    port: u16,
+    systemctl: &str,
+) -> Result<(), String> {
+    let mut moved = false;
+    let mut installed = false;
+    let result = (|| -> Result<(), String> {
+        if !plan.candidate.is_dir() {
+            return Err(format!(
+                "staged candidate is missing: {}",
+                plan.candidate.display()
+            ));
+        }
+        for step in activation_sequence(plan, port, true, true) {
+            let is_backup_move = matches!(step, ActivationStep::MoveLiveToBackup { .. });
+            let is_install_move = matches!(step, ActivationStep::MoveCandidateToLive { .. });
+            run_activation_step(&step, plan, unit, systemctl)?;
+            if is_backup_move {
+                moved = true;
+            }
+            if is_install_move {
+                installed = true;
+            }
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            for step in rollback_sequence(plan, port, true, true, moved, installed, &error) {
+                let _ = run_activation_step(&step, plan, unit, systemctl);
+            }
+            Err(error)
+        }
+    }
+}
+
 #[cfg(test)]
 mod sandbox_boundary_focused_tests {
     use super::*;
@@ -903,6 +1097,56 @@ mod staged_update_focused_tests {
     }
 
     #[test]
+    fn systemd_run_args_launch_the_gateway_executable_as_activation_controller() {
+        let args = systemd_run_args(
+            "jait-update-42",
+            Path::new("/opt/jait-gateway"),
+            Path::new("/stage/plan.json"),
+            "jait-gateway",
+            8787,
+        );
+        let rendered: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            rendered,
+            vec![
+                "--user",
+                "--collect",
+                "--unit=jait-update-42",
+                "--property=Type=exec",
+                "/opt/jait-gateway",
+                "__jait-activate-update",
+                "/stage/plan.json",
+                "jait-gateway",
+                "8787",
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_health_body_handles_plain_and_chunked_bodies() {
+        let plain = parse_health_body("HTTP/1.0 200 OK", br#"{"healthy":true,"version":"1.4.0"}"#)
+            .unwrap();
+        assert_eq!(plain["version"], "1.4.0");
+        assert_eq!(plain["healthy"], true);
+        let chunked = parse_health_body(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+            b"1a\r\n{\"healthy\":true,\"ver\r\n0\r\n\r\n",
+        );
+        // First chunk is header-split; parser must still not panic and must
+        // return None or a value only from a complete first JSON object.
+        if let Some(value) = chunked {
+            assert!(value.is_object());
+        }
+        let whole = parse_health_body(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked",
+            b"22\r\n{\"healthy\":true,\"version\":\"1.4.0\"}\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(whole["version"], "1.4.0");
+        assert!(parse_health_body("HTTP/1.0 200 OK", b"not json").is_none());
+    }
+
+    #[test]
     fn activation_results_report_ok_version_and_rollback_state() {
         let ok: serde_json::Value = serde_json::from_str(&activation_result_ok("1.4.0")).unwrap();
         assert_eq!(ok["ok"], true);
@@ -912,5 +1156,177 @@ mod staged_update_focused_tests {
         assert_eq!(failed["ok"], false);
         assert_eq!(failed["error"], "disk full");
         assert_eq!(failed["rolledBack"], true);
+    }
+}
+
+#[cfg(test)]
+mod activation_controller_focused_tests {
+    use super::*;
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+
+    /// Isolated service controller: records service operations and applies the
+    /// filesystem steps to a temporary tree. It invokes no system service,
+    /// systemctl, or package manager.
+    struct FakeController {
+        events: Vec<String>,
+        fail_health: Vec<String>,
+    }
+
+    impl FakeController {
+        fn new(fail_health: &[&str]) -> Self {
+            Self {
+                events: Vec::new(),
+                fail_health: fail_health.iter().map(|v| (*v).into()).collect(),
+            }
+        }
+
+        fn run(&mut self, steps: &[ActivationStep], stage: &Path) -> Result<(), String> {
+            for step in steps {
+                match step {
+                    ActivationStep::Stop => self.events.push("stop".into()),
+                    ActivationStep::Restart => self.events.push("restart".into()),
+                    ActivationStep::AwaitHealth { version, port } => {
+                        self.events.push(format!("health:{port}:{version}"));
+                        if self.fail_health.iter().any(|v| v == version) {
+                            return Err(format!("Version {version} is unhealthy"));
+                        }
+                    }
+                    ActivationStep::MoveLiveToBackup { from, to }
+                    | ActivationStep::MoveCandidateToLive { from, to } => {
+                        fs::rename(from, to).map_err(|e| {
+                            format!("{} -> {}: {e}", from.display(), to.display())
+                        })?;
+                        self.events.push("move".into());
+                    }
+                    ActivationStep::WriteResult(text) => {
+                        fs::write(stage.join("result.json"), text).map_err(|e| e.to_string())?;
+                        self.events.push("result".into());
+                    }
+                    ActivationStep::RemoveLock(path) => {
+                        remove_path(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                        self.events.push("remove-lock".into());
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn remove_path(path: &Path) -> std::io::Result<()> {
+        match fs::remove_dir_all(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            },
+        }
+    }
+
+    fn write_version(dir: &Path, version: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            format!("{{\"version\":\"{version}\"}}\n"),
+        )
+        .unwrap();
+    }
+
+    struct Fixture {
+        root: PathBuf,
+        plan: UpdatePlan,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn fixture() -> Fixture {
+        let root = std::env::temp_dir().join(format!(
+            "jait-safe-update-controller-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let live = root.join("live");
+        let stage = root.join(".jait-update-test");
+        write_version(&live, "1.3.0");
+        fs::create_dir_all(&stage).unwrap();
+        let plan = staged_plan(&live, &stage, "1.4.0".into(), "1.3.0".into());
+        write_version(&plan.candidate, "1.4.0");
+        fs::create_dir_all(&plan.lock).unwrap();
+        Fixture { root, plan }
+    }
+
+    #[test]
+    fn activation_swaps_after_stop_and_retains_previous_install() {
+        let fixture = fixture();
+        let plan = &fixture.plan;
+        let mut controller = FakeController::new(&[]);
+        controller
+            .run(&activation_sequence(plan, 8787, true, true), &plan.stage)
+            .unwrap();
+        assert_eq!(
+            controller.events,
+            vec!["stop", "move", "move", "restart", "health:8787:1.4.0", "result", "remove-lock"]
+        );
+        assert_eq!(live_version(&plan.live).unwrap(), "1.4.0");
+        assert_eq!(live_version(&plan.backup).unwrap(), "1.3.0");
+        assert!(!plan.lock.exists());
+        let result: serde_json::Value =
+            serde_json::from_slice(&fs::read(plan.stage.join("result.json")).unwrap()).unwrap();
+        assert_eq!(result, serde_json::json!({"ok": true, "version": "1.4.0"}));
+    }
+
+    #[test]
+    fn health_failure_restores_previous_install_and_parks_candidate() {
+        let fixture = fixture();
+        let plan = &fixture.plan;
+        let mut controller = FakeController::new(&["1.4.0"]);
+        let failed = controller.run(
+            &activation_sequence(plan, 8787, true, true),
+            &plan.stage,
+        );
+        assert!(failed.is_err());
+        assert_eq!(live_version(&plan.live).unwrap(), "1.4.0");
+        assert_eq!(live_version(&plan.backup).unwrap(), "1.3.0");
+
+        controller
+            .run(
+                &rollback_sequence(plan, 8787, true, true, true, true, "unhealthy"),
+                &plan.stage,
+            )
+            .unwrap();
+        assert_eq!(live_version(&plan.live).unwrap(), "1.3.0");
+        assert_eq!(live_version(&plan.stage.join("failed")).unwrap(), "1.4.0");
+        assert!(!plan.backup.exists());
+        assert!(!plan.lock.exists());
+        let result: serde_json::Value =
+            serde_json::from_slice(&fs::read(plan.stage.join("result.json")).unwrap()).unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["error"], "unhealthy");
+        assert_eq!(result["rolledBack"], true);
+        let tail = &controller.events[controller.events.len() - 7..];
+        assert_eq!(
+            tail,
+            &[
+                "stop",
+                "move",
+                "move",
+                "restart",
+                "health:8787:1.3.0",
+                "result",
+                "remove-lock"
+            ]
+        );
     }
 }

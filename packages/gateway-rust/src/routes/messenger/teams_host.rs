@@ -20,15 +20,28 @@ enum Removal {
     Legacy(String),
 }
 
-fn removal(get: impl Fn(&str) -> Option<String>) -> Option<Removal> {
-    let apply = get("JAIT_TEAMS_APPLY_CMD").or_else(|| {
+fn apply_command(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    get("JAIT_TEAMS_APPLY_CMD").or_else(|| {
         script(
             &get("JAIT_TEAMS_REAUTH_CMD")?,
             "teams-reauth.sh",
             "teams-apply-token.sh",
         )
-    });
-    let standard = apply
+    })
+}
+
+fn tenant_apply_command(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    get("JAIT_TEAMS_TENANT_APPLY_CMD").or_else(|| {
+        script(
+            &apply_command(&get)?,
+            "teams-apply-token.sh",
+            "teams-apply-tenant.sh",
+        )
+    })
+}
+
+fn removal(get: impl Fn(&str) -> Option<String>) -> Option<Removal> {
+    let standard = apply_command(&get)
         .as_deref()
         .and_then(|cmd| script(cmd, "teams-apply-token.sh", "teams-remove-login.sh"))
         .or_else(|| get("JAIT_TEAMS_REMOVE_CMD"));
@@ -134,6 +147,80 @@ pub(super) async fn reauth(
     }
     Ok(())
 }
+/// Run the configured bridge apply script matching this login's tenant.
+pub(super) async fn apply(
+    token: &str,
+    tenant: Option<&(String, String)>,
+) -> Result<(), &'static str> {
+    match tenant {
+        Some(tenant) => apply_tenant(tenant, token).await,
+        None => apply_token(token).await,
+    }
+}
+
+pub(super) fn configured_for_apply() -> bool {
+    apply_command(configured).is_some() || tenant_apply_command(configured).is_some()
+}
+
+async fn apply_token(token: &str) -> Result<(), &'static str> {
+    let command = apply_command(configured).ok_or("Teams bridge token apply is not configured.")?;
+    run_token_apply(
+        &command,
+        token.as_bytes().to_vec(),
+        "The Teams bridge did not accept the sign-in token.",
+    )
+    .await
+}
+
+pub(super) async fn apply_tenant(
+    tenant: &(String, String),
+    token: &str,
+) -> Result<(), &'static str> {
+    let command =
+        tenant_apply_command(configured).ok_or("Tenant Teams sign-in is not configured.")?;
+    run_tenant_apply(&command, tenant, token).await
+}
+
+async fn run_tenant_apply(
+    command: &str,
+    tenant: &(String, String),
+    token: &str,
+) -> Result<(), &'static str> {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "accountId": tenant.0,
+        "tenantId": tenant.1,
+        "token": token,
+    }))
+    .map_err(|_| "The Teams bridge did not accept the sign-in token.")?;
+    run_token_apply(
+        command,
+        payload,
+        "The Teams bridge did not accept the sign-in token.",
+    )
+    .await
+}
+
+async fn run_token_apply(
+    command: &str,
+    token: Vec<u8>,
+    failed: &'static str,
+) -> Result<(), &'static str> {
+    let stdout = execute(command, Some(token), &[], Duration::from_secs(90))
+        .await
+        .map_err(|_| failed)?;
+    // The status line is advisory: a successful import may print no JSON, while
+    // a parsed `state: "error"` report still fails the apply.
+    if stdout
+        .rsplit(|c| *c == b'\n')
+        .find(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .and_then(|line| serde_json::from_slice::<Value>(line).ok())
+        .is_some_and(|value| value["state"] == "error")
+    {
+        return Err(failed);
+    }
+    Ok(())
+}
+
 pub(super) async fn remove(id: &str) -> Result<(), &'static str> {
     let command = removal(configured).ok_or("Teams account removal is not configured.")?;
     run_removal(command, id).await
@@ -208,6 +295,61 @@ mod tests {
             assert!(account_id(Some(raw)).is_none())
         }
         assert_eq!(account_id(Some("id=8%3Aorgid%3Ax")).unwrap(), "8:orgid:x");
+    }
+
+    #[test]
+    fn tenant_apply_and_token_apply_sit_next_to_the_standard_scripts() {
+        let env = |name: &str| match name {
+            "JAIT_TEAMS_REAUTH_CMD" => Some("ssh bridge /srv/teams-reauth.sh".into()),
+            _ => None,
+        };
+        assert_eq!(
+            apply_command(env).as_deref(),
+            Some("ssh bridge /srv/teams-apply-token.sh")
+        );
+        assert_eq!(
+            tenant_apply_command(env).as_deref(),
+            Some("ssh bridge /srv/teams-apply-tenant.sh")
+        );
+        assert_eq!(
+            tenant_apply_command(
+                |name| (name == "JAIT_TEAMS_TENANT_APPLY_CMD").then(|| "tenant-explicit".into())
+            )
+            .as_deref(),
+            Some("tenant-explicit")
+        );
+        assert!(
+            tenant_apply_command(
+                |name| (name == "JAIT_TEAMS_APPLY_CMD").then(|| "custom-apply".into())
+            )
+            .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn token_apply_uses_stdin_and_rejects_only_a_reported_error() {
+        let ok = r#"test "$(cat)" = 'refresh-token' && echo '{"state":"ready"}'"#;
+        run_token_apply(ok, b"refresh-token".to_vec(), "failed")
+            .await
+            .unwrap();
+        let advisory = r#"test "$(cat)" = 'refresh-token' && echo 'not json'"#;
+        run_token_apply(advisory, b"refresh-token".to_vec(), "failed")
+            .await
+            .unwrap();
+        let error = r#"cat >/dev/null; echo '{"state":"error","detail":"secret"}'"#;
+        assert_eq!(
+            run_token_apply(error, b"refresh-token".to_vec(), "failed").await,
+            Err("failed")
+        );
+        assert_eq!(
+            run_token_apply("exit 1", b"refresh-token".to_vec(), "failed").await,
+            Err("failed")
+        );
+        let tenant = r#"test "$(cat)" = '{"accountId":"acct","tenantId":"tenant","token":"refresh-token"}' && echo '{"state":"ok"}'"#;
+        run_tenant_apply(tenant, &("acct".into(), "tenant".into()), "refresh-token")
+            .await
+            .unwrap();
     }
 
     #[cfg(unix)]

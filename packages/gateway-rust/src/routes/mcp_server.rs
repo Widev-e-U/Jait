@@ -641,6 +641,12 @@ x-jait-session-id.",
         let catalog = descriptors
             .iter()
             .filter(|d| tool_set.admits(d))
+            // ACP gives terminal and settings tools dedicated execution paths.
+            // Leave them directly callable under their existing turn grants.
+            .filter(|d| {
+                ctx.acp_revoked.is_none()
+                    || crate::runtime::acp_mcp::session_tool(&d.name, false, ctx.acp_attachments)
+            })
             .filter(|d| {
                 !ctx.session_id_inferred || (d.category != "browser" && d.name != "surfaces.start")
             })
@@ -659,6 +665,13 @@ x-jait-session-id.",
                 let source = self.source;
                 let ctx = self.ctx;
                 Box::pin(async move {
+                    if ctx
+                        .acp_revoked
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                    {
+                        return Err("The ACP turn ended".into());
+                    }
                     let mut nested = ctx.clone();
                     nested.action_id = uuid::Uuid::new_v4().to_string();
                     let result = source.execute(&name, input, nested).await?;
@@ -1256,6 +1269,7 @@ mod tests {
         calls: StdMutex<Vec<(String, Value)>>,
         fail: bool,
         fail_list: bool,
+        cancel_on_call: Option<crate::execution::process_runner::ProcessCancellation>,
     }
 
     impl FakeTools {
@@ -1266,6 +1280,7 @@ mod tests {
                 calls: StdMutex::new(Vec::new()),
                 fail: false,
                 fail_list: false,
+                cancel_on_call: None,
             }
         }
         fn failing() -> Self {
@@ -1310,6 +1325,14 @@ mod tests {
                 if self.fail {
                     return Err("boom".to_string());
                 }
+                if let Some(token) = &self.cancel_on_call {
+                    token.cancel();
+                    let result =
+                        crate::security::consent_executor::ToolResult::message(true, "done");
+                    return Ok(McpToolOutcome::text(
+                        serde_json::to_string(&result).map_err(|_| "serialize failed")?,
+                    ));
+                }
                 Ok(McpToolOutcome::text("done"))
             })
         }
@@ -1352,9 +1375,11 @@ mod tests {
                                 chat_session: "session".into(),
                                 provider_session: "provider-session".into(),
                                 provider_id: "codex".into(),
-                                project: "project".into(),
+                                project: Some("project".into()),
                                 project_root: "/workspace".into(),
+                                working_directory: "/workspace".into(),
                                 node: "node".into(),
+                                handoff: None,
                             },
                             revoked: Default::default(),
                         }),
@@ -1610,6 +1635,102 @@ mod tests {
             json!("Unknown tool: terminal.run")
         );
         assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[cfg(jait_code_mode)]
+    #[tokio::test]
+    async fn code_mode_acp_grant_blocks_direct_only_tools_and_expires() {
+        let fake = FakeTools::with(vec![
+            McpToolDescriptor::new("tools.execute"),
+            McpToolDescriptor::new("chat.attachment.list"),
+            McpToolDescriptor::new("user.ask"),
+            McpToolDescriptor::new("terminal.run"),
+            McpToolDescriptor::new("file.read"),
+        ]);
+        let revoked = crate::execution::process_runner::ProcessCancellation::default();
+        let ctx = McpToolContext {
+            acp_attachments: true,
+            acp_terminal: true,
+            acp_revoked: Some(revoked.clone()),
+            ..session_ctx()
+        };
+        let execute = |code: &str| {
+            let mut request = call_request("tools_execute");
+            request["params"]["arguments"] = json!({"code": code});
+            let fake = &fake;
+            let ctx = &ctx;
+            async move {
+                handle_request(
+                    &request,
+                    Some(fake),
+                    DEFAULT_PROTOCOL_VERSION,
+                    ctx,
+                    ToolSet::All,
+                )
+                .await
+            }
+        };
+        let result = execute("return (await search({query:'attachment'})).map(t => t.name)").await;
+        let content: Value =
+            serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(content["data"], json!(["chat.attachment.list"]));
+        for name in ["user.ask", "terminal.run", "file.read"] {
+            let response = execute(&format!("return await call({name:?})")).await;
+            assert_eq!(response["result"]["isError"], true);
+            assert!(
+                response["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("Unavailable tool: {name}"))
+            );
+        }
+        revoked.cancel();
+        let response = execute("return 42").await;
+        assert_eq!(
+            response["result"]["content"][0]["text"],
+            "The ACP turn ended"
+        );
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[cfg(jait_code_mode)]
+    #[tokio::test]
+    async fn code_mode_acp_cancellation_stops_before_next_nested_call() {
+        let revoked = crate::execution::process_runner::ProcessCancellation::default();
+        let mut fake = FakeTools::with(vec![
+            McpToolDescriptor::new("tools.execute"),
+            McpToolDescriptor::new("chat.attachment.list"),
+            McpToolDescriptor::new("chat.attachment.read"),
+        ]);
+        fake.cancel_on_call = Some(revoked.clone());
+        let ctx = McpToolContext {
+            acp_attachments: true,
+            acp_revoked: Some(revoked),
+            ..session_ctx()
+        };
+        let mut request = call_request("tools_execute");
+        request["params"]["arguments"] = json!({
+            "code": "await call('chat.attachment.list');\nreturn await call('chat.attachment.read')"
+        });
+        let response = handle_request(
+            &request,
+            Some(&fake),
+            DEFAULT_PROTOCOL_VERSION,
+            &ctx,
+            ToolSet::All,
+        )
+        .await;
+        assert!(
+            response.to_string().contains("The ACP turn ended"),
+            "{response}"
+        );
+        let calls = fake.calls.lock().unwrap();
+        assert_eq!(
+            calls.len(),
+            1,
+            "next nested tool call must not be dispatched"
+        );
+        assert_eq!(calls[0].0, "chat.attachment.list");
     }
 
     #[tokio::test]

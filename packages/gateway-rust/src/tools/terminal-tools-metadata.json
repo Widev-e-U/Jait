@@ -40,6 +40,18 @@
         "sandboxMountMode": {
           "type": "string",
           "description": "Sandbox mount mode: none, read-only, read-write"
+        },
+        "elevated": {
+          "type": "boolean",
+          "description": "Run with elevated privileges (sudo on POSIX, UAC or credentials on Windows)"
+        },
+        "username": {
+          "type": "string",
+          "description": "Windows only: run elevated as this username using a credential prompt"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why elevated privileges are needed"
         }
       },
       "required": [

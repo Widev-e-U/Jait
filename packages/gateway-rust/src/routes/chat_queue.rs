@@ -162,6 +162,12 @@ pub(crate) fn new_entry(
     if selection.ask_mode {
         entry.insert("mode".into(), json!("ask"));
     }
+    if let Some(runtime_mode) = selection.runtime_mode {
+        entry.insert(
+            "runtimeMode".into(),
+            serde_json::to_value(runtime_mode).unwrap_or(Value::Null),
+        );
+    }
     if let Some(segments) = display_segments {
         entry.insert("displaySegments".into(), segments.clone());
     }
@@ -314,8 +320,10 @@ mod tests {
             ask_mode: true,
             operator_acp: false,
             routed_backend: None,
+            routed_label: None,
             persona: Default::default(),
             handoff: None,
+            runtime_mode: None,
         };
         let segments = json!([{"type": "text", "text": "again"}]);
         let entry = new_entry(Some("q-client"), "again", &selection, Some(&segments));

@@ -23,6 +23,159 @@ pub(crate) fn provider_type(id: &str) -> Option<&str> {
         .then_some(kind)
 }
 
+/// Return true when `path` is an absolute POSIX or Windows path without control characters.
+pub(crate) fn is_absolute_any_os(path: &str) -> bool {
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return false;
+    }
+    if path.starts_with('/') {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || path.starts_with("\\\\")
+}
+
+/// Normalize a POSIX or Windows path into segments and check whether `candidate`
+/// equals `root` or is a strict descendant subdirectory of `root`, rejecting
+/// any `..` traversal or control characters.
+pub(crate) fn path_within_root(candidate: &str, root: &str) -> bool {
+    if !is_absolute_any_os(candidate) || !is_absolute_any_os(root) {
+        return false;
+    }
+    let win_candidate = !candidate.starts_with('/');
+    let win_root = !root.starts_with('/');
+    if win_candidate != win_root {
+        return false;
+    }
+    if win_root {
+        let Some(norm_root) = normalize_windows_segments(root) else {
+            return false;
+        };
+        let Some(norm_cand) = normalize_windows_segments(candidate) else {
+            return false;
+        };
+        norm_cand.len() >= norm_root.len()
+            && norm_root
+                .iter()
+                .zip(norm_cand.iter())
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+    } else {
+        let Some(norm_root) = normalize_posix_segments(root) else {
+            return false;
+        };
+        let Some(norm_cand) = normalize_posix_segments(candidate) else {
+            return false;
+        };
+        norm_cand.len() >= norm_root.len() && norm_cand.starts_with(&norm_root)
+    }
+}
+
+fn normalize_posix_segments(path: &str) -> Option<Vec<&str>> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => continue,
+            ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    Some(parts)
+}
+
+fn normalize_windows_segments(path: &str) -> Option<Vec<&str>> {
+    if let Some(rest) = path.strip_prefix("\\\\") {
+        let mut parts = vec!["\\\\"];
+        for segment in rest.split(['\\', '/']) {
+            match segment {
+                "" | "." => continue,
+                ".." => return None,
+                other => parts.push(other),
+            }
+        }
+        return (parts.len() >= 3).then_some(parts);
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() < 3
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || !matches!(bytes[2], b'\\' | b'/')
+    {
+        return None;
+    }
+    let mut parts = vec![&path[..2]];
+    for segment in path[3..].split(['\\', '/']) {
+        match segment {
+            "" | "." => continue,
+            ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    Some(parts)
+}
+
+/// Tools that must never execute against the gateway's own filesystem, shell,
+/// or privileged settings from a paired-device provider session.
+pub(crate) fn is_gateway_local_restricted_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read"
+            | "edit"
+            | "search"
+            | "execute"
+            | "file.read"
+            | "file.write"
+            | "file.patch"
+            | "file.list"
+            | "file.stat"
+            | "file.search"
+            | "file.batch"
+            | "floorplan.scan"
+            | "floorplan.build"
+            | "browser.close"
+            | "browser.restart"
+            | "browser.logs"
+            | "codegraph.index"
+            | "codegraph.prepare_graphrag"
+            | "file.write_secret"
+            | "image.view"
+            | "terminal.run"
+            | "terminal.execution"
+            | "jait.terminal"
+            | "os.query"
+            | "os.install"
+            | "settings.get"
+            | "settings.update"
+            | "tools.execute"
+    ) || name.starts_with("computer.")
+        || name.starts_with("surfaces.")
+        || name.starts_with("screen.")
+}
+
+/// Whether a paired provider session may list and invoke `name` through `/mcp`.
+/// Gateway-local filesystem, terminal, and account-settings tools stay closed;
+/// gateway-hosted tools (including Outlook upload, catalog, discovery, memory,
+/// team chat, email, calendar, plans, todos, user.ask, etc.) are admitted
+/// subject to any active team handoff tool allowlist.
+pub(crate) fn paired_mcp_tool_allowed(
+    name: &str,
+    handoff: Option<&crate::services::team_handoff_authority::ThreadHandoff>,
+) -> bool {
+    if is_gateway_local_restricted_tool(name) {
+        return false;
+    }
+    if let Some(allowed) = handoff.and_then(|grant| grant.allowed_tools.as_deref()) {
+        return allowed.iter().any(|entry| entry == name);
+    }
+    true
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Scope {
     pub owner: String,
@@ -31,9 +184,11 @@ pub struct Scope {
     pub provider_session: String,
     pub provider_id: String,
     pub persona_agent_id: Option<String>,
-    pub project: String,
+    pub project: Option<String>,
     pub project_root: String,
+    pub working_directory: String,
     pub node: String,
+    pub(crate) handoff: Option<crate::services::team_handoff_authority::ThreadHandoff>,
 }
 
 #[derive(Clone)]
@@ -212,9 +367,11 @@ mod tests {
             provider_session: "provider-session".into(),
             provider_id: "codex".into(),
             persona_agent_id: None,
-            project: "project".into(),
+            project: Some("project".into()),
             project_root: "/workspace".into(),
+            working_directory: "/workspace/sub".into(),
             node: "device".into(),
+            handoff: None,
         };
         let session = grants.issue(scope.clone());
         let other_node = grants.issue(Scope {
@@ -253,9 +410,11 @@ mod tests {
             provider_session: "provider-session".into(),
             provider_id: "codex".into(),
             persona_agent_id: None,
-            project: "project".into(),
+            project: Some("project".into()),
             project_root: "/workspace".into(),
+            working_directory: "/workspace/sub".into(),
             node: "device".into(),
+            handoff: None,
         };
         let lease = grants.issue(scope.clone());
         let servers = lease.servers();
@@ -275,5 +434,78 @@ mod tests {
         drop(lease);
         assert!(grants.lookup(&token).is_none());
         assert!(grant.revoked.is_cancelled());
+    }
+
+    #[test]
+    fn path_within_root_handles_posix_and_windows_and_blocks_traversal() {
+        assert!(path_within_root("/workspace", "/workspace"));
+        assert!(path_within_root("/workspace/apps/web", "/workspace"));
+        assert!(path_within_root("/workspace/apps/web/", "/workspace/"));
+        assert!(!path_within_root("/workspace-other", "/workspace"));
+        assert!(!path_within_root("/workspace/../etc", "/workspace"));
+        assert!(!path_within_root("relative/path", "/workspace"));
+
+        assert!(path_within_root(r"C:\Users\alice\repo", r"C:\Users\alice\repo"));
+        assert!(path_within_root(
+            r"c:\users\alice\repo\packages\web",
+            r"C:\Users\alice\repo"
+        ));
+        assert!(path_within_root(
+            "C:/Users/alice/repo/sub",
+            r"C:\Users\alice\repo"
+        ));
+        assert!(!path_within_root(
+            r"C:\Users\alice\repo-other",
+            r"C:\Users\alice\repo"
+        ));
+        assert!(!path_within_root(
+            r"C:\Users\alice\repo\..\secret",
+            r"C:\Users\alice\repo"
+        ));
+        assert!(!path_within_root("/workspace", r"C:\workspace"));
+    }
+
+    #[test]
+    fn paired_mcp_tool_allowed_opens_gateway_tools_and_enforces_handoff_allowlist() {
+        assert!(paired_mcp_tool_allowed("jait.catalog", None));
+        assert!(paired_mcp_tool_allowed("tools.search", None));
+        assert!(paired_mcp_tool_allowed("todo", None));
+        assert!(paired_mcp_tool_allowed("user.ask", None));
+        assert!(paired_mcp_tool_allowed("team.chat", None));
+        assert!(paired_mcp_tool_allowed("email_draft_attachment_add", None));
+        assert!(paired_mcp_tool_allowed("memory.save", None));
+        assert!(paired_mcp_tool_allowed("memory.search", None));
+        assert!(paired_mcp_tool_allowed("jait.todos", None));
+        // Gateway-local disk/shell/settings stay closed.
+        assert!(!paired_mcp_tool_allowed("file.read", None));
+        assert!(!paired_mcp_tool_allowed("terminal.run", None));
+        assert!(!paired_mcp_tool_allowed("settings.get", None));
+        assert!(!paired_mcp_tool_allowed("settings.update", None));
+        assert!(!paired_mcp_tool_allowed("tools.execute", None));
+        // file.batch only carries file.read/list/patch/write steps; listing it
+        // for a paired session would promise gateway-disk access that the
+        // executor's allowed-scope check then denies step by step.
+        assert!(!paired_mcp_tool_allowed("file.batch", None));
+        // Write/control tools that would run against the gateway host or its
+        // indexes using a device path stay closed for paired sessions.
+        assert!(!paired_mcp_tool_allowed("floorplan.scan", None));
+        assert!(!paired_mcp_tool_allowed("floorplan.build", None));
+        assert!(!paired_mcp_tool_allowed("browser.close", None));
+        assert!(!paired_mcp_tool_allowed("browser.restart", None));
+        assert!(!paired_mcp_tool_allowed("browser.logs", None));
+        assert!(!paired_mcp_tool_allowed("codegraph.index", None));
+        assert!(!paired_mcp_tool_allowed("codegraph.prepare_graphrag", None));
+
+        let handoff = crate::services::team_handoff_authority::ThreadHandoff::relay(
+            false,
+            Some(vec!["team.chat".into(), "todo".into(), "file.read".into()]),
+            "source-session",
+            None,
+        );
+        assert!(paired_mcp_tool_allowed("team.chat", Some(&handoff)));
+        assert!(paired_mcp_tool_allowed("todo", Some(&handoff)));
+        assert!(!paired_mcp_tool_allowed("user.ask", Some(&handoff)));
+        assert!(!paired_mcp_tool_allowed("memory.search", Some(&handoff)));
+        assert!(!paired_mcp_tool_allowed("file.read", Some(&handoff)));
     }
 }

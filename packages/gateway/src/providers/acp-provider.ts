@@ -292,17 +292,21 @@ interface PendingApproval {
 
 type AcpSteeringTransport = "extension" | "concurrent-prompt";
 
+const CONCURRENT_PROMPT_STEERING_ACK_MS = 50;
+
 function resolveAcpSteeringTransport(
   initialized: InitializeResponse,
   concurrentPromptSteering?: boolean,
+  providerType?: string,
 ): AcpSteeringTransport | undefined {
   const capability = initialized._meta?.["steering"] as { supported?: boolean } | undefined;
   if (capability?.supported === true) return "extension";
 
   // Compatibility for agy acp, which supports concurrent prompts but does not
-  // advertise steering. Match the wire identity so existing account aliases work.
+  // advertise steering. Match both the wire identity and provider type so
+  // existing account aliases and newer agy builds work.
   const supportsConcurrentPrompt = concurrentPromptSteering
-    ?? (initialized.agentInfo?.name === "Antigravity ACP Server");
+    ?? (initialized.agentInfo?.name === "Antigravity ACP Server" || providerType === "antigravity-acp");
   return supportsConcurrentPrompt ? "concurrent-prompt" : undefined;
 }
 
@@ -326,6 +330,8 @@ interface AcpSessionState {
   acceptingSteering?: boolean;
   steeringTransport?: AcpSteeringTransport;
   pendingSteering?: Promise<boolean>;
+  /** Concurrent steering prompts still running after acknowledgment; sendTurn awaits them all. */
+  activeSteeringPrompts: Set<Promise<unknown>>;
   turnInterrupted?: boolean;
   pendingCompaction?: Promise<unknown>;
   approvals: Map<string, PendingApproval>;
@@ -1475,7 +1481,8 @@ export class AcpProvider implements CliProviderAdapter {
       contextControl: this.contextControls.get(sessionId),
       acpSessionId: newSession.sessionId,
       approvals,
-      steeringTransport: resolveAcpSteeringTransport(initialized, this.config.concurrentPromptSteering),
+      steeringTransport: resolveAcpSteeringTransport(initialized, this.config.concurrentPromptSteering, this.providerType),
+      activeSteeringPrompts: new Set(),
       toolCalls: new Map(),
       piProvisionCleanup,
     };
@@ -1588,6 +1595,9 @@ export class AcpProvider implements CliProviderAdapter {
             // A steer can still be awaiting acknowledgment or streaming updates
             // after the original prompt resolves. Keep its owning turn open.
             await state.pendingSteering?.catch(() => undefined);
+            while (state.activeSteeringPrompts.size > 0) {
+              await Promise.allSettled([...state.activeSteeringPrompts]);
+            }
           }
           if (state.quotaError) throw state.quotaError;
           const failure = state.turnError ?? readAcpSessionFailure(result._meta);
@@ -1694,11 +1704,61 @@ export class AcpProvider implements CliProviderAdapter {
     prompt: ContentBlock[],
   ): Promise<boolean> {
     if (transport === "concurrent-prompt") {
-      const result = await state.connection.prompt({ sessionId: state.acpSessionId, prompt });
-      const usage = parseAcpUsage(result.usage, uuidv7());
-      if (usage) this.emitEvent({ type: "usage", sessionId: state.session.id, usage });
-      state.turnError ??= readAcpSessionFailure(result._meta);
-      return result.stopReason !== "cancelled" && !state.turnInterrupted;
+      const steeringPrompt = state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+      let accepted = false;
+      const tracked = steeringPrompt.then(
+        (result) => {
+          const usage = parseAcpUsage(result.usage, uuidv7());
+          if (usage) this.emitEvent({ type: "usage", sessionId: state.session.id, usage });
+          state.turnError ??= readAcpSessionFailure(result._meta);
+        },
+        (error) => {
+          // Only record failures that happen after acknowledgment; immediate
+          // rejections propagate out of steerTurn so the dispatcher falls back
+          // to a post-turn follow-up without poisoning the active turn.
+          if (accepted && !state.turnInterrupted) {
+            state.turnError ??= extractErrorMessage(error, "ACP steering prompt failed");
+          }
+        },
+      ).finally(() => {
+        state.activeSteeringPrompts.delete(tracked);
+      });
+      state.activeSteeringPrompts.add(tracked);
+
+      // Unlike `_session/steering` (a fast ack RPC), a concurrent `session/prompt`
+      // on agy acp injects the steer into the running turn but keeps the RPC open
+      // until the entire turn finishes. Wait briefly for an immediate rejection
+      // or cancellation, then acknowledge so the UI promotes the steer right away
+      // and allows subsequent steers while `sendTurn` still awaits `tracked`.
+      const outcome = await new Promise<
+        | { kind: "settled"; result: Awaited<typeof steeringPrompt> }
+        | { kind: "rejected"; error: unknown }
+        | { kind: "accepted" }
+      >((resolve) => {
+        const timer = setTimeout(() => resolve({ kind: "accepted" }), CONCURRENT_PROMPT_STEERING_ACK_MS);
+        timer.unref?.();
+        void steeringPrompt.then(
+          (result) => {
+            clearTimeout(timer);
+            resolve({ kind: "settled", result });
+          },
+          (error) => {
+            clearTimeout(timer);
+            resolve({ kind: "rejected", error });
+          },
+        );
+      });
+
+      if (outcome.kind === "rejected") {
+        throw outcome.error;
+      }
+      if (outcome.kind === "settled") {
+        const failure = readAcpSessionFailure(outcome.result._meta);
+        return outcome.result.stopReason !== "cancelled" && !state.turnInterrupted && !failure;
+      }
+      if (state.turnInterrupted) return false;
+      accepted = true;
+      return true;
     }
 
     const result = await state.connection.extMethod("_session/steering", {

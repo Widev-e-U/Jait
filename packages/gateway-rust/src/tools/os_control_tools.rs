@@ -515,7 +515,9 @@ impl OsControlTools {
         let input = self.validated(OS_KEYBOARD, input)?;
         let combo = text(&input, "combo")
             .ok_or_else(|| HostError::Error("combo is required.".to_string()))?;
-        if combo.trim().is_empty() {
+        // JS trim semantics: U+0085 is not JS whitespace, so a NEL-only
+        // combo reaches the driver (and fails there), as in TS.
+        if crate::text::js_trim(&combo).is_empty() {
             return Err(HostError::Error("combo must not be empty.".to_string()));
         }
         let hold_ms = number(&input, "holdMs");
@@ -575,7 +577,7 @@ impl OsControlTools {
         let input = self.validated(OS_EXEC, input)?;
         let command = text(&input, "command")
             .ok_or_else(|| HostError::Error("command is required.".to_string()))?;
-        if command.trim().is_empty() {
+        if crate::text::js_trim(&command).is_empty() {
             return Err(HostError::Error("command must not be empty.".to_string()));
         }
         let cwd = text(&input, "cwd");
@@ -1126,6 +1128,15 @@ mod tests {
             .await;
         assert_eq!(good["ok"], true);
         assert_eq!(good["message"], "Command completed on sandbox \"desk-1\".");
+        // U+0085 is not JS whitespace: a NEL-only command is not empty
+        // under JS trim and reaches the driver, as in TS. (Rust's
+        // `str::trim` would have rejected it.)
+        let nel = tools.call(OS_EXEC, &json!({ "command": "\u{85}" })).await;
+        assert_eq!(nel["ok"], true);
+        let nel_combo = tools
+            .call(OS_KEYBOARD, &json!({ "combo": "\u{85}" }))
+            .await;
+        assert_eq!(nel_combo["ok"], true);
     }
 
     #[tokio::test]

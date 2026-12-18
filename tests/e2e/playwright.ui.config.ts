@@ -79,6 +79,7 @@ export default defineConfig({
     'provider-retry-notice.spec.ts',
     'queue-edit-workspace.spec.ts',
     'queue-selection.spec.ts',
+    'queue-steering.spec.ts',
     'queued-attachments.spec.ts',
     'usage-prefetch.spec.ts',
     'antigravity-usage.spec.ts',

@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { jaitDestinationHref, type JaitTodoWorkAction } from '@jait/shared'
+import { navigateInternalLink } from '@/lib/notification-navigation'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { agentsApi, TodoWorkConflictError, type JaitTodo } from '@/lib/agents-api'
@@ -95,7 +96,7 @@ export function TodoWorkDialog({ todo, repoPath, agents, loadingAgents, agentsEr
             <p className="text-sm text-muted-foreground">Claim expires {new Date(work.leaseExpiresAt).toLocaleString()}</p>
           )}
           {threadHref && (
-            <a className="w-fit text-sm text-primary underline" href={threadHref}>
+            <a className="w-fit text-sm text-primary underline" href={threadHref} onClick={(event) => { navigateInternalLink(event, threadHref) }}>
               {!active && !done && !pending ? 'Open previous execution thread' : 'Open execution thread'}
             </a>
           )}

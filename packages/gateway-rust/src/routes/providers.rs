@@ -62,7 +62,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-mod remote;
+pub(crate) mod remote;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -427,6 +427,7 @@ pub trait UsageStore: Send + Sync {
         &self,
         _user: &str,
         _mode: RefreshMode,
+        _profile: Option<String>,
     ) -> BoxFuture<'static, Result<Value, String>> {
         Box::pin(async { Ok(json!({ "profiles": [] })) })
     }
@@ -992,7 +993,10 @@ async fn rename_account(
     };
     let label = payload.get("label").and_then(Value::as_str).unwrap_or("");
     match directory.rename_account(&id, &user.id, label).await {
-        Ok(account) => ok_json(json!({"account": account})),
+        Ok(account) => {
+            crate::runtime::auto_provider::invalidate_auto_catalogs(&id, &user.id);
+            ok_json(json!({"account": account}))
+        }
         Err(error) => error.into_response(),
     }
 }
@@ -1011,7 +1015,10 @@ async fn delete_account(
         Err(response) => return response,
     };
     match directory.delete_account(&id, &user.id).await {
-        Ok(true) => ok_json(json!({ "ok": true })),
+        Ok(true) => {
+            crate::runtime::auto_provider::invalidate_auto_catalogs(&id, &user.id);
+            ok_json(json!({ "ok": true }))
+        }
         Ok(false) => fail(404, "Provider account not found"),
         Err(error) => error.into_response(),
     }
@@ -1090,14 +1097,20 @@ async fn usage_summary(
         Ok(user) => user,
         Err(response) => return *response,
     };
-    let Some(usage) = state.usage.as_ref() else {
-        // TS still answers with whatever local observation exists; an absent
-        // service therefore yields the empty document rather than an error.
-        return summary_response(json!({ "profiles": [] }));
-    };
     let query = query_params(&uri);
+    let profile = query.get("profileId").cloned();
+    if profile.as_deref() == Some("") {
+        return fail(400, "Invalid usage profile.");
+    }
     let mode = parse_refresh_mode(query.get("refresh").map(String::as_str));
-    match usage.summary(&user.id, mode).await {
+    let summary = match state.usage.as_ref() {
+        Some(usage) => usage.summary(&user.id, mode, profile.clone()).await,
+        None => Ok(json!({ "profiles": [] })),
+    };
+    match summary {
+        Ok(ref summary) if profile.is_some() && summary["profiles"].as_array().is_none_or(Vec::is_empty) => {
+            fail(404, "Usage profile not found.")
+        }
         Ok(summary) => summary_response(redact_value(&summary)),
         Err(error) => fail(500, redact_text(&error)),
     }

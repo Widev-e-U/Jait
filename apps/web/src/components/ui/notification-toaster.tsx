@@ -56,6 +56,7 @@ export function NotificationToaster() {
     )}
     <Toaster
       position={isWeb ? 'top-right' : 'bottom-right'}
+      swipeDirections={isWeb ? ['left', 'right', 'top'] : ['left', 'right', 'bottom']}
       theme={theme}
       icons={{ loading: <LoadingIndicator /> }}
       closeButton

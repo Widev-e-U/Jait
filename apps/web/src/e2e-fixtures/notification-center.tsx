@@ -19,5 +19,11 @@ createRoot(document.getElementById('root')!).render(<>
     void triggerSystemNotification({ id: 'alice', title: 'Alice', body: 'See you at 4!', roomId: 'alice', iconUrl: sampleAvatar })
     void triggerSystemNotification({ id: 'project', title: 'Project group', body: 'Meeting notes are ready.', roomId: 'project' })
   }}>Add Messenger notifications</button>
+  <button onClick={() => {
+    const update = { source: 'agent', body: '', level: 'info' } as const
+    recordNotification({ ...update, id: 'build', title: 'Build started on devbox and is still running', createdAt: Date.now() - 120_000 })
+    recordNotification({ ...update, id: 'track', title: 'Track 6 is waiting for the build to finish' })
+    recordNotification({ ...update, id: 'queue', title: 'Queue still frozen: no runs settled after the retry' })
+  }}>Add agent updates</button>
   <NotificationToaster />
 </>)

@@ -117,6 +117,7 @@ pub mod terminal_tools;
 pub mod thread_tools;
 
 pub mod homeassistant_tools;
+pub mod meeting_notes_tools;
 
 pub mod computer_tools;
 

@@ -135,6 +135,42 @@ pub trait SecretInputPort: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<String>, HostError>>;
 }
 
+/// Bridges the gateway's [`crate::services::input_requests::SecretInputService`]
+/// to [`SecretInputPort`] for production `elevated.run` and Windows
+/// `terminal.run { elevated: true }` calls.
+#[derive(Clone)]
+pub struct ServiceSecretInputAdapter(pub crate::services::input_requests::SecretInputService);
+
+impl SecretInputPort for ServiceSecretInputAdapter {
+    fn request_secret<'a>(
+        &'a self,
+        request: SecretRequest,
+    ) -> BoxFuture<'a, Result<Option<String>, HostError>> {
+        Box::pin(async move {
+            use crate::services::input_requests::SecretInput;
+            let handle = self
+                .0
+                .request_secret(SecretInput {
+                    session_id: request.session_id,
+                    user_id: (!request.user_id.is_empty()).then_some(request.user_id),
+                    requested_by: Some(request.requested_by),
+                    title: request.title,
+                    prompt: request.prompt,
+                    command: Some(request.command),
+                    timeout_ms: Some(request.timeout_ms as f64),
+                    ..SecretInput::default()
+                })
+                .map_err(HostError::Error)?;
+            let answer = handle.result.await.ok().flatten();
+            Ok(answer
+                .as_ref()
+                .and_then(Value::as_str)
+                .filter(|secret| !secret.is_empty())
+                .map(str::to_owned))
+        })
+    }
+}
+
 /// A fully resolved elevation launch plan.
 ///
 /// Environment values and `stdin` may carry credentials, therefore the `Debug` implementation
@@ -180,6 +216,161 @@ pub trait ElevatedSpawnPort: Send + Sync {
         &'a self,
         request: ElevatedSpawnRequest,
     ) -> BoxFuture<'a, Result<SpawnOutcome, HostError>>;
+}
+
+/// Maximum raw bytes buffered per stream by [`SystemElevatedSpawn`] before
+/// tail-retaining, preventing a verbose elevated child from exhausting memory.
+const MAX_STREAM_BUFFER_BYTES: usize = MAX_OUTPUT_CHARS * 4 + 65_536;
+
+async fn read_capped_tail<R: tokio::io::AsyncReadExt + Unpin>(mut reader: R) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    while let Ok(read) = reader.read(&mut chunk).await {
+        if read == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..read]);
+        if buf.len() > MAX_STREAM_BUFFER_BYTES {
+            let excess = buf.len() - MAX_STREAM_BUFFER_BYTES;
+            buf.drain(..excess);
+        }
+    }
+    sanitize_stream_chunk(&String::from_utf8_lossy(&buf))
+}
+
+/// Native process runner implementing [`ElevatedSpawnPort`] for both Unix
+/// (`sudo -S`) and Windows (`powershell.exe` UAC / credential wrappers).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemElevatedSpawn;
+
+impl ElevatedSpawnPort for SystemElevatedSpawn {
+    fn spawn<'a>(
+        &'a self,
+        request: ElevatedSpawnRequest,
+    ) -> BoxFuture<'a, Result<SpawnOutcome, HostError>> {
+        Box::pin(async move {
+            use std::process::Stdio;
+            use tokio::io::AsyncWriteExt as _;
+
+            let mut cmd = tokio::process::Command::new(&request.command);
+            cmd.args(&request.args);
+            if !request.cwd.is_empty() {
+                cmd.current_dir(&request.cwd);
+            }
+            cmd.envs(&request.env);
+            cmd.stdout(Stdio::piped());
+            cmd.stderr(Stdio::piped());
+            cmd.stdin(if request.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+            cmd.kill_on_drop(true);
+            #[cfg(windows)]
+            if request.windows_hide {
+                cmd.creation_flags(0x0800_0000);
+            }
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|error| HostError::Error(format!("spawn {}: {error}", request.command)))?;
+
+            if let Some(payload) = request.stdin.as_deref()
+                && let Some(mut stdin) = child.stdin.take()
+            {
+                let _ = stdin.write_all(payload.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            }
+
+            let stdout_task = child
+                .stdout
+                .take()
+                .map(|out| tokio::spawn(read_capped_tail(out)));
+            let stderr_task = child
+                .stderr
+                .take()
+                .map(|err| tokio::spawn(read_capped_tail(err)));
+
+            let deadline = std::time::Duration::from_millis(request.timeout_ms.max(1));
+            let (exit_code, signal, timed_out) =
+                match tokio::time::timeout(deadline, child.wait()).await {
+                    Ok(Ok(status)) => {
+                        #[cfg(unix)]
+                        let sig = {
+                            use std::os::unix::process::ExitStatusExt as _;
+                            status.signal().map(|code| format!("SIG{code}"))
+                        };
+                        #[cfg(not(unix))]
+                        let sig = None;
+                        (status.code().map(i64::from), sig, false)
+                    }
+                    Ok(Err(error)) => {
+                        return Err(HostError::Error(format!(
+                            "wait {}: {error}",
+                            request.command
+                        )));
+                    }
+                    Err(_) => {
+                        // TS `terminate()`: SIGTERM first so wrappers can
+                        // run their `finally` cleanup (temp-file removal),
+                        // escalating to SIGKILL after a 500ms grace.
+                        #[cfg(unix)]
+                        {
+                            if let Some(pid) = child.id() {
+                                // SAFETY: pid is our live child's pid.
+                                unsafe {
+                                    libc::kill(pid as i32, libc::SIGTERM);
+                                }
+                            }
+                            if tokio::time::timeout(
+                                std::time::Duration::from_millis(500),
+                                child.wait(),
+                            )
+                            .await
+                            .is_err()
+                            {
+                                let _ = child.kill().await;
+                                let _ = tokio::time::timeout(
+                                    std::time::Duration::from_millis(500),
+                                    child.wait(),
+                                )
+                                .await;
+                            }
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = child.kill().await;
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_millis(500),
+                                child.wait(),
+                            )
+                            .await;
+                        }
+                        (None, None, true)
+                    }
+                };
+
+            let collect = |handle: Option<tokio::task::JoinHandle<String>>| async move {
+                match handle {
+                    Some(task) => tokio::time::timeout(std::time::Duration::from_millis(500), task)
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or_default(),
+                    None => String::new(),
+                }
+            };
+            let (stdout, stderr) = tokio::join!(collect(stdout_task), collect(stderr_task));
+
+            Ok(SpawnOutcome {
+                stdout,
+                stderr,
+                exit_code,
+                signal,
+                timed_out,
+            })
+        })
+    }
 }
 
 fn fail(message: impl Into<String>) -> Value {
@@ -229,19 +420,38 @@ fn opt_str(value: Option<&Value>) -> Option<&str> {
 
 fn non_empty_trimmed(value: Option<&Value>) -> Option<String> {
     opt_str(value)
-        .map(str::trim)
+        .map(crate::text::js_trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
 }
 
-/// `truncateOutput` — keep at most [`MAX_OUTPUT_CHARS`] characters.
+/// `sanitizeStreamChunk` — normalize CRLF / bare CR from Windows wrappers.
+fn sanitize_stream_chunk(chunk: &str) -> String {
+    chunk.replace("\r\n", "\n").replace('\r', "")
+}
+
+/// `truncateOutput` — TS keeps the TAIL: over [`MAX_OUTPUT_CHARS`]
+/// UTF-16 code units, return `...(truncated)\n` plus the last
+/// `MAX_OUTPUT_CHARS` units (whole characters; a straddling character is
+/// dropped rather than split). Command failures surface at the end of
+/// output, so the head-keeping shape this replaced hid exactly the part
+/// that matters.
 fn truncate_output(value: &str) -> String {
-    if value.chars().count() <= MAX_OUTPUT_CHARS {
+    if value.encode_utf16().count() <= MAX_OUTPUT_CHARS {
         return value.to_owned();
     }
-    let mut truncated: String = value.chars().take(MAX_OUTPUT_CHARS).collect();
-    truncated.push_str("\n… [output truncated]");
-    truncated
+    let mut tail_reversed = String::new();
+    let mut units = 0usize;
+    for ch in value.chars().rev() {
+        let width = ch.len_utf16();
+        if units + width > MAX_OUTPUT_CHARS {
+            break;
+        }
+        units += width;
+        tail_reversed.push(ch);
+    }
+    let tail: String = tail_reversed.chars().rev().collect();
+    format!("...(truncated)\n{tail}")
 }
 
 fn base64_utf8(text: &str) -> String {
@@ -567,18 +777,22 @@ impl ElevatedTools {
             return Ok(cancelled_result());
         }
 
-        let mut stdout = truncate_output(&outcome.stdout).trim().to_owned();
-        let mut stderr = truncate_output(&outcome.stderr).trim().to_owned();
+        let mut stdout =
+            crate::text::js_trim(&truncate_output(&sanitize_stream_chunk(&outcome.stdout)))
+                .to_owned();
+        let mut stderr =
+            crate::text::js_trim(&truncate_output(&sanitize_stream_chunk(&outcome.stderr)))
+                .to_owned();
         let mut exit_code = outcome.exit_code;
         if platform.is_windows()
             && !stdout.is_empty()
             && let Ok(parsed) = serde_json::from_str::<Value>(&stdout)
         {
             if let Some(value) = parsed.get("stdout").and_then(Value::as_str) {
-                stdout = value.trim().to_owned();
+                stdout = crate::text::js_trim(value).to_owned();
             }
             if let Some(value) = parsed.get("stderr").and_then(Value::as_str) {
-                stderr = value.trim().to_owned();
+                stderr = crate::text::js_trim(value).to_owned();
             }
             if let Some(value) = parsed.get("exitCode").and_then(Value::as_i64) {
                 exit_code = Some(value);
@@ -628,6 +842,19 @@ impl ElevatedTools {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn non_empty_trimmed_uses_js_whitespace() {
+        // TS `command.trim()` / `username?.trim()` / `reason?.trim()` strip a
+        // BOM but not NEL; Rust `str::trim` did the reverse.
+        assert_eq!(non_empty_trimmed(Some(&json!("\u{feff}alice\u{feff}"))).as_deref(), Some("alice"));
+        assert_eq!(non_empty_trimmed(Some(&json!("\u{feff}"))), None);
+        assert_eq!(
+            non_empty_trimmed(Some(&json!("\u{85}alice"))).as_deref(),
+            Some("\u{85}alice")
+        );
+        assert_eq!(non_empty_trimmed(Some(&json!("\u{85}"))).as_deref(), Some("\u{85}"));
+    }
 
     struct FakeSecret {
         answers: Mutex<Vec<Option<String>>>,
@@ -1018,5 +1245,128 @@ mod tests {
         assert_eq!(result["message"], json!("Elevated command was cancelled."));
         assert!(secret.requests.lock().unwrap().is_empty());
         assert_eq!(spawn.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn crlf_inner_output_is_trimmed_not_resanitized_like_ts() {
+        let spawn = FakeSpawn::returning(SpawnOutcome {
+            stdout: format!(
+                "{}\r\n",
+                json!({ "exitCode": 0, "stdout": "line1\r\nline2\r", "stderr": "warn\r\n" })
+            ),
+            stderr: "ignored\r\n".to_owned(),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+        });
+        let result = windows_tools(None, spawn)
+            .call(ELEVATED_RUN, &json!({ "command": "whoami" }), &context())
+            .await;
+        assert_eq!(result["ok"], json!(true));
+        assert_eq!(result["data"]["exitCode"], json!(0));
+        assert_eq!(result["data"]["stdout"], json!("line1\r\nline2"));
+        assert_eq!(result["data"]["stderr"], json!("warn"));
+        assert_eq!(sanitize_stream_chunk("a\r\nb\rc"), "a\nbc");
+    }
+
+    #[test]
+    fn truncate_output_keeps_the_tail_like_ts() {
+        // At the bound: unchanged.
+        let at_bound = "a".repeat(MAX_OUTPUT_CHARS);
+        assert_eq!(truncate_output(&at_bound), at_bound);
+        // Over the bound: TS keeps the last 200_000 units behind the
+        // `...(truncated)` prefix — the final char survives, the head goes.
+        let over = format!("{}b", "a".repeat(MAX_OUTPUT_CHARS));
+        let truncated = truncate_output(&over);
+        assert!(truncated.starts_with("...(truncated)\n"), "{}", &truncated[..32]);
+        assert!(truncated.ends_with('b'));
+        assert_eq!(truncated.encode_utf16().count(), MAX_OUTPUT_CHARS + 15);
+        // Astral text budgets in UTF-16 units: 100_001 emoji = 200_002
+        // units, tail is 100_000 whole emoji.
+        let astral = "\u{1F600}".repeat(100_001);
+        let truncated = truncate_output(&astral);
+        assert_eq!(truncated.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+    }
+
+    #[tokio::test]
+    async fn system_elevated_spawn_runs_child_and_enforces_timeout() {
+        let runner = SystemElevatedSpawn;
+        let missing = runner
+            .spawn(ElevatedSpawnRequest {
+                command: "__jait_nonexistent_elevated_binary__".to_owned(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env: BTreeMap::new(),
+                stdin: None,
+                timeout_ms: 1_000,
+                windows_hide: true,
+            })
+            .await;
+        assert!(missing.is_err());
+
+        #[cfg(unix)]
+        {
+            let ok = runner
+                .spawn(ElevatedSpawnRequest {
+                    command: "sh".to_owned(),
+                    args: vec!["-c".to_owned(), "cat".to_owned()],
+                    cwd: String::new(),
+                    env: BTreeMap::new(),
+                    stdin: Some("hello-stdin\r\n".to_owned()),
+                    timeout_ms: 5_000,
+                    windows_hide: true,
+                })
+                .await
+                .expect("sh cat");
+            assert!(!ok.timed_out);
+            assert_eq!(ok.exit_code, Some(0));
+            assert_eq!(ok.stdout, "hello-stdin\n");
+
+            let slow = runner
+                .spawn(ElevatedSpawnRequest {
+                    command: "sh".to_owned(),
+                    args: vec!["-c".to_owned(), "sleep 10".to_owned()],
+                    cwd: String::new(),
+                    env: BTreeMap::new(),
+                    stdin: None,
+                    timeout_ms: 100,
+                    windows_hide: true,
+                })
+                .await
+                .expect("timeout outcome");
+            assert!(slow.timed_out);
+            assert_eq!(slow.exit_code, None);
+
+            // Timeout termination is SIGTERM-first (TS `terminate()`), so a
+            // wrapper's TERM trap runs before any SIGKILL escalation.
+            let dir = std::env::temp_dir().join(format!(
+                "jait-elev-term-test-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let trapped = runner
+                .spawn(ElevatedSpawnRequest {
+                    command: "sh".to_owned(),
+                    args: vec![
+                        "-c".to_owned(),
+                        "trap 'echo termed > marker.txt; exit 0' TERM; \
+                         while true; do sleep 0.05; done"
+                            .to_owned(),
+                    ],
+                    cwd: dir.to_string_lossy().into_owned(),
+                    env: BTreeMap::new(),
+                    stdin: None,
+                    timeout_ms: 300,
+                    windows_hide: true,
+                })
+                .await
+                .expect("term outcome");
+            assert!(trapped.timed_out);
+            let marker = std::fs::read_to_string(dir.join("marker.txt"))
+                .expect("SIGTERM trap should have run within the grace window");
+            assert_eq!(marker.trim(), "termed");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

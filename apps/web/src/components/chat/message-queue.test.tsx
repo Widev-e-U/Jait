@@ -65,15 +65,17 @@ describe('MessageQueue pending steer', () => {
     { id: 'queued-1', content: 'Follow up on the diff', queuedAt: Date.now() },
   ]
 
-  const renderQueue = (items: ReturnType<typeof pendingItems>) =>
+  const renderQueue = (items: ReturnType<typeof pendingItems>, extra?: { onStopAndSteer?: () => void; iconOnly?: boolean }) =>
     renderToStaticMarkup(
       <MessageQueue
         items={items}
         onSteer={() => {}}
+        onStopAndSteer={extra?.onStopAndSteer}
         onEdit={() => {}}
         onToggleHold={() => {}}
         onReorder={() => {}}
         onRemove={() => {}}
+        iconOnly={extra?.iconOnly}
       />,
     )
 
@@ -118,6 +120,20 @@ describe('MessageQueue pending steer', () => {
     const normalRow = rowMarkup(markup, 'queued-1')
     expect(normalRow).toContain('aria-label="Drag to reorder"')
     expect(normalRow).toContain('aria-label="Steer with message"')
+  })
+
+  it('offers Stop and send directly on a pending steer when onStopAndSteer is provided', () => {
+    const desktop = renderQueue(pendingItems(), { onStopAndSteer: () => {} })
+    const pendingDesktop = rowMarkup(desktop, 'steer-1')
+    expect(pendingDesktop).toContain('aria-label="Stop and send"')
+    expect(pendingDesktop).toContain('Stop and send')
+    expect(pendingDesktop).not.toContain('aria-label="Steer with message"')
+    expect(pendingDesktop).not.toContain('aria-label="Steering options"')
+
+    const mobile = renderQueue(pendingItems(), { onStopAndSteer: () => {}, iconOnly: true })
+    const pendingMobile = rowMarkup(mobile, 'steer-1')
+    expect(pendingMobile).toContain('aria-label="Stop and send"')
+    expect(pendingMobile).not.toContain('>Stop and send<')
   })
 
   it('still renders a normal queued message as next with its actions', () => {

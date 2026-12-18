@@ -23,7 +23,7 @@ export async function dispatch(call: any) {
   }});
   if (call.approveAll) consent.enableApproveAllForSession('session');
   const executor = new ConsentAwareExecutor({
-    toolRegistry: {} as any, consentManager: consent,
+    toolRegistry: {get: (name: string) => ({name, source: name === 'read' ? 'fixture' : 'builtin'})} as any, consentManager: consent,
     trustEngine: {getLevel: () => call.trustLevel ?? 0, recordApproval: (name: string) => trustApprovals.push(name)} as any,
     permissions: new Map((call.permissions ?? []).map((p: any) => [p.toolName, p])),
     sessionApprovals: approvals, profileName: call.profileName,

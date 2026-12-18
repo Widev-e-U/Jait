@@ -52,6 +52,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: cancellation.clone(),
             on_output: None,
+            on_nested_event: None,
         };
         let context = RegistryAuthority::from_execution(&execution);
         assert_eq!(

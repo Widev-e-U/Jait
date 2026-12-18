@@ -276,6 +276,117 @@ impl TeamChatStore for SqlStore<'_> {
     fn deliveries(&self, room_id: &str) -> Vec<TeamDelivery> {
         self.load_deliveries(room_id, None)
     }
+    fn reusable_room_thread(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        agent: &PersonaAgentProfile,
+        source_session_id: Option<&str>,
+        running_only: bool,
+    ) -> Option<String> {
+        use crate::services::team_handoff_authority::{
+            StoredRuntimeMode, for_thread, profile_tools,
+        };
+        // TS gates provider/model equality on `sourceAuthority.selfCheck`, which is only set for
+        // system senders. System senders never take the reuse path, so agent reuse matches TS
+        // without comparing provider or model.
+        let (earlier, source_mode) = match source_session_id {
+            Some(source) => {
+                let thread_mode: Option<Option<String>> = self
+                    .0
+                    .query_row(
+                        "SELECT runtime_mode FROM agent_threads WHERE id=?1 AND user_id=?2",
+                        params![source, user_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten();
+                let earlier = for_thread(self.0, user_id, source).ok().flatten();
+                if earlier
+                    .as_ref()
+                    .is_some_and(|grant| grant.requires_supervision())
+                {
+                    return None;
+                }
+                let mode = match thread_mode {
+                    Some(mode) => mode.unwrap_or_else(|| "supervised".to_string()),
+                    None => earlier.as_ref().map_or_else(
+                        || "supervised".to_string(),
+                        |grant| match grant.runtime_mode() {
+                            StoredRuntimeMode::FullAccess => "full-access".to_string(),
+                            StoredRuntimeMode::Supervised => "supervised".to_string(),
+                        },
+                    ),
+                };
+                (earlier, mode)
+            }
+            None => (None, "full-access".to_string()),
+        };
+        if source_mode != "full-access" {
+            return None;
+        }
+        let profile: Value = self
+            .0
+            .query_row(
+                "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
+                params![agent.id, user_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or(Value::Null);
+        let profile_scope = profile_tools(&profile);
+        let restricted = match (earlier.and_then(|grant| grant.allowed_tools), profile_scope) {
+            (Some(mut prior), Some(profile)) => {
+                prior.retain(|tool| profile.contains(tool));
+                Some(prior)
+            }
+            (Some(prior), None) => Some(prior),
+            (None, profile) => profile,
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut candidates = Vec::new();
+        for delivery in self.load_deliveries(room_id, None).into_iter().rev() {
+            if delivery.agent_id != agent.id || !seen.insert(delivery.session_id.clone()) {
+                continue;
+            }
+            let Some((provider, _, status, pending)): Option<(String, Option<String>, String, Option<i64>)> = self
+                .0
+                .query_row(
+                    "SELECT t.provider_id, t.model, t.status, q.pending FROM agent_threads t \
+                     LEFT JOIN thread_recovery q ON q.thread_id=t.id WHERE t.id=?1 AND t.user_id=?2",
+                    params![delivery.session_id, user_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()
+                .ok()
+                .flatten()
+            else {
+                continue;
+            };
+            if status == "interrupted" && pending.unwrap_or(0) != 1 {
+                continue;
+            }
+            if restricted.is_some() && provider != "jait" {
+                continue;
+            }
+            candidates.push((delivery.session_id, status));
+        }
+        if let Some((thread, _)) = candidates.iter().find(|(_, status)| status == "running") {
+            return Some(thread.to_string());
+        }
+        if running_only {
+            return None;
+        }
+        candidates
+            .iter()
+            .find(|(_, status)| status != "error")
+            .or_else(|| candidates.first())
+            .map(|(thread, _)| thread.to_string())
+    }
     fn page_deliveries(&self, room_id: &str, messages: &[&str]) -> Vec<TeamDelivery> {
         let ids = json!(messages).to_string();
         self.load_deliveries(room_id, Some(&ids))

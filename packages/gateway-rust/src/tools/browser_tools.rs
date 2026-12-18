@@ -146,7 +146,10 @@ fn metadata_table() -> &'static Map<String, Value> {
                 SNAPSHOT_DESCRIPTION,
                 json!({
                     "type": "object",
-                    "properties": { "browserId": browser_id_property() },
+                    "properties": {
+                        "browserId": browser_id_property(),
+                        "maxElements": { "type": "number", "description": "Maximum listed controls, 1–30 (default 10)." },
+                    },
                     "additionalProperties": false,
                 }),
             ),
@@ -318,9 +321,12 @@ fn present(value: Option<&Value>) -> Option<&Value> {
 }
 
 fn string_field(input: &Value, key: &str) -> Option<String> {
+    // JS `trim()` semantics (BOM trims, NEL does not), matching the TS
+    // `.trim()` call sites for url/browserId/path; Rust `str::trim` differs
+    // on both edges.
     present(input.get(key))
         .and_then(Value::as_str)
-        .map(str::trim)
+        .map(crate::text::js_trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
 }
@@ -339,6 +345,18 @@ fn u64_field(input: &Value, key: &str) -> Option<u64> {
 
 fn bool_field(input: &Value, key: &str) -> Option<bool> {
     present(input.get(key)).and_then(Value::as_bool)
+}
+
+/// TS `Math.max(1, Math.min(input.limit ?? 5, 10))` for `web.search`.
+/// Fractional limits truncate at the slice, so the integer part is the
+/// observable bound; negative/zero limits clamp to 1 (not the default).
+fn search_limit(input: &Value) -> usize {
+    match present(input.get("limit")).and_then(Value::as_f64) {
+        Some(value) if value.is_finite() => {
+            value.max(1.0).min(MAX_SEARCH_LIMIT as f64) as usize
+        }
+        _ => DEFAULT_SEARCH_LIMIT as usize,
+    }
 }
 
 fn validation_failure(name: &str, errors: &[crate::contracts::bounded_json::Utf16Text]) -> Value {
@@ -561,15 +579,28 @@ fn secret_safe(context: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// TS `isSecretSafeSession(session)` reads the session record's own
+/// `secretSafe`; this port's flat context flag is the same signal, so
+/// either source suppresses capture (fail-closed).
+fn context_secret_safe(context: &Value) -> bool {
+    secret_safe(context)
+        || browser_session_record(context)
+            .get("secretSafe")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
+/// First `limit` UTF-16 code units of a field (TS `slice(0, limit)`),
+/// dropping a straddling character whole.
 fn take_chars(value: &Value, key: &str, limit: usize) -> Value {
     match present(value.get(key)).and_then(Value::as_str) {
-        Some(text) => Value::String(text.chars().take(limit).collect()),
+        Some(text) => Value::String(crate::text::utf16_truncate(text, limit)),
         None => Value::String(String::new()),
     }
 }
 
-fn array_prefix(value: &Value, key: &str, limit: usize) -> Value {
-    match present(value.get(key)).and_then(Value::as_array) {
+fn array_prefix(value: &Value, limit: usize) -> Value {
+    match value.as_array() {
         Some(items) => Value::Array(items.iter().take(limit).cloned().collect()),
         None => Value::Array(Vec::new()),
     }
@@ -577,6 +608,19 @@ fn array_prefix(value: &Value, key: &str, limit: usize) -> Value {
 
 fn or_null(value: &Value, key: &str) -> Value {
     present(value.get(key)).cloned().unwrap_or(Value::Null)
+}
+
+/// `z.number().int().min(1).max(30).default(10)` for `browser.snapshot`:
+/// absent → 10; integral floats (`10.0`) pass like zod; anything else
+/// (null, string, fractional, out of bounds) is invalid.
+fn snapshot_max_elements(input: &Value) -> Result<usize, ()> {
+    match input.get("maxElements") {
+        None => Ok(INTERACTIVE_ELEMENT_LIMIT),
+        Some(value) => crate::text::js_unsigned_integer(value)
+            .filter(|value| (1..=30).contains(value))
+            .map(|value| value as usize)
+            .ok_or(()),
+    }
 }
 
 /// `buildSnapshotPayload` from the TS source, including the secret-safe redaction.
@@ -595,6 +639,38 @@ fn build_snapshot_payload(
     )
 }
 
+/// TS `buildSnapshotPayload` carries the collaboration session record
+/// (`browserSession: session`, `controller: session?.controller ?? null`).
+/// The Rust call context has no record today, so synthesize the minimal
+/// record a successful agent browser call implies (the session id plus
+/// agent control, which `assertAgentControl` guarantees in TS and the
+/// managed-preview path already hardcodes); a full record supplied in
+/// `context.browserSession` passes through untouched.
+fn browser_session_record(context: &Value) -> Value {
+    if let Some(record) = present(context.get("browserSession")) {
+        if record.is_object() {
+            return record.clone();
+        }
+        if let Some(id) = record.as_str() {
+            return json!({ "sessionId": id, "controller": "agent" });
+        }
+        return Value::Null;
+    }
+    match present(context.get("sessionId")).and_then(Value::as_str) {
+        Some(id) => {
+            let controller = present(context.get("controller"))
+                .and_then(Value::as_str)
+                .unwrap_or("agent");
+            let mut record = json!({ "sessionId": id, "controller": controller });
+            if secret_safe(context) {
+                record["secretSafe"] = json!(true);
+            }
+            record
+        }
+        None => Value::Null,
+    }
+}
+
 pub(crate) fn snapshot_payload(
     browser_id: &str,
     snapshot: &Value,
@@ -602,23 +678,58 @@ pub(crate) fn snapshot_payload(
     target: Option<Value>,
     max_elements: usize,
 ) -> Value {
-    let secret = secret_safe(context);
+    let session_record = browser_session_record(context);
+    let secret = context_secret_safe(context);
+    let controller = present(session_record.get("controller"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let elements = snapshot
+        .get("elements")
+        .filter(|value| value.is_array())
+        .unwrap_or(&snapshot["interactiveElements"]);
     let mut payload = json!({
         "browserId": browser_id,
         "url": present(snapshot.get("url")).cloned().unwrap_or(Value::Null),
         "title": present(snapshot.get("title")).cloned().unwrap_or(Value::Null),
         "textPreview": take_chars(snapshot, "text", TEXT_PREVIEW_LIMIT),
-        "interactiveElements": array_prefix(snapshot, "interactiveElements", max_elements.min(30)),
+        "interactiveElements": array_prefix(elements, max_elements.min(30)),
         "activeElement": or_null(snapshot, "activeElement"),
-        "dialogs": array_prefix(snapshot, "dialogs", INTERACTIVE_ELEMENT_LIMIT),
+        // TS `dialogs: snapshot.dialogs ?? []` passes the list through
+        // unsliced (the element limit applies to interactiveElements).
+        "dialogs": array_prefix(&snapshot["dialogs"], usize::MAX),
         "obstruction": or_null(snapshot, "obstruction"),
         "target": target.unwrap_or(Value::Null),
+        "controller": controller,
         "secretSafe": secret,
-        "browserSession": or_null(context, "sessionId"),
+        "browserSession": session_record,
     });
+
+    // TS buildSnapshotPayload also carries document/scroll/visual fields
+    // when the producer supplies them; absent stays absent.
+    if let Some(object) = payload.as_object_mut() {
+        for key in [
+            "documentUrl",
+            "documentTimeOrigin",
+            "scrollPosition",
+            "visualContent",
+        ] {
+            if let Some(value) = present(snapshot.get(key)) {
+                object.insert(key.into(), value.clone());
+            }
+        }
+    }
 
     if secret {
         let object = payload.as_object_mut().expect("payload is an object");
+        // TS redaction undefineds these fields (dropped from JSON).
+        for key in [
+            "documentUrl",
+            "documentTimeOrigin",
+            "scrollPosition",
+            "visualContent",
+        ] {
+            object.remove(key);
+        }
         object.insert("textPreview".into(), Value::String(String::new()));
         object.insert("interactiveElements".into(), Value::Array(Vec::new()));
         object.insert("activeElement".into(), Value::Null);
@@ -635,12 +746,141 @@ pub(crate) fn snapshot_payload(
     payload
 }
 
+/// TS `describeBrowserSnapshot` (`browser.ts:429-454`): the standalone
+/// `browser.snapshot` text rendering — header lines, trimmed body text,
+/// then the numbered interactive-elements list (first 30), JS-trimmed.
+fn describe_browser_snapshot(snapshot: &Value) -> String {
+    fn interpolate(value: Option<&Value>) -> String {
+        match value {
+            None => "undefined".into(),
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => crate::services::calendar::js_text(other),
+        }
+    }
+    fn js_truthy(value: &Value) -> bool {
+        match value {
+            Value::Null | Value::Bool(false) => false,
+            Value::String(s) => !s.is_empty(),
+            Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+            Value::Bool(true) | Value::Array(_) | Value::Object(_) => true,
+        }
+    }
+    // JS `filter(Boolean)` over template parts.
+    fn truthy_text(value: Option<&Value>) -> Option<String> {
+        let value = value?;
+        js_truthy(value).then(|| interpolate(Some(value)))
+    }
+    // `??` coalescing source: only null/absent fall through.
+    fn nullish<'a>(value: Option<&'a Value>) -> Option<&'a Value> {
+        value.filter(|v| !v.is_null())
+    }
+    let active_line = match snapshot.get("activeElement").filter(|v| js_truthy(v)) {
+        Some(active) => {
+            // `role ?? tagName ?? "element"`, then `filter(Boolean)`: a
+            // present-but-empty role survives `??` and is filtered out
+            // without consulting tagName.
+            let first = match nullish(active.get("role")).or_else(|| nullish(active.get("tagName"))) {
+                Some(value) => truthy_text(Some(value)),
+                None => Some("element".into()),
+            };
+            let parts: Vec<String> = [
+                first,
+                truthy_text(nullish(active.get("name"))),
+                truthy_text(nullish(active.get("selector"))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            format!("Active element: {}", parts.join(" — "))
+        }
+        None => "Active element: (none)".into(),
+    };
+    let dialogs: Vec<&Value> = snapshot
+        .get("dialogs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().collect())
+        .unwrap_or_default();
+    let dialogs_line = if dialogs.is_empty() {
+        "Dialogs: (none)".into()
+    } else {
+        let names: Vec<String> = dialogs
+            .iter()
+            .map(|dialog| {
+                truthy_text(dialog.get("title"))
+                    .or_else(|| truthy_text(dialog.get("name")))
+                    .or_else(|| truthy_text(dialog.get("selector")))
+                    .or_else(|| truthy_text(dialog.get("role")))
+                    .unwrap_or_else(|| "dialog".into())
+            })
+            .collect();
+        format!("Dialogs: {}", names.join(", "))
+    };
+    let text = crate::text::js_trim(snapshot["text"].as_str().unwrap_or_default());
+    let mut lines = vec![
+        format!("URL: {}", interpolate(snapshot.get("url"))),
+        format!(
+            "Title: {}",
+            truthy_text(snapshot.get("title")).unwrap_or_else(|| "(untitled)".into())
+        ),
+        active_line,
+        dialogs_line,
+        String::new(),
+        "Text:".into(),
+        if text.is_empty() {
+            "(no textual content)".into()
+        } else {
+            text.to_string()
+        },
+        String::new(),
+        "Interactive elements:".into(),
+    ];
+    let elements: Vec<&Value> = snapshot
+        .get("elements")
+        .or_else(|| snapshot.get("interactiveElements"))
+        .and_then(Value::as_array)
+        .map(|items| items.iter().take(30).collect())
+        .unwrap_or_default();
+    for (index, element) in elements.iter().enumerate() {
+        // `role ?? "element"`, then `filter(Boolean)` (see active above).
+        let first = match nullish(element.get("role")) {
+            Some(value) => truthy_text(Some(value)),
+            None => Some("element".into()),
+        };
+        let parts: Vec<String> = [
+            first,
+            truthy_text(nullish(element.get("name"))),
+            truthy_text(nullish(element.get("text"))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let label = if parts.is_empty() {
+            "unnamed".to_string()
+        } else {
+            parts.join(" — ")
+        };
+        let selector = truthy_text(element.get("selector"))
+            .map(|selector| format!(" [{selector}]"))
+            .unwrap_or_default();
+        lines.push(format!("{}. {label}{selector}", index + 1));
+    }
+    crate::text::js_trim(&lines.join("\n")).to_string()
+}
+
 /// The chat-scoped browser id (`ensureBrowserSurface` in the TS source).
 fn resolve_browser_id(input: &Value, context: &Value) -> String {
-    string_field(input, "browserId").unwrap_or_else(|| match string_field(context, "sessionId") {
-        Some(session) => format!("browser-{session}"),
-        None => DEFAULT_BROWSER_ID.to_string(),
-    })
+    // TS callers pass `input.browserId?.trim() || undefined` (screenshot,
+    // eval, network) into `ensureBrowserSurface`, whose fallback is the
+    // chat-scoped id or `browser-default`. An empty-after-trim id takes
+    // that same fallback here instead of addressing a surface by "".
+    string_field(input, "browserId")
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| {
+            match string_field(context, "sessionId").filter(|session| !session.is_empty()) {
+                Some(session) => format!("browser-{session}"),
+                None => DEFAULT_BROWSER_ID.to_string(),
+            }
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -752,6 +992,26 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if cancelled(ctx) {
             return Ok(fail("Cancelled"));
         }
+        // TS parses the trimmed URL before anything else and reports
+        // every parse-level failure (missing, non-string, malformed, or
+        // non-http(s)) with one fixed message (`browser-tools.ts:334-340`).
+        // The SSRF guard below still applies its recorded allowlist /
+        // private-host hardening with its own messages.
+        let raw_url = match string_field(input, "url") {
+            Some(url)
+                if url::Url::parse(&url).is_ok_and(|parsed| {
+                    matches!(parsed.scheme(), "http" | "https")
+                        && parsed.host_str().is_some_and(|host| !host.is_empty())
+                }) =>
+            {
+                url
+            }
+            _ => {
+                return Ok(fail(
+                    "A valid HTTP or HTTPS URL is required to open the browser.",
+                ));
+            }
+        };
         let mut typed = ToolInput::new(input);
         let validation = match validate_tool_input(
             definition("browser.navigate").expect("navigate schema"),
@@ -767,10 +1027,8 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             return Ok(fail(denial));
         }
 
-        let raw_url = string_field(input, "url")
-            .ok_or_else(|| HostError::Error("browser.navigate requires a url".to_string()))?;
-        // The browser driver performs navigation, but the URL still has to be a
-        // well-formed absolute http(s) URL before we hand it to the surface.
+        // Parse-level validity is established above; the guard applies
+        // the recorded SSRF allowlist / private-host policy.
         let parsed = self.guard().validate(&raw_url).map_err(HostError::Error)?;
 
         let browser_id = resolve_browser_id(input, ctx);
@@ -826,6 +1084,12 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         if let Some(denial) = permission_denied("browser.snapshot", ctx) {
             return Ok(fail(denial));
         }
+        // TS `z.number().int().min(1).max(30).default(10).parse(...)`; the
+        // schema validator does not enforce numeric bounds, so apply them here.
+        let max_elements = match snapshot_max_elements(input) {
+            Ok(value) => value,
+            Err(()) => return Ok(fail("Invalid input: maxElements must be an integer between 1 and 30")),
+        };
 
         let browser_id = resolve_browser_id(input, ctx);
         let args = json!({ "browserId": browser_id, "selector": Value::Null });
@@ -841,21 +1105,12 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         }
 
         let snapshot = unwrap_snapshot(&result);
-        let description = present(result.get("data"))
-            .and_then(|data| present(data.get("description")))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                present(snapshot.get("text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .chars()
-                    .take(TEXT_PREVIEW_LIMIT)
-                    .collect()
-            });
+        // TS `browser.snapshot` renders the full describe text
+        // (`describeBrowserSnapshot`), not a truncated body prefix.
+        let description = describe_browser_snapshot(&snapshot);
 
-        let secret = secret_safe(ctx);
-        let mut payload = build_snapshot_payload(&browser_id, &snapshot, ctx, None);
+        let secret = context_secret_safe(ctx);
+        let mut payload = snapshot_payload(&browser_id, &snapshot, ctx, None, max_elements);
         if let Some(object) = payload.as_object_mut() {
             object.insert(
                 "snapshot".into(),
@@ -907,7 +1162,8 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             return Ok(fail(denial));
         }
 
-        let selector = string_field(input, "selector");
+        // TS branches on `input.selector` truthiness: "" means no selector.
+        let selector = string_field(input, "selector").filter(|value| !value.is_empty());
         let browser_id = resolve_browser_id(input, ctx);
         let args = json!({
             "browserId": browser_id,
@@ -926,7 +1182,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
 
         let snapshot = unwrap_snapshot(&result);
         let target = present(snapshot.get("target")).cloned();
-        let message = if secret_safe(ctx) {
+        let message = if context_secret_safe(ctx) {
             "Browser inspection suppressed because the session is marked secret-safe".to_string()
         } else {
             match &selector {
@@ -972,20 +1228,23 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
         }
 
         let browser_id = resolve_browser_id(input, ctx);
-        if secret_safe(ctx) {
-            return Ok(success(
-                "Browser screenshot suppressed because the session is marked secret-safe",
-                json!({
+        if context_secret_safe(ctx) {
+            // TS: ok:false with only browserId/captureSuppressed/suppressionReason.
+            return Ok(json!({
+                "ok": false,
+                "message": "Browser screenshot suppressed because the session is marked secret-safe",
+                "data": {
                     "browserId": browser_id,
-                    "captured": false,
-                    "secretSafe": true,
                     "captureSuppressed": true,
                     "suppressionReason": SECRET_SAFE_REASON,
-                }),
-            ));
+                },
+            }));
         }
 
-        let path = string_field(input, "path");
+        // TS `input.path?.trim() || <default>`: a whitespace-only path
+        // falls back to the driver-chosen default (`string_field`
+        // already applies JS trim).
+        let path = string_field(input, "path").filter(|path| !path.is_empty());
         let args = json!({
             "browserId": browser_id,
             "path": path.clone().map(Value::String).unwrap_or(Value::Null),
@@ -1007,7 +1266,9 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             .map(str::to_string)
             .or(path);
         let message = match &saved_path {
-            Some(path) => format!("Saved browser screenshot to {path}"),
+            Some(path) => format!(
+                "Screenshot saved to {path} and displayed in chat. Do not call image.view or display this screenshot again."
+            ),
             None => "Browser screenshot captured".to_string(),
         };
         let mut payload = match data {
@@ -1015,8 +1276,8 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
             _ => json!({}),
         };
         if let Some(object) = payload.as_object_mut() {
+            // TS success data is `{ browserId, result }` — no secretSafe key.
             object.insert("browserId".into(), Value::String(browser_id));
-            object.insert("secretSafe".into(), Value::Bool(false));
         }
         Ok(success(message, payload))
     }
@@ -1061,13 +1322,17 @@ fn provider_key(context: &Value, provider: &str) -> Option<String> {
     let keys = present(context.get("apiKeys"))?;
     let entry = present(keys.get(provider))?;
     match entry {
-        Value::String(value) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        // TS `normalizeApiKey` trims with JS semantics (BOM trims, NEL does not).
+        Value::String(value) => {
+            let trimmed = crate::text::js_trim(value);
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
         Value::Object(map) => ["apiKey", "api_key", "key", "token"]
             .iter()
             .find_map(|field| {
                 map.get(*field)
                     .and_then(Value::as_str)
-                    .map(str::trim)
+                    .map(crate::text::js_trim)
                     .filter(|value| !value.is_empty())
                     .map(str::to_string)
             }),
@@ -1234,11 +1499,22 @@ fn parse_openai(payload: &Value, limit: usize) -> SearchOutcome {
 }
 
 /// Truncate arbitrary text so a hostile provider cannot blow up the transcript.
+/// The limit counts UTF-16 units like the other JS-length bounds in this
+/// module; a character straddling the limit is dropped whole.
 fn bound_text(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
+    if text.encode_utf16().count() <= limit {
         return text.to_string();
     }
-    let mut bounded: String = text.chars().take(limit).collect();
+    let mut bounded = String::new();
+    let mut units = 0usize;
+    for ch in text.chars() {
+        let width = ch.len_utf16();
+        if units + width > limit {
+            break;
+        }
+        units += width;
+        bounded.push(ch);
+    }
     bounded.push_str("…[truncated]");
     bounded
 }
@@ -1443,9 +1719,7 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
 
         let query = string_field(input, "query")
             .ok_or_else(|| HostError::Error("Search query is required".to_string()))?;
-        let limit = u64_field(input, "limit")
-            .unwrap_or(DEFAULT_SEARCH_LIMIT)
-            .clamp(1, MAX_SEARCH_LIMIT) as usize;
+        let limit = search_limit(input);
 
         let requested = string_field(input, "provider").unwrap_or_else(|| "auto".to_string());
         let requested = requested.to_lowercase();
@@ -1666,13 +1940,22 @@ impl<C: CallContext + Send + Sync> BrowserTools<C> {
 
         let mut ports: Map<String, Value> = Map::new();
         for field in ["novncPort", "vncPort"] {
-            if let Some(port) = u64_field(input, field) {
-                if port == 0 || port > 65_535 {
-                    return Ok(fail(format!(
-                        "{field} must be between 1 and 65535 (got {port})"
-                    )));
+            if let Some(raw) = present(input.get(field)) {
+                // A supplied port must be an integer in range: TS interpolates
+                // the raw value into the docker `-p` arg, so fractional,
+                // negative, or zero ports fail the call there. `u64_field`
+                // would silently truncate fractions and drop negatives to
+                // the reserved-port default instead.
+                match crate::text::js_unsigned_integer(raw) {
+                    Some(port) if (1..=65_535).contains(&port) => {
+                        ports.insert(field.to_string(), Value::from(port));
+                    }
+                    _ => {
+                        return Ok(fail(format!(
+                            "{field} must be an integer between 1 and 65535 (got {raw})"
+                        )));
+                    }
                 }
-                ports.insert(field.to_string(), Value::from(port));
             }
         }
 
@@ -1941,12 +2224,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn navigate_url_trim_uses_js_semantics() {
+        // JS trim removes a BOM edge; Rust str::trim would keep it and the
+        // SSRF guard would reject the URL.
+        let (tools, calls) = tools(snapshot_reply());
+        let result = tools
+            .navigate(&json!({ "url": "\u{feff}https://example.com" }), &json!({}))
+            .await;
+        assert_eq!(result.get("ok").and_then(Value::as_bool), Some(true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // NEL is not JS whitespace: the URL stays malformed and blocked.
+        let (tools, calls) = self::tools(snapshot_reply());
+        let result = tools
+            .navigate(&json!({ "url": "\u{85}https://example.com" }), &json!({}))
+            .await;
+        assert_eq!(result.get("ok").and_then(Value::as_bool), Some(false));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn navigate_blocks_private_hosts_by_default() {
         let (tools, calls) = tools(snapshot_reply());
         let result = tools
             .navigate(&json!({ "url": "http://127.0.0.1:8080/admin" }), &json!({}))
             .await;
         assert_eq!(result.get("ok").and_then(Value::as_bool), Some(false));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn navigate_parse_failures_use_the_ts_message() {
+        // TS reports every parse-level failure (missing, non-string,
+        // malformed, non-http(s)) with one fixed message, before any
+        // surface call; SSRF-policy denials keep the guard's message.
+        for input in [
+            json!({}),
+            json!({"url": 42}),
+            json!({"url": ""}),
+            json!({"url": "ftp://example.com/file"}),
+            json!({"url": "example.com/no-scheme"}),
+            json!({"url": "http://"}),
+        ] {
+            let (tools, calls) = tools(snapshot_reply());
+            let result = tools.navigate(&input, &json!({})).await;
+            assert_eq!(
+                result["message"],
+                "A valid HTTP or HTTPS URL is required to open the browser.",
+                "{input} -> {result}"
+            );
+            assert_eq!(result["ok"], json!(false));
+            assert_eq!(calls.load(Ordering::SeqCst), 0, "{input}");
+        }
+
+        let (tools, calls) = tools(snapshot_reply());
+        let result = tools
+            .navigate(&json!({"url": "http://127.0.0.1:8080/admin"}), &json!({}))
+            .await;
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Blocked private host"),
+            "{result}"
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
@@ -1992,6 +2332,244 @@ mod tests {
         assert_eq!(elements.len(), INTERACTIVE_ELEMENT_LIMIT);
     }
 
+    #[test]
+    fn bound_text_limits_utf16_units() {
+        assert_eq!(bound_text("abc", 3), "abc");
+        assert_eq!(bound_text("abcd", 3), "abc…[truncated]");
+        // 150 astral chars = 300 units; limit 200 keeps 100 whole chars.
+        let bounded = bound_text(&"🙂".repeat(150), 200);
+        assert_eq!(bounded.encode_utf16().count(), 212);
+        assert!(bounded.ends_with("…[truncated]"));
+        // A straddling astral char is dropped whole, never lossy-replaced.
+        let bounded = bound_text(&format!("{}🙂", "a".repeat(199)), 200);
+        assert_eq!(bounded, format!("{}…[truncated]", "a".repeat(199)));
+    }
+
+    #[test]
+    fn provider_key_trim_uses_js_semantics() {
+        // BOM edges trim (JS), a NEL-only key survives (JS keeps NEL and
+        // normalizeApiKey returns any non-empty trimmed string).
+        let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "\u{feff}abc\u{feff}"}});
+        assert_eq!(provider_key(&ctx, "BRAVE_API_KEY").as_deref(), Some("abc"));
+        let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "\u{85}"}});
+        assert_eq!(provider_key(&ctx, "BRAVE_API_KEY").as_deref(), Some("\u{85}"));
+        let ctx = json!({"apiKeys": {"BRAVE_API_KEY": "  "}});
+        assert_eq!(provider_key(&ctx, "BRAVE_API_KEY"), None);
+        let ctx = json!({"apiKeys": {"BRAVE_API_KEY": {"apiKey": "\u{feff}xyz"}}});
+        assert_eq!(provider_key(&ctx, "BRAVE_API_KEY").as_deref(), Some("xyz"));
+    }
+
+    #[test]
+    fn search_limit_matches_ts_clamp() {
+        assert_eq!(search_limit(&json!({})), 5);
+        assert_eq!(search_limit(&json!({"limit": null})), 5);
+        assert_eq!(search_limit(&json!({"limit": -3})), 1);
+        assert_eq!(search_limit(&json!({"limit": 0})), 1);
+        assert_eq!(search_limit(&json!({"limit": 3})), 3);
+        assert_eq!(search_limit(&json!({"limit": 5.5})), 5);
+        assert_eq!(search_limit(&json!({"limit": 50})), 10);
+    }
+
+    #[test]
+    fn snapshot_max_elements_matches_zod_bounds() {
+        assert_eq!(snapshot_max_elements(&json!({})), Ok(10));
+        assert_eq!(snapshot_max_elements(&json!({"maxElements": 1})), Ok(1));
+        assert_eq!(snapshot_max_elements(&json!({"maxElements": 30})), Ok(30));
+        assert_eq!(snapshot_max_elements(&json!({"maxElements": 10.0})), Ok(10));
+        for invalid in [
+            json!({"maxElements": 0}),
+            json!({"maxElements": 31}),
+            json!({"maxElements": 10.5}),
+            json!({"maxElements": -1}),
+            json!({"maxElements": "10"}),
+            json!({"maxElements": null}),
+            json!({"maxElements": true}),
+        ] {
+            assert_eq!(snapshot_max_elements(&invalid), Err(()), "{invalid}");
+        }
+        // The negotiated bound reaches the payload element slice.
+        let snapshot = json!({
+            "url": "https://example.test/",
+            "text": "hello",
+            "elements": [{"tag": "a"}, {"tag": "button"}, {"tag": "input"}],
+        });
+        let payload = snapshot_payload("browser-1", &snapshot, &json!({}), None, 2);
+        assert_eq!(payload["interactiveElements"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn snapshot_payload_passes_through_document_fields_and_redacts_when_secret() {
+        let snapshot = json!({
+            "url": "https://example.test/",
+            "text": "hello",
+            "documentUrl": "https://example.test/",
+            "documentTimeOrigin": 123.5,
+            "scrollPosition": {"x": 0, "y": 10},
+            "visualContent": {"summary": "s"},
+            "elements": [{"tagName": "button", "selector": "#submit"}],
+        });
+        let payload = snapshot_payload("browser-1", &snapshot, &json!({}), None, 10);
+        assert_eq!(payload["documentUrl"], "https://example.test/");
+        assert_eq!(payload["documentTimeOrigin"], 123.5);
+        assert_eq!(payload["scrollPosition"], json!({"x": 0, "y": 10}));
+        assert_eq!(payload["visualContent"], json!({"summary": "s"}));
+        assert_eq!(payload["interactiveElements"], snapshot["elements"]);
+
+        let redacted = snapshot_payload(
+            "browser-1",
+            &snapshot,
+            &json!({"secretSafe": true}),
+            None,
+            10,
+        );
+        for key in [
+            "documentUrl",
+            "documentTimeOrigin",
+            "scrollPosition",
+            "visualContent",
+        ] {
+            assert!(redacted.get(key).is_none(), "{key} must be redacted");
+        }
+        assert_eq!(redacted["interactiveElements"], json!([]));
+    }
+
+    #[test]
+    fn snapshot_payload_record_flag_suppresses_and_dialogs_pass_through() {
+        // TS `isSecretSafeSession(session)` reads the record's own
+        // `secretSafe`: a supplied browserSession record carrying it
+        // suppresses capture even without the flat context flag.
+        let snapshot = json!({
+            "url": "https://example.test/",
+            "text": "hello",
+            "documentUrl": "https://example.test/",
+            "dialogs": (0..15).map(|i| json!({"id": i})).collect::<Vec<_>>(),
+        });
+        let by_record = snapshot_payload(
+            "browser-1",
+            &snapshot,
+            &json!({ "browserSession": { "sessionId": "chat-a", "controller": "agent", "secretSafe": true } }),
+            None,
+            10,
+        );
+        assert_eq!(by_record["secretSafe"], json!(true));
+        assert_eq!(by_record["captureSuppressed"], json!(true));
+        assert_eq!(by_record["textPreview"], json!(""));
+        assert!(by_record.get("documentUrl").is_none());
+
+        // TS `dialogs: snapshot.dialogs ?? []` is unsliced — the element
+        // limit applies to interactiveElements only.
+        let plain = snapshot_payload("browser-1", &snapshot, &json!({}), None, 10);
+        assert_eq!(plain["dialogs"].as_array().map(Vec::len), Some(15));
+        assert_eq!(plain["secretSafe"], json!(false));
+    }
+
+    #[test]
+    fn snapshot_payload_carries_ts_session_record_and_controller() {
+        // TS buildSnapshotPayload: browserSession is the session record
+        // object and controller mirrors record.controller (null when no
+        // session) — never a bare id string, which the web UI reads as a
+        // record to find the owning chat and its control state.
+        let snapshot = json!({ "url": "https://example.test/", "text": "hello" });
+        let attached = snapshot_payload(
+            "browser-1",
+            &snapshot,
+            &json!({ "sessionId": "chat-a" }),
+            None,
+            10,
+        );
+        assert_eq!(attached["browserSession"]["sessionId"], "chat-a");
+        assert_eq!(attached["browserSession"]["controller"], "agent");
+        assert_eq!(attached["controller"], "agent");
+
+        let unattached = snapshot_payload("browser-1", &snapshot, &json!({}), None, 10);
+        assert_eq!(unattached["browserSession"], Value::Null);
+        assert_eq!(unattached["controller"], Value::Null);
+
+        let supplied = snapshot_payload(
+            "browser-1",
+            &snapshot,
+            &json!({ "browserSession": { "sessionId": "chat-b", "controller": "user", "previewUrl": "/noVNC/vnc_lite.html?path=api/live-view/6080/websockify" } }),
+            None,
+            10,
+        );
+        assert_eq!(supplied["browserSession"]["sessionId"], "chat-b");
+        assert_eq!(supplied["browserSession"]["controller"], "user");
+        assert_eq!(supplied["controller"], "user");
+    }
+
+    #[test]
+    fn resolve_browser_id_falls_back_when_trimmed_empty() {
+        // Empty/whitespace browserId (after JS trim) resolves to the
+        // chat-scoped default, mirroring TS `?.trim() || undefined` +
+        // `browserId ?? (sessionId ? browser-<sessionId> : default)`.
+        assert_eq!(
+            resolve_browser_id(&json!({"browserId": "  "}), &json!({"sessionId": "chat-a"})),
+            "browser-chat-a"
+        );
+        assert_eq!(
+            resolve_browser_id(&json!({"browserId": ""}), &json!({})),
+            "browser-default"
+        );
+        assert_eq!(
+            resolve_browser_id(&json!({"browserId": " custom "}), &json!({})),
+            "custom"
+        );
+        assert_eq!(
+            resolve_browser_id(&json!({}), &json!({"sessionId": "  "})),
+            "browser-default"
+        );
+        assert_eq!(
+            resolve_browser_id(&json!({}), &json!({"sessionId": "chat-a"})),
+            "browser-chat-a"
+        );
+    }
+
+    #[test]
+    fn text_preview_bound_counts_utf16_units_like_ts() {
+        // TS `snapshot.text.slice(0, 500)`: 300 astral chars = 600 units,
+        // bounded to 250 whole emoji (500 units).
+        let snapshot = json!({"text": "\u{1F600}".repeat(300)});
+        let preview = take_chars(&snapshot, "text", TEXT_PREVIEW_LIMIT);
+        let text = preview.as_str().unwrap();
+        assert_eq!(text.encode_utf16().count(), TEXT_PREVIEW_LIMIT);
+        assert_eq!(text.chars().count(), 250);
+    }
+
+    #[test]
+    fn describe_browser_snapshot_matches_ts_rendering() {
+        let snapshot = json!({
+            "url": "https://example.test/p",
+            "title": "Example",
+            "text": "  Hello world  ",
+            "activeElement": {"role": "button", "name": "Save", "selector": "#save"},
+            "dialogs": [{"title": "Confirm"}, {"name": "Alert"}],
+            "elements": [
+                {"role": "link", "name": "Home", "text": "Home", "selector": "a.home"},
+                {"text": "Solo"},
+                {"role": "", "name": "", "text": ""}
+            ]
+        });
+        assert_eq!(
+            describe_browser_snapshot(&snapshot),
+            "URL: https://example.test/p\nTitle: Example\nActive element: button \u{2014} Save \u{2014} #save\nDialogs: Confirm, Alert\n\nText:\nHello world\n\nInteractive elements:\n1. link \u{2014} Home \u{2014} Home [a.home]\n2. element \u{2014} Solo\n3. unnamed"
+        );
+        // Empty role survives `??` and is filtered without tagName.
+        let empty_role = json!({
+            "url": "https://example.test/",
+            "text": "x",
+            "activeElement": {"role": "", "tagName": "button", "name": "Save"}
+        });
+        assert!(
+            describe_browser_snapshot(&empty_role).contains("Active element: Save\n"),
+            "{}",
+            describe_browser_snapshot(&empty_role)
+        );
+        assert_eq!(
+            describe_browser_snapshot(&json!({"text": "  "})),
+            "URL: undefined\nTitle: (untitled)\nActive element: (none)\nDialogs: (none)\n\nText:\n(no textual content)\n\nInteractive elements:"
+        );
+    }
+
     #[tokio::test]
     async fn secret_safe_context_suppresses_snapshot_text() {
         let (tools, _) = tools(snapshot_reply());
@@ -2010,6 +2588,91 @@ mod tests {
                 .is_some()
         );
         assert_eq!(data.get("textPreview").and_then(Value::as_str), Some(""));
+    }
+
+    #[tokio::test]
+    async fn secret_safe_record_suppresses_snapshot_inspect_and_screenshot() {
+        // TS `isSecretSafeSession(session)` reads the record's own flag:
+        // a supplied browserSession record carrying `secretSafe: true`
+        // (without the flat context flag) must suppress every capture
+        // path, including the snapshot text field and screenshot driver.
+        let record_ctx = json!({
+            "browserSession": { "sessionId": "chat-a", "controller": "agent", "secretSafe": true }
+        });
+
+        let (tools_a, _) = tools(snapshot_reply());
+        let result = tools_a.snapshot(&json!({}), &record_ctx).await;
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("secret-safe"),
+            "{result}"
+        );
+        assert_eq!(result["data"]["snapshot"], json!(SECRET_SAFE_REASON));
+        assert_eq!(result["data"]["captureSuppressed"], json!(true));
+
+        let (tools_b, _) = tools(snapshot_reply());
+        let result = tools_b.inspect(&json!({"selector": "#x"}), &record_ctx).await;
+        assert_eq!(
+            result["message"],
+            "Browser inspection suppressed because the session is marked secret-safe"
+        );
+
+        let (tools_c, calls) = tools(snapshot_reply());
+        let result = tools_c.screenshot(&json!({}), &record_ctx).await;
+        assert_eq!(result["ok"], json!(false));
+        assert_eq!(
+            result["message"],
+            "Browser screenshot suppressed because the session is marked secret-safe"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn screenshot_secret_safe_and_message_match_ts() {
+        let (tools, _) = tools(snapshot_reply());
+        let result = tools
+            .screenshot(&json!({}), &json!({"secretSafe": true}))
+            .await;
+        assert_eq!(result["ok"], json!(false));
+        assert_eq!(
+            result["message"],
+            "Browser screenshot suppressed because the session is marked secret-safe"
+        );
+        let data = result["data"].clone();
+        assert_eq!(data["captureSuppressed"], json!(true));
+        assert!(data.get("captured").is_none(), "{data}");
+        assert!(data.get("secretSafe").is_none(), "{data}");
+
+        let (tools, _) = self::tools(json!({"ok": true, "data": {"path": "/tmp/shot.png"}}));
+        let result = tools.screenshot(&json!({}), &json!({})).await;
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert_eq!(
+            result["message"],
+            "Screenshot saved to /tmp/shot.png and displayed in chat. Do not call image.view or display this screenshot again."
+        );
+    }
+
+    #[tokio::test]
+    async fn screenshot_whitespace_path_uses_driver_default_without_secret_safe_key() {
+        // TS `input.path?.trim() || <default>`: whitespace-only path
+        // means driver-chosen default, and success data carries no
+        // `secretSafe` key.
+        let (tools_a, _) = tools(json!({"ok": true, "data": {"path": "/tmp/shot.png"}}));
+        let result = tools_a.screenshot(&json!({"path": "   "}), &json!({})).await;
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert_eq!(
+            result["message"],
+            "Screenshot saved to /tmp/shot.png and displayed in chat. Do not call image.view or display this screenshot again."
+        );
+        assert!(result["data"].get("secretSafe").is_none(), "{result}");
+
+        // No driver-reported path and a whitespace request path: no
+        // empty saved-path interpolation.
+        let (tools, _) = tools(json!({"ok": true, "data": {}}));
+        let result = tools.screenshot(&json!({"path": "  "}), &json!({})).await;
+        assert_eq!(result["message"], "Browser screenshot captured", "{result}");
     }
 
     #[tokio::test]
@@ -2318,6 +2981,24 @@ mod tests {
             )
             .await;
         assert_eq!(bad_port.get("ok").and_then(Value::as_bool), Some(false));
+
+        // Fractional/negative/string ports supplied explicitly are rejected
+        // (TS fails the docker bind); they must not truncate or silently
+        // fall back to a reserved port.
+        for bad_value in [json!(6080.5), json!(-1), json!("6080"), json!(0)] {
+            let rejected = tools
+                .sandbox_start(
+                    &json!({ "novncPort": bad_value }),
+                    &json!({ "projectRoot": "/tmp/p" }),
+                )
+                .await;
+            assert_eq!(rejected.get("ok").and_then(Value::as_bool), Some(false));
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "invalid ports must not reach the sandbox"
+        );
 
         let no_root = tools.sandbox_start(&json!({}), &json!({})).await;
         assert_eq!(no_root.get("ok").and_then(Value::as_bool), Some(false));

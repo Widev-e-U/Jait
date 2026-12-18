@@ -31,6 +31,22 @@ pub trait BuiltinHost: Send + Sync {
     fn helper_defaults(&self, _user: &str) -> Option<HelperDefaults> {
         None
     }
+    fn route_voice<'a>(
+        &'a self,
+        _question: &'a str,
+        _explicit_tier: Option<super::router::VoiceExplicitTier>,
+    ) -> VoiceFuture<'a, Option<super::router::VoiceRoutePlan>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn approve_thread_launch<'a>(
+        &'a self,
+        _provider_id: String,
+        _model: Option<String>,
+        _question: String,
+        _working_directory: String,
+    ) -> VoiceFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
     fn lookup(&self, query: Lookup, user: &str) -> VoiceFuture<'_, Value>;
 }
 pub struct ConnectionTools {
@@ -76,26 +92,86 @@ impl ConnectionTools {
                     return "Agent handoff is not available.".into();
                 };
                 let requested = string(args, "provider");
-                let selection = match super::delegation::resolve_provider(
+                let explicit_tier = match string(args, "tier").trim() {
+                    "fast" => Some(super::router::VoiceExplicitTier::Fast),
+                    "deep" => Some(super::router::VoiceExplicitTier::Deep),
+                    _ => None,
+                };
+                let route = host
+                    .route_voice(&question, explicit_tier)
+                    .await
+                    .unwrap_or(None);
+                let preferred_provider = explicit_tier
+                    .and_then(|_| route.as_ref())
+                    .and_then(|plan| plan.target.as_ref())
+                    .and_then(|target| target.provider_id.as_deref());
+                let mut selection = match super::delegation::resolve_provider_for_handoff(
                     Some(&requested),
                     &defaults.registered,
-                    defaults.selection,
+                    defaults.selection.clone(),
+                    preferred_provider,
                 ) {
                     Ok(s) => s,
                     Err(e) => return e,
                 };
+                let explicit_model = string(args, "model").trim().to_owned();
+                let mut reasoning_effort = {
+                    let value = string(args, "reasoningEffort").trim().to_owned();
+                    (!value.is_empty()).then_some(value)
+                };
+                if let Some(target) = route.as_ref().and_then(|plan| plan.target.as_ref()) {
+                    if target
+                        .provider_id
+                        .as_deref()
+                        .is_none_or(|id| id == selection.provider)
+                    {
+                        if let Some(model) =
+                            target.model.as_deref().filter(|model| !model.is_empty())
+                        {
+                            selection.model = Some(model.to_owned());
+                            if reasoning_effort.is_none() {
+                                reasoning_effort = target
+                                    .reasoning_effort
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|effort| !effort.is_empty())
+                                    .map(str::to_owned);
+                            }
+                        }
+                    }
+                }
+                if !explicit_model.is_empty() {
+                    selection.model = Some(explicit_model);
+                }
                 let directory = string(args, "workingDirectory").trim().to_owned();
+                let working_directory = if directory.is_empty() {
+                    defaults.working_directory.clone()
+                } else {
+                    directory
+                };
+                match host
+                    .approve_thread_launch(
+                        selection.provider.clone(),
+                        selection.model.clone(),
+                        question.clone(),
+                        working_directory.clone(),
+                    )
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return "The voice handoff was not approved. No thread was started.".into();
+                    }
+                    Err(error) => return format!("Agent handoff failed: {error}"),
+                }
                 let duration =
                     super::delegation::timeout_ms(args.get("timeoutMs").and_then(Value::as_f64));
                 let acknowledgement = cut(&question, 120);
                 let request = super::delegation::HelperRequest {
                     question,
-                    working_directory: if directory.is_empty() {
-                        defaults.working_directory
-                    } else {
-                        directory
-                    },
+                    working_directory,
                     selection,
+                    reasoning_effort,
                     context,
                 };
                 if args.get("background").and_then(Value::as_bool) == Some(true) {
@@ -457,6 +533,9 @@ pub fn builtin_schemas() -> Vec<ToolSchema> {
         if name=="get_weather" {properties.insert("city".into(),json!({"type":"string"}));}
         if name=="ask_agent_about_request" {
             properties.insert("provider".into(),json!({"type":"string","enum":["jait","codex","claude-code"]}));
+            properties.insert("model".into(),json!({"type":"string"}));
+            properties.insert("reasoningEffort".into(),json!({"type":"string"}));
+            properties.insert("tier".into(),json!({"type":"string","enum":["fast","deep","auto"]}));
             properties.insert("workingDirectory".into(),json!({"type":"string"}));
             properties.insert("timeoutMs".into(),json!({"type":"number"}));
             properties.insert("background".into(),json!({"type":"boolean"}));
@@ -464,4 +543,306 @@ pub fn builtin_schemas() -> Vec<ToolSchema> {
         if name=="send_to_agent" {properties.insert("provider".into(),json!({"type":"string","enum":["claude-code","codex"]}));}
         ToolSchema{kind:"function".into(),name:name.into(),description:description.into(),parameters:json!({"type":"object","properties":properties,"required":required.into_iter().collect::<Vec<_>>()})}
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice_assistant::delegation::{
+        DelegationHost, HelperEvent, HelperLease, HelperRequest, HelperSession, ProviderSelection,
+    };
+    use crate::voice_assistant::router::{
+        VoiceEscalationTier, VoiceExplicitTier, VoiceRoutePlan, VoiceRouteSource, VoiceTierTarget,
+    };
+    use crate::voice_assistant::tools::{ToolContext, ToolResult};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    struct NoExecutor;
+
+    impl ConsentExecutor for NoExecutor {
+        fn execute<'a>(
+            &'a self,
+            _name: &'a str,
+            _args: Value,
+            _ctx: ToolContext,
+        ) -> VoiceFuture<'a, ToolResult> {
+            Box::pin(async { Err("unexpected executor call".into()) })
+        }
+    }
+
+    struct FakeDelegation {
+        order: Arc<Mutex<Vec<&'static str>>>,
+        requests: Arc<Mutex<Vec<(String, String, String, String)>>>,
+        sent: Arc<Mutex<Vec<String>>>,
+        records: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl DelegationHost for FakeDelegation {
+        fn create_helper(&self, request: HelperRequest) -> VoiceFuture<'_, HelperSession> {
+            Box::pin(async move {
+                self.order.lock().unwrap().push("create");
+                self.requests.lock().unwrap().push((
+                    request.selection.provider.clone(),
+                    request.selection.model.clone().unwrap_or_default(),
+                    request.working_directory.clone(),
+                    request.question.clone(),
+                ));
+                let (tx, rx) = mpsc::channel(16);
+                Ok(HelperSession {
+                    thread_id: "thread-1".into(),
+                    session_id: "session-1".into(),
+                    provider_id: request.selection.provider.clone(),
+                    lease: Box::new(FakeLease {
+                        events: tx,
+                        order: self.order.clone(),
+                        sent: self.sent.clone(),
+                        records: self.records.clone(),
+                    }),
+                    events: rx,
+                })
+            })
+        }
+    }
+
+    struct FakeLease {
+        events: mpsc::Sender<HelperEvent>,
+        order: Arc<Mutex<Vec<&'static str>>>,
+        sent: Arc<Mutex<Vec<String>>>,
+        records: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl HelperLease for FakeLease {
+        fn send<'a>(&'a mut self, question: &'a str) -> VoiceFuture<'a, ()> {
+            Box::pin(async move {
+                self.order.lock().unwrap().push("send");
+                self.sent.lock().unwrap().push(question.to_owned());
+                self.events
+                    .send(HelperEvent::Assistant("42".into()))
+                    .await
+                    .map_err(|_| "event channel closed".to_owned())?;
+                self.events
+                    .send(HelperEvent::Completed)
+                    .await
+                    .map_err(|_| "event channel closed".to_owned())
+            })
+        }
+
+        fn record_answer<'a>(&'a mut self, answer: &'a str) -> VoiceFuture<'a, ()> {
+            Box::pin(async move {
+                self.order.lock().unwrap().push("record");
+                self.records.lock().unwrap().push(answer.to_owned());
+                Ok(())
+            })
+        }
+
+        fn record_error<'a>(&'a mut self, _error: &'a str) -> VoiceFuture<'a, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stop_and_delete(&mut self) -> VoiceFuture<'_, ()> {
+            Box::pin(async move {
+                self.order.lock().unwrap().push("stop");
+                Ok(())
+            })
+        }
+    }
+
+    struct FakeHost {
+        order: Arc<Mutex<Vec<&'static str>>>,
+        plan: VoiceRoutePlan,
+        approved: bool,
+        route_calls: Mutex<Vec<(String, Option<VoiceExplicitTier>)>>,
+        approvals: Mutex<Vec<(String, Option<String>, String, String)>>,
+        requests: Arc<Mutex<Vec<(String, String, String, String)>>>,
+        sent: Arc<Mutex<Vec<String>>>,
+        records: Arc<Mutex<Vec<String>>>,
+        delegation: FakeDelegation,
+    }
+
+    impl FakeHost {
+        fn new(approved: bool) -> Self {
+            let order = Arc::new(Mutex::new(Vec::new()));
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let records = Arc::new(Mutex::new(Vec::new()));
+            Self {
+                order: order.clone(),
+                plan: VoiceRoutePlan {
+                    tier: VoiceEscalationTier::Deep,
+                    source: VoiceRouteSource::Heuristic,
+                    reason: "test route".into(),
+                    confidence: None,
+                    target: Some(VoiceTierTarget {
+                        provider_id: Some("jait".into()),
+                        model: Some("tier-model".into()),
+                        reasoning_effort: None,
+                    }),
+                },
+                approved,
+                route_calls: Mutex::new(Vec::new()),
+                approvals: Mutex::new(Vec::new()),
+                requests: requests.clone(),
+                sent: sent.clone(),
+                records: records.clone(),
+                delegation: FakeDelegation {
+                    order: order.clone(),
+                    requests,
+                    sent,
+                    records,
+                },
+            }
+        }
+    }
+
+    impl BuiltinHost for FakeHost {
+        fn delegation(&self) -> Option<&dyn DelegationHost> {
+            Some(&self.delegation)
+        }
+
+        fn helper_defaults(&self, _user: &str) -> Option<HelperDefaults> {
+            Some(HelperDefaults {
+                registered: vec!["jait".into()],
+                selection: Some(ProviderSelection {
+                    provider: "jait".into(),
+                    model: None,
+                    runtime_mode: "full-access".into(),
+                }),
+                working_directory: "/workspace".into(),
+            })
+        }
+
+        fn lookup(&self, _query: Lookup, _user: &str) -> VoiceFuture<'_, Value> {
+            Box::pin(async { Ok(json!({})) })
+        }
+
+        fn route_voice<'a>(
+            &'a self,
+            question: &'a str,
+            explicit_tier: Option<VoiceExplicitTier>,
+        ) -> VoiceFuture<'a, Option<VoiceRoutePlan>> {
+            self.route_calls
+                .lock()
+                .unwrap()
+                .push((question.to_owned(), explicit_tier));
+            let plan = self.plan.clone();
+            Box::pin(async move { Ok(Some(plan)) })
+        }
+
+        fn approve_thread_launch<'a>(
+            &'a self,
+            provider_id: String,
+            model: Option<String>,
+            question: String,
+            working_directory: String,
+        ) -> VoiceFuture<'a, bool> {
+            self.order.lock().unwrap().push("approve");
+            self.approvals
+                .lock()
+                .unwrap()
+                .push((provider_id, model, question, working_directory));
+            let approved = self.approved;
+            Box::pin(async move { Ok(approved) })
+        }
+    }
+
+    fn context() -> ToolContext {
+        ToolContext {
+            session_id: "voice-session-1".into(),
+            action_id: "action-1".into(),
+            project_root: String::new(),
+            requested_by: "user-1".into(),
+            user_id: "user-1".into(),
+            api_keys: BTreeMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn denied_handoff_uses_routed_model_and_never_creates_helper() {
+        let host = FakeHost::new(false);
+        let mut tools = ConnectionTools::new(4);
+        let output = tools
+            .execute(
+                "ask_agent_about_request",
+                &json!({
+                    "question": "  Why is the sky blue?  ",
+                    "tier": "deep",
+                    "workingDirectory": " /tmp/voice-project "
+                }),
+                &host,
+                &NoExecutor,
+                context(),
+            )
+            .await;
+
+        assert_eq!(
+            output,
+            "The voice handoff was not approved. No thread was started."
+        );
+        assert_eq!(
+            host.route_calls.lock().unwrap().as_slice(),
+            [(
+                "Why is the sky blue?".to_owned(),
+                Some(VoiceExplicitTier::Deep)
+            )]
+        );
+        assert_eq!(
+            host.approvals.lock().unwrap().as_slice(),
+            [(
+                "jait".to_owned(),
+                Some("tier-model".to_owned()),
+                "Why is the sky blue?".to_owned(),
+                "/tmp/voice-project".to_owned()
+            )]
+        );
+        assert_eq!(host.order.lock().unwrap().as_slice(), ["approve"]);
+        assert!(host.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn approved_handoff_lets_explicit_model_win_and_returns_helper_answer() {
+        let host = FakeHost::new(true);
+        let mut tools = ConnectionTools::new(4);
+        let output = tools
+            .execute(
+                "ask_agent_about_request",
+                &json!({
+                    "question": "Why is the sky blue?",
+                    "tier": "deep",
+                    "model": "manual-model"
+                }),
+                &host,
+                &NoExecutor,
+                context(),
+            )
+            .await;
+
+        assert_eq!(output, "42");
+        assert_eq!(
+            host.approvals.lock().unwrap().as_slice(),
+            [(
+                "jait".to_owned(),
+                Some("manual-model".to_owned()),
+                "Why is the sky blue?".to_owned(),
+                "/workspace".to_owned()
+            )]
+        );
+        assert_eq!(
+            host.requests.lock().unwrap().as_slice(),
+            [(
+                "jait".to_owned(),
+                "manual-model".to_owned(),
+                "/workspace".to_owned(),
+                "Why is the sky blue?".to_owned()
+            )]
+        );
+        let order = host.order.lock().unwrap().clone();
+        assert_eq!(order[0], "approve");
+        assert_eq!(order[1], "create");
+        assert_eq!(order[2], "send");
+        assert!(order.contains(&"record"));
+        assert_eq!(host.records.lock().unwrap().as_slice(), ["42"]);
+        assert!(host.sent.lock().unwrap()[0].contains("User question: Why is the sky blue?"));
+    }
 }

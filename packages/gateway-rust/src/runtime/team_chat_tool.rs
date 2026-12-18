@@ -296,6 +296,93 @@ fn strings(value: &Value) -> Result<Vec<String>, HostError> {
     serde_json::from_value(value.clone()).map_err(|_| error("Expected a list of strings."))
 }
 
+fn normalize_project_path_for_scope(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\');
+    if drive || path.starts_with("\\\\") {
+        let replaced = path.replace('\\', "/");
+        let (prefix, rest) = if let Some(unc) = replaced.strip_prefix("//") {
+            ("//".to_owned(), unc)
+        } else if replaced.len() >= 2 {
+            (replaced[..2].to_owned(), &replaced[2..])
+        } else {
+            (String::new(), replaced.as_str())
+        };
+        let mut segments = Vec::new();
+        for segment in rest.split('/') {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    segments.pop();
+                }
+                other => segments.push(other),
+            }
+        }
+        if prefix.len() == 2 {
+            format!("{}\\{}", prefix, segments.join("\\")).to_lowercase()
+        } else {
+            format!("//{}", segments.join("/")).to_lowercase()
+        }
+    } else {
+        let absolute = if path.starts_with('/') {
+            std::path::PathBuf::from(path)
+        } else {
+            std::env::current_dir().unwrap_or_default().join(path)
+        };
+        let mut segments = Vec::new();
+        for component in absolute.components() {
+            match component {
+                std::path::Component::RootDir | std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    segments.pop();
+                }
+                std::path::Component::Normal(part) => {
+                    segments.push(part.to_string_lossy().into_owned())
+                }
+                _ => {}
+            }
+        }
+        format!("/{}", segments.join("/"))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_handoff_scope(
+    room_project_path: Option<&str>,
+    sender_kind: &str,
+    sender_id: &str,
+    recipients: &[String],
+    target: Option<&str>,
+    executable: bool,
+    bound_project: Option<&str>,
+    source_in_room: bool,
+) -> Result<(), &'static str> {
+    if sender_kind == "agent"
+        && executable
+        && target.is_none()
+        && recipients.iter().any(|recipient| recipient == sender_id)
+    {
+        return Err(
+            "You cannot assign a new work thread to yourself. Continue in your current thread, pass targetSessionId to follow up on an existing thread, or address another team member.",
+        );
+    }
+    if executable
+        && !recipients.is_empty()
+        && let (Some(bound), Some(room_project)) = (bound_project, room_project_path)
+        && !source_in_room
+        && normalize_project_path_for_scope(bound)
+            != normalize_project_path_for_scope(room_project)
+    {
+        return Err(
+            "This handoff is scoped to the source project. Ask the user to start work in the other project directly.",
+        );
+    }
+    Ok(())
+}
+
 impl Host<'_> {
     fn sender(&self, service: &TeamChatService<'_>, room: &str) -> Result<TeamSender, HostError> {
         let owner = &self.ctx.user_id;
@@ -436,14 +523,6 @@ impl Host<'_> {
             .map_err(invalid)?;
         let privileged = self.ctx.runtime_mode == RuntimeMode::FullAccess && !self.scope.supervised;
         let target = optional("targetSessionId");
-        if let Some(id) = &target {
-            let provider:Option<String>=self.db.query_row("SELECT provider_id FROM agent_threads WHERE user_id=?1 AND id=?2 AND kind='delivery'",params![owner,id],|row|row.get(0)).optional().map_err(invalid)?;
-            if !privileged || provider.as_deref() != Some("jait") {
-                return Err(error(
-                    "The target thread cannot enforce this handoff's permissions.",
-                ));
-            }
-        }
         let id = room.id.clone();
         if prior.is_none()
             && sender.kind == "chat"
@@ -467,6 +546,88 @@ impl Host<'_> {
                     != 1
                 {
                     return Err(error("Team room is unavailable."));
+                }
+            }
+        }
+        if prior.is_none() {
+            let kind = optional("kind");
+            let executable = sender.kind != "agent"
+                || target.is_some()
+                || matches!(kind.as_deref(), Some("assignment" | "question" | "review"));
+            let explicit_recipients = options.get("recipientIds").map(strings).transpose()?;
+            let recipients: Vec<String> = match explicit_recipients {
+                Some(recipients) => recipients,
+                None if matches!(sender.kind.as_str(), "user" | "chat") => {
+                    vec![room.root_agent_id.clone()]
+                }
+                None => Vec::new(),
+            };
+            let bound_project = if sender.kind == "user" {
+                None
+            } else {
+                self.db
+                    .query_row(
+                        "SELECT project_path FROM sessions WHERE id=?1 AND user_id=?2",
+                        params![self.ctx.session_id.as_str(), owner],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()
+                    .map_err(invalid)?
+                    .flatten()
+            };
+            let source_in_room = self
+                .work
+                .as_ref()
+                .is_some_and(|work| work.room_id == room.id);
+            validate_handoff_scope(
+                room.project_path.as_deref(),
+                &sender.kind,
+                &sender.id,
+                &recipients,
+                target.as_deref(),
+                executable,
+                bound_project.as_deref(),
+                source_in_room,
+            )
+            .map_err(|message| error(message))?;
+            if sender.kind != "user"
+                && let Some(target_id) = target.as_deref()
+            {
+                let target_provider: Option<String> = self
+                    .db
+                    .query_row(
+                        "SELECT provider_id FROM agent_threads WHERE id=?1 AND user_id=?2",
+                        params![target_id, owner],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()
+                    .map_err(invalid)?
+                    .flatten();
+                let Some(target_provider) = target_provider.filter(|_| privileged) else {
+                    return Err(error(
+                        "A supervised chat must authorize a new assignment before starting work.",
+                    ));
+                };
+                let recipient_agent = recipients.first().cloned().unwrap_or_default();
+                let profile: Option<String> = self
+                    .db
+                    .query_row(
+                        "SELECT data FROM persona_agents WHERE id=?1 AND user_id=?2",
+                        params![recipient_agent, owner],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(invalid)?;
+                let target_has_tools = profile
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|profile| profile.get("allowedTools").cloned())
+                    .and_then(|tools| serde_json::from_value::<Vec<String>>(tools).ok())
+                    .is_some_and(|tools| !tools.is_empty());
+                let has_authority_tools = self.scope.allowed.is_some();
+                if target_provider != "jait" && (has_authority_tools || target_has_tools) {
+                    return Err(error(
+                        "The target provider cannot enforce this handoff's tool limits. Choose a Jait work thread.",
+                    ));
                 }
             }
         }
@@ -588,6 +749,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         };
         (db, context)
     }
@@ -652,6 +814,73 @@ mod tests {
             execute(&db, &input, &from_profile, Scope::default()).unwrap()["ok"],
             false
         );
+    }
+
+    #[test]
+    fn external_provider_team_follow_up_is_rejected_by_tool_limits() {
+        let (db, mut ctx) = fixture();
+        ctx.runtime_mode = RuntimeMode::FullAccess;
+        db.execute_batch(
+            "UPDATE persona_agents SET data=json_set(data,'$.providerId','codex') WHERE id='worker'",
+        )
+        .unwrap();
+        let scope = Scope {
+            allowed: Some(["team.chat", "file.read"].map(str::to_owned).into()),
+            consent_session: Some("original".into()),
+            ..Default::default()
+        };
+        let slot = OnceLock::new();
+        let first =
+            execute_in_transaction(&db, &send(), &ctx, scope.clone(), &slot).unwrap();
+        assert_eq!(first["ok"], true, "{first}");
+        let thread: String = db
+            .query_row("SELECT session_id FROM team_room_deliveries LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let mut follow = send();
+        follow["targetSessionId"] = json!(thread);
+        follow["content"] = json!("Follow up in the existing external-provider thread.");
+        ctx.action_id = "follow-up".into();
+        let slot = OnceLock::new();
+        let second =
+            execute_in_transaction(&db, &follow, &ctx, scope, &slot).unwrap();
+        assert_eq!(second["ok"], false, "{second}");
+        assert!(
+            second.to_string().contains("target provider cannot enforce"),
+            "{second}"
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM team_room_deliveries", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn direct_relay_to_external_provider_preserves_allowlist_and_consent() {
+        let (db, ctx) = fixture();
+        let input = solo(&db);
+        db.execute_batch(
+            "UPDATE persona_agents SET data=json_set(data,'$.providerId','codex') WHERE id='solo'",
+        )
+        .unwrap();
+        let scope = Scope {
+            allowed: Some(["team.chat", "file.read"].map(str::to_owned).into()),
+            consent_session: Some("original".into()),
+            ..Default::default()
+        };
+        let slot = OnceLock::new();
+        let result =
+            execute_in_transaction(&db, &input, &ctx, scope, &slot).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        let relay = slot.into_inner().unwrap();
+        assert!(relay.valid(&db).unwrap());
+        let grant = relay.grant.as_ref().unwrap();
+        assert!(grant.requires_supervision());
+        assert_eq!(grant.consent_session_id, "original");
+        assert_eq!(grant.allowed_tools.as_deref().unwrap(), ["file.read"]);
     }
 
     #[test]
@@ -841,5 +1070,76 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn handoff_scope_rejects_self_assignment_and_cross_project_handoffs() {
+        let recipients = vec!["worker".to_owned()];
+        assert!(validate_handoff_scope(
+            Some("/repo"),
+            "agent",
+            "worker",
+            &recipients,
+            None,
+            true,
+            Some("/repo"),
+            false,
+        )
+        .unwrap_err()
+        .contains("cannot assign a new work thread to yourself"));
+        assert!(validate_handoff_scope(
+            Some("/repo"),
+            "agent",
+            "worker",
+            &recipients,
+            None,
+            false,
+            Some("/elsewhere"),
+            false,
+        )
+        .is_ok());
+        assert!(validate_handoff_scope(
+            Some("/repo"),
+            "agent",
+            "other",
+            &recipients,
+            None,
+            true,
+            Some("/elsewhere"),
+            false,
+        )
+        .unwrap_err()
+        .contains("scoped to the source project"));
+        assert!(validate_handoff_scope(
+            Some("/repo"),
+            "agent",
+            "other",
+            &recipients,
+            None,
+            true,
+            Some("/elsewhere"),
+            true,
+        )
+        .is_ok());
+        assert!(validate_handoff_scope(
+            Some("/repo"),
+            "agent",
+            "other",
+            &recipients,
+            Some("thread"),
+            true,
+            Some("/elsewhere"),
+            false,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn handoff_scope_normalizes_project_paths_like_typescript() {
+        let normalize = normalize_project_path_for_scope;
+        assert_eq!(normalize("/repo/./sub/../"), "/repo");
+        assert_eq!(normalize("/repo"), normalize("/repo/"));
+        assert_eq!(normalize("C:\\Repo\\Sub\\.."), "c:\\repo");
+        assert_eq!(normalize("C:/Repo/"), normalize("c:\\repo\\"));
     }
 }

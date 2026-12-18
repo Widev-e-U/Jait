@@ -39,6 +39,9 @@ fn fail(message: impl Into<String>) -> Value {
     json!({"ok":false,"message":message.into()})
 }
 fn length(s: &str) -> usize {
+    s.chars().count()
+}
+fn utf16_length(s: &str) -> usize {
     s.encode_utf16().count()
 }
 fn keys(input: &Value) -> Vec<&String> {
@@ -89,14 +92,16 @@ fn expected(
     match input.get(key) {
         None => {
             if !optional {
-                errors.push(format!("{key}: Required"));
+                errors.push(format!(
+                    "{key}: Invalid input: expected {wanted}, received undefined"
+                ));
             }
             false
         }
         Some(value) if kind(value) == wanted => true,
         Some(value) => {
             errors.push(format!(
-                "{key}: Expected {wanted}, received {}",
+                "{key}: Invalid input: expected {wanted}, received {}",
                 kind(value)
             ));
             false
@@ -113,18 +118,30 @@ fn string(
     errors: &mut Vec<String>,
 ) {
     if !expected(input, key, "string", optional, errors) {
+        if let Some(items) = input.get(key).and_then(Value::as_array) {
+            if items.len() < min {
+                errors.push(format!(
+                    "{key}: Too small: expected array to have >={min} items"
+                ));
+            }
+            if items.len() > max {
+                errors.push(format!(
+                    "{key}: Too big: expected array to have <={max} items"
+                ));
+            }
+        }
         return;
     }
     let value = input[key].as_str().unwrap();
     let value = if trim { js_trim(value) } else { value };
     if length(value) < min {
         errors.push(format!(
-            "{key}: String must contain at least {min} character(s)"
+            "{key}: Too small: expected string to have >={min} characters"
         ));
     }
     if length(value) > max {
         errors.push(format!(
-            "{key}: String must contain at most {max} character(s)"
+            "{key}: Too big: expected string to have <={max} characters"
         ));
     }
 }
@@ -133,7 +150,7 @@ fn room(input: &Value, optional: bool, errors: &mut Vec<String>) {
     if let Some(value) = input["roomId"].as_str()
         && !value.starts_with('!')
     {
-        errors.push("roomId: Invalid input: must start with \"!\"".into());
+        errors.push("roomId: Invalid string: must start with \"!\"".into());
     }
 }
 fn limit(input: &Value, errors: &mut Vec<String>) {
@@ -142,13 +159,14 @@ fn limit(input: &Value, errors: &mut Vec<String>) {
     }
     let value = input["limit"].as_f64().unwrap();
     if value.fract() != 0.0 {
-        errors.push("limit: Expected integer, received float".into());
+        errors.push("limit: Invalid input: expected int, received number".into());
+        return;
     }
     if value < 1.0 {
-        errors.push("limit: Number must be greater than or equal to 1".into());
+        errors.push("limit: Too small: expected number to be >=1".into());
     }
     if value > 50.0 {
-        errors.push("limit: Number must be less than or equal to 50".into());
+        errors.push("limit: Too big: expected number to be <=50".into());
     }
 }
 fn user_id(value: &str) -> bool {
@@ -205,7 +223,9 @@ fn command_errors(action: &str, input: &Value) -> Vec<String> {
                 .as_str()
                 .is_some_and(|value| !user_id(value))
             {
-                errors.push("userId: Invalid".into());
+                errors.push(
+                    "userId: Invalid string: must match pattern /^@[^:\\s]+:[^\\s]+$/".into(),
+                );
             }
             &["action", "userId"]
         }
@@ -214,11 +234,12 @@ fn command_errors(action: &str, input: &Value) -> Vec<String> {
     let extra = keys(input)
         .into_iter()
         .filter(|key| !allowed.contains(&key.as_str()))
-        .map(|key| format!("'{key}'"))
+        .map(|key| serde_json::to_string(&key).unwrap_or_default())
         .collect::<Vec<_>>();
     if !extra.is_empty() {
         errors.push(format!(
-            ": Unrecognized key(s) in object: {}",
+            ": Unrecognized key{}: {}",
+            if extra.len() == 1 { "" } else { "s" },
             extra.join(", ")
         ));
     }
@@ -232,7 +253,7 @@ fn connect(input: &Value) -> Value {
     };
     let Some(server) = input["homeserver"]
         .as_str()
-        .filter(|server| length(server) <= 2048)
+        .filter(|server| utf16_length(server) <= 2048)
     else {
         return fail(BAD_FIELDS);
     };
@@ -241,7 +262,7 @@ fn connect(input: &Value) -> Value {
         .any(|key| !matches!(key.as_str(), "homeserver" | "username"))
         || body
             .get("username")
-            .is_some_and(|value| value.as_str().is_none_or(|value| length(value) > 512))
+            .is_some_and(|value| value.as_str().is_none_or(|value| utf16_length(value) > 512))
     {
         return fail(BAD_FIELDS);
     }

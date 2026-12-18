@@ -66,6 +66,58 @@ impl std::fmt::Display for ProfileError {
     }
 }
 
+/// TS zod `z.string().uuid()`: hyphenated 8-4-4-4-12 hex form only
+/// (mirrors the route-layer check in `routes/browser_profiles.rs`).
+fn valid_hyphenated_uuid(value: &serde_json::Value) -> Option<String> {
+    let text = value.as_str()?;
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+    {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+/// TS zod `settings` parse for the on-disk state: required `profiles`
+/// (entries with UUID id and trimmed 1..=64-unit name) plus nullable-UUID
+/// `agents`/`teams` selectors. Unknown keys are stripped, as zod does.
+fn parse_state(value: &serde_json::Value) -> Option<BrowserProfilesState> {
+    let obj = value.as_object()?;
+    let mut profiles = Vec::new();
+    for entry in obj.get("profiles")?.as_array()? {
+        let entry = entry.as_object()?;
+        let id = valid_hyphenated_uuid(entry.get("id")?)?;
+        let name = crate::text::js_trim(entry.get("name")?.as_str()?);
+        if name.is_empty() || name.encode_utf16().count() > 64 {
+            return None;
+        }
+        profiles.push(BrowserProfileEntry {
+            id,
+            name: name.to_owned(),
+        });
+    }
+    let selector = |key: &str| -> Option<Option<String>> {
+        match obj.get(key)? {
+            serde_json::Value::Null => Some(None),
+            other => valid_hyphenated_uuid(other).map(Some),
+        }
+    };
+    Some(BrowserProfilesState {
+        profiles,
+        agents: selector("agents")?,
+        teams: selector("teams")?,
+    })
+}
+
 pub struct ProfileLease {
     pub key: String,
     locks: Arc<Mutex<HashMap<String, ProfileUse>>>,
@@ -124,9 +176,15 @@ impl BrowserProfiles {
             return Ok(BrowserProfilesState::default());
         }
         let raw = fs::read_to_string(&path).map_err(|e| ProfileError::Io(e.to_string()))?;
-        let state: BrowserProfilesState =
+        let value: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| ProfileError::Io(e.to_string()))?;
-        Ok(state)
+        // TS `read` runs the zod `settings` schema over the file on every
+        // access: profile ids/selectors must be hyphenated UUIDs, names are
+        // trimmed and bounded 1..=64 UTF-16 units, and all three top-level
+        // fields must be present. Mirror that here instead of accepting
+        // any serde-shaped JSON.
+        parse_state(&value)
+            .ok_or_else(|| ProfileError::Io("Invalid browser profile state.".to_string()))
     }
 
     pub fn busy(&self, owner: &str, profile_id: &str) -> Option<ProfileUse> {
@@ -154,11 +212,8 @@ impl BrowserProfiles {
                 }
             }
             ProfileChange::Create { name } => {
-                if state
-                    .profiles
-                    .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case(&name))
-                {
+                // TS compares `toLowerCase()` (full Unicode), not ASCII-only.
+                if state.profiles.iter().any(|p| p.name.to_lowercase() == name.to_lowercase()) {
                     return Err(ProfileError::Conflict(
                         "Choose a different profile name.".into(),
                     ));
@@ -175,7 +230,7 @@ impl BrowserProfiles {
                 if state
                     .profiles
                     .iter()
-                    .any(|p| p.id != id && p.name.eq_ignore_ascii_case(&name))
+                    .any(|p| p.id != id && p.name.to_lowercase() == name.to_lowercase())
                 {
                     return Err(ProfileError::Conflict(
                         "Choose a different profile name.".into(),
@@ -226,6 +281,12 @@ impl BrowserProfiles {
             ProfileUse::Agents => requested.map(str::to_owned).or(state.agents),
             ProfileUse::Teams => requested.map(str::to_owned).or(state.teams),
         };
+        // TS: an empty requested id is falsy, so agents/teams acquire
+        // returns no lease (`if (!profile && use !== 'private')`);
+        // only the private path treats it as a missing profile.
+        if profile_use != ProfileUse::Private && selected.as_deref() == Some("") {
+            return Ok(None);
+        }
         let Some(profile_id) = selected else {
             return if profile_use == ProfileUse::Private {
                 Err(ProfileError::Conflict("Profile not found.".into()))
@@ -293,6 +354,88 @@ mod tests {
         ));
         lease.release();
         assert_eq!(profiles.busy("alice", &id), None);
+        // TS falsy-id rule: empty requested id yields no lease for
+        // agents/teams, but a not-found conflict for the private path.
+        assert!(profiles
+            .acquire("alice", ProfileUse::Agents, Some(""))
+            .unwrap()
+            .is_none());
+        assert!(profiles
+            .acquire("alice", ProfileUse::Teams, Some(""))
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            profiles.acquire("alice", ProfileUse::Private, Some("")),
+            Err(ProfileError::Conflict(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_name_check_uses_unicode_lowercase_like_ts() {
+        let dir = std::env::temp_dir().join(format!("jait-browser-profiles-{}", Uuid::new_v4()));
+        let profiles = BrowserProfiles::new(&dir);
+        profiles
+            .update(
+                "alice",
+                ProfileChange::Create {
+                    name: "Café".into(),
+                },
+            )
+            .unwrap();
+        // TS `toLowerCase()` folds É→é, so this is a duplicate; ASCII-only
+        // comparison would wrongly allow it.
+        assert!(matches!(
+            profiles.update(
+                "alice",
+                ProfileChange::Create {
+                    name: "CAFÉ".into(),
+                },
+            ),
+            Err(ProfileError::Conflict(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_revalidates_state_file_like_ts_zod_settings() {
+        let dir = std::env::temp_dir().join(format!("jait-browser-profiles-{}", Uuid::new_v4()));
+        let profiles = BrowserProfiles::new(&dir);
+        fs::create_dir_all(&profiles.directory).unwrap();
+        let path = profiles.file("alice");
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        // A hand-padded stored name is trimmed by the zod parse, and
+        // unknown keys are stripped rather than rejected.
+        fs::write(
+            &path,
+            format!(
+                "{{\"profiles\":[{{\"id\":\"{id}\",\"name\":\"  Work  \",\"extra\":1}}],\"agents\":null,\"teams\":\"{id}\",\"junk\":true}}"
+            ),
+        )
+        .unwrap();
+        let state = profiles.read("alice").unwrap();
+        assert_eq!(state.profiles[0].name, "Work");
+        assert_eq!(state.teams.as_deref(), Some(id));
+        // Non-UUID profile id: TS settings.parse throws.
+        fs::write(
+            &path,
+            "{\"profiles\":[{\"id\":\"not-a-uuid\",\"name\":\"Work\"}],\"agents\":null,\"teams\":null}",
+        )
+        .unwrap();
+        assert!(profiles.read("alice").is_err());
+        // Missing required selector field: TS parse throws (a missing
+        // Option field used to slip through serde as None).
+        fs::write(&path, "{\"profiles\":[],\"agents\":null}").unwrap();
+        assert!(profiles.read("alice").is_err());
+        // Whitespace-only name trims to empty and fails min(1).
+        fs::write(
+            &path,
+            format!(
+                "{{\"profiles\":[{{\"id\":\"{id}\",\"name\":\"   \"}}],\"agents\":null,\"teams\":null}}"
+            ),
+        )
+        .unwrap();
+        assert!(profiles.read("alice").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

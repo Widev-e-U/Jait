@@ -5,8 +5,8 @@ use serde_json::{Map, Value};
 
 use crate::contracts::bounded_json::limit_utf8;
 
-const MAX_PREVIEW_BYTES: usize = 2_048;
-const MAX_RESULT_BYTES: usize = 4_096;
+const MAX_PREVIEW_BYTES: usize = 384;
+const MAX_RESULT_BYTES: usize = 1_024;
 const RESULT_FIELDS: [&str; 3] = ["message", "data", "output"];
 const RESULT_METADATA: &[&str] = &[
     "terminalId",
@@ -109,7 +109,7 @@ static QUALIFIED_TOOL: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid Jait tool name pattern")
 });
 static IMAGE_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\.(?:png|jpe?g|gif|webp)(?:$|[\s"'\x60)\]])"#)
+    Regex::new(r#"(?i)\.(?:png|jpe?g|gif|webp)(?:$|[\s\x{FEFF}"'\x60)\]])"#)
         .expect("valid image path pattern")
 });
 
@@ -118,12 +118,14 @@ fn tool_name(result: &Map<String, Value>) -> String {
     let wrapped = args
         .filter(|args| {
             matches!(
-                args.get("server").and_then(Value::as_str).map(str::trim),
+                args.get("server")
+                    .and_then(Value::as_str)
+                    .map(crate::text::js_trim),
                 Some("jait" | "jait_core")
             )
         })
         .and_then(|args| args.get("tool").and_then(Value::as_str))
-        .map(str::trim)
+        .map(crate::text::js_trim)
         .filter(|name| !name.is_empty());
     let tool = result
         .get("tool")
@@ -135,7 +137,7 @@ fn tool_name(result: &Map<String, Value>) -> String {
     let qualified = wrapped.or_else(|| {
         [Some(tool), title].into_iter().flatten().find_map(|value| {
             QUALIFIED_TOOL
-                .captures(value.trim())?
+                .captures(crate::text::js_trim(value))?
                 .get(1)
                 .map(|name| name.as_str())
         })
@@ -148,7 +150,7 @@ fn tool_name(result: &Map<String, Value>) -> String {
             name.replace('_', ".")
         };
     }
-    let raw = tool.trim().to_ascii_lowercase();
+    let raw = crate::text::js_trim(tool).to_ascii_lowercase();
     ["functions.", "functions_", "default_api:"]
         .into_iter()
         .find_map(|prefix| raw.strip_prefix(prefix))

@@ -1,5 +1,5 @@
 import type { ToolContext } from "./contracts.js";
-import { routeAuto } from "../services/auto-provider.js";
+import { routeAuto, type AutoUsageSources } from "../services/auto-provider.js";
 import { resolveChatSelection } from "../services/thread-defaults.js";
 import { meetingSetup, readMeetingConfiguration } from "../meetings/configuration.js";
 import { createBrowserWorkflowTools } from "./browser-workflow-tools.js";
@@ -333,7 +333,7 @@ import {
 import { createLoopTools } from "./loop-tools.js";
 import type { ChatLoopService } from "../services/chat-loops.js";
 
-export interface ToolRegistryDeps {
+export interface ToolRegistryDeps extends AutoUsageSources {
   browserWorkflows?: BrowserWorkflowService;
   chatLoops?: ChatLoopService;
   scheduler?: SchedulerService;
@@ -647,6 +647,8 @@ export function createToolRegistry(
         ws: deps.ws,
         mcpConfig: deps.threadMcpConfig,
         config: deps.config,
+        providerUsageService: deps.providerUsageService,
+        providerAccountService: deps.providerAccountService,
         agentGithubAppService: deps.agentGithubAppService,
       }),
     );
@@ -693,6 +695,8 @@ export function createToolRegistry(
         skillRegistry: deps.skillRegistry,
         ws: deps.ws,
         mcpConfig: deps.threadMcpConfig,
+        providerUsageService: deps.providerUsageService,
+        providerAccountService: deps.providerAccountService,
         config: deps.config,
         getApp: deps.getApp,
       }),
@@ -836,6 +840,7 @@ export function createToolRegistry(
         if (!userId || !deps.providerRegistry) throw new Error("Auto requires an authenticated provider registry.");
         const apiKeys = deps.userService?.getSettings(userId).apiKeys ?? context.apiKeys ?? {};
         const choice = await routeAuto({ config: deps.config!, registry: deps.providerRegistry, apiKeys, userId,
+          providerUsageService: deps.providerUsageService, providerAccountService: deps.providerAccountService,
           task, signal: context.signal, nativeOnly: nativeOnly || Boolean(context.executionNodeId && context.executionNodeId !== "gateway") });
         return { ...context, apiKeys, ...choice };
       },

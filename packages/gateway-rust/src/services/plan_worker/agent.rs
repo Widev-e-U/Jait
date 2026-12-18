@@ -491,6 +491,7 @@ impl PlanWorker {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: cancel.clone(),
             on_output: None,
+            on_nested_event: None,
         };
         let scoped = ScopedTools { executor, access };
         let coordinator = TurnCoordinator {

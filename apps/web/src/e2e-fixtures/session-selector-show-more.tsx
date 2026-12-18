@@ -119,6 +119,7 @@ export function renameProjectChat(id: string, name: string) {
 }
 
 if (fixtureOptions.has('unread')) gatewayProjects[0].sessions[1].viewedAt = null
+if (fixtureOptions.has('readActions')) personalSessions[1].viewedAt = null
 
 if (fixtureOptions.has('status')) {
   const sample = gatewayProjects[0]
@@ -285,6 +286,8 @@ function Harness() {
               onSelectRoom={() => {}}
             />
           ) : undefined}
+          onMarkSessionRead={fixtureOptions.has('readActions') ? state.markSessionViewed : undefined}
+          onMarkProjectRead={fixtureOptions.has('readActions') ? state.markProjectViewed : undefined}
           onSelectProjectSession={state.switchSession}
           onSelectPersonalSession={(sessionId) => state.switchSession(null, sessionId)}
           onArchiveSession={fixtureOptions.has('archive') ? (sessionId) => {

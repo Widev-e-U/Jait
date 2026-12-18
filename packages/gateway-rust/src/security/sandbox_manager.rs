@@ -855,7 +855,9 @@ impl SandboxManager {
             cmd.extend(["--cpus".into(), cpu.clone()]);
         }
         cmd.extend(self.mount_args(&root, options.mount_mode));
-        if labels.is_some() {
+        // TS applies worktree git mounts in both invocations whenever the
+        // mount mode is not "none" (sandbox-manager.ts:332,386).
+        if options.mount_mode != MountMode::None {
             cmd.extend(self.host.worktree_mount_args(&root)?);
         }
         if options.mount_mode == MountMode::ReadWrite {
@@ -1000,7 +1002,7 @@ impl SandboxManager {
             .await?;
         let output = String::from_utf16_lossy(&result.output.0);
         if (result.exit_code != Some(0.0) || result.timed_out)
-            && !output.to_ascii_lowercase().contains("no such container")
+            && !crate::text::js_i_fold(&output).contains("NO SUCH CONTAINER")
         {
             return Err(error(format!("Failed to stop sandbox {name}: {output}")));
         }
@@ -1581,6 +1583,29 @@ mod tests {
             network_enabled: false,
             memory_limit_mb: Some(512),
             cpu_limit: Some("0.5".into()),
+        }
+    }
+    #[test]
+    fn one_shot_invocation_applies_worktree_mounts_except_mode_none() {
+        // TS applies worktreeGitMountArgs in both invocations whenever the
+        // mount mode is not "none" (sandbox-manager.ts:332,386).
+        let fixture = Arc::new(Fixture::default());
+        let manager = SandboxManager::new(fixture, ContainerRuntime::Docker);
+        for (mode, expected) in [
+            (MountMode::ReadWrite, true),
+            (MountMode::ReadOnly, true),
+            (MountMode::None, false),
+        ] {
+            let invocation = manager.command_invocation(&options(mode)).unwrap();
+            assert_eq!(
+                invocation
+                    .argv
+                    .iter()
+                    .any(|arg| arg == "/fixture/git:/fixture/git:ro"),
+                expected,
+                "{mode:?}: {:?}",
+                invocation.argv
+            );
         }
     }
     fn result_json(result: RunResult) -> Value {

@@ -531,15 +531,32 @@ enum ParsedAction {
 }
 
 fn valid_uuid(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|s| Uuid::parse_str(s).is_ok())
-        .map(str::to_owned)
+    // TS zod `z.string().uuid()`: hyphenated 8-4-4-4-12 hex form only.
+    // `Uuid::parse_str` would also accept the simple (32-hex), braced,
+    // and `urn:uuid:` spellings, which zod rejects as invalid requests.
+    let text = value.as_str()?;
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+    {
+        return None;
+    }
+    Some(text.to_owned())
 }
 
 fn valid_name(value: &Value) -> Option<String> {
-    let trimmed = value.as_str()?.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 64 {
+    // TS zod `z.string().trim().min(1).max(64)`: JS trim (BOM stripped,
+    // NEL kept) and a UTF-16-unit length bound.
+    let trimmed = crate::text::js_trim(value.as_str()?);
+    if trimmed.is_empty() || trimmed.encode_utf16().count() > 64 {
         return None;
     }
     Some(trimmed.to_owned())
@@ -774,6 +791,16 @@ mod tests {
             )
             .unwrap();
         let id = profiles.read("alice").unwrap().profiles[0].id.clone();
+        profiles
+            .update(
+                "alice",
+                ProfileChange::Select {
+                    target: ProfileTarget::Agents,
+                    id: Some(id.clone()),
+                },
+            )
+            .unwrap();
+        let chat_profiles = profiles.clone();
         let lease = profiles
             .acquire("alice", ProfileUse::Private, Some(&id))
             .unwrap();
@@ -797,13 +824,55 @@ mod tests {
                 closing: tokio::sync::Mutex::new(()),
             }),
         );
+        let original = state.sessions.lock().unwrap().get("alice").unwrap().clone();
         assert!(state.close_session("alice", None).await.is_err());
         assert_eq!(state.private_viewer_token(6081).as_deref(), Some("test"));
         assert!(state.profiles.busy("alice", &id).is_some());
+        assert!(matches!(
+            chat_profiles.acquire("alice", ProfileUse::Agents, None),
+            Err(ProfileError::Conflict(_))
+        ));
         state.close_session("alice", None).await.unwrap();
         assert_eq!(launcher.calls.load(Ordering::SeqCst), 2);
         assert!(state.private_viewer_token(6081).is_none());
         assert!(state.profiles.busy("alice", &id).is_none());
+        let agent_lease = chat_profiles
+            .acquire("alice", ProfileUse::Agents, None)
+            .unwrap()
+            .unwrap();
+        state.close_active("alice".into(), original).await.unwrap();
+        assert_eq!(launcher.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(state.profiles.busy("alice", &id), Some(ProfileUse::Agents));
+        drop(agent_lease);
+        assert!(state.profiles.busy("alice", &id).is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn valid_name_uses_js_trim_and_utf16_bound_like_ts_zod() {
+        // JS trim strips a BOM edge but keeps NEL; zod max(64) counts UTF-16 units.
+        assert_eq!(valid_name(&json!("\u{feff}Work\u{feff}")).as_deref(), Some("Work"));
+        assert_eq!(valid_name(&json!("\u{85}")).as_deref(), Some("\u{85}"));
+        assert_eq!(valid_name(&json!("   ")), None);
+        assert_eq!(valid_name(&json!("\u{1F600}".repeat(32))).map(|n| n.chars().count()), Some(32));
+        assert_eq!(valid_name(&json!("\u{1F600}".repeat(33))), None);
+        assert_eq!(valid_name(&json!("a".repeat(65))), None);
+    }
+
+    #[test]
+    fn valid_uuid_requires_zod_hyphenated_form() {
+        let hyphenated = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(valid_uuid(&json!(hyphenated)).as_deref(), Some(hyphenated));
+        assert!(valid_uuid(&json!("550E8400-E29B-41D4-A716-446655440000")).is_some());
+        // Forms `Uuid::parse_str` accepts but zod `uuid()` rejects.
+        assert_eq!(valid_uuid(&json!("550e8400e29b41d4a716446655440000")), None);
+        assert_eq!(valid_uuid(&json!("{550e8400-e29b-41d4-a716-446655440000}")), None);
+        assert_eq!(
+            valid_uuid(&json!("urn:uuid:550e8400-e29b-41d4-a716-446655440000")),
+            None
+        );
+        assert_eq!(valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000g")), None);
+        assert_eq!(valid_uuid(&json!("550e8400-e29b-41d4-a716-44665544000")), None);
+        assert_eq!(valid_uuid(&json!(42)), None);
     }
 }

@@ -10,7 +10,7 @@ use crate::routes::browser_profiles::{
     login::{LoginBrowser, MicrosoftPage},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -51,10 +51,28 @@ enum Completion {
         path: PathBuf,
         baseline: Option<SystemTime>,
     },
+    TokenFile {
+        path: PathBuf,
+        baseline: Option<SystemTime>,
+    },
 }
 
 impl Completion {
     async fn configured(guest: bool) -> Option<Self> {
+        // An operator-owned token file is the parity completion path: the
+        // configured apply script, not an external command hook, consumes it.
+        if teams_host::configured_for_apply()
+            && let Some(path) =
+                std::env::var_os("JAIT_TEAMS_REAUTH_TOKEN_FILE").filter(|p| !p.is_empty())
+        {
+            let path = PathBuf::from(path);
+            let baseline = match tokio::fs::symlink_metadata(&path).await {
+                Ok(m) if m.is_file() => Some(m.modified().ok()?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                _ => return None,
+            };
+            return Some(Self::TokenFile { path, baseline });
+        }
         // A marker can confirm a home login but cannot attest a guest's
         // account and tenant. Only the bridge command can return both IDs.
         if !guest
@@ -76,6 +94,21 @@ impl Completion {
             .filter(|s| !s.trim().is_empty())
             .map(Self::Command)
     }
+}
+
+async fn read_approved_token(path: &Path) -> Option<String> {
+    const MAX_BYTES: u64 = 16 * 1024;
+    let metadata = tokio::fs::symlink_metadata(path).await.ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let token = String::from_utf8(bytes).ok()?;
+    let token = token.trim_end_matches(['\n', '\r']).to_owned();
+    (!token.is_empty() && !token.chars().any(char::is_control)).then_some(token)
 }
 
 struct Login {
@@ -282,7 +315,9 @@ impl Login {
                     teams_host::reauth(command, self.tenant.as_ref(), self.hint.as_deref(), WAIT)
                         .await
                 }
-                Completion::Signal { .. } => std::future::pending().await,
+                Completion::Signal { .. } | Completion::TokenFile { .. } => {
+                    std::future::pending().await
+                }
             }
         };
         tokio::pin!(host);
@@ -305,6 +340,25 @@ impl Login {
                 && Some(stamp) != *baseline
             {
                 return Ok(());
+            }
+
+            if let Completion::TokenFile { path, baseline } = completion
+                && let Ok(metadata) = tokio::fs::symlink_metadata(path).await
+                && metadata.is_file()
+                && let Ok(stamp) = metadata.modified()
+                && Some(stamp) != *baseline
+            {
+                let Some(token) = read_approved_token(path).await else {
+                    continue;
+                };
+                if !self.update(true, |state| {
+                    state.phase = "applying".into();
+                    state.message = "Token recognized – applying to the Teams bridge…".into();
+                    state.live_view_url = None;
+                }) {
+                    return Err(CLOSED);
+                }
+                return teams_host::apply(&token, self.tenant.as_ref()).await;
             }
         }
     }
@@ -374,5 +428,24 @@ mod tests {
         ] {
             assert!(callback(6754, Some(url)).is_none())
         }
+    }
+
+    #[tokio::test]
+    async fn token_file_accepts_only_plain_single_line_tokens() {
+        let dir = std::env::temp_dir().join(format!("jait-teams-token-{}", std::process::id()));
+        let _ = tokio::fs::create_dir_all(&dir).await;
+        let path = dir.join("token.txt");
+        tokio::fs::write(&path, b"token-123\n").await.unwrap();
+        assert_eq!(
+            read_approved_token(&path).await.as_deref(),
+            Some("token-123")
+        );
+        tokio::fs::write(&path, b"first\nsecond\n").await.unwrap();
+        assert_eq!(read_approved_token(&path).await, None);
+        tokio::fs::write(&path, vec![b'x'; 17 * 1024])
+            .await
+            .unwrap();
+        assert_eq!(read_approved_token(&path).await, None);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

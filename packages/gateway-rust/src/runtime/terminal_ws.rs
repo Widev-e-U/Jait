@@ -250,8 +250,15 @@ fn advance(hub: &WsHub, id: &str, handle: &dyn TerminalHandle, stream: &mut Stre
         return;
     }
     let output = handle.output_since(stream.offset);
+    let first = output.next.saturating_sub(output.bytes.len());
+    let mut text = if first > stream.offset {
+        // The retained tail is disjoint from any partial character left by the last read.
+        stream.utf8.finish()
+    } else {
+        String::new()
+    };
     stream.offset = output.next;
-    let mut text = stream.utf8.push(&output.bytes);
+    text.push_str(&stream.utf8.push(&output.bytes));
     if output.closed {
         text.push_str(&stream.utf8.finish());
     }
@@ -312,9 +319,11 @@ fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRa
     } else {
         start
     };
-    let bytes = handle.output_since(fetch_from).bytes;
-    let available = (end - fetch_from).min(bytes.len());
-    let head = (start - fetch_from).min(available);
+    let output = handle.output_since(fetch_from);
+    let bytes = output.bytes;
+    let retained_start = output.next.saturating_sub(bytes.len());
+    let available = end.saturating_sub(retained_start).min(bytes.len());
+    let head = start.saturating_sub(retained_start).min(available);
     let (before, body) = bytes[..available].split_at(head);
     let mut body = body;
     if start > offset {
@@ -338,7 +347,7 @@ fn replay_text(handle: &dyn TerminalHandle, sent: usize, range: TerminalReplayRa
             .iter()
             .rposition(|byte| matches!(byte, b'\n' | b'\r'))
             // With the whole history in view, a line without a break starts the stream.
-            .map_or(if fetch_from == 0 { before } else { &[][..] }, |index| {
+            .map_or(if retained_start == 0 { before } else { &[][..] }, |index| {
                 &before[index + 1..]
             })
     } else {
@@ -422,7 +431,7 @@ mod tests {
         ControlFuture, TerminalHandle, TerminalOutput, TerminalRun, TerminalRunOutcome,
     };
 
-    struct Recorded(Vec<u8>);
+    struct Recorded(Vec<u8>, usize);
 
     impl TerminalHandle for Recorded {
         fn write(&self, _data: &str) -> Result<(), String> {
@@ -434,8 +443,11 @@ mod tests {
         }
         fn output_since(&self, from: usize) -> TerminalOutput {
             TerminalOutput {
-                next: self.0.len(),
-                bytes: self.0.get(from..).unwrap_or_default().to_vec(),
+                next: self.1 + self.0.len(),
+                bytes: self.0
+                    .get(from.saturating_sub(self.1)..)
+                    .unwrap_or_default()
+                    .to_vec(),
                 closed: false,
                 exit_code: None,
             }
@@ -448,7 +460,7 @@ mod tests {
 
     #[test]
     fn replay_ends_at_the_sent_cursor_and_keeps_the_newest_tail() {
-        let handle = Recorded(b"$ banner\r\n$ ls\r\nnot-sent-yet".to_vec());
+        let handle = Recorded(b"$ banner\r\n$ ls\r\nnot-sent-yet".to_vec(), 0);
         let sent = handle.0.len() - b"not-sent-yet".len();
         assert_eq!(
             replay_text(&handle, sent, range(None, None)),
@@ -457,7 +469,7 @@ mod tests {
 
         let mut long = vec![b'x'; REPLAY_TAIL_BYTES];
         long.extend_from_slice(b"\nfirst whole line\nlast");
-        let handle = Recorded(long);
+        let handle = Recorded(long, 0);
         let text = replay_text(&handle, handle.0.len(), range(None, None));
         // The cut tail starts after a line break instead of mid-line.
         assert_eq!(text, "first whole line\nlast");
@@ -465,7 +477,7 @@ mod tests {
 
     #[test]
     fn bounded_replay_is_the_command_slice_with_its_line_prefix() {
-        let handle = Recorded(b"old\r\n$ make\r\nbuilt\x1b]633;D\r\n$ ".to_vec());
+        let handle = Recorded(b"old\r\n$ make\r\nbuilt\x1b]633;D\r\n$ ".to_vec(), 0);
         let start = b"old\r\n$ ".len() as u64;
         let end = handle.0.len() as u64;
         // Starts mid-line, so the prompt it started on is reconnected; ends before the
@@ -484,6 +496,15 @@ mod tests {
             replay_text(&handle, handle.0.len(), range(Some(start), Some(start))),
             ""
         );
+    }
+
+    #[test]
+    fn replay_uses_absolute_offsets_after_retention_trims_the_stream() {
+        let handle = Recorded(b"first\nsecond\nfuture".to_vec(), 50);
+        assert_eq!(replay_text(&handle, 63, range(Some(12), Some(30))), "");
+        assert_eq!(replay_text(&handle, 63, range(Some(45), Some(55))), "first");
+        assert_eq!(replay_text(&handle, 63, range(Some(58), Some(62))), "second");
+        assert_eq!(replay_text(&handle, 60, range(None, None)), "first\nseco");
     }
 
     #[test]

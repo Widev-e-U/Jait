@@ -200,6 +200,7 @@ mod tests {
             ok,
             message: Utf16Text(units),
             data: None,
+            change_fields: None,
         };
         for status in [json!(null), json!(0), json!(1), json!("yes"), json!({})] {
             assert_eq!(
@@ -238,6 +239,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         }
     }
 
@@ -269,6 +271,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -383,6 +386,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -490,6 +494,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -591,6 +596,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -694,6 +700,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -823,6 +830,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),
@@ -938,6 +946,7 @@ mod tests {
                                 ok: json!(true),
                                 message: "done".into(),
                                 data: None,
+                                change_fields: None,
                             })
                         })
                     }),

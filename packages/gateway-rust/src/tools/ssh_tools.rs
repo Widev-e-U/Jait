@@ -149,36 +149,41 @@ pub fn strip_ansi(value: &str) -> String {
         }
         let next = chars.get(index + 1).copied();
         match next {
-            // CSI: ESC [ param* intermediate* final
+            // CSI: ESC [ param* intermediate* final. Without a final byte
+            // the TS regex does not match — preserve the ESC literally.
             Some('[') => {
                 let mut cursor = index + 2;
-                while cursor < chars.len() && ('\u{20}'..='\u{3f}').contains(&chars[cursor]) {
+                while cursor < chars.len() && ('\u{30}'..='\u{3f}').contains(&chars[cursor]) {
                     cursor += 1;
                 }
                 while cursor < chars.len() && ('\u{20}'..='\u{2f}').contains(&chars[cursor]) {
                     cursor += 1;
                 }
                 if cursor < chars.len() && ('\u{40}'..='\u{7e}').contains(&chars[cursor]) {
-                    cursor += 1;
+                    index = cursor + 1;
+                } else {
+                    out.push(ch);
+                    index += 1;
                 }
-                index = cursor;
             }
-            // OSC: ESC ] ... BEL | ESC \
+            // OSC: ESC ] ... BEL | ESC \. Payload stops at BEL or ESC; an
+            // unterminated OSC consumes only the introducer (the TS regex
+            // single-char branch), preserving the payload text.
             Some(']') => {
                 let mut cursor = index + 2;
-                let mut end = chars.len();
-                while cursor < chars.len() {
-                    if chars[cursor] == '\u{7}' {
-                        end = cursor + 1;
-                        break;
-                    }
-                    if chars[cursor] == '\u{1b}' && chars.get(cursor + 1) == Some(&'\\') {
-                        end = cursor + 2;
-                        break;
-                    }
+                let mut end = None;
+                while cursor < chars.len() && chars[cursor] != '\u{7}' && chars[cursor] != '\u{1b}' {
                     cursor += 1;
                 }
-                index = end;
+                if cursor < chars.len() && chars[cursor] == '\u{7}' {
+                    end = Some(cursor + 1);
+                } else if cursor < chars.len()
+                    && chars[cursor] == '\u{1b}'
+                    && chars.get(cursor + 1) == Some(&'\\')
+                {
+                    end = Some(cursor + 2);
+                }
+                index = end.unwrap_or(index + 2);
             }
             // Two-character escape (ESC @ .. ESC _, ESC \ .. ESC -).
             Some(other)
@@ -197,6 +202,33 @@ pub fn strip_ansi(value: &str) -> String {
 
 /// `cleanOutput` — strip escapes/CRs, drop the pending marker and echoed
 /// command line, trim, and keep only the tail of oversized output.
+/// Last `limit` UTF-16 code units of `value` (TS `slice(-limit)`),
+/// dropping a straddling character whole rather than splitting a
+/// surrogate pair.
+fn tail_utf16_units(value: &str, limit: usize) -> String {
+    let mut reversed = String::new();
+    let mut units = 0usize;
+    for ch in value.chars().rev() {
+        let width = ch.len_utf16();
+        if units + width > limit {
+            break;
+        }
+        units += width;
+        reversed.push(ch);
+    }
+    reversed.chars().rev().collect()
+}
+
+/// TS tail truncation shared by both output cleaners:
+/// `output.length > 200_000` (UTF-16 units) → `"…(truncated)\n"` + tail.
+fn truncate_tail(output: String) -> String {
+    if output.encode_utf16().count() > MAX_OUTPUT_CHARS {
+        format!("…(truncated)\n{}", tail_utf16_units(&output, MAX_OUTPUT_CHARS))
+    } else {
+        output
+    }
+}
+
 pub fn clean_output(value: &str, command: &str, strip_marker: Option<&str>) -> String {
     let mut output = strip_ansi(value).replace('\r', "");
     if let Some(marker) = strip_marker {
@@ -209,17 +241,7 @@ pub fn clean_output(value: &str, command: &str, strip_marker: Option<&str>) -> S
         .collect::<Vec<_>>()
         .join("\n");
     output = js_trim(&output).to_string();
-    if output.chars().count() > MAX_OUTPUT_CHARS {
-        let tail: String = output
-            .chars()
-            .rev()
-            .take(MAX_OUTPUT_CHARS)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        output = format!("…(truncated)\n{tail}");
-    }
+    let output = truncate_tail(output);
     if output.is_empty() {
         "(no output)".to_string()
     } else {
@@ -259,17 +281,7 @@ pub fn clean_session_command_output(value: &str, command: &str, marker: &str) ->
         .collect::<Vec<_>>()
         .join("\n");
     output = js_trim(&output).to_string();
-    if output.chars().count() > MAX_OUTPUT_CHARS {
-        let tail: String = output
-            .chars()
-            .rev()
-            .take(MAX_OUTPUT_CHARS)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        output = format!("…(truncated)\n{tail}");
-    }
+    let output = truncate_tail(output);
     if output.is_empty() {
         "(no output)".to_string()
     } else {
@@ -307,6 +319,10 @@ pub fn build_ssh_args(
     strict_host_key_checking: bool,
     command: Option<&str>,
 ) -> Vec<String> {
+    // TS tests truthiness: an empty-string password behaves as no password
+    // (BatchMode=yes, no auth-method splice), and an empty command is not
+    // appended at all.
+    let password = password.filter(|value| !value.is_empty());
     let mut args: Vec<String> = vec![
         "-p".to_string(),
         port.to_string(),
@@ -348,7 +364,7 @@ pub fn build_ssh_args(
             ],
         );
     }
-    if let Some(command) = command {
+    if let Some(command) = command.filter(|value| !value.is_empty()) {
         args.push(command.to_string());
     }
     args
@@ -779,4 +795,47 @@ impl<C: Send + Sync> SshTools<C> {
 /// `result.exitCode === 0`.
 fn is_zero(value: &Value) -> bool {
     matches!(value, Value::Number(number) if number.as_f64() == Some(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_ansi_preserves_malformed_escapes_like_ts() {
+        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m"), "red");
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{7}prompt"), "prompt");
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{1b}\\done"), "done");
+        // Unterminated sequences do not match the TS regex: only the OSC
+        // introducer is consumed, and a CSI without a final byte is kept.
+        assert_eq!(strip_ansi("\u{1b}]0;unterminated"), "0;unterminated");
+        assert_eq!(strip_ansi("\u{1b}[31"), "\u{1b}[31");
+        assert_eq!(strip_ansi("a\u{1b}b"), "a\u{1b}b");
+    }
+
+    #[test]
+    fn clean_output_truncates_by_utf16_units_like_ts() {
+        // 100_001 astral chars = 200_002 units: over the TS bound, tail is
+        // 100_000 whole emoji behind the marker. Char counting would keep all.
+        let value = "\u{1F600}".repeat(100_001);
+        let cleaned = clean_output(&value, "unused-command", None);
+        assert!(cleaned.starts_with("…(truncated)\n"), "{}", &cleaned[..24]);
+        assert_eq!(cleaned.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+        // Session variant shares the same bound.
+        let cleaned = clean_session_command_output(&value, "unused-command", "__marker__");
+        assert_eq!(cleaned.chars().filter(|c| *c == '\u{1F600}').count(), 100_000);
+    }
+
+    #[test]
+    fn build_ssh_args_treats_empty_password_and_command_as_absent() {
+        let with_empty = build_ssh_args("host", "user", 22, Some(""), false, Some(""));
+        let without = build_ssh_args("host", "user", 22, None, false, None);
+        assert_eq!(with_empty, without);
+        assert!(with_empty.contains(&"BatchMode=yes".to_string()));
+        // Non-empty command still appends; non-empty password still splices.
+        let full = build_ssh_args("host", "user", 22, Some("secret"), true, Some("id"));
+        assert_eq!(full.last().unwrap(), "id");
+        assert!(full.contains(&"BatchMode=no".to_string()));
+        assert!(full.contains(&"PreferredAuthentications=password,keyboard-interactive".to_string()));
+    }
 }

@@ -1017,3 +1017,139 @@ pub fn native_channel_host(
         msteams,
     }))
 }
+
+#[cfg(test)]
+mod telegram_delivery_tests {
+    use super::*;
+    use crate::integrations::channel_contracts::{ChannelChoice, OutboundMessage};
+    use axum::{Json, Router, extract::Path, routing::any};
+    use tokio::{net::TcpListener, sync::mpsc};
+
+    #[tokio::test]
+    async fn ignores_captioned_media_and_delivers_authorized_text_over_http() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (delivery_tx, mut deliveries) = mpsc::unbounded_channel();
+        let router = Router::new().route(
+            "/bot123456:fixture-token/{method}",
+            any(move |Path(method): Path<String>, body: Option<Json<Value>>| {
+                let delivery_tx = delivery_tx.clone();
+                async move {
+                    let body = body.map(|Json(body)| body).unwrap_or(Value::Null);
+                    match method.as_str() {
+                        "getMe" => Json(json!({"ok": true, "result": {"username": "test_bot"}})),
+                        "getUpdates" if body["offset"] == 0 => Json(json!({"ok": true, "result": [
+                            {"update_id": 1, "message": {
+                                "chat": {"id": 7}, "from": {"id": 7}, "caption": "photo caption",
+                                "photo": [{"file_id": "fixture-photo"}]
+                            }},
+                            {"update_id": 2, "message": {
+                                "chat": {"id": 7}, "from": {"id": 7}, "caption": "document caption",
+                                "document": {"file_id": "fixture-document"}
+                            }},
+                            {"update_id": 3, "message": {
+                                "chat": {"id": 7}, "from": {"id": 7}, "text": "hello"
+                            }}
+                        ]})),
+                        "getUpdates" => {
+                            assert_eq!(body["offset"], 4);
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            Json(json!({"ok": true, "result": []}))
+                        }
+                        "sendMessage" | "editMessageText" => {
+                            delivery_tx.send((method, body)).unwrap();
+                            Json(json!({"ok": true, "result": {"message_id": 21}}))
+                        }
+                        _ => Json(json!({"ok": false, "description": "Unexpected method"})),
+                    }
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let connector = TelegramConnector::with_dependencies(
+            Arc::new(LoopbackTelegramTransport::new(&endpoint).unwrap()),
+            Arc::new(|action| {
+                Box::pin(async move {
+                    if matches!(action, TelegramAction::Send { conversation_id, .. } if conversation_id != "7")
+                    {
+                        return Err("Unpaired destination".into());
+                    }
+                    Ok(())
+                })
+            }),
+            TelegramOptions {
+                token: Some("123456:fixture-token".into()),
+                ..Default::default()
+            },
+            default_clock(),
+            None,
+        );
+        let (inbound_tx, mut inbound) = mpsc::unbounded_channel();
+        connector
+            .start_connector(
+                Arc::new(ChannelConnectorEvents {
+                    on_inbound: Arc::new(move |message| inbound_tx.send(message).unwrap()),
+                    on_status: Arc::new(|_, _| {}),
+                    on_paired: None,
+                }),
+                ChannelConfig {
+                    allowed_senders: Some(vec!["7".into()]),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(3), inbound.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.text, "hello");
+        assert_eq!(message.conversation_id, "7");
+        assert!(inbound.try_recv().is_err());
+
+        let mut reply = OutboundMessage {
+            conversation_id: "8".into(),
+            text: "hello back".into(),
+            choices: Some(vec![ChannelChoice {
+                label: "Continue".into(),
+                value: "next".into(),
+            }]),
+        };
+        assert!(connector.send_message(reply.clone()).await.is_err());
+        reply.conversation_id = "7".into();
+        connector.send_message(reply).await.unwrap();
+        let (method, body) = deliveries.try_recv().unwrap();
+        assert_eq!(method, "sendMessage");
+        assert_eq!(body["chat_id"], "7");
+        assert_eq!(body["text"], "hello back");
+        assert_eq!(
+            body["reply_markup"]["inline_keyboard"],
+            json!([[{"text": "Continue", "callback_data": "c1"}]])
+        );
+
+        let id = connector
+            .send_live("7".into(), "working".into())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(id, "21");
+        connector
+            .edit_live("7".into(), id, "done".into())
+            .unwrap()
+            .await
+            .unwrap();
+        let (method, body) = deliveries.try_recv().unwrap();
+        assert_eq!(method, "sendMessage");
+        assert_eq!(body["text"], "working");
+        let (method, body) = deliveries.try_recv().unwrap();
+        assert_eq!(method, "editMessageText");
+        assert_eq!(body["chat_id"], "7");
+        assert_eq!(body["text"], "done");
+        assert_eq!(body["message_id"], 21);
+        assert!(deliveries.try_recv().is_err());
+        connector.stop_connector().await.unwrap();
+        server.abort();
+    }
+}

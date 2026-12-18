@@ -30,9 +30,12 @@ struct FixtureState {
     exchanges: usize,
     token_fields: serde_json::Map<String, Value>,
     token_endpoint: Option<&'static str>,
+    groups: Option<Value>,
+    basic_only: bool,
+    auto_provision: bool,
 }
 
-fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
+fn fixture(state: Arc<Mutex<FixtureState>>, allowed_group: Option<&str>) -> Provider {
     let key = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
     let wrong_key = Ed25519KeyPair::from_seed_unchecked(&[43; 32]).unwrap();
     Provider::new(OidcSettings {
@@ -41,7 +44,9 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
         client_secret: "secret with +".into(),
         label: None,
         endpoint_hosts: vec!["tokens.example.test".into()],
-    }).with_fixture(move |url, body| {
+        allowed_group: allowed_group.map(str::to_owned),
+        auto_provision: allowed_group.is_some(),
+    }).with_fixture(move |url, body, authorization| {
         let mut state = state.lock().unwrap();
         Ok(match url.as_str() {
             "https://identity.example.test/tenant/.well-known/openid-configuration" => {
@@ -53,6 +58,7 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
                     "jwks_uri": "https://tokens.example.test/jwks",
                     "id_token_signing_alg_values_supported": ["EdDSA"],
                     "authorization_response_iss_parameter_supported": true,
+                    "token_endpoint_auth_methods_supported": if state.basic_only { vec!["client_secret_basic"] } else { vec!["client_secret_post"] },
                 })
             }
             "https://tokens.example.test/token" => {
@@ -60,8 +66,16 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
                 let field = |name| form.get(name).unwrap().as_ref();
                 assert_eq!(field("code"), "provider code+");
                 assert_eq!(field("grant_type"), "authorization_code");
-                assert_eq!(field("client_id"), "client");
-                assert_eq!(field("client_secret"), "secret with +");
+                if state.basic_only {
+                    let expected = base64::engine::general_purpose::STANDARD.encode("client:secret+with+%2B");
+                    assert_eq!(authorization, Some(format!("Basic {expected}")));
+                    assert!(!form.contains_key("client_id"));
+                    assert!(!form.contains_key("client_secret"));
+                } else {
+                    assert!(authorization.is_none());
+                    assert_eq!(field("client_id"), "client");
+                    assert_eq!(field("client_secret"), "secret with +");
+                }
                 assert_eq!(field("redirect_uri"), format!("{ORIGIN}{CALLBACK_PATH}"));
                 assert_eq!(URL_SAFE_NO_PAD.encode(Sha256::digest(field("code_verifier"))), state.challenge);
                 state.exchanges += 1;
@@ -70,6 +84,7 @@ fn fixture(state: Arc<Mutex<FixtureState>>) -> Provider {
                 let payload = json!({
                     "iss": ISSUER, "sub": "subject", "aud": "client", "nonce": nonce,
                     "iat": now, "exp": now + 60,
+                    "groups": state.groups, "preferred_username": "owner",
                 });
                 let header = json!({"alg":"EdDSA", "kid":"provider-key"});
                 let signed = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()), URL_SAFE_NO_PAD.encode(payload.to_string()));
@@ -139,9 +154,16 @@ impl Started {
         let params: HashMap<_, _> = url.query_pairs().collect();
         assert_eq!(params["provider"], "fixture");
         assert_eq!(params["response_type"], "code");
-        assert_eq!(params["scope"], "openid");
         assert_eq!(params["code_challenge_method"], "S256");
         let mut fixture = fixture.lock().unwrap();
+        assert_eq!(
+            params["scope"],
+            if fixture.auto_provision {
+                "openid profile"
+            } else {
+                "openid"
+            }
+        );
         fixture.nonce = params["nonce"].to_string();
         fixture.challenge = params["code_challenge"].to_string();
         Self {
@@ -165,7 +187,9 @@ impl Started {
     }
 }
 
-fn setup() -> (Router, Arc<Mutex<FixtureState>>, AuthUser, String, String) {
+fn setup(
+    allowed_group: Option<&str>,
+) -> (Router, Arc<Mutex<FixtureState>>, AuthUser, String, String) {
     let db = Connection::open_in_memory().unwrap();
     db::migrate_database(&db).unwrap();
     let users = UserService::new(&db);
@@ -187,14 +211,62 @@ fn setup() -> (Router, Arc<Mutex<FixtureState>>, AuthUser, String, String) {
     let mut auth = AuthState::new(db, SECRET.into()).unwrap();
     auth.auth_origin = Some(ORIGIN.into());
     auth.cors_origin = ORIGIN.into();
-    let provider_state = Arc::new(Mutex::new(FixtureState::default()));
-    auth.oidc = Some(Arc::new(fixture(provider_state.clone())));
+    let provider_state = Arc::new(Mutex::new(FixtureState {
+        auto_provision: allowed_group.is_some(),
+        ..FixtureState::default()
+    }));
+    auth.oidc = Some(Arc::new(fixture(provider_state.clone(), allowed_group)));
     (auth.router(), provider_state, owner, token, other)
 }
 
 #[tokio::test]
+async fn oidc_provisions_an_allowed_member_using_basic_client_auth() {
+    let (router, fixture, owner, _, _) = setup(Some("jait-members"));
+    fixture.lock().unwrap().basic_only = true;
+    for groups in [None, Some(json!("jait-members")), Some(json!(["other"]))] {
+        fixture.lock().unwrap().groups = groups;
+        let attempt = Started::read(
+            call(&router, Method::POST, START, None, None, None).await,
+            &fixture,
+        )
+        .await;
+        let denied = attempt.finish(&router, None, true).await;
+        assert_eq!(denied.headers()[header::LOCATION], "/?sign-in=failed");
+    }
+
+    fixture.lock().unwrap().groups = Some(json!(["jait-members"]));
+    let mut members = Vec::new();
+    for _ in 0..2 {
+        let attempt = Started::read(
+            call(&router, Method::POST, START, None, None, None).await,
+            &fixture,
+        )
+        .await;
+        let signed_in = attempt.finish(&router, None, true).await;
+        assert_eq!(signed_in.headers()[header::LOCATION], "/");
+        let token = signed_in
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .find_map(|cookie| {
+                cookie
+                    .to_str()
+                    .ok()?
+                    .strip_prefix("jait_token=")?
+                    .split(';')
+                    .next()
+            })
+            .unwrap();
+        members.push(crate::security::http_auth::verify_auth_token(token, SECRET).unwrap());
+    }
+    assert_eq!(members[0], members[1]);
+    assert_ne!(members[0].id, owner.id);
+    assert!(members[0].username.starts_with("owner-"));
+}
+
+#[tokio::test]
 async fn oidc_links_signs_in_and_unlinks_using_verified_subject_only() {
-    let (router, fixture, owner, token, other) = setup();
+    let (router, fixture, owner, token, other) = setup(None);
     let begin = call(
         &router,
         Method::POST,
@@ -311,7 +383,7 @@ async fn oidc_links_signs_in_and_unlinks_using_verified_subject_only() {
 
 #[tokio::test]
 async fn oidc_rejects_mismatched_state_nonce_and_signing_key_and_consumes_attempts() {
-    let (router, fixture, _, _, _) = setup();
+    let (router, fixture, _, _, _) = setup(None);
     for (state_match, wrong_nonce, wrong_key, exchanges) in [
         (false, false, false, 0),
         (true, true, false, 1),
@@ -342,7 +414,7 @@ async fn oidc_rejects_mismatched_state_nonce_and_signing_key_and_consumes_attemp
 
 #[tokio::test]
 async fn oidc_callback_validates_optional_provider_token_fields() {
-    let (router, fixture, _, _, _) = setup();
+    let (router, fixture, _, _, _) = setup(None);
     for (fields, location) in [
         (json!({"expires_in": null}), "/?sign-in=failed"),
         (json!({"expires_in": -1}), "/?sign-in=failed"),
@@ -379,7 +451,7 @@ async fn oidc_callback_validates_optional_provider_token_fields() {
 
 #[tokio::test]
 async fn oidc_discovery_rejects_untrusted_endpoints_and_recovers() {
-    let (router, fixture, _, _, _) = setup();
+    let (router, fixture, _, _, _) = setup(None);
     for endpoint in [
         "https://unlisted.example.test/token",
         "http://tokens.example.test/token",

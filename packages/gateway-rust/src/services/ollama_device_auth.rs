@@ -229,6 +229,7 @@ impl fmt::Debug for OllamaAuthRequest {
 pub struct OllamaAuthResponse {
     pub status: u16,
     pub body: Result<Value, OllamaAuthError>,
+    pub retry_after: Option<String>,
 }
 pub trait OllamaAuthTransport: Send + Sync {
     fn send<'a>(
@@ -339,6 +340,11 @@ impl OllamaAuthTransport for ReqwestOllamaAuthTransport {
                 .await
                 .map_err(|error| request_error(error, request.reject_redirects))?;
             let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
             if request.reject_redirects
                 && matches!(status, 301 | 302 | 303 | 307 | 308)
                 && response.headers().contains_key(reqwest::header::LOCATION)
@@ -358,6 +364,7 @@ impl OllamaAuthTransport for ReqwestOllamaAuthTransport {
                 return Ok(OllamaAuthResponse {
                     status,
                     body: Ok(Value::Null),
+                    retry_after,
                 });
             }
             let mut bytes = Vec::new();
@@ -378,7 +385,11 @@ impl OllamaAuthTransport for ReqwestOllamaAuthTransport {
                     None,
                 )
             });
-            Ok(OllamaAuthResponse { status, body })
+            Ok(OllamaAuthResponse {
+                status,
+                body,
+                retry_after,
+            })
         })
     }
 }
@@ -448,6 +459,11 @@ impl OllamaDeviceAuth {
             timeout_ms: 10_000,
         };
         let response = self.transport.send(request).await?;
+        if response.status == 429 {
+            return Err(OllamaAuthError::plain(
+                "Ollama limited usage requests (HTTP 429). Jait will retry later.",
+            ));
+        }
         if !(200..300).contains(&response.status) {
             return Err(OllamaAuthError::usage(
                 format!(

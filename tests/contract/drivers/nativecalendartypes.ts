@@ -6,7 +6,7 @@ const event = { id: 'e', calendarId: 'c', calendarName: 'Calendar', title: 'Titl
 const options = { calendarId: 'c', timeMin: '', timeMax: 'max', query: '', limit: 0.5 } satisfies ListCalendarEventsOptions;
 const snapshot = { deviceId: 'd', deviceName: 'Phone', calendars: [calendar], events: [event] } satisfies DeviceCalendarSnapshot;
 export const fixtures = {
-  accounts: [account, { ...account, userId: 'owner', provider: 'android', status: 'error', error: null }, { ...account, error: '' }] satisfies CalendarAccount[],
+  accounts: [account, { ...account, userId: 'owner', provider: 'android', status: 'error', error: null }, { ...account, error: '' }, { ...account, id: 'ms', userId: 'owner', provider: 'microsoft', email: 'ms-fixture@example.invalid' }] satisfies CalendarAccount[],
   tokens: [tokens, { ...tokens, refreshToken: '', scope: '', expiresAt: -1 }] satisfies CalendarTokens[],
   calendars: [calendar, { ...calendar, primary: false, selected: true, color: '' }] satisfies CalendarInfo[],
   events: [event, { ...event, allDay: false, htmlLink: '', attendees: [] }] satisfies CalendarEvent[],

@@ -1264,6 +1264,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     previousProviderRef.current = provider
     const controls = providerControlsRef.current
     if (!previousProvider || !provider || previousProvider === provider || !controls?.animate) return
+    if (previousProvider === 'auto' || provider === 'auto') return
 
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
     if (motionPreference.matches) return
@@ -1284,6 +1285,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     }
   }, [provider, providerLoading, providerPickerOpen])
   const shouldShowSendTargetSelector = variant === 'assistant' && showSendTargetSelector && Boolean(sendTarget && onSendTargetChange)
+  const showAutoProvider = showProviderModelSelector && provider === 'auto' && reconcileProviderModelSelection
+  const autoProviderLabel = showAutoProvider ? sessionInfo?.autoProviderLabel : undefined
   const projectDisplayName = projectName?.trim() || projectPath?.trim() || null
   const hasFooterControls = shouldShowSendTargetSelector || showProviderModelSelector || showResponseStyleSelector || showProviderRuntimeSelector || showModeSelector || Boolean(footerLeadingContent)
   const hasFooterLeftContent = hasFooterControls
@@ -2702,22 +2705,6 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
     if (!isMobile) scrollCaretIntoView(el)
   }, [focusComposerAtSavedSelection, isMobile, syncComposerSegments])
 
-  const attachButton = (
-    <TooltipHint side="bottom" content="Attach files">
-      <Button
-        type="button"
-        size="icon"
-        variant="ghost"
-        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
-        disabled={composerDisabled}
-        onClick={() => fileInputRef.current?.click()}
-        aria-label="Attach files"
-      >
-        <Paperclip aria-hidden="true" />
-      </Button>
-    </TooltipHint>
-  )
-
   const showKeyboard = isMobile && emojiPickerOpen
   const EmojiToggleIcon = showKeyboard ? Keyboard : Smile
   const emojiToggle = (
@@ -2788,7 +2775,27 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
   const showStreamingSend = sending && !voiceTranscribing && !submitEmpty && hasStreamingSendAction
     && !submitBlocked && !composerDisabled && readingAttachments === 0
   const alignMicAndSend = Boolean(dictateButton) && !showStreamingSend && !footerTrailingContent
+  const alignAttachmentAndSend = !dictateButton && !(voiceRecording && onVoiceStop)
+    && !showVoiceSend && !showStreamingSend && !footerTrailingContent
   const compactToolbar = isMobile && compactFooterControls && hasFooterLeftContent
+
+  const attachButton = (
+    <TooltipHint side="bottom" content="Attach files">
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className={cn('shrink-0 rounded-lg', compactLayout && 'h-9 w-9 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[22px]')}
+        disabled={composerDisabled}
+        onClick={() => fileInputRef.current?.click()}
+        aria-label="Attach files"
+      >
+        {/* The paperclip glyph extends farther right than the microphone. */}
+        <Paperclip className={!compactLayout && alignAttachmentAndSend ? '-translate-x-0.5' : undefined} aria-hidden="true" />
+      </Button>
+    </TooltipHint>
+  )
+
   const stopButton = stopAction ? (
     <TooltipHint side="bottom" content={stopLabel}>
       <Button
@@ -2914,10 +2921,16 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
+      {showAutoProvider && (
+        <p role="status" className={cn('pointer-events-none absolute left-4 top-2 z-10 truncate text-[10px] leading-none text-muted-foreground sm:left-5',
+          projectDisplayName ? 'max-w-[44%]' : 'max-w-[calc(100%-2rem)]')}>
+          {autoProviderLabel && <><span className="font-semibold text-foreground/60">AUTO</span>{' · '}{autoProviderLabel}</>}
+        </p>
+      )}
       {projectDisplayName && (
         <TooltipHint side="bottom" content={projectPath?.trim() || projectDisplayName}>
         <div
-          className="absolute top-2 right-3 z-10 flex items-center gap-1 text-[10px] leading-none text-muted-foreground"
+          className={cn('absolute top-2 right-3 z-10 flex items-center gap-1 text-[10px] leading-none text-muted-foreground', showAutoProvider && 'max-w-[44%]')}
         >
           <span className="block truncate max-w-[180px] pointer-events-none">
             <span className="font-semibold text-foreground/60">PROJECT</span>{' '}
@@ -3174,7 +3187,7 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
                 <div className="min-w-0">
                   <div className="-mx-1 -my-1 min-w-0 overflow-x-auto px-1 py-1 scrollbar-none">
                     <div className={compactToolbar
-                      ? 'composer-mobile-selectors flex min-w-max items-center justify-around'
+                      ? 'composer-mobile-selectors flex min-w-max items-center gap-[clamp(0.125rem,3vw,1.25rem)]'
                       : 'flex min-w-max items-center gap-1 pr-1'}>
                       {footerLeadingContent}
                       {showResponseStyleSelector && (
@@ -3246,7 +3259,8 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(funct
           <div className={cn(
             'flex min-w-0 items-center',
             // Measure from the ghost icons to the filled send button, whose edge extends past its icon.
-            alignMicAndSend || alignDictationMicAndSend ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
+            alignMicAndSend || alignDictationMicAndSend || alignAttachmentAndSend
+              ? 'gap-[15px] sm:[@media(pointer:fine)]:gap-[11px]' : 'gap-1.5',
             compactToolbar && 'shrink-0',
             hasFooterLeftContent && !compactToolbar ? 'pl-1' : 'ml-auto',
           )}>

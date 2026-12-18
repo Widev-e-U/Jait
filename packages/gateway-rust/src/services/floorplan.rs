@@ -39,6 +39,10 @@ const QUERY_SOURCE: &str = concat!(
     include_str!("../../../gateway/skills/floorplan/assets/query-cli.mjs"),
 );
 const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
+/// Jait's embed stylesheet for the viewer, compiled in from the skill bundle
+/// (mirrors the Node service reading `assets/jait-embed.css` at serve time).
+const JAIT_EMBED_CSS: &str =
+    include_str!("../../../gateway/skills/floorplan/assets/jait-embed.css");
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -409,19 +413,26 @@ impl FloorplanService {
         api_base: &str,
         token: &str,
         model: &str,
+        theme: Option<&str>,
     ) -> Option<String> {
         let paths = self.paths(project_root);
         let html = tokio::fs::read_to_string(&paths.index_file).await.ok()?;
         let base = api_base.trim_end_matches('/');
-        let shim = page_shim(base, token, model, &paths.root.to_string_lossy());
+        let shim = page_shim(base, token, model, &paths.root.to_string_lossy(), theme);
+        let embed_style = format!(
+            "<style id=\"jait-floorplan-embed\">\n{}\n</style>",
+            JAIT_EMBED_CSS.replace("</style", "")
+        );
         Some(
             match find_ci(&html, "<head", 0).and_then(|start| {
                 html[start..]
                     .find('>')
                     .map(|offset| (start, start + offset + 1))
             }) {
-                Some((_, end)) => format!("{}\n{shim}{}", &html[..end], &html[end..]),
-                None => format!("{shim}\n{html}"),
+                Some((_, end)) => {
+                    format!("{}\n{embed_style}\n{shim}{}", &html[..end], &html[end..])
+                }
+                None => format!("{embed_style}\n{shim}\n{html}"),
             },
         )
     }
@@ -779,19 +790,36 @@ fn find_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
         .map(|offset| from + offset)
 }
 
-fn page_shim(base: &str, token: &str, model: &str, project_root: &str) -> String {
+fn page_shim(
+    base: &str,
+    token: &str,
+    model: &str,
+    project_root: &str,
+    theme: Option<&str>,
+) -> String {
     let auth = if token.is_empty() {
         String::new()
     } else {
         format!("Bearer {token}")
     };
     let template = r#"<script>(function(){
+  // Inside Jait's Architecture tab the viewer wears Jait's theme (see
+  // assets/jait-embed.css); standalone it keeps its own.
+  var embedTheme = __THEME__;
+  document.documentElement.classList.add("jait-embed");
+  document.documentElement.setAttribute(
+    "data-jait-theme",
+    embedTheme === "light" || embedTheme === "dark"
+      ? embedTheme
+      : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
+  );
   var base = __BASE__;
   var auth = __AUTH__;
   // The viewer keys its "ask" bar off FLOORPLAN_SERVER.cli: setting cli makes
   // it stream questions to our /api/ask instead of looking for the Claude app.
   window.FLOORPLAN_SERVER = Object.assign({}, window.FLOORPLAN_SERVER || {}, {
     apiBase: base,
+    engine: "jait",
     cli: true,
     change: false,
     model: __MODEL__,
@@ -848,6 +876,7 @@ fn page_shim(base: &str, token: &str, model: &str, project_root: &str) -> String
         .replace("__MODEL__", &js_string(model))
         .replace("__TOKEN__", &js_string(token))
         .replace("__ROOT__", &js_string(project_root))
+        .replace("__THEME__", &js_string(theme.unwrap_or("")))
 }
 
 fn js_string(value: &str) -> String {
@@ -1094,7 +1123,7 @@ mod tests {
         let project = temp_project("page");
         assert!(
             service()
-                .page_html(&project, "/api/floorplan", "tok", "Jait")
+                .page_html(&project, "/api/floorplan", "tok", "Jait", Some("dark"))
                 .await
                 .is_none()
         );
@@ -1107,10 +1136,17 @@ mod tests {
         )
         .unwrap();
         let html = service()
-            .page_html(&project, "/api/floorplan/", "tok", "Jait")
+            .page_html(&project, "/api/floorplan/", "tok", "Jait", Some("dark"))
             .await
             .unwrap();
         assert!(html.contains("window.FLOORPLAN_SERVER"));
+        // The embed wears Jait's theme: stylesheet inlined, class + theme set by the shim.
+        assert!(html.contains("<style id=\"jait-floorplan-embed\">"));
+        assert!(html.contains("html.jait-embed[data-jait-theme=\"dark\"]"));
+        assert!(html.contains("html.jait-embed #ask { display: none; }"));
+        assert!(html.contains("html.jait-embed #stage { background-image: none; }"));
+        assert!(html.contains("classList.add(\"jait-embed\")"));
+        assert!(html.contains("var embedTheme = \"dark\";"));
         assert!(html.contains("var base = \"/api/floorplan\";"));
         assert!(html.contains("var auth = \"Bearer tok\";"));
         assert!(html.contains(&format!(

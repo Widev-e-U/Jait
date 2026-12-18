@@ -26,12 +26,26 @@ pub trait LinuxDesktopShell: Send + Sync {
     ) -> BoxFuture<'a, Result<SandboxRunResult, String>>;
 }
 
-/// JS `Math.round` (half away from zero towards +∞ for `-0.5`).
+/// JS `Math.round` (halves towards +∞). The `(value + 0.5).floor()`
+/// shortcut misrounds the largest double below a `.5` boundary (e.g.
+/// `0.49999999999999994 + 0.5 == 1.0`), so compare the fraction exactly.
 fn js_round(value: f64) -> f64 {
     if !value.is_finite() {
         return value;
     }
-    (value + 0.5).floor()
+    let floor = value.floor();
+    let rounded = if value - floor < 0.5 { floor } else { floor + 1.0 };
+    if rounded == 0.0 { 0.0 } else { rounded }
+}
+
+/// JS `(holdMs / 1000).toFixed(3)` for the `sleep` argument: round half up
+/// at the third decimal. Rust's `{:.3}` rounds half-to-even, so an exact
+/// tie like 62.5ms would print `0.062` where JS prints `0.063`.
+fn sleep_seconds(hold_ms: f64) -> String {
+    let thousandths = js_round(hold_ms);
+    let whole = (thousandths / 1000.0).floor();
+    let frac = (thousandths - whole * 1000.0) as i64;
+    format!("{whole:.0}.{frac:03}")
 }
 
 /// Render a number the way JS `String(n)` would for the rounded values here.
@@ -117,11 +131,26 @@ pub fn png_size(png: &[u8]) -> (f64, f64) {
 }
 
 /// Base64-decode text output into bytes, stripping any whitespace noise.
+/// Node's Buffer base64 decoder ignores non-alphabet characters, accepts
+/// both alphabets, tolerates missing padding, and drops a trailing
+/// incomplete quantum; mirror that leniency (see the Windows screenshot
+/// decoder) so stray container output cannot blank the image.
 pub fn decode_base64(text: &str) -> Vec<u8> {
-    let compact: String = js_trim(text)
+    let mut compact: String = text
         .chars()
-        .filter(|c| !c.is_whitespace())
+        .filter_map(|c| match c {
+            '-' => Some('+'),
+            '_' => Some('/'),
+            c if c.is_ascii_alphanumeric() || c == '+' || c == '/' => Some(c),
+            _ => None,
+        })
         .collect();
+    if compact.len() % 4 == 1 {
+        compact.pop();
+    }
+    while compact.len() % 4 != 0 {
+        compact.push('=');
+    }
     base64::engine::general_purpose::STANDARD
         .decode(compact.as_bytes())
         .unwrap_or_default()
@@ -242,6 +271,7 @@ impl OsControlDriver for LinuxDesktopOsControlDriver {
             if exit_code != Some(0.0) || res.output.contains("__NO_SCREENSHOT__") {
                 let exit_text = match exit_code {
                     Some(value) => js_int(value),
+                    // TS interpolates the absent exitCode directly ("undefined").
                     None => "undefined".to_string(),
                 };
                 let detail = js_trim(&res.output);
@@ -346,10 +376,10 @@ impl OsControlDriver for LinuxDesktopOsControlDriver {
             if hold > 0.0 {
                 self.run(
                     format!(
-                        "DISPLAY={d} xdotool keydown {joined}; sleep {secs:.3}; \
+                        "DISPLAY={d} xdotool keydown {joined}; sleep {secs}; \
                          DISPLAY={d} xdotool keyup {joined}",
                         d = self.display,
-                        secs = hold / 1000.0
+                        secs = sleep_seconds(hold)
                     ),
                     15_000,
                 )
@@ -409,11 +439,18 @@ impl OsControlDriver for LinuxDesktopOsControlDriver {
                 Some(env) if !env.is_empty() => render_env_prefix(env),
                 _ => String::new(),
             };
+            // TS guards with `opts.cwd ? ... : ""`: an empty cwd is skipped
+            // (a bare `cd ''` would fail the whole command).
             let cwd_prefix = match options.cwd.as_deref() {
-                Some(cwd) => format!("cd '{}' && ", shell_single_quote(cwd)),
-                None => String::new(),
+                Some(cwd) if !cwd.is_empty() => {
+                    format!("cd '{}' && ", shell_single_quote(cwd))
+                }
+                _ => String::new(),
             };
-            let timeout = options.timeout_ms.unwrap_or(30_000.0);
+            let timeout = options
+                .timeout_ms
+                .filter(|value| value.is_finite())
+                .unwrap_or(30_000.0);
             self.run(
                 format!("{env_prefix}{cwd_prefix}{command}"),
                 timeout.max(0.0) as u64,
@@ -441,6 +478,21 @@ mod tests {
 
     /// Minimal executor so the focused tests can drive the boxed futures
     /// without pulling a runtime (all drivers complete on first poll).
+    #[test]
+    fn js_round_matches_math_round_boundaries() {
+        // Largest double below 0.5: the add-half shortcut rounds up, JS does not.
+        assert_eq!(js_round(0.49999999999999994), 0.0);
+        assert_eq!(js_round(0.5), 1.0);
+        assert_eq!(js_round(1.5), 2.0);
+        assert_eq!(js_round(-0.5), 0.0);
+        assert_eq!(js_round(-1.5), -1.0);
+        assert_eq!(js_round(-1.6), -2.0);
+        assert_eq!(js_round(-0.0), 0.0);
+        assert!(js_round(-0.0).is_sign_positive());
+        assert!(js_round(f64::NAN).is_nan());
+        assert_eq!(js_round(f64::INFINITY), f64::INFINITY);
+    }
+
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         use std::task::{Context, Poll, Waker};
         let mut cx = Context::from_waker(Waker::noop());
@@ -570,12 +622,28 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            // JS `toFixed(3)` rounds half up: 62.5ms -> sleep 0.063
+            // (Rust's `{:.3}` would round half-to-even -> 0.062).
+            driver
+                .key(
+                    "ctrl+c",
+                    Some(OsKeyOptions {
+                        hold_ms: Some(62.5),
+                    }),
+                )
+                .await
+                .unwrap();
         });
         let calls = shell.calls();
         assert_eq!(calls[0].1, "DISPLAY=:99 xdotool key ctrl c");
         assert_eq!(
             calls[1].1,
             "DISPLAY=:99 xdotool keydown ctrl c; sleep 1.500; \
+             DISPLAY=:99 xdotool keyup ctrl c"
+        );
+        assert_eq!(
+            calls[2].1,
+            "DISPLAY=:99 xdotool keydown ctrl c; sleep 0.063; \
              DISPLAY=:99 xdotool keyup ctrl c"
         );
     }
@@ -680,6 +748,69 @@ mod tests {
         *shell.exit_code.lock().unwrap() = Some(1.0);
         let driver = driver(shell);
         block_on(driver.preflight()).unwrap();
+    }
+
+    #[test]
+    fn decode_base64_tolerates_stray_output_and_missing_padding() {
+        assert_eq!(decode_base64("QQ"), b"A");
+        assert_eq!(decode_base64("!! Y W Jj !!"), b"abc");
+        assert_eq!(decode_base64(""), b"");
+        // Trailing incomplete quantum: Node drops the lone sextet and
+        // keeps the decoded bytes (see the Windows screenshot decoder).
+        assert_eq!(decode_base64("QQQQQ"), b"A\x04\x10");
+        assert_eq!(decode_base64("Q"), b"");
+        assert_eq!(decode_base64("-w"), [0xFB]);
+        assert_eq!(decode_base64("_w"), [0xFF]);
+    }
+
+    #[test]
+    fn screenshot_reports_undefined_exit_code_like_ts() {
+        let shell = Arc::new(RecordingShell::default());
+        *shell.exit_code.lock().unwrap() = None;
+        *shell.output.lock().unwrap() = String::new();
+        let driver = driver(shell);
+        let error = block_on(driver.screenshot()).unwrap_err();
+        assert_eq!(
+            error,
+            "os.screenshot failed inside the sandbox (exit undefined): no image produced"
+        );
+    }
+
+    #[test]
+    fn exec_skips_empty_cwd_like_ts() {
+        let shell = Arc::new(RecordingShell::default());
+        let driver = driver(shell.clone());
+        block_on(driver.exec(
+            "ls",
+            Some(OsExecOptions {
+                cwd: Some(String::new()),
+                env: None,
+                timeout_ms: None,
+            }),
+        ))
+        .unwrap();
+        assert_eq!(shell.last_command(), "ls");
+    }
+
+    #[test]
+    fn exec_nonfinite_timeout_falls_back_to_default_like_windows_mapping() {
+        // JSON numbers like 1e999 deserialize to non-finite f64; TS timers
+        // clamp those instead of waiting forever, and the Windows mapping
+        // already falls back to the 30s default for non-finite values.
+        for timeout_ms in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let shell = Arc::new(RecordingShell::default());
+            let driver = driver(shell.clone());
+            block_on(driver.exec(
+                "ls",
+                Some(OsExecOptions {
+                    cwd: None,
+                    env: None,
+                    timeout_ms: Some(timeout_ms),
+                }),
+            ))
+            .unwrap();
+            assert_eq!(shell.calls().last().unwrap().2, 30_000);
+        }
     }
 
     #[test]

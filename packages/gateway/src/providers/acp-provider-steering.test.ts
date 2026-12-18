@@ -169,12 +169,134 @@ describe("ACP steering negotiation", () => {
       const requestId = await approval;
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(events).toEqual(["ready"]);
-      expect(await provider.steerTurn(session.id, "extra message")).toBe(false);
+      if (extension) {
+        expect(await provider.steerTurn(session.id, "extra message")).toBe(false);
+      } else {
+        // Concurrent-prompt steering (Antigravity ACP Server) acknowledges as
+        // soon as the prompt is accepted, without waiting for the whole turn to finish.
+        expect(await steered).toBe(true);
+        expect(events).toEqual(["ready"]);
+      }
       await provider.respondToApproval(session.id, requestId, true);
       expect(await steered).toBe(true);
       await turn;
       expect(events).toEqual(["ready", "steered output", "turn.completed"]);
       expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
+    } finally { await provider.dispose(); }
+  });
+
+  it("acknowledges multiple concurrent-prompt steers mid-turn for Antigravity while keeping the turn open", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      const steers = [];
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" }, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt") {
+          const text = request.params.prompt[0].text;
+          if (text === "original message") {
+            original = request.id;
+            token("ready");
+          } else {
+            steers.push({ id: request.id, text });
+            token("saw:" + text);
+            if (steers.length === 2) {
+              setTimeout(() => {
+                send(original, { stopReason: "end_turn" });
+                for (const entry of steers) send(entry.id, { stopReason: "end_turn" });
+              }, 80);
+            }
+          }
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id: "antigravity-acp-1",
+      providerType: "antigravity-acp",
+      name: "Google Antigravity",
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+    });
+    try {
+      const session = await provider.startSession({ threadId: "agy-multi-steer", workingDirectory: process.cwd() });
+      const events: string[] = [];
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+
+      // Both steers must resolve true while the original turn is still running.
+      expect(await provider.steerTurn(session.id, "first steer")).toBe(true);
+      expect(events).not.toContain("turn.completed");
+      expect(await provider.steerTurn(session.id, "second steer")).toBe(true);
+
+      await turn;
+      expect(events).toEqual(["ready", "saw:first steer", "saw:second steer", "turn.completed"]);
+    } finally { await provider.dispose(); }
+  });
+
+  it("propagates immediate concurrent-prompt rejections without poisoning the active turn", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.32" }, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt") {
+          if (request.params.prompt[0].text === "original message") {
+            original = request.id;
+            token("ready");
+          } else {
+            write({ id: request.id, error: { code: -32603, message: "Session busy" } });
+            setTimeout(() => send(original, { stopReason: "end_turn" }), 20);
+          }
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id: "antigravity-acp-2",
+      providerType: "antigravity-acp",
+      name: "Google Antigravity",
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+    });
+    try {
+      const session = await provider.startSession({ threadId: "agy-busy-steer", workingDirectory: process.cwd() });
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      provider.onEvent(event => { if (event.type === "token" && event.content === "ready") ready(); });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+
+      await expect(provider.steerTurn(session.id, "rejected steer")).rejects.toThrow(/Session busy/i);
+      await expect(turn).resolves.toBeUndefined();
     } finally { await provider.dispose(); }
   });
   it("keeps the prompt slot owned by a continuation started from turn.completed", async () => {

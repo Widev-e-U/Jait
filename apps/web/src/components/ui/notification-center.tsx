@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Bell, Bot, Check } from 'lucide-react'
-import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { Bell, Check } from 'lucide-react'
+import { AgentNotificationAvatar } from '@/components/ui/agent-notification-avatar'
 import { MessengerNotificationAvatar } from '@/components/ui/messenger-notification-avatar'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -71,11 +71,11 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
           {notifications.map(item => (
             <li
               key={item.id}
-              className="notification-row group relative rounded-md bg-muted/40 px-2.5 py-2.5 transition-colors hover:bg-muted"
+              className="notification-row flex items-center rounded-md bg-muted/40 transition-colors hover:bg-muted"
             >
               <button
                 type="button"
-                className="block w-full text-left focus-visible:outline-none focus-visible:underline"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 py-2.5 pl-2.5 text-left focus-visible:outline-none focus-visible:underline"
                 onClick={() => {
                   if (item.link) {
                     openNotificationEntry(item)
@@ -85,40 +85,35 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
                   }
                 }}
               >
-                <span className="notification-image">
-                  {item.source === 'messenger' ? (
-                    <MessengerNotificationAvatar src={item.senderAvatarUrl} />
-                  ) : item.agentAvatar ? (
-                    <AgentAvatar avatar={item.agentAvatar} className="h-8 w-8" />
-                  ) : (
-                    <span
-                      className={cn('grid size-8 shrink-0 place-items-center rounded-full bg-muted', LEVEL_ICON[item.level])}
-                      aria-hidden
-                    >
-                      {item.source === 'agent' ? <Bot className="size-icon-sm" /> : <Bell className="size-icon-sm" />}
-                    </span>
-                  )}
-                </span>
-                <span className="notification-heading flex items-baseline justify-between gap-2">
-                  <span className="notification-subject truncate text-[13px] font-semibold text-foreground">
+                {item.source === 'messenger' ? (
+                  <MessengerNotificationAvatar src={item.senderAvatarUrl} />
+                ) : item.agentAvatar || item.agentName || item.source === 'agent' ? (
+                  <AgentNotificationAvatar avatar={item.agentAvatar} name={item.agentName} />
+                ) : (
+                  <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg bg-muted', LEVEL_ICON[item.level])} aria-hidden>
+                    <Bell className="size-icon-sm" />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="block text-[13px] font-semibold leading-5 text-foreground">
                     {item.title}
                   </span>
-                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
-                    {compactTimeAgo(item.createdAt)}
-                  </span>
+                  {item.body && (
+                    <span className="notification-preview text-xs text-muted-foreground">{item.body}</span>
+                  )}
                 </span>
-                {item.body && (
-                  <span className="notification-preview text-xs text-muted-foreground">{item.body}</span>
-                )}
+                <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
+                  {compactTimeAgo(item.createdAt)}
+                </span>
               </button>
               <TooltipHint content="Mark as read" side="left">
                 <button
                   type="button"
                   aria-label={`Mark "${item.title}" as read`}
-                  className="absolute right-2 top-2 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 opacity-70 transition-colors hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => markNotificationsRead([item.id])}
                 >
-                  <Check className="h-3.5 w-3.5" />
+                  <Check className="size-icon-md" aria-hidden />
                 </button>
               </TooltipHint>
             </li>

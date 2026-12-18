@@ -165,6 +165,22 @@ export function bumpThreadProgressTime<T extends { id: string; updatedAt: string
 }
 
 /**
+ * Keeps an explicitly opened thread (such as an older linked thread fetched by ID)
+ * from disappearing when a bounded WS or page snapshot replaces the recent list.
+ */
+export function mergeThreadSnapshot<T extends { id: string }>(
+  prev: readonly T[],
+  snapshotThreads: T[],
+  selectedThreadId: string | null,
+): T[] {
+  if (!selectedThreadId || snapshotThreads.some((thread) => thread.id === selectedThreadId)) {
+    return snapshotThreads
+  }
+  const pinned = prev.find((thread) => thread.id === selectedThreadId)
+  return pinned ? [...snapshotThreads, pinned] : snapshotThreads
+}
+
+/**
  * Which provider/model/effort a thread turn runs with. Grouped rather than
  * passed as four positional arguments so adding a dimension (reasoning effort
  * was the fourth) can't silently shift the arguments after it.
@@ -177,7 +193,7 @@ export interface ThreadSendSelection {
 
 // ── Hook ─────────────────────────────────────────────────────────────
 
-export function useAutomation(enabled = true) {
+export function useAutomation(enabled = true, authToken?: string | null) {
   const confirm = useConfirmDialog()
   // Stable device ID for this client
   const localDeviceId = useMemo(() => generateDeviceId(), [])
@@ -217,6 +233,8 @@ export function useAutomation(enabled = true) {
   )
   const providersLoaded = providerSnapshotLoaded || nodeRegistryLoaded
   const [loading, setLoading] = useState(false)
+  const [loadingSelectedThread, setLoadingSelectedThread] = useState(false)
+  const [selectedThreadLoadError, setSelectedThreadLoadError] = useState<string | null>(null)
   const [loadingActivities, setLoadingActivities] = useState(false)
   const [activityLoadError, setActivityLoadError] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -345,7 +363,7 @@ export function useAutomation(enabled = true) {
     const fetchMore = async () => {
       try {
         const ts = await agentsApi.listThreadsPage({ limit: threadListLimit })
-        setThreads(ts.threads)
+        setThreads(prev => mergeThreadSnapshot(prev, ts.threads, selectedThreadIdRef.current))
         setHasMoreThreads(ts.hasMore)
       } catch { /* ignore — WS snapshot is fallback */ }
     }
@@ -390,7 +408,7 @@ export function useAutomation(enabled = true) {
           // Don't replace an expanded list (user clicked "show more") with the
           // default-limit WS snapshot — that would silently truncate their view.
           if (threadListLimitRef.current <= THREAD_LIST_LIMIT) {
-            setThreads(snapshot.threads as AgentThread[])
+            setThreads(prev => mergeThreadSnapshot(prev, snapshot.threads as AgentThread[], selectedThreadIdRef.current))
             setHasMoreThreads(Boolean(snapshot.hasMore))
           }
           break
@@ -531,14 +549,28 @@ export function useAutomation(enabled = true) {
     const baseline = activityCacheRef.current.get(threadId) ?? []
     const todoBaseline = threadTodosRef.current.get(threadId)
     const isCurrent = () => !signal?.aborted && activityRefreshGenerationRef.current === generation
-    const needsMetadata = refreshMetadata || !threadsRef.current.some(thread => thread.id === threadId)
+    const hasMetadata = threadsRef.current.some(thread => thread.id === threadId)
+    const needsMetadata = refreshMetadata || !hasMetadata
     if (needsMetadata) {
+      if (!hasMetadata) setLoadingSelectedThread(true)
+      setSelectedThreadLoadError(null)
       void agentsApi.getThread(threadId).then(thread => {
         if (!isCurrent()) return
         setThreads(prev => prev.some(entry => entry.id === threadId)
           ? prev.map(entry => entry.id === threadId ? thread : entry)
           : [thread, ...prev])
-      }).catch(() => {})
+        setSelectedThreadLoadError(null)
+      }).catch((err: unknown) => {
+        if (!isCurrent()) return
+        if (!threadsRef.current.some(entry => entry.id === threadId)) {
+          setSelectedThreadLoadError(err instanceof Error ? err.message : 'This thread is unavailable.')
+        }
+      }).finally(() => {
+        if (isCurrent()) setLoadingSelectedThread(false)
+      })
+    } else {
+      setLoadingSelectedThread(false)
+      setSelectedThreadLoadError(null)
     }
     try {
       const page = await agentsApi.getActivityPage(threadId, undefined, signal)
@@ -566,7 +598,11 @@ export function useAutomation(enabled = true) {
 
   const retryActivityLoad = useCallback(() => {
     setActivityLoadError(false)
+    setSelectedThreadLoadError(null)
     setLoadingActivities(true)
+    if (selectedThreadIdRef.current && !threadsRef.current.some(thread => thread.id === selectedThreadIdRef.current)) {
+      setLoadingSelectedThread(true)
+    }
     void refreshSelectedThread()
   }, [refreshSelectedThread])
 
@@ -574,6 +610,7 @@ export function useAutomation(enabled = true) {
   useEffect(() => {
     setActivityThreadId(enabled ? selectedThreadId : null)
     setActivityLoadError(false)
+    setSelectedThreadLoadError(null)
     setOlderActivitiesError(false)
     setLoadingOlderActivities(false)
     if (!enabled || !selectedThreadId) {
@@ -581,8 +618,11 @@ export function useAutomation(enabled = true) {
       setSelectedThreadTodos(EMPTY_THREAD_TODOS)
       setOlderActivityCursor(null)
       setLoadingActivities(false)
+      setLoadingSelectedThread(false)
       return
     }
+    const hasMetadata = threadsRef.current.some(thread => thread.id === selectedThreadId)
+    setLoadingSelectedThread(!hasMetadata && Boolean(getAuthToken()))
     const cached = activityCacheRef.current.get(selectedThreadId)
     setActivities(cached ?? EMPTY_ACTIVITIES)
     setSelectedThreadTodos(threadTodosRef.current.get(selectedThreadId) ?? EMPTY_THREAD_TODOS)
@@ -595,7 +635,7 @@ export function useAutomation(enabled = true) {
       olderActivityRequestRef.current?.abort()
       olderActivityRequestRef.current = null
     }
-  }, [enabled, refreshSelectedThread, selectedThreadId])
+  }, [enabled, refreshSelectedThread, selectedThreadId, authToken])
 
   const loadOlderActivities = useCallback(async () => {
     const threadId = selectedThreadIdRef.current
@@ -1105,7 +1145,7 @@ export function useAutomation(enabled = true) {
   const showFewerThreads = useCallback(() => {
     setThreadListLimit(THREAD_LIST_LIMIT)
     // Truncate local list back to the default limit; WS keeps it current going forward
-    setThreads(prev => prev.slice(0, THREAD_LIST_LIMIT))
+    setThreads(prev => mergeThreadSnapshot(prev, prev.slice(0, THREAD_LIST_LIMIT), selectedThreadIdRef.current))
     setHasMoreThreads(true)
   }, [])
 
@@ -1132,6 +1172,8 @@ export function useAutomation(enabled = true) {
     selectedThreadId,
     setSelectedThreadId,
     selectedThread,
+    loadingSelectedThread: Boolean(enabled && selectedThreadId && !selectedThread && (loadingSelectedThread || !selectedThreadLoadError)),
+    selectedThreadLoadError: enabled && selectedThreadId && !selectedThread ? selectedThreadLoadError : null,
     selectedThreadRepo,
     getRepositoryForThread,
     threadPrStates,

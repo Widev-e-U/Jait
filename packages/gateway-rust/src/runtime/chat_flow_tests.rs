@@ -169,6 +169,7 @@ async fn actual_model_tool_and_sqlite_flow_resumes_after_storage_restart() {
         runtime_mode: RuntimeMode::Guarded,
         cancellation: ProcessCancellation::default(),
         on_output: None,
+        on_nested_event: None,
     };
     let emissions = Arc::new(Mutex::new(Vec::<Value>::new()));
     let sink: EventSink = {
@@ -303,6 +304,7 @@ async fn cancelling_waiting_consent_removes_request_without_executing_tool() {
         runtime_mode: RuntimeMode::Guarded,
         cancellation: cancellation.clone(),
         on_output: None,
+        on_nested_event: None,
     };
     let task = tokio::spawn(async move {
         executor
@@ -376,6 +378,7 @@ async fn cancellation_wins_when_consent_is_approved_before_waiter_resumes() {
         runtime_mode: RuntimeMode::Guarded,
         cancellation: cancellation.clone(),
         on_output: None,
+        on_nested_event: None,
     };
     let task = tokio::spawn(async move {
         executor
@@ -454,6 +457,7 @@ async fn cancellation_with_invalid_clock_removes_pending_consent() {
         runtime_mode: RuntimeMode::Guarded,
         cancellation: cancellation.clone(),
         on_output: None,
+        on_nested_event: None,
     };
     let task = tokio::spawn(async move {
         executor
@@ -552,6 +556,7 @@ async fn cancellation_claim_blocks_approval_and_retains_permit_until_finalized()
         runtime_mode: RuntimeMode::Guarded,
         cancellation: cancellation.clone(),
         on_output: None,
+        on_nested_event: None,
     };
     let task_executor = executor.clone();
     let task_context = context.clone();

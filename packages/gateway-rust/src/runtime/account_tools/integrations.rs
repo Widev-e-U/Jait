@@ -6,7 +6,7 @@ use crate::{
     runtime::channels_host,
     services::{
         email::{connection, service},
-        meeting_recordings::{MeetingConfiguration, SettingsSave, SettingsUpdate},
+        meeting_recordings::{MeetingConfiguration, SettingsSave, SettingsUpdate, same_endpoint},
     },
     text::js_trim,
 };
@@ -44,7 +44,9 @@ fn meeting(
     if input["obsidianCredential"] == "clear" {
         combined["obsidianToken"] = json!("");
     }
-    if before["hasObsidianToken"] == true && before["obsidianUrl"] != combined["obsidianUrl"] {
+    let before_url = before["obsidianUrl"].as_str().unwrap_or_default();
+    let combined_url = combined["obsidianUrl"].as_str().unwrap_or_default();
+    if before["hasObsidianToken"] == true && !same_endpoint(before_url, combined_url) {
         return Err(refused(
             "Clear the saved Obsidian token before changing its endpoint.",
         ));

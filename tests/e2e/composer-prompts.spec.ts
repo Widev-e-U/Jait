@@ -152,3 +152,22 @@ test('a long question scrolls independently while actions remain visible', async
   await expect(submit).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('an ordinary background chat presents its questions through the Android modal and submits the answers once', async ({ page }) => {
+  const answers = {
+    approach: { selected: ['Focused change'], freeText: null, skipped: false },
+    timing: { selected: ['Morning'], freeText: null, skipped: false },
+  }
+  await page.addInitScript((answers) => {
+    Object.assign(window, { Capacitor: { Plugins: { AgentOverlay: {
+      async present({ request }: { request: unknown }) {
+        sessionStorage.setItem('presentedQuestion', JSON.stringify(request))
+        return { answers }
+      },
+    } } } })
+  }, answers)
+  const submissions = await openPrompt(page, 'question', { ...question, sessionId: 'other-chat' })
+  await expect.poll(() => submissions).toEqual([{ answers }])
+  const presented = await page.evaluate(() => JSON.parse(sessionStorage.getItem('presentedQuestion') || 'null'))
+  expect(presented).toEqual({ id: question.id, title: question.title, attention: question.attention, questions: question.questions })
+})

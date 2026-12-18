@@ -1280,3 +1280,87 @@ async fn git_worktree_routes_create_and_remove_sibling_worktrees_through_the_bin
     assert_eq!(body["ok"], json!(true));
     assert!(!worktree.exists(), "worktree should be removed");
 }
+
+#[tokio::test]
+async fn git_checkout_local_branch_matches_typescript_contract() {
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let registered: Value = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username": "owner", "password": "owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let api = Api {
+        client,
+        base: gateway.base.clone(),
+        token: registered["access_token"].as_str().unwrap().to_owned(),
+    };
+    let repo = gateway.directory.join("local-branch-repo");
+    std::fs::create_dir(&repo).unwrap();
+    register_project(&api, "local-branch-repo", &repo).await;
+    git_cli(&repo, &["init", "-q"]);
+    git_cli(&repo, &["config", "user.name", "Ada Tester"]);
+    git_cli(&repo, &["config", "user.email", "ada@example.test"]);
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    git_cli(&repo, &["add", "-A"]);
+    git_cli(&repo, &["commit", "-q", "-m", "Initial commit"]);
+    let default_branch = git_cli(&repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .trim()
+        .to_owned();
+    git_cli(&repo, &["branch", "feature/local"]);
+
+    // TS rejects unsafe local branch names before invoking git.
+    let (status, body) = api
+        .post(
+            "/api/git/checkout",
+            json!({"cwd": repo, "branch": "bad name", "localBranch": true}),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("Invalid local branch name")),
+        "{body}"
+    );
+    let (_, status_body) = api.post("/api/git/status", json!({"cwd": repo})).await;
+    assert_eq!(status_body["branch"], default_branch.as_str(), "{status_body}");
+
+    // Known local branch switches; TS returns `{ ok: true }` for localBranch.
+    let (status, body) = api
+        .post(
+            "/api/git/checkout",
+            json!({"cwd": repo, "branch": "feature/local", "localBranch": true}),
+        )
+        .await;
+    assert!(status == 200 && body == json!({"ok": true}), "{body}");
+    let (_, status_body) = api.post("/api/git/status", json!({"cwd": repo})).await;
+    assert_eq!(status_body["branch"], "feature/local", "{status_body}");
+
+    // An unknown branch fails with `--no-guess` rather than being created.
+    let (status, body) = api
+        .post(
+            "/api/git/checkout",
+            json!({"cwd": repo, "branch": "feature/missing", "localBranch": true}),
+        )
+        .await;
+    assert!(
+        status == 500
+            && body["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty()),
+        "{body}"
+    );
+    let (_, status_body) = api.post("/api/git/status", json!({"cwd": repo})).await;
+    assert_eq!(status_body["branch"], "feature/local", "{status_body}");
+    let branches = git_cli(&repo, &["branch", "--list", "feature/missing"]);
+    assert!(
+        branches.trim().is_empty(),
+        "should not create a branch: {branches}"
+    );
+}

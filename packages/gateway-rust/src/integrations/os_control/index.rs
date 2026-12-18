@@ -5,7 +5,7 @@
 //! rather than a top-level `os_control` module, so the barrel lives here.
 //!
 //! Everything below is a re-export; the TS barrel is mirrored one-for-one except
-//! where noted under `Gaps` (the Windows driver has not been ported yet).
+//! where noted under `Gaps`.
 
 // `export * from "./types.js"`
 pub use super::contracts::{
@@ -15,6 +15,10 @@ pub use super::contracts::{
 
 // `export { LinuxDesktopOsControlDriver } from "./linux-desktop-driver.js"`
 pub use super::linux_desktop::LinuxDesktopOsControlDriver;
+
+// `export { WindowsOsControlDriver } from "./windows-driver.js"`
+pub use crate::os_control::windows_driver::WindowsOsControlDriver;
+pub use super::windows_desktop::{WindowsDriverFactory, WindowsOsControlAdapter};
 
 // `export { createOsControlResolver } from "./resolver.js"` + resolver types.
 //
@@ -28,12 +32,12 @@ pub use super::resolver::{
 //
 // - `createOsControlResolver` — no free factory function; construct
 //   `resolver::OsControlResolver::new(...)` directly (same behaviour, method form).
-// - `WindowsOsControlDriver` — the dockur Windows driver has not been ported; only
-//   `ResolverError`, `OsSandboxConnection`, `WindowsSshConfig` and the
-//   `OsDriverFactory` trait exist natively for the Windows path.
-// - `buildWindowsSendKeys`, `escapeSendKeysText`, `extractSshPort` —
-//   `windows-driver.ts` has no native port at all (grep for `build_windows_send_keys`,
-//   `escape_send_keys_text`, `extract_ssh_port` is empty).
+// - `WindowsOsControlDriver` is re-exported above from the native OS-control
+//   module; `WindowsOsControlAdapter` and `WindowsDriverFactory` bridge the
+//   Windows driver into the async integration contracts and platform resolver.
+// - `buildWindowsSendKeys`, `escapeSendKeysText`, `extractSshPort` — the driver
+//   exposes equivalent SendKeys escaping and SSH port parsing through
+//   `WindowsOsControlDriver` rather than free module functions.
 // - `ResolverError` and the `OsDriverFactory` trait are native additions that the TS
 //   barrel does not export (they are reachable via `resolver::` directly).
 
@@ -75,6 +79,18 @@ mod tests {
         assert_eq!(
             TypeId::of::<LinuxDesktopOsControlDriver>(),
             TypeId::of::<super::super::linux_desktop::LinuxDesktopOsControlDriver>()
+        );
+        assert_eq!(
+            TypeId::of::<WindowsOsControlDriver>(),
+            TypeId::of::<crate::os_control::windows_driver::WindowsOsControlDriver>()
+        );
+        assert_eq!(
+            TypeId::of::<WindowsOsControlAdapter>(),
+            TypeId::of::<super::super::windows_desktop::WindowsOsControlAdapter>()
+        );
+        assert_eq!(
+            TypeId::of::<WindowsDriverFactory>(),
+            TypeId::of::<super::super::windows_desktop::WindowsDriverFactory>()
         );
     }
 }

@@ -28,6 +28,7 @@ use super::registry::{
     Surface, SurfaceFuture, SurfaceRef, SurfaceRegistry, SurfaceResult, SurfaceSnapshot,
     SurfaceStartInput, SurfaceState,
 };
+use super::remote_terminal::{DEFAULT_PROMPT_TIMEOUT, SHELL_INTEGRATION_PROMPT_MARKER};
 use crate::routes::terminals::{
     ControlFuture, DEFAULT_COLS, DEFAULT_ROWS, TERMINAL_KIND, TerminalControl, TerminalHandle,
     TerminalOutput, TerminalRun, TerminalRunOutcome, TerminalShell, TerminalSpawn, posix_frame,
@@ -48,6 +49,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_TIMEOUT_MS: f64 = 86_400_000.0;
 /// Largest chunk pulled from the PTY per read.
 const READ_CHUNK: usize = 8 * 1024;
+/// Retained-output ceiling for the local PTY buffer, matching the remote
+/// terminal's byte budget. TS caps retained chunks (10_000 → keep 5_000);
+/// the local buffer is byte-addressed, so retention is byte-based and older
+/// bytes are dropped (with `dropped_bytes` keeping absolute offsets stable).
+const OUTPUT_BUFFER_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// How long an interrupted job may take to exit before it is killed.
 const INTERRUPT_GRACE: Duration = Duration::from_millis(500);
 
@@ -58,7 +64,11 @@ const INTERRUPT_GRACE: Duration = Duration::from_millis(500);
 const BACKGROUND_DESCENDANT_GRACE: Duration = Duration::from_millis(100);
 
 struct OutputBuffer {
+    // Wake pending agent writes on the first prompt or when this terminal stops.
+    startup_finished: tokio::sync::watch::Sender<bool>,
     bytes: Vec<u8>,
+    /// Bytes dropped from the front by retention; absolute offset of `bytes[0]`.
+    dropped_bytes: usize,
     closed: bool,
     last_activity: Instant,
     active_operations: usize,
@@ -68,11 +78,45 @@ struct OutputBuffer {
 impl Default for OutputBuffer {
     fn default() -> Self {
         Self {
+            startup_finished: tokio::sync::watch::Sender::new(false),
             bytes: Vec::new(),
+            dropped_bytes: 0,
             closed: false,
             last_activity: Instant::now(),
             active_operations: 0,
             stopping: false,
+        }
+    }
+}
+
+impl OutputBuffer {
+    /// Total bytes ever appended (retained + dropped); the absolute offset
+    /// space `output_since`/`execute` readers use.
+    fn absolute_len(&self) -> usize {
+        self.dropped_bytes + self.bytes.len()
+    }
+
+    fn append(&mut self, data: &[u8]) {
+        let marker = SHELL_INTEGRATION_PROMPT_MARKER.as_bytes();
+        let start = self.bytes.len().saturating_sub(marker.len() - 1);
+        self.bytes.extend_from_slice(data);
+        if !*self.startup_finished.borrow()
+            && self.bytes[start..]
+                .windows(marker.len())
+                .any(|part| part == marker)
+        {
+            self.startup_finished.send_replace(true);
+        }
+        // Bound retention like the remote terminal (and TS chunk trimming):
+        // keep the newest half once past the ceiling. `dropped_bytes` keeps
+        // absolute offsets monotonic so running commands never lose their
+        // exit marker to a front trim mid-command unless the command itself
+        // emitted more than the retained window.
+        if self.bytes.len() > OUTPUT_BUFFER_MAX_BYTES {
+            let keep = OUTPUT_BUFFER_MAX_BYTES / 2;
+            let cut = self.bytes.len() - keep;
+            self.bytes.drain(..cut);
+            self.dropped_bytes += cut;
         }
     }
 }
@@ -113,14 +157,14 @@ struct LocalTerminalHandle {
 }
 
 impl LocalTerminalHandle {
-    fn admit_operation(&self) -> Result<(ActiveOperation<'_>, usize), String> {
+    fn admit_operation(&self) -> Result<ActiveOperation<'_>, String> {
         let mut output = self.output.lock().expect("pty output");
         if output.stopping {
             return Err("terminal is stopping".to_owned());
         }
         output.active_operations += 1;
         output.last_activity = Instant::now();
-        Ok((ActiveOperation(&self.output), output.bytes.len()))
+        Ok(ActiveOperation(&self.output))
     }
 
     fn claim_idle(&self, now: Instant, threshold: Duration) -> bool {
@@ -145,7 +189,10 @@ impl LocalTerminalHandle {
 
     fn snapshot_bytes(&self, from: usize) -> Vec<u8> {
         let output = self.output.lock().expect("pty output");
-        output.bytes.get(from..).unwrap_or_default().to_vec()
+        // `from` is an absolute offset; bytes before the retained window
+        // have been dropped and clamp to the window start.
+        let local_from = from.saturating_sub(output.dropped_bytes);
+        output.bytes.get(local_from..).unwrap_or_default().to_vec()
     }
 
     fn output_closed(&self) -> bool {
@@ -201,7 +248,21 @@ impl LocalTerminalHandle {
         marker: String,
         timeout_ms: f64,
     ) -> Result<TerminalRunOutcome, String> {
-        let (_active, start) = self.admit_operation()?;
+        let _active = self.admit_operation()?;
+        let mut startup = self
+            .output
+            .lock()
+            .expect("pty output")
+            .startup_finished
+            .subscribe();
+        let _ = tokio::time::timeout(DEFAULT_PROMPT_TIMEOUT, startup.wait_for(|done| *done)).await;
+        let start = {
+            let output = self.output.lock().expect("pty output");
+            if output.closed || output.stopping {
+                return Err("terminal stopped before command input".into());
+            }
+            output.absolute_len()
+        };
         let _baseline = self.capture_command_baseline();
         self.write_all(posix_frame(&command, &marker).as_bytes())?;
 
@@ -242,6 +303,7 @@ impl LocalTerminalHandle {
     fn kill(&self) {
         if let Ok(mut output) = self.output.lock() {
             output.stopping = true;
+            output.startup_finished.send_replace(true);
         }
         // Surfaces stop before scheduled tool calls are cancelled. By then a
         // cancelled command may no longer have a foreground job for interrupt
@@ -282,7 +344,7 @@ impl Drop for LocalTerminalHandle {
 
 impl TerminalHandle for LocalTerminalHandle {
     fn write(&self, data: &str) -> Result<(), String> {
-        let (_active, _) = self.admit_operation()?;
+        let _active = self.admit_operation()?;
         self.write_all(data.as_bytes())
     }
 
@@ -321,10 +383,13 @@ impl TerminalHandle for LocalTerminalHandle {
     fn output_since(&self, from: usize) -> TerminalOutput {
         let (bytes, next, closed) = {
             let output = self.output.lock().expect("pty output");
-            let start = from.min(output.bytes.len());
+            // `from`/`next` are absolute offsets across retention trims.
+            let start = from
+                .saturating_sub(output.dropped_bytes)
+                .min(output.bytes.len());
             (
                 output.bytes[start..].to_vec(),
-                output.bytes.len(),
+                output.absolute_len(),
                 output.closed,
             )
         };
@@ -1023,22 +1088,24 @@ impl TerminalControl for LocalTerminalControl {
     }
 }
 
-/// `Some(code)` once the marker and its trailing status digits are complete.
+/// `Some(code)` once the marker, its trailing status digits, and the line
+/// terminator after them are complete. Requiring the terminator (like the
+/// remote/Windows marker parsers) prevents a PTY read split mid-number from
+/// reporting a truncated exit code.
 fn parse_exit_marker(raw: &[u8], marker: &str) -> Option<i64> {
     let needle = marker.as_bytes();
+    if needle.is_empty() {
+        return None;
+    }
     let start = raw
         .windows(needle.len())
         .position(|window| window == needle)?;
     let tail = &raw[start + needle.len()..];
-    let digits: Vec<u8> = tail
-        .iter()
-        .copied()
-        .take_while(u8::is_ascii_digit)
-        .collect();
-    if digits.is_empty() {
+    let digits_end = tail.iter().position(|byte| !byte.is_ascii_digit())?;
+    if digits_end == 0 || !matches!(tail[digits_end], b'\n' | b'\r') {
         return None;
     }
-    std::str::from_utf8(&digits).ok()?.parse().ok()
+    std::str::from_utf8(&tail[..digits_end]).ok()?.parse().ok()
 }
 
 struct Pty {
@@ -1243,6 +1310,204 @@ fn systemd_run_available() -> bool {
     std::path::Path::new(SYSTEMD_RUN).exists()
 }
 
+// Keep the hook private to a directly spawned Bash process. A systemd scope
+// starts a wrapper that manages inherited descriptors separately.
+#[cfg(target_os = "linux")]
+fn configure_bash_rc(command: &mut Command, shell: &str, paired: bool) -> std::io::Result<()> {
+    use std::io::Seek;
+
+    if paired
+        || !matches!(shell, "/bin/bash" | "/usr/bin/bash")
+        || command.get_program() != std::ffi::OsStr::new(shell)
+    {
+        return Ok(());
+    }
+    // SAFETY: the name is a constant C string. CLOEXEC protects concurrent spawns.
+    let fd = unsafe {
+        libc::memfd_create(
+            c"jait-bash-rc".as_ptr(),
+            libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the returned descriptor belongs to this File until Command drops it.
+    let mut rc = unsafe { File::from_raw_fd(fd) };
+    let path = format!("/proc/self/fd/{fd}");
+    if fd <= 2 || !std::path::Path::new(&path).exists() {
+        return Ok(());
+    }
+    // Bash has read the rc file before it evaluates this first line. Close the
+    // inherited descriptor before user startup code or its descendants run.
+    writeln!(rc, "exec {fd}<&-")?;
+    writeln!(rc, "if [[ -r ~/.bashrc ]]; then source ~/.bashrc; fi")?;
+    rc.write_all(super::shell_integration_assets::BASH_INTEGRATION_SCRIPT.as_bytes())?;
+    rc.rewind()?;
+    let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    if unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    command.args(["--rcfile", &path]);
+    // SAFETY: only fcntl runs after fork. The closure owns rc through spawn.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(rc.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+/// Creates a private 0700 temporary directory and 0600 hook script so shells
+/// without memfd/direct-fd support (zsh, POSIX sh, macOS bash, systemd-scoped
+/// bash) can emit the OSC 633;B prompt-ready marker and immediately clean up
+/// the hook file once sourced.
+fn write_private_shell_hook(
+    prefix: &str,
+    file_name: &str,
+    build_content: impl FnOnce(&std::path::Path, &std::path::Path) -> String,
+) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static HOOK_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let seq = HOOK_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "jait-{prefix}-{}-{nanos:x}-{seq}",
+        std::process::id()
+    ));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let path = dir.join(file_name);
+    let content = build_content(&dir, &path);
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&path)?;
+    file.write_all(content.as_bytes())?;
+    Ok((dir, path))
+}
+
+fn posix_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn configure_zsh_zdotdir(command: &mut Command, shell: &str, paired: bool) -> std::io::Result<()> {
+    if paired || !matches!(shell_basename(shell).as_str(), "zsh") {
+        return Ok(());
+    }
+    let orig_zdotdir = std::env::var("ZDOTDIR").ok();
+    let (dir, _path) = write_private_shell_hook("zsh", ".zshrc", |dir, path| {
+        let q_file = posix_single_quote(&path.to_string_lossy());
+        let q_dir = posix_single_quote(&dir.to_string_lossy());
+        format!(
+            "rm -f {q_file}\nrmdir {q_dir} 2>/dev/null || true\n\
+             if [[ -n \"${{JAIT_ORIG_ZDOTDIR:-}}\" ]]; then export ZDOTDIR=\"$JAIT_ORIG_ZDOTDIR\"; else unset ZDOTDIR; fi\n\
+             unset JAIT_ORIG_ZDOTDIR\n\
+             __jait_user_rc=\"${{ZDOTDIR:-$HOME}}/.zshrc\"\n\
+             if [[ -r \"$__jait_user_rc\" ]]; then source \"$__jait_user_rc\"; fi\n\
+             unset __jait_user_rc\n\
+             {}\n",
+            super::shell_integration_assets::ZSH_INTEGRATION_SCRIPT
+        )
+    })?;
+    if let Some(orig) = orig_zdotdir {
+        command.env("JAIT_ORIG_ZDOTDIR", orig);
+    } else {
+        command.env_remove("JAIT_ORIG_ZDOTDIR");
+    }
+    command.env("ZDOTDIR", &dir);
+    Ok(())
+}
+
+fn configure_sh_env(command: &mut Command, shell: &str, paired: bool) -> std::io::Result<()> {
+    if paired || !matches!(shell_basename(shell).as_str(), "sh" | "dash" | "ash") {
+        return Ok(());
+    }
+    let orig_env = std::env::var("ENV").ok();
+    let (_dir, path) = write_private_shell_hook("sh", "env.sh", |dir, path| {
+        let q_file = posix_single_quote(&path.to_string_lossy());
+        let q_dir = posix_single_quote(&dir.to_string_lossy());
+        format!(
+            "rm -f {q_file}\nrmdir {q_dir} 2>/dev/null || true\n\
+             if [ -n \"${{JAIT_ORIG_ENV:-}}\" ]; then ENV=\"$JAIT_ORIG_ENV\"; export ENV; else unset ENV; fi\n\
+             unset JAIT_ORIG_ENV\n\
+             if [ -n \"${{ENV:-}}\" ] && [ -r \"$ENV\" ]; then . \"$ENV\"; fi\n\
+             PS1=\"${{PS1:-\\$ }}$(printf '\\033]633;B\\007')\"\n"
+        )
+    })?;
+    if let Some(orig) = orig_env {
+        command.env("JAIT_ORIG_ENV", orig);
+    } else {
+        command.env_remove("JAIT_ORIG_ENV");
+    }
+    command.env("ENV", &path);
+    Ok(())
+}
+
+fn configure_bash_file_rc(
+    shell: &str,
+    spec_args: &mut Vec<String>,
+    direct_shell: bool,
+    paired: bool,
+) -> std::io::Result<()> {
+    if paired || shell_basename(shell) != "bash" {
+        return Ok(());
+    }
+    let (dir, path) = write_private_shell_hook("bash", "rc.sh", |dir, path| {
+        let q_file = posix_single_quote(&path.to_string_lossy());
+        let q_dir = posix_single_quote(&dir.to_string_lossy());
+        format!(
+            "rm -f {q_file}\nrmdir {q_dir} 2>/dev/null || true\n\
+             if [[ -r ~/.bashrc ]]; then source ~/.bashrc; fi\n\
+             {}\n",
+            super::shell_integration_assets::BASH_INTEGRATION_SCRIPT
+        )
+    })?;
+    let rc_str = path.to_string_lossy().into_owned();
+    if direct_shell {
+        spec_args.splice(0..0, ["--rcfile".to_string(), rc_str]);
+    } else if let Some(pos) = spec_args.iter().position(|arg| arg == shell) {
+        spec_args.splice(pos + 1..pos + 1, ["--rcfile".to_string(), rc_str]);
+    } else {
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(())
+}
+
+fn configure_prompt_hook(
+    command: &mut Command,
+    shell: &str,
+    spec_args: &mut Vec<String>,
+    paired: bool,
+) -> std::io::Result<()> {
+    if paired {
+        return Ok(());
+    }
+    let direct_shell = command.get_program() == std::ffi::OsStr::new(shell);
+    match shell_basename(shell).as_str() {
+        "bash" => {
+            #[cfg(target_os = "linux")]
+            if direct_shell && matches!(shell, "/bin/bash" | "/usr/bin/bash") {
+                return configure_bash_rc(command, shell, paired);
+            }
+            configure_bash_file_rc(shell, spec_args, direct_shell, paired)
+        }
+        "zsh" => configure_zsh_zdotdir(command, shell, paired),
+        "sh" | "dash" | "ash" => configure_sh_env(command, shell, paired),
+        _ => Ok(()),
+    }
+}
+
 fn spawn_shell(
     shell: &str,
     project_root: &str,
@@ -1253,7 +1518,7 @@ fn spawn_shell(
     paired: bool,
 ) -> Result<Child, String> {
     let shell_args = vec!["-i".to_string()];
-    let spec = resolve_spawn_spec(
+    let mut spec = resolve_spawn_spec(
         shell,
         &shell_args,
         id,
@@ -1273,8 +1538,9 @@ fn spawn_shell(
         }
         command.env("SHELL", shell);
     }
-    // Login-ish interactive shell without rc-file surprises: the desktop host
-    // does the same, and framing must not be rewritten by prompt hooks.
+    // Install shell-specific prompt hooks (bash memfd/rcfile, zsh ZDOTDIR,
+    // sh ENV). The prompt wait still has a bounded fallback if setup fails.
+    let _ = configure_prompt_hook(&mut command, shell, &mut spec.args, paired);
     command
         .args(&spec.args)
         .current_dir(project_root)
@@ -1326,13 +1592,13 @@ fn start_reader(
                         if let Ok(mut output) = output.lock() {
                             output.last_activity = Instant::now();
                             if forward.is_none() {
-                                output.bytes.extend_from_slice(&buf[..read]);
+                                output.append(&buf[..read]);
                             }
                         }
                         if let Some(link) = &forward
                             && !link.send(Some(utf8.push(&buf[..read])))
                         {
-                            return;
+                            break;
                         }
                     }
                     Err(err) if err.kind() == ErrorKind::Interrupted => continue,
@@ -1342,6 +1608,7 @@ fn start_reader(
             }
             if let Ok(mut output) = output.lock() {
                 output.closed = true;
+                output.startup_finished.send_replace(true);
             }
             if let Some(link) = forward
                 && link.send(Some(utf8.finish()))
@@ -1392,8 +1659,8 @@ fn shell_basename(shell: &str) -> String {
 fn available_shells() -> Vec<TerminalShell> {
     const CANDIDATES: [&str; 3] = ["pwsh.exe", "powershell.exe", "cmd.exe"];
     const GIT_BASH_CANDIDATES: [&str; 2] = [
-        "C:\\\\Program Files\\\\Git\\\\bin\\\\bash.exe",
-        "C:\\\\Program Files (x86)\\\\Git\\\\bin\\\\bash.exe",
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
     ];
 
     let mut shells: Vec<TerminalShell> = CANDIDATES
@@ -1447,6 +1714,115 @@ mod shell_tests {
             assert!(shell_is_executable(&entry.shell));
         }
         assert!(shells.iter().all(|entry| entry.label != "/bin/sh"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn direct_bash_installs_prompt_hook_and_releases_descriptor() {
+        let shell = "/bin/bash";
+        let mut command = Command::new(shell);
+        // Skip the developer's startup files. Interactive -c still reads --rcfile.
+        command
+            .env_clear()
+            .env("HOME", "/dev/null")
+            .env("PATH", "/usr/bin:/bin");
+        configure_bash_rc(&mut command, shell, false).unwrap();
+        let rc_path = command
+            .get_args()
+            .nth(1)
+            .expect("Bash rc descriptor")
+            .to_owned();
+        let result = command.args(["-ic", r#"[[ $PS1 == *$'\e]633;B\a'* && ! -e $1 ]] && declare -F __jait_prompt_cmd >/dev/null"#, "bash"]).arg(rc_path).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bash_hook_respects_shell_wrapper_and_device_boundaries() {
+        for (command, shell, paired) in [
+            ("/bin/sh", "/bin/sh", false),
+            (SYSTEMD_RUN, "/bin/bash", false),
+            ("/bin/bash", "/bin/bash", true),
+        ] {
+            let mut command = Command::new(command);
+            configure_bash_rc(&mut command, shell, paired).unwrap();
+            assert_eq!(command.get_args().count(), 0);
+        }
+    }
+
+    #[test]
+    fn sh_prompt_hook_emits_osc_633_b_and_cleans_up_temp_file() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .env_clear()
+            .env("HOME", "/dev/null")
+            .env("PATH", "/usr/bin:/bin");
+        let mut spec_args = vec!["-i".to_string()];
+        configure_prompt_hook(&mut command, "/bin/sh", &mut spec_args, false).unwrap();
+        let env_path = command
+            .get_envs()
+            .find_map(|(k, v)| (k == "ENV").then(|| v.unwrap().to_owned()))
+            .expect("sh ENV hook path");
+        let env_file = std::path::PathBuf::from(&env_path);
+        assert!(env_file.is_file());
+        let output = command
+            .args([
+                "-c",
+                r#". "$ENV"; printf '%s|ENV=%s' "$PS1" "${ENV:-<unset>}""#,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(SHELL_INTEGRATION_PROMPT_MARKER), "{stdout}");
+        assert!(stdout.contains("|ENV=<unset>"), "{stdout}");
+        assert!(!env_file.exists(), "hook file should self-clean");
+        assert!(
+            !env_file.parent().unwrap().exists(),
+            "hook dir should self-clean"
+        );
+    }
+
+    #[test]
+    fn zsh_and_systemd_bash_prompt_hooks_prepare_private_scripts() {
+        let mut zsh_cmd = Command::new("/bin/zsh");
+        let mut zsh_args = vec!["-i".to_string()];
+        configure_prompt_hook(&mut zsh_cmd, "/bin/zsh", &mut zsh_args, false).unwrap();
+        let zdotdir = zsh_cmd
+            .get_envs()
+            .find_map(|(k, v)| (k == "ZDOTDIR").then(|| std::path::PathBuf::from(v.unwrap())))
+            .expect("ZDOTDIR set for zsh");
+        let zshrc = zdotdir.join(".zshrc");
+        let content = std::fs::read_to_string(&zshrc).unwrap();
+        assert!(content.contains("__jait_precmd"));
+        assert!(content.contains("JAIT_ORIG_ZDOTDIR"));
+        let _ = std::fs::remove_file(&zshrc);
+        let _ = std::fs::remove_dir(&zdotdir);
+
+        let mut scoped_cmd = Command::new(SYSTEMD_RUN);
+        let mut scoped_args = vec![
+            "--user".to_string(),
+            "--".to_string(),
+            "/bin/bash".to_string(),
+            "-i".to_string(),
+        ];
+        configure_prompt_hook(&mut scoped_cmd, "/bin/bash", &mut scoped_args, false).unwrap();
+        assert_eq!(scoped_args[2], "/bin/bash");
+        assert_eq!(scoped_args[3], "--rcfile");
+        let rc_file = std::path::PathBuf::from(&scoped_args[4]);
+        assert!(rc_file.is_file());
+        let rc_text = std::fs::read_to_string(&rc_file).unwrap();
+        assert!(rc_text.contains("__jait_prompt_cmd"));
+        let _ = std::fs::remove_file(&rc_file);
+        let _ = std::fs::remove_dir(rc_file.parent().unwrap());
     }
 
     #[test]
@@ -1553,6 +1929,131 @@ mod tests {
     }
 
     #[test]
+    fn disconnected_forwarder_closes_the_terminal_reader() {
+        let (handle, mut peer) = test_terminal_handle();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        drop(rx);
+        let forward = Forward {
+            source: Weak::<LocalTerminalSurface>::new(),
+            tx,
+        };
+        start_reader(
+            handle.master.try_clone().unwrap(),
+            handle.output.clone(),
+            Some(forward),
+        )
+        .unwrap();
+        peer.write_all(b"forwarded output").unwrap();
+        // Keep the peer open so only the delivery failure can close the reader.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !handle.output_since(0).closed {
+            assert!(
+                Instant::now() < deadline,
+                "reader stayed open after delivery failed"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(handle.output_since(0).bytes.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_agent_input_waits_for_prompt_or_timeout() {
+        use std::task::{Context, Waker};
+
+        for with_marker in [false, true] {
+            let (handle, mut peer) = test_terminal_handle();
+            peer.set_nonblocking(true).unwrap();
+            let mut context = Context::from_waker(Waker::noop());
+            let mut run = handle.run(TerminalRun {
+                command: "echo ready",
+                marker: "__JAIT_EXIT__ready__",
+                timeout_ms: 10.0,
+            });
+            let mut input = [0; 512];
+            handle
+                .output
+                .lock()
+                .unwrap()
+                .append(b"welcome\nPS C:\\work>\x1b]633;");
+            assert!(run.as_mut().poll(&mut context).is_pending());
+            tokio::time::advance(DEFAULT_PROMPT_TIMEOUT - Duration::from_millis(1)).await;
+            assert!(run.as_mut().poll(&mut context).is_pending());
+            assert_eq!(
+                peer.read(&mut input).unwrap_err().kind(),
+                ErrorKind::WouldBlock
+            );
+            if with_marker {
+                handle.output.lock().unwrap().append(b"B\x07");
+            } else {
+                tokio::time::advance(Duration::from_millis(2)).await;
+            }
+            assert!(run.as_mut().poll(&mut context).is_pending());
+            let expected = posix_frame("echo ready", "__JAIT_EXIT__ready__");
+            peer.read_exact(&mut input[..expected.len()]).unwrap();
+            assert_eq!(&input[..expected.len()], expected.as_bytes());
+            handle
+                .output
+                .lock()
+                .unwrap()
+                .append(b"result\n__JAIT_EXIT__ready__7\n");
+            let result = run.await.unwrap();
+            assert_eq!(result.exit_code, Some(7));
+            assert!(!result.raw_output.contains("welcome"));
+        }
+    }
+
+    #[test]
+    fn output_buffer_retention_bounds_memory_and_keeps_absolute_offsets() {
+        let mut buffer = OutputBuffer::default();
+        // Append past the retention ceiling in READ_CHUNK-sized pieces.
+        let chunk = [b'x'; READ_CHUNK];
+        let mut appended = 0usize;
+        while appended <= OUTPUT_BUFFER_MAX_BYTES {
+            buffer.append(&chunk);
+            appended += chunk.len();
+        }
+        assert!(buffer.bytes.len() <= OUTPUT_BUFFER_MAX_BYTES);
+        assert_eq!(buffer.absolute_len(), appended);
+        assert!(buffer.dropped_bytes > 0);
+        // Absolute readers translate through `dropped_bytes`: the offset
+        // captured before the trim still resolves to the newest bytes, and
+        // `absolute_len` (`next`) stays monotonic across trims.
+        buffer.append(b"tail-marker");
+        assert_eq!(buffer.absolute_len(), appended + 11);
+        let local_from = appended - buffer.dropped_bytes;
+        assert_eq!(&buffer.bytes[local_from..], b"tail-marker");
+    }
+
+    #[tokio::test]
+    async fn cancelled_local_prompt_wait_never_writes_input() {
+        use std::task::{Context, Waker};
+
+        let (handle, mut peer) = test_terminal_handle();
+        peer.set_nonblocking(true).unwrap();
+        let mut run = handle.run(TerminalRun {
+            command: "echo cancelled",
+            marker: "__JAIT_EXIT__unused__",
+            timeout_ms: MAX_TIMEOUT_MS,
+        });
+        assert!(
+            run.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(run);
+        handle
+            .output
+            .lock()
+            .unwrap()
+            .append(SHELL_INTEGRATION_PROMPT_MARKER.as_bytes());
+        assert_eq!(
+            peer.read(&mut [0]).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert_eq!(handle.output.lock().unwrap().active_operations, 0);
+    }
+
+    #[test]
     fn terminal_activity_tracks_io_and_touch_but_not_polling() {
         let (handle, mut peer) = test_terminal_handle();
         let idle_threshold = Duration::from_secs(60);
@@ -1594,6 +2095,11 @@ mod tests {
         use std::task::{Context, Waker};
 
         let (handle, _peer) = test_terminal_handle();
+        handle
+            .output
+            .lock()
+            .unwrap()
+            .append(SHELL_INTEGRATION_PROMPT_MARKER.as_bytes());
         let mut context = Context::from_waker(Waker::noop());
         let mut first = handle.run(TerminalRun {
             command: ":",
@@ -1664,7 +2170,17 @@ mod tests {
             parse_exit_marker(b"out\r\n__JAIT_EXIT__abc__", marker),
             None
         );
+        // A read split mid-number must not report the truncated code.
+        assert_eq!(
+            parse_exit_marker(b"out\r\n__JAIT_EXIT__abc__27", marker),
+            None
+        );
+        assert_eq!(
+            parse_exit_marker(b"out\r\n__JAIT_EXIT__abc__270\r\n", marker),
+            Some(270)
+        );
         assert_eq!(parse_exit_marker(b"out only", marker), None);
+        assert_eq!(parse_exit_marker(b"out", ""), None);
     }
 
     #[tokio::test]

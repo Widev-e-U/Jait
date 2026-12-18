@@ -328,16 +328,88 @@ fn terminal_port(terminals: Option<super::chat_terminal::ChatTerminals>) -> Jait
     })
 }
 
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 pub(super) async fn terminal_spec(
     terminals: Option<super::chat_terminal::ChatTerminals>,
     spec: Value,
     execution: &crate::security::consent_executor::ToolExecutionContext,
 ) -> Result<Option<Value>, HostError> {
-    let command = spec["command"].as_str().unwrap_or_default().to_owned();
-    if spec["sudo"].as_bool() == Some(true) {
+    let raw_command = spec["command"].as_str().unwrap_or_default().to_owned();
+    let sudo = spec["sudo"].as_bool() == Some(true);
+    let elevated = sudo || spec["elevated"].as_bool() == Some(true);
+    let sandbox = match spec.get("sandbox") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(value)) => !matches!(value.as_str(), "" | "0" | "false"),
+        _ => false,
+    };
+    if elevated && sandbox {
         return Err(HostError::Error(
-            "sudo commands are not available in chat".into(),
+            "elevated cannot be combined with sandbox".into(),
         ));
+    }
+    let mount_mode = match spec.get("sandboxMountMode").and_then(Value::as_str) {
+        None | Some("" | "read-write") => crate::security::sandbox_manager::MountMode::ReadWrite,
+        Some("read-only") => crate::security::sandbox_manager::MountMode::ReadOnly,
+        Some("none") => crate::security::sandbox_manager::MountMode::None,
+        Some(other) => {
+            return Err(HostError::Error(format!(
+                "Invalid sandbox mount mode: {other}"
+            )));
+        }
+    };
+    let command = if elevated && !cfg!(windows) {
+        format!(
+            "sudo -k -p '[sudo] password for %p: ' -- sh -lc {}",
+            shell_single_quote(&raw_command)
+        )
+    } else {
+        raw_command.clone()
+    };
+    if elevated && cfg!(windows) {
+        use crate::tools::elevated_tools::{
+            ELEVATED_RUN, ElevatedTools, ServiceSecretInputAdapter, SystemElevatedSpawn,
+        };
+        let mut tools = ElevatedTools::new(std::sync::Arc::new(SystemElevatedSpawn));
+        if let Some(secrets) = terminals.as_ref().and_then(|t| t.secrets()) {
+            tools = tools.with_secret_input(std::sync::Arc::new(ServiceSecretInputAdapter(secrets)));
+        }
+        let mut elevated_input = json!({
+            "command": raw_command,
+            "cwd": execution.project_root.to_string_lossy(),
+            "timeoutMs": spec["timeoutMs"].as_u64().unwrap_or(60_000),
+        });
+        if let Some(username) = spec.get("username").and_then(Value::as_str) {
+            elevated_input["username"] = json!(username);
+        }
+        if let Some(reason) = spec.get("reason").and_then(Value::as_str) {
+            elevated_input["reason"] = json!(reason);
+        }
+        let elevated_context = json!({
+            "sessionId": execution.session_id,
+            "userId": execution.user_id,
+            "projectRoot": execution.project_root.to_string_lossy(),
+            "aborted": execution.cancellation.is_cancelled(),
+        });
+        let cancellation = execution.cancellation.clone();
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.wait_cancelled() => {
+                return Err(HostError::Error("Command was cancelled".into()));
+            }
+            result = tools.call(ELEVATED_RUN, &elevated_input, &elevated_context) => result,
+        };
+        if result["ok"] != true && result.get("data").is_none() {
+            return Err(HostError::Error(
+                result["message"]
+                    .as_str()
+                    .unwrap_or("Elevated command failed")
+                    .to_owned(),
+            ));
+        }
+        return Ok(Some(result["data"].clone()));
     }
     let maximum =
         if execution.origin == crate::security::consent_executor::ExecutionOrigin::Workflow {
@@ -359,6 +431,74 @@ pub(super) async fn terminal_spec(
             "Background commands are not available in this runtime".into(),
         ));
     }
+    if sandbox {
+        use crate::security::sandbox_host::{
+            SystemSandboxHost, assert_command_sandbox_available, detect_container_runtime,
+        };
+        use crate::security::sandbox_manager::{CommandOptions, ContainerRuntime, SandboxManager};
+        use crate::tools::terminal_tools::{
+            resolve_sandbox_cpu_limit, resolve_sandbox_memory_limit_mb,
+            rewrite_project_path_for_sandbox_command,
+        };
+        if background {
+            return Err(HostError::Error(
+                "Background sandboxed commands are not available in this runtime".into(),
+            ));
+        }
+        if spec["terminalId"]
+            .as_str()
+            .is_some_and(|terminal_id| !terminal_id.is_empty())
+        {
+            return Err(HostError::Error(
+                "Sandboxed commands cannot target an interactive terminal".into(),
+            ));
+        }
+        let runtime = detect_container_runtime()
+            .await
+            .unwrap_or(ContainerRuntime::Docker);
+        assert_command_sandbox_available(runtime).await?;
+        let root = std::path::Path::new(&execution.project_root);
+        let root_str = root.to_string_lossy().into_owned();
+        let host = SystemSandboxHost::for_authorized_root(root, &root.join(".jait"))?;
+        let manager = SandboxManager::new(std::sync::Arc::new(host), runtime);
+        let options = CommandOptions {
+            command: rewrite_project_path_for_sandbox_command(&raw_command, &root_str),
+            project_root: root_str,
+            timeout_ms: timeout.as_millis() as u64,
+            mount_mode,
+            network_enabled: true,
+            memory_limit_mb: Some(resolve_sandbox_memory_limit_mb(|k| std::env::var(k).ok())),
+            cpu_limit: Some(resolve_sandbox_cpu_limit(|k| std::env::var(k).ok())),
+        };
+        let cancellation = execution.cancellation.clone();
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.wait_cancelled() => {
+                return Err(HostError::Error("Command was cancelled".into()));
+            }
+            result = manager.run_command(&options) => result?,
+        };
+        if result.timed_out {
+            return Ok(Some(json!({
+                "error": format!(
+                    "Command timed out after {}ms and was stopped",
+                    timeout.as_millis()
+                ),
+                "timedOut": true,
+                "sandbox": true,
+                "containerName": result.container_name,
+                "hostUnaffected": true,
+            })));
+        }
+        return Ok(Some(json!({
+            "output": String::from_utf16_lossy(&result.output.0),
+            "exitCode": result.exit_code,
+            "timedOut": false,
+            "sandbox": true,
+            "containerName": result.container_name,
+            "hostUnaffected": true,
+        })));
+    }
     if let Some(terminals) = terminals {
         let preferred = spec["terminalId"].as_str().filter(|id| !id.is_empty());
         let initial_wait = can_yield.then(|| super::chat_terminal::initial_wait(&spec));
@@ -377,10 +517,17 @@ pub(super) async fn terminal_spec(
     }
     let root = execution.project_root.clone();
     let cancellation = execution.cancellation.clone();
-    let mut process = tokio::process::Command::new("sh");
+    let mut process = if cfg!(windows) {
+        let shell = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
+        let mut cmd = tokio::process::Command::new(shell);
+        cmd.arg("/C").arg(&command);
+        cmd
+    } else {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c").arg(&command);
+        cmd
+    };
     process
-        .arg("-c")
-        .arg(&command)
         .current_dir(&root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -390,6 +537,11 @@ pub(super) async fn terminal_spec(
     {
         use std::os::unix::process::CommandExt;
         process.as_std_mut().process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        process.creation_flags(CREATE_NO_WINDOW);
     }
     let child = process
         .spawn()
@@ -439,6 +591,7 @@ fn execute_port(tool: Rc<FileTool<Ctx>>) -> ExecutePort<RegistryAuthority> {
                 ok: json!(out["ok"].as_bool().unwrap_or(true)),
                 message: Utf16Text::from(out["message"].as_str().unwrap_or_default().to_owned()),
                 data: out.get("data").cloned(),
+                change_fields: out.get("changeFields").cloned(),
             })
         })
     })
@@ -455,6 +608,7 @@ pub(super) fn rendered_result(out: Value) -> RegistryResult {
         ok: out["ok"].clone(),
         message: Utf16Text::from(out["message"].as_str().unwrap_or_default().to_owned()),
         data: out.get("data").cloned(),
+        change_fields: out.get("changeFields").cloned(),
     }
 }
 
@@ -715,6 +869,7 @@ pub(crate) struct ProjectToolOptions<'a> {
     pub proposal_db: Option<crate::db::worker::DatabaseWorker>,
     pub decision_db: Option<crate::db::worker::DatabaseWorker>,
     pub attachment_db: Option<crate::db::worker::DatabaseWorker>,
+    pub meeting_notes_db: Option<crate::db::worker::DatabaseWorker>,
     pub messenger: Option<Arc<MessengerBridge>>,
     pub calendar: Option<Arc<CalendarTools>>,
     pub team_tools: Option<super::team_chat_mount::TeamTools>,
@@ -1057,6 +1212,23 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
             definition["description"].as_str().unwrap_or_default(),
         ))
     }));
+    permissions.extend(
+        crate::tools::meeting_notes_tools::definitions()
+            .iter()
+            .filter_map(|definition| {
+                let name = definition["name"].as_str()?;
+                let (level, risk) = match name {
+                    "meeting.notes.update" => (ConsentLevel::Once, Risk::Medium),
+                    _ => (ConsentLevel::None, Risk::Low),
+                };
+                Some(permission(
+                    name,
+                    level,
+                    risk,
+                    definition["description"].as_str().unwrap_or_default(),
+                ))
+            }),
+    );
     permissions.extend(messenger_definitions().map(|definition| {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {
@@ -1165,6 +1337,7 @@ pub(crate) fn project_tools_with_terminals(
         proposal_db,
         decision_db,
         attachment_db,
+        meeting_notes_db,
         messenger,
         calendar,
         browser_tools,
@@ -1280,6 +1453,13 @@ pub(crate) fn project_tools_with_terminals(
     if homeassistant.is_some() {
         turn_tools.extend(
             crate::tools::homeassistant_tools::definitions()
+                .iter()
+                .map(|definition| turn_tool(definition, "")),
+        );
+    }
+    if meeting_notes_db.is_some() {
+        turn_tools.extend(
+            crate::tools::meeting_notes_tools::definitions()
                 .iter()
                 .map(|definition| turn_tool(definition, "")),
         );
@@ -1528,6 +1708,7 @@ pub(crate) fn project_tools_with_terminals(
                                     out["message"].as_str().unwrap_or_default().to_owned(),
                                 ),
                                 data: out.get("data").cloned(),
+                                change_fields: out.get("changeFields").cloned(),
                             })
                         })
                     }),
@@ -1566,6 +1747,7 @@ pub(crate) fn project_tools_with_terminals(
                                         ok: json!(result["ok"].as_bool().unwrap_or(false)),
                                         message: Utf16Text::from(result["message"].as_str().unwrap_or_default().to_owned()),
                                         data: result.get("data").cloned(),
+                                        change_fields: result.get("changeFields").cloned(),
                                     })
                                 })
                             }
@@ -1592,6 +1774,7 @@ pub(crate) fn project_tools_with_terminals(
                                     ok: result["ok"].clone(),
                                     message: Utf16Text::from(result["message"].as_str().unwrap_or_default().to_owned()),
                                     data: result.get("data").cloned(),
+                                    change_fields: result.get("changeFields").cloned(),
                                 })
                             })
                         }),
@@ -1616,6 +1799,7 @@ pub(crate) fn project_tools_with_terminals(
                                         result["message"].as_str().unwrap_or_default().to_owned(),
                                     ),
                                     data: result.get("data").cloned(),
+                                    change_fields: result.get("changeFields").cloned(),
                                 })
                             })
                         }),
@@ -1787,6 +1971,31 @@ pub(crate) fn project_tools_with_terminals(
                         );
                     }
                 }
+                if let Some(meeting_notes_db) = meeting_notes_db {
+                    for definition in crate::tools::meeting_notes_tools::definitions() {
+                        let meeting_notes_db = meeting_notes_db.clone();
+                        registry.register(
+                            definition.clone(),
+                            Rc::new(move |definition, input, ctx| {
+                                let meeting_notes_db = meeting_notes_db.clone();
+                                let name =
+                                    definition["name"].as_str().unwrap_or_default().to_owned();
+                                let input = input.value();
+                                let owner = ctx.capabilities.execution().user_id.clone();
+                                Box::pin(async move {
+                                    let result = crate::tools::meeting_notes_tools::execute(
+                                        &meeting_notes_db,
+                                        &name,
+                                        &input,
+                                        Some(&owner),
+                                    )
+                                    .await;
+                                    Ok(rendered_result(result))
+                                })
+                            }),
+                        );
+                    }
+                }
                 if let Some(questions) = questions {
                     registry.register(
                         crate::tools::user_ask::metadata().clone(),
@@ -1822,6 +2031,7 @@ pub(crate) fn project_tools_with_terminals(
                                         out["message"].as_str().unwrap_or_default().to_owned(),
                                     ),
                                     data: out.get("data").cloned(),
+                                    change_fields: out.get("changeFields").cloned(),
                                 })
                             })
                         }),
@@ -1991,6 +2201,7 @@ mod question_integration_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let read = |input: Value| {
             let context = &context;
@@ -2046,6 +2257,7 @@ mod question_integration_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let result = executor
             .execute(
@@ -2080,6 +2292,7 @@ mod question_integration_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let task = tokio::spawn(async move {
             executor
@@ -2156,6 +2369,7 @@ mod terminal_cancellation_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: cancellation.clone(),
             on_output: None,
+            on_nested_event: None,
         };
         let input = json!({"command": "touch started && sleep 3 && touch finished"});
         let task = tokio::spawn(async move {
@@ -2204,6 +2418,7 @@ mod path_policy_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: Default::default(),
             on_output: None,
+            on_nested_event: None,
         }
     }
 

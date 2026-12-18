@@ -17,6 +17,7 @@ export interface CatalogueNode {
   description: string
   kind: 'root' | 'page' | 'feature' | 'tool' | 'skill'
   pageId?: JaitPageId
+  match?: boolean
   available?: boolean
   tool?: CatalogueTool
   skill?: CatalogueSkill
@@ -45,10 +46,14 @@ export function buildCatalogueGraph(
   tools: CatalogueTool[], pageFilter: JaitPageId | 'all' = 'all', search = '', skills: CatalogueSkill[] = [],
 ): CatalogueGraphData {
   const query = search.trim().toLowerCase()
+  const terms = query.split(/[\s._:/-]+/).filter(Boolean)
   const nodes = new Map<string, CatalogueNode>()
   const links = new Map<string, CatalogueLink>()
   const toolMap = new Map(tools.map((tool) => [tool.name, tool]))
-  const matches = (text: string) => !query || text.toLowerCase().includes(query)
+  const matches = (text: string) => {
+    const value = text.toLowerCase()
+    return !query || (terms.length ? terms.every(term => value.includes(term)) : value.includes(query))
+  }
   const addLink = (source: string, target: string) => links.set(source + ':' + target, { source, target })
   nodes.set('jait', { id: 'jait', label: 'Jait', description: 'Explore the pages, features, tools, and skills available in this gateway.', kind: 'root', fx: 0, fy: 0 })
   for (const pageId of JAIT_PAGE_IDS) {
@@ -56,23 +61,24 @@ export function buildCatalogueGraph(
     const page = JAIT_PAGES[pageId]
     const pageMatch = matches([page.title, page.description, ...page.examples].join(' '))
     const pageTools = tools.filter((tool) => isJaitPageTool(tool, pageId))
-    const matchingFeatures = page.features.filter((feature) => matches(feature.id + ' ' + feature.description)
-      || feature.toolRefs.some((name) => matches(name)))
+    const matchingFeatures = page.features.filter((feature) => matches(feature.id + ' ' + feature.description))
     const matchingTools = pageTools.filter((tool) => matches([tool.name, tool.description, integrationFor(tool)?.label, integrationFor(tool)?.id].join(' ')))
+    const toolNames = new Set(matchingTools.map(tool => tool.name))
+    const matchesTool = (name: string) => matches(name) || toolNames.has(name)
     const matchingSkills = pageId === 'settings'
-      ? skills.filter((skill) => pageMatch || matches('installed skills') || matches([skill.id, skill.name, skill.description, skill.source].join(' ')))
+      ? skills.filter((skill) => matches('installed skills') || matches([skill.id, skill.name, skill.description, skill.source].join(' ')))
       : []
-    if (!pageMatch && !matchingFeatures.length && !matchingTools.length && !matchingSkills.length) continue
+    if (!pageMatch && !matchingFeatures.length && !page.features.some(feature => feature.toolRefs.some(matches)) && !matchingTools.length && !matchingSkills.length) continue
     const pageNodeId = 'page:' + pageId
-    nodes.set(pageNodeId, { id: pageNodeId, label: page.title, description: page.description, kind: 'page', pageId })
+    nodes.set(pageNodeId, { id: pageNodeId, label: page.title, description: page.description, kind: 'page', pageId, match: pageMatch })
     addLink('jait', pageNodeId)
     if (pageId === 'settings' && (!query.trim() || matchingSkills.length)) {
       const branchId = 'feature:settings:installed-skills'
-      nodes.set(branchId, { id: branchId, label: 'Installed skills', description: 'Browse the skills installed on this gateway.', kind: 'feature', pageId })
+      nodes.set(branchId, { id: branchId, label: 'Installed skills', description: 'Browse the skills installed on this gateway.', kind: 'feature', pageId, match: matches('installed skills') })
       addLink(pageNodeId, branchId)
       for (const skill of matchingSkills) {
         const id = 'skill:' + skill.id
-        nodes.set(id, { id, label: skill.name, description: skill.description, kind: 'skill', pageId, skill })
+        nodes.set(id, { id, label: skill.name, description: skill.description, kind: 'skill', pageId, skill, match: true })
         addLink(branchId, id)
       }
     }
@@ -81,27 +87,26 @@ export function buildCatalogueGraph(
       const tool = toolMap.get(name)
       const id = 'tool:' + name
       if (!nodes.has(id)) nodes.set(id, { id, label: name, description: tool?.description ?? 'This tool reference has no registered implementation in the current gateway.',
-        kind: 'tool', available: Boolean(tool), tool, pageId: tool?.page ?? pageId })
+        kind: 'tool', match: matchesTool(name), available: Boolean(tool), tool, pageId: tool?.page ?? pageId })
       addLink(parent, id)
       linkedTools.add(name)
     }
     for (const feature of page.features) {
-      const featureMatches = pageMatch || matchingFeatures.includes(feature)
-        || feature.toolRefs.some((name) => matchingTools.some((tool) => tool.name === name))
+      const featureMatches = matchingFeatures.includes(feature)
+        || feature.toolRefs.some(matchesTool)
       if (!featureMatches) continue
       const id = 'feature:' + pageId + ':' + feature.id
       nodes.set(id, { id, label: feature.id.replace(/[-_]/g, ' '), description: feature.description,
-        kind: 'feature', pageId })
+        kind: 'feature', pageId, match: matchingFeatures.includes(feature) })
       addLink(pageNodeId, id)
-      for (const name of feature.toolRefs) if (pageMatch || matches(name) || matchingFeatures.includes(feature)
-        || matchingTools.some((tool) => tool.name === name)) addTool(name, id)
+      for (const name of feature.toolRefs) if (matchesTool(name)) addTool(name, id)
     }
-    for (const tool of pageMatch ? pageTools : matchingTools) {
+    for (const tool of matchingTools) {
       const integration = integrationFor(tool)
       if (integration) {
         const id = 'integration:' + pageId + ':' + integration.id
         if (!nodes.has(id)) {
-          nodes.set(id, { id, label: integration.label, description: 'Registered external tools from ' + integration.label + '.', kind: 'feature', pageId })
+          nodes.set(id, { id, label: integration.label, description: 'Registered external tools from ' + integration.label + '.', kind: 'feature', pageId, match: matches(integration.label + ' ' + integration.id) })
           addLink(pageNodeId, id)
         }
         addTool(tool.name, id)
@@ -166,4 +171,26 @@ export function getCatalogueBranch(graph: CatalogueGraphData, branchId: string):
     }
   }
   return { nodes: graph.nodes.filter(({ id }) => nodeIds.has(id)), links }
+}
+
+/** Keep small branches readable and wrap large inventories into balanced columns. */
+export function layoutCatalogueBranch(nodes: CatalogueNode[]) {
+  const features = nodes.filter(node => node.kind === 'feature')
+  const leaves = nodes.filter(node => node.kind === 'tool' || node.kind === 'skill')
+  const columns = Math.max(1, Math.ceil(Math.sqrt(leaves.length / 14)))
+  const rows = Math.ceil(leaves.length / columns)
+  const place = (node: CatalogueNode, x: number, y: number) => {
+    node.x = node.fx = x
+    node.y = node.fy = y
+  }
+  for (const node of nodes) {
+    if (node.kind === 'root') place(node, -170, 0)
+    if (node.kind === 'page') place(node, -90, 0)
+  }
+  features.forEach((node, i) => place(node, 20, (i - (features.length - 1) / 2) * 42))
+  leaves.forEach((node, i) => {
+    const column = Math.floor(i / rows)
+    const count = Math.min(rows, leaves.length - column * rows)
+    place(node, (features.length ? 125 : 20) + column * 190, (i % rows - (count - 1) / 2) * 36)
+  })
 }

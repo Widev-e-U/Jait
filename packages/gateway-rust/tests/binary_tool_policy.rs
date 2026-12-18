@@ -771,7 +771,9 @@ async fn tool_catalogue_lists_the_runnable_tools_through_the_binary() {
             "file.write",
             #[cfg(target_os = "linux")]
             "file.write_secret",
+            "floorplan.build",
             "floorplan.query",
+            "floorplan.scan",
             "floorplan.status",
             "homeassistant.assist",
             "homeassistant.call_service",
@@ -3523,6 +3525,173 @@ async fn prepare_native_chat(
         .await
         .unwrap();
     (owner, session["id"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn native_chat_file_write_consent_delivers_result_and_continues_streaming() {
+    use axum::{Json, Router, routing::post};
+
+    const CALL_ID: &str = "fixture-write";
+    const MARKER: &str = "consent-marker.txt";
+    const CONTENT: &str = "approved fixture write\n";
+    const CONTINUATION: &str = "Received the fixture tool result.";
+
+    for (decision, allowed) in [("reject", false), ("approve", true)] {
+        let (reported, mut results) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        let provider = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let reported = reported.clone();
+                async move {
+                    if body["stream"] != true {
+                        return Json(json!({"choices":[{"message":{"content":"Fixture summary"}}]}))
+                            .into_response();
+                    }
+                    let last = body["messages"].as_array().unwrap().last().unwrap();
+                    let frame = if last["role"] == "tool" {
+                        reported.send(last.clone()).unwrap();
+                        json!({"choices":[{"delta":{"content":CONTINUATION},"finish_reason":"stop"}]})
+                    } else {
+                        assert!(body["tools"].as_array().unwrap().iter().any(|tool| {
+                            tool["function"]["name"] == "file_write"
+                        }));
+                        let arguments = json!({"path":MARKER,"content":CONTENT}).to_string();
+                        json!({"choices":[{"delta":{"tool_calls":[{
+                            "index":0,"id":CALL_ID,"type":"function",
+                            "function":{"name":"file_write","arguments":arguments},
+                        }]},"finish_reason":"tool_calls"}]})
+                    };
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {frame}\n\ndata: [DONE]\n\n"),
+                    )
+                        .into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model_base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let model = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let gateway = Gateway::start();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap();
+        let (owner, session) = prepare_native_chat(&client, &gateway, &model_base).await;
+        let url = |path: &str| format!("{}{path}", gateway.base);
+        let marker = gateway.directory.join(MARKER);
+        let mut stream = client
+            .post(url("/api/chat"))
+            .bearer_auth(&owner)
+            .json(&json!({"sessionId":session,"content":"Write the fixture marker."}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+
+        let mut before_decision = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(chunk) = stream.chunk().await.unwrap() {
+                before_decision.extend_from_slice(&chunk);
+                let text = String::from_utf8_lossy(&before_decision);
+                if text.lines().any(|line| {
+                    line.strip_prefix("data: ")
+                        .and_then(|payload| serde_json::from_str::<Value>(payload).ok())
+                        .is_some_and(|event| {
+                            event["type"] == "tool_start" && event["call_id"] == CALL_ID
+                        })
+                }) {
+                    return;
+                }
+            }
+            panic!("chat ended before starting the fixture tool");
+        })
+        .await
+        .expect("chat must stream the tool start before consent");
+
+        let approval = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let pending: Value = client
+                    .get(url("/api/consent/pending"))
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if let Some(request) = pending["requests"].as_array().unwrap().first() {
+                    assert_eq!(request["toolName"], "file.write");
+                    assert_eq!(request["sessionId"], session);
+                    break request["id"].as_str().unwrap().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("file.write must request consent from the owner");
+        assert!(!marker.exists(), "file.write ran before {decision}");
+        assert!(
+            results.try_recv().is_err(),
+            "result reached provider before consent"
+        );
+        client
+            .post(url(&format!("/api/consent/{approval}/{decision}")))
+            .bearer_auth(&owner)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+
+        before_decision.extend_from_slice(&stream.bytes().await.unwrap());
+        let stream = String::from_utf8(before_decision).unwrap();
+        let frames: Vec<Value> = stream
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|payload| serde_json::from_str(payload).unwrap())
+            .collect();
+        let result_index = frames
+            .iter()
+            .position(|frame| frame["type"] == "tool_result" && frame["call_id"] == CALL_ID)
+            .unwrap_or_else(|| panic!("{decision}: missing tool result: {stream}"));
+        let result = &frames[result_index];
+        assert_eq!(result["tool"], "file.write");
+        assert_eq!(result["ok"], allowed, "{decision}: {result}");
+        assert!(
+            frames[result_index + 1..]
+                .iter()
+                .any(|frame| { frame["type"] == "token" && frame["content"] == CONTINUATION }),
+            "{decision}: missing continuation after tool result: {stream}"
+        );
+        let done = frames.last().unwrap();
+        assert_eq!(done["type"], "done", "{decision}: {stream}");
+        assert_ne!(done["cancelled"], true);
+
+        let delivered = results
+            .try_recv()
+            .expect("provider must receive the tool result");
+        assert_eq!(delivered["tool_call_id"], CALL_ID);
+        let delivered: Value =
+            serde_json::from_str(delivered["content"].as_str().unwrap()).unwrap();
+        assert_eq!(delivered["ok"], allowed, "{decision}: {delivered}");
+        if allowed {
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), CONTENT);
+        } else {
+            assert!(
+                delivered["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("User rejected file.write")
+            );
+            assert!(!marker.exists(), "file.write ran despite rejection");
+        }
+        model.abort();
+    }
 }
 
 async fn read_owner_snapshot(client: &reqwest::Client, url: &str, owner: &str) -> Value {

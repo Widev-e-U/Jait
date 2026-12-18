@@ -10,6 +10,7 @@ for(const [from,to]of [
  ['from "node:fs/promises"','from '+JSON.stringify(fileURLToPath(new URL('./nativeollamaio.ts',import.meta.url)))],
  ['from "node:os"','from '+JSON.stringify(fileURLToPath(new URL('./nativeollamaio.ts',import.meta.url)))],
  ['from "./provider-quota-fetchers.js"','from '+JSON.stringify(fileURLToPath(new URL('./provider-quota-fetchers.ts',originalUrl)))],
+ ['from "./usage-refresh-cache.js"','from '+JSON.stringify(fileURLToPath(new URL('./usage-refresh-cache.ts',originalUrl)))],
 ] as const){if(source.split(from).length!==2)throw new Error('auth import boundary changed');source=source.replace(from,to);}
 const moduleUrl=new URL('current-source.ts',directory);writeFileSync(moduleUrl,source);
 const auth=await import(fileURLToPath(moduleUrl));

@@ -7,6 +7,7 @@
  */
 
 import { resolve } from "node:path";
+import { reconcileTaskSchedules } from "./persona-task-schedules.js";
 import { AgentControlService } from "./agent-control.js";
 import { isManagedWorktreePath } from "./git.js";
 import { PERSONA_SELF_CHECK_SCOPE, sessionTeamHandoffAuthority, teamProfileToolScope } from "./team-handoff-authority.js";
@@ -159,7 +160,7 @@ export class ThreadService {
   savePersonaAgent(userId: string, agent: Record<string, unknown>): Record<string, unknown> {
     // Runtime view fields are computed on reads, never persisted from clients.
     const { activeTasks: _activeTasks, liveState: _liveState, ...profile } = agent;
-    agent = profile;
+    agent = reconcileTaskSchedules(this.db, userId, profile);
     const id = agent.id as string;
     const existing = this.db.select().from(personaAgents).where(eq(personaAgents.id, id)).get();
     if (existing && existing.userId !== userId) throw new Error("Agent profile not found");

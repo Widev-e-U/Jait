@@ -49,7 +49,9 @@ pub(super) struct Query {
 impl Query {
     pub fn parse(input: &Value) -> Option<Self> {
         let mut query: Self = serde_json::from_value(input.clone()).ok()?;
-        if query.method.len() > 32 || query.url_regex.len() > 512 || query.url_includes.len() > 2048
+        if query.method.encode_utf16().count() > 32
+            || query.url_regex.encode_utf16().count() > 512
+            || query.url_includes.encode_utf16().count() > 2048
         {
             return None;
         }
@@ -129,7 +131,9 @@ fn is_json(mime: &Value) -> bool {
     mime.as_str()
         .and_then(|s| s.split(';').next())
         .is_some_and(|s| {
-            let mime = s.trim().to_ascii_lowercase();
+            // JS trim semantics (BOM strips, NEL survives), matching the
+            // rest of the gateway's string handling.
+            let mime = crate::text::js_trim(s).to_ascii_lowercase();
             mime == "application/json" || mime.ends_with("+json")
         })
 }
@@ -178,7 +182,8 @@ pub(super) fn json_body(raw: &str, limit: usize) -> Value {
         return Value::Null;
     }
     scrub(&mut body);
-    json!({"text":body.to_string().chars().take(limit).collect::<String>()})
+    // UTF-16 units, matching the TS bodyLimit/clampBody budget.
+    json!({"text":crate::text::utf16_truncate(&body.to_string(), limit)})
 }
 
 struct Entry {
@@ -368,8 +373,8 @@ impl History {
             if query.body_limit() == 0 {
                 data["requestBody"] = Value::Null;
             } else if let Some(raw) = data["requestBody"]["text"].as_str() {
-                data["requestBody"] =
-                    json!({"text":raw.chars().take(query.body_limit()).collect::<String>()});
+                // TS read path applies clampBody (UTF-16 units + marker).
+                data["requestBody"] = json!({"text":super::playwright_node_bridge::clamp_body(raw, query.body_limit())});
             }
             size += data.to_string().len() + 1;
             if size > MAX_RESULT {
@@ -509,10 +514,14 @@ mod tests {
                 assert!(row[field].is_null());
             }
         }
-        assert_eq!(
-            read(&mut log, json!({"bodyLimit":2})).0["entries"][0]["requestBody"]["text"],
-            "{\""
-        );
+        // Read-path truncation uses the shared clampBody (UTF-16 units + marker).
+        let clamped =
+            read(&mut log, json!({"bodyLimit":2})).0["entries"][0]["requestBody"]["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        assert!(clamped.starts_with("{\""), "{clamped}");
+        assert!(clamped.contains("[truncated"), "{clamped}");
     }
 
     #[test]
@@ -637,5 +646,15 @@ mod tests {
             log.bytes,
             log.entries.iter().map(|e| e.bytes).sum::<usize>()
         );
+    }
+
+    #[test]
+    fn json_mime_match_uses_js_trim() {
+        // BOM is JS whitespace and strips; NEL is not and survives.
+        assert!(is_json(&json!("\u{feff}application/json")));
+        assert!(!is_json(&json!("\u{85}application/json")));
+        assert!(is_json(&json!(" application/json ; charset=utf-8")));
+        assert!(is_json(&json!("application/problem+json")));
+        assert!(!is_json(&json!("text/plain")));
     }
 }

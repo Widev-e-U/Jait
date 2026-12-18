@@ -1,5 +1,6 @@
 import { LoadingState } from '@/components/ui/loading-state'
 import { jaitDestinationHref } from '@jait/shared'
+import { navigateInternalLink } from '@/lib/notification-navigation'
 import { useJaitDestination } from '@/hooks/useJaitDestination'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
@@ -856,7 +857,7 @@ function TodoBoard({ todos, agentsById, loadingAgents, runningTodoIds, onMove, o
                         {todo.work?.reviewState === 'pending' && <Badge variant="secondary">In review</Badge>}
                         {todo.work?.reviewState === 'changes_requested' && <Badge variant="secondary">Changes requested</Badge>}
                         {todo.work?.reviewState === 'approved' && <Badge variant="secondary">Approved</Badge>}
-                        {threadHref && <a className="text-xs text-primary underline" href={threadHref}>Execution thread</a>}
+                        {threadHref && <a className="text-xs text-primary underline" href={threadHref} onClick={(event) => { navigateInternalLink(event, threadHref) }}>Execution thread</a>}
                         {todoLeaseActive(todo, now) && <Badge variant="secondary">Claimed</Badge>}
                       </div>
                     )}

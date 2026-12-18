@@ -94,7 +94,7 @@ export function ChatAgentSidePanel({
   const [agents, setAgents] = useState<PersonaAgentDraft[]>(() => initialAgents ?? [])
   const [tab, setTab] = useState<AgentDetailTab>('runs')
   const [busy, setBusy] = useState(false)
-  const saveQueue = useRef<Promise<void>>(Promise.resolve())
+  const saveQueue = useRef<Promise<void | { draft: PersonaAgentDraft; saved: PersonaAgentDraft }>>(Promise.resolve())
   const agentsRef = useRef(agents)
   agentsRef.current = agents
 
@@ -178,14 +178,16 @@ export function ChatAgentSidePanel({
       : [...existing, next])
     saveQueue.current = saveQueue.current
       .catch(() => {})
-      .then(async () => { await agentsApi.savePersonaAgent(next) })
+      .then(async () => ({ draft: next, saved: await agentsApi.savePersonaAgent(next) }))
       .catch((error) => { toast.error(error instanceof Error ? error.message : 'Could not save agent') })
   }
 
-  const syncSchedules = (agent: PersonaAgentDraft) => {
+  const syncSchedules = (draft: PersonaAgentDraft) => {
     saveQueue.current = saveQueue.current
       .catch(() => {})
-      .then(async () => {
+      .then(async result => {
+        // A schedule may have been deleted while this draft was open.
+        const agent = result?.draft === draft ? result.saved : draft
         for (const task of agent.tasks ?? []) {
           if (!task.jobId) continue
           await jobsApi.updateJob(task.jobId, {
@@ -257,7 +259,7 @@ export function ChatAgentSidePanel({
       onChangeAgent={change}
       onSyncSchedules={syncSchedules}
       onSaveAgent={save}
-      waitForSaves={() => saveQueue.current}
+      waitForSaves={async () => { await saveQueue.current }}
       onDeleteAgent={onAgentDeleted ? remove : undefined}
       onOpenThread={onOpenThread}
       onRefreshThreads={onRefreshThreads}

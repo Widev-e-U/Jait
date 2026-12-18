@@ -76,7 +76,6 @@ impl EmailService {
     }
 }
 
-#[cfg(target_os = "linux")]
 mod files {
     use super::super::MailboxWrite;
     use super::{EmailProvider, EmailService, Error, Invalidate, Value, fail};

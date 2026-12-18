@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { UsageRateLimitError, UsageRefreshCache } from "../services/usage-refresh-cache.js";
+import { UsageRefreshCache } from "../services/usage-refresh-cache.js";
 import type { UsageSummaryPayload } from "../services/usage-summary.js";
-import { fetchOllamaSettingsUsage, fetchOpenCodeGoUsage, normalizeOllamaSession } from "../services/subscription-usage-fetchers.js";
+import { fetchOllamaSettingsUsage, normalizeOllamaSession } from "../services/subscription-usage-fetchers.js";
 import { callJaitLlmCompletion } from "../services/jait-llm.js";
 /**
  * Provider REST routes.
@@ -24,20 +24,15 @@ import type { AppConfig } from "../config.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import type { ProviderLoginTerminal } from "../providers/provider-login-terminal.js";
 import type { CliProviderAdapter, ProviderAuthStatus, ProviderId, ProviderUpdateInfo } from "../providers/contracts.js";
+import { invalidateAutoCatalog } from "../services/auto-provider.js";
 import { listJaitModels } from "../services/jait-models.js";
 import type { SessionService } from "../services/sessions.js";
 import type { UserService } from "../services/users.js";
 import { REFRESHABLE_USAGE_PROVIDERS, type ProviderAccountService } from "../services/provider-accounts.js";
 import type { ProviderUsageService, ProviderUsageSnapshot } from "../services/provider-usage.js";
-import {
-  fetchOllamaUsage,
-  probeOllamaAccount,
-  describeOllamaUsageGap,
-  OllamaUsageError,
-  type OllamaCloudAccount,
-} from "../services/provider-quota-fetchers.js";
+import { fetchOllamaUsage, type OllamaCloudAccount } from "../services/provider-quota-fetchers.js";
+import { backendUsageRefresher } from "../services/backend-usage.js";
 import { getOllamaUsageSetup } from "../services/ollama-usage-setup.js";
-import { fetchSignedInOllamaUsage } from "../services/ollama-device-auth.js";
 import { summarizeProviderUsage } from "../services/usage-summary.js";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
 import type { WsControlPlane } from "../ws.js";
@@ -58,15 +53,6 @@ const REMOTE_UPDATE_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const REMOTE_UPDATE_RETRY_MS = 60_000;
 // A slow node must leave time for the response to reach the picker before its deadline.
 const REMOTE_LIST_AUTH_TIMEOUT_MS = 8_000;
-
-function isOllamaCloudUrl(raw: string): boolean {
-  try {
-    const hostname = new URL(normalizeJaitBackendBaseUrl(raw, "ollama")).hostname.toLowerCase();
-    return hostname === "ollama.com" || hostname.endsWith(".ollama.com");
-  } catch {
-    return false;
-  }
-}
 
 type ProviderInfoPayload = ProviderSnapshot & { nodeId: string; nodeName: string; update?: ProviderUpdateInfo; icon?: string };
 
@@ -179,7 +165,7 @@ export function registerProviderRoutes(
   // Subscription usage by connected provider profile. Ollama is a Jait
   // backend profile because requests to it are routed through the Jait provider.
   const usageRefreshCache = new UsageRefreshCache<UsageSummaryPayload>();
-  const backendUsageCache = new UsageRefreshCache<{ account?: OllamaCloudAccount; error?: Error }>();
+  const backendUsage = backendUsageRefresher(deps.providerUsageService);
   async function readUsageSummary(userId: string, refresh: boolean, force = false, profileId?: string): Promise<UsageSummaryPayload> {
     const matchesProfile = (id: string) => profileId === undefined || id === profileId;
     const accounts = (deps.providerAccountService?.list(userId) ?? []).filter(account => matchesProfile(account.id));
@@ -200,26 +186,10 @@ export function registerProviderRoutes(
             baseUrl: apiKeys["OLLAMA_URL"]?.trim() || JAIT_BACKEND_DEFAULT_URLS.ollama,
           }]
         : [];
-    const explicitCloudApiKey = apiKeys["OLLAMA_API_KEY"]?.trim();
 
     // Signed-in Ollama Cloud account per backend, used for the modal's account
     // line and plan badge even when no quota buckets are available.
     const ollamaAccounts = new Map<string, OllamaCloudAccount>();
-
-    const refreshBackend = async (id: string, configuration: unknown[], load: () => Promise<{ account?: OllamaCloudAccount; error?: Error }>) => {
-      const digest = createHash("sha256").update(JSON.stringify(configuration)).digest("hex");
-      try {
-        const result = await backendUsageCache.run(`${id}:${digest}`, load, {
-          force,
-          failed: (value) => Boolean(value.error),
-          retryAt: (value) => value.error instanceof UsageRateLimitError ? value.error.retryAt : undefined,
-        });
-        if (result.account) ollamaAccounts.set(id, result.account);
-        if (result.error) quotaErrors[id] = result.error.message;
-      } catch (error) {
-        quotaErrors[id] = error instanceof Error ? error.message : "Usage refresh failed";
-      }
-    };
 
     const goBackends = instances.filter(instance => instance.type === "opencode-go");
     if (goBackends.length === 0 && (settings?.jaitBackend === "opencode-go" || apiKeys["OPENCODE_GO_API_KEY"])) {
@@ -234,43 +204,15 @@ export function registerProviderRoutes(
         .then((errors) => { Object.assign(quotaErrors, errors); }),
       ...scopedOllamaBackends.map(async (backend) => {
         const id = `jait-backend:${userId}:${backend.id}`;
-        const cloud = isOllamaCloudUrl(backend.baseUrl);
-        const backendApiKey = "apiKey" in backend ? backend.apiKey?.trim() : undefined;
-        // A Cloud backend can use its own key. A daemon can use its device login.
-        const usageApiKey = cloud ? explicitCloudApiKey || backendApiKey : explicitCloudApiKey;
-        const sessionCookie = apiKeys["OLLAMA_SESSION_COOKIE"];
-        await refreshBackend(id, ["ollama", backend.baseUrl, usageApiKey, sessionCookie], async () => {
-          const probe = await probeOllamaAccount({ baseUrl: backend.baseUrl, apiKey: usageApiKey });
-          if (probe.rateLimitError) throw probe.rateLimitError;
-          const account = probe.account ?? undefined;
-          if (!deps.providerUsageService) return { account };
-          const failureHint = describeOllamaUsageGap({ baseUrl: backend.baseUrl, cloud, probe });
-          if (!sessionCookie && !usageApiKey && !account) return { error: new Error(failureHint) };
-          try {
-            const usage = usageApiKey
-              ? await fetchOllamaUsage(usageApiKey)
-              : account
-                ? await fetchSignedInOllamaUsage(backend.baseUrl, account)
-                : await fetchOllamaSettingsUsage(sessionCookie!);
-            deps.providerUsageService.recordOllamaUsage(id, usage, account?.plan ?? null, account?.email ?? account?.name ?? null);
-            return { account };
-          } catch (error) {
-            if (error instanceof OllamaUsageError && error.status === 401 && usageApiKey) {
-              return { account, error: new Error("Ollama rejected this API key. Re-enter a valid Ollama Cloud key for this backend.") };
-            }
-            if (error instanceof OllamaUsageError && error.status === 404) return { account, error: new Error(failureHint) };
-            return { account, error: error instanceof Error ? error : new Error("Ollama usage refresh failed") };
-          }
-        });
+        const result = await backendUsage.ollama(id, backend, apiKeys, force);
+        if (result.account) ollamaAccounts.set(id, result.account);
+        if (result.error) quotaErrors[id] = result.error.message;
       }),
       ...scopedGoBackends.map(async (backend) => {
         const id = `jait-backend:${userId}:${backend.id}`;
         const key = backend.apiKey?.trim() || apiKeys["OPENCODE_GO_API_KEY"]?.trim();
-        if (!key) { quotaErrors[id] = "Connect OpenCode Go in Settings to load subscription usage."; return; }
-        await refreshBackend(id, ["opencode-go", key], async () => {
-          deps.providerUsageService?.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
-          return {};
-        });
+        const result = await backendUsage.openCodeGo(id, key, force);
+        if (result.error) quotaErrors[id] = result.error.message;
       }),
     ]);
     const ollamaQuotaAccountIds = scopedOllamaBackends.map(
@@ -861,6 +803,7 @@ export function registerProviderRoutes(
     loginChecks.get(loginKey(authUser.id, id))?.abort();
     const result = await provider.logout();
     snapshotCache.invalidate();
+    if (result.ok) invalidateAutoCatalog(providerRegistry.getForUser(id, authUser.id), authUser.id);
     if (!result.ok && result.status === "unsupported") {
       return reply.status(501).send(result);
     }
@@ -1063,7 +1006,9 @@ export function registerProviderRoutes(
     if (!authUser) return;
     resetModelFetcherCaches();
     for (const provider of providerRegistry.list()) {
-      if (providerRegistry.isVisibleTo(provider.id, authUser.id)) provider.resetModels?.();
+      if (!providerRegistry.isVisibleTo(provider.id, authUser.id)) continue;
+      provider.resetModels?.();
+      invalidateAutoCatalog(provider, authUser.id);
     }
     return { ok: true };
   });

@@ -360,6 +360,34 @@ impl WsNodeControl for ComposedNodes {
         })
     }
 
+    fn node_target(
+        &self,
+        user_id: String,
+        node_id: String,
+    ) -> BoxFuture<'_, Result<String, crate::ws::FilesystemRequestError>> {
+        use crate::ws::FilesystemRequestError::Unavailable;
+        Box::pin(async move {
+            let registry = self.registry.clone();
+            self.worker
+                .run(move |db| {
+                    if NodeCredentialsService::new(Some(db))
+                        .owner(&node_id)?
+                        .as_deref()
+                        != Some(user_id.as_str())
+                    {
+                        return Ok(Err(Unavailable));
+                    }
+                    let registry = registry.lock().map_err(|_| "node registry lock poisoned")?;
+                    Ok(registry
+                        .get_client_id(&node_id)
+                        .map(|client_id| client_id.to_owned())
+                        .ok_or(Unavailable))
+                })
+                .await
+                .unwrap_or(Err(Unavailable))
+        })
+    }
+
     fn capability_target(
         &self,
         user_id: String,

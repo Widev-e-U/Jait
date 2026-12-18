@@ -950,6 +950,62 @@ fn git_exec(cwd: &str, args: &[&str]) -> Result<String, String> {
     ))
 }
 
+/// Port of `GitService.generatePrBody` (services/git.ts): collect the commit log
+/// and diff stat between base and head, clamp each section to 12,000 characters,
+/// and format the markdown body handed to `gh pr create --body-file -`.
+fn generate_pr_body(cwd: &str, base_branch: &str, head_branch: &str, pr_title: &str) -> String {
+    const MAX_COMMITS: usize = 12_000;
+    const MAX_STAT: usize = 12_000;
+    // TypeScript's `gitExec` strips one trailing newline from stdout.
+    let trim_newline = |mut raw: String| -> String {
+        if raw.ends_with('\n') {
+            raw.pop();
+            if raw.ends_with('\r') {
+                raw.pop();
+            }
+        }
+        raw
+    };
+    let clamp = |raw: String, max: usize| -> String {
+        if raw.len() > max {
+            let mut cut = max;
+            while !raw.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}\n... (truncated)", &raw[..cut])
+        } else {
+            raw
+        }
+    };
+    let range = format!("{base_branch}..{head_branch}");
+    let commits = git_exec(cwd, &["log", "--oneline", range.as_str()])
+        .map(|raw| clamp(trim_newline(raw), MAX_COMMITS))
+        .unwrap_or_default();
+    let diff_stat = git_exec(cwd, &["diff", "--stat", range.as_str()])
+        .map(|raw| clamp(trim_newline(raw), MAX_STAT))
+        .unwrap_or_default();
+
+    let mut sections: Vec<String> = Vec::new();
+    sections.push("## Summary\n".to_owned());
+    sections.push(format!("{pr_title}\n"));
+    if !commits.is_empty() {
+        sections.push("## Commits\n".to_owned());
+        sections.push("```".to_owned());
+        sections.push(commits);
+        sections.push("```\n".to_owned());
+    }
+    if !diff_stat.is_empty() {
+        sections.push("## Changes\n".to_owned());
+        sections.push("```".to_owned());
+        sections.push(diff_stat);
+        sections.push("```\n".to_owned());
+    }
+    sections.push(
+        "---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*".to_owned(),
+    );
+    sections.join("\n")
+}
+
 fn command_available(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -2312,7 +2368,15 @@ async fn finish_stacked_pr(
         .or_else(|| commit_message.map(str::trim).filter(|s| !s.is_empty()))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("Changes from {branch}"));
-    let pr_body = format!("Automated pull request for branch `{branch}`.");
+    let pr_body = {
+        let cwd_body = cwd.to_owned();
+        let base_body = resolved_base.clone();
+        let head_body = branch.clone();
+        let title_body = pr_title.clone();
+        git_task(move || Ok(generate_pr_body(&cwd_body, &base_body, &head_body, &title_body)))
+            .await
+            .map_err(|_| (500, "Failed to generate pull request body".to_owned()))?
+    };
     let create_args = vec![
         "pr".into(),
         "create".into(),
@@ -2722,6 +2786,16 @@ fn read_config(cwd: &str, repo: bool, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// TS `localBranch` checkout accepts only `[a-zA-Z0-9_][a-zA-Z0-9._/-]*`.
+pub(crate) fn valid_local_branch_name(branch: &str) -> bool {
+    let mut chars = branch.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphanumeric() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
+}
+
 /// `POST /api/git/checkout` (git.ts:554)
 async fn checkout(State(state): State<GitRoutes>, request: Request) -> Response {
     let headers = request.headers().clone();
@@ -2740,8 +2814,16 @@ async fn checkout(State(state): State<GitRoutes>, request: Request) -> Response 
         Some(branch) => branch,
         None => return error_response(400, "Missing cwd or branch"),
     };
+    let local_branch = body.get("localBranch").and_then(Value::as_bool) == Some(true);
+    if local_branch && !valid_local_branch_name(&branch) {
+        return error_response(400, "Invalid local branch name");
+    }
 
     let result = git_task(move || {
+        if local_branch {
+            git_exec(&cwd, &["switch", "--no-guess", "--", branch.as_str()])?;
+            return Ok(json!({ "ok": true }));
+        }
         git_exec(&cwd, &["checkout", branch.as_str()])?;
         Ok(json!({ "ok": true, "branch": branch }))
     })
@@ -3541,5 +3623,68 @@ mod identity_input_tests {
             identity_fields(empty.as_object().unwrap()).unwrap(),
             (None, None)
         );
+    }
+}
+
+#[cfg(test)]
+mod pr_body_tests {
+    use super::generate_pr_body;
+    use std::process::Command;
+
+    fn run_git(cwd: &std::path::Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .expect("git should run");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn builds_summary_commits_and_changes_sections_with_automation_footer() {
+        let dir = std::env::temp_dir().join(format!("jait-pr-body-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cwd = dir.to_string_lossy().to_string();
+        run_git(&dir, &["init", "-q", "-b", "main"]);
+        run_git(&dir, &["config", "user.email", "test@example.com"]);
+        run_git(&dir, &["config", "user.name", "Test"]);
+        std::fs::write(dir.join("file.txt"), "base\n").unwrap();
+        run_git(&dir, &["add", "."]);
+        run_git(
+            &dir,
+            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base commit"],
+        );
+        run_git(&dir, &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(dir.join("file.txt"), "base\nfeature\n").unwrap();
+        run_git(&dir, &["add", "."]);
+        run_git(
+            &dir,
+            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "add feature"],
+        );
+
+        let body = generate_pr_body(&cwd, "main", "feature", "Add feature");
+        assert!(body.starts_with("## Summary\n\nAdd feature\n"), "{body}");
+        assert!(body.contains("## Commits\n\n```\n"), "{body}");
+        assert!(body.contains("add feature"), "{body}");
+        assert!(body.contains("## Changes\n\n```\n"), "{body}");
+        assert!(body.contains("file.txt | 1 +"), "{body}");
+        assert!(
+            body.ends_with(
+                "---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*"
+            ),
+            "{body}"
+        );
+
+        let fallback = generate_pr_body(&cwd, "missing-base", "missing-head", "Fallback");
+        assert_eq!(
+            fallback,
+            "## Summary\n\nFallback\n\n---\n*PR created by [Jait](https://github.com/Widev-e-U/Jait) automation.*"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

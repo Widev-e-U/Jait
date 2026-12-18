@@ -52,6 +52,7 @@ fn compare(cases: Vec<Value>) {
             let operation = case["operation"].as_str().unwrap();
             let context = CronContext {
                 user_id: case["context"]["userId"].as_str(),
+                session_id: case["context"]["sessionId"].as_str(),
                 project_root: case["context"]["projectRoot"].as_str().unwrap(),
             };
             let mut actual = match cron::execute(&scheduler, operation, &case["input"], context) {

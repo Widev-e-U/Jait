@@ -87,6 +87,7 @@ pub struct SettingsChatFactory {
     project_root: std::path::PathBuf,
     acp: Option<AcpProviderConfig>,
     acp_mcp: Option<super::acp_mcp::Grants>,
+    acp_sessions: Option<super::chat_acp::AcpSessionPool>,
     external_mcp: Option<super::external_mcp::Hub>,
     personal_tools: Option<super::tools_mount::PersonalTools>,
     #[cfg(target_os = "linux")]
@@ -151,7 +152,10 @@ impl TurnTools for SavedLoopTools {
         input: &'a Value,
         context: &'a ToolExecutionContext,
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
-        if !matches!(name, "loop.status" | "loop.check" | "loop.goal") {
+        if !matches!(
+            name,
+            "loop.status" | "loop.check" | "loop.goal" | "loop.resume"
+        ) {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
         Box::pin(async move {
@@ -241,6 +245,7 @@ impl SettingsChatFactory {
             project_root,
             acp: None,
             acp_mcp: None,
+            acp_sessions: None,
             external_mcp: None,
             personal_tools: None,
             #[cfg(target_os = "linux")]
@@ -262,6 +267,11 @@ impl SettingsChatFactory {
 
     pub(crate) fn with_acp_mcp(mut self, grants: super::acp_mcp::Grants) -> Self {
         self.acp_mcp = Some(grants);
+        self
+    }
+
+    pub(crate) fn with_acp_sessions(mut self, pool: super::chat_acp::AcpSessionPool) -> Self {
+        self.acp_sessions = Some(pool);
         self
     }
 
@@ -398,6 +408,7 @@ impl SettingsChatFactory {
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
         question_branch: bool,
+        delivery_allowed_tools: Option<HashSet<String>>,
     ) -> Result<PreparedChat, PrepareError> {
         let cwd = session
             .project_path
@@ -405,6 +416,20 @@ impl SettingsChatFactory {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| self.project_root.clone());
+        let handoff = selection.handoff.as_ref();
+        let handoff_allowed: Option<HashSet<String>> = handoff
+            .and_then(|grant| grant.allowed_tools.clone())
+            .map(|tools| tools.into_iter().collect());
+        let handoff_allowed = match (handoff_allowed, delivery_allowed_tools) {
+            (Some(mut handoff), Some(delivery)) => {
+                handoff.retain(|name| delivery.contains(name));
+                Some(handoff)
+            }
+            (Some(handoff), None) => Some(handoff),
+            (None, delivery) => delivery,
+        };
+        let handoff_consent = handoff.map(|grant| grant.consent_session_id.clone());
+        let supervised_handoff = handoff.is_some_and(|grant| grant.requires_supervision());
         let (tools, mut executor) = super::chat_tools::project_tools_with_terminals(
             &user.id,
             &session.id,
@@ -422,6 +447,7 @@ impl SettingsChatFactory {
                 proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                 decision_db: Some(self.auth.worker()),
                 attachment_db: Some(self.auth.worker()),
+                meeting_notes_db: Some(self.auth.worker()),
                 messenger: self.messenger.clone(),
                 calendar: self.calendar.clone(),
                 team_tools: self.team_tools.clone(),
@@ -429,9 +455,9 @@ impl SettingsChatFactory {
                 browser_tools: self.browser_tools.clone(),
                 floorplan: self.floorplan.clone(),
                 homeassistant: self.homeassistant.clone(),
-                allowed_tools: None,
-                consent_session_id: None,
-                supervised_team_handoff: false,
+                allowed_tools: handoff_allowed.as_ref(),
+                consent_session_id: handoff_consent,
+                supervised_team_handoff: supervised_handoff,
                 persona_read: false,
                 question_resume: None,
             },
@@ -471,6 +497,8 @@ impl SettingsChatFactory {
                 text_only: None,
                 workflow: None,
                 account: launch.account,
+                pool: self.acp_sessions.clone(),
+                owner_id: Some(user.id.clone()),
                 config: launch.config,
                 env: launch.env,
                 cwd,
@@ -479,6 +507,7 @@ impl SettingsChatFactory {
                 model: selection.model.clone(),
                 reasoning_effort: selection.reasoning_effort.clone(),
                 response_style: selection.response_style.clone(),
+                runtime_mode: selection.runtime_mode,
                 persona: selection.persona.instructions().map(str::to_owned),
                 question_branch,
                 mcp,
@@ -498,6 +527,7 @@ impl SettingsChatFactory {
         selection: &TurnSelection,
         disabled_tools: HashSet<String>,
         question_branch: bool,
+        delivery_allowed_tools: Option<HashSet<String>>,
     ) -> Result<PreparedChat, PrepareError> {
         let not_configured = || PrepareError::refused(400, "PROVIDER_NOT_CONFIGURED");
         let adapter = self
@@ -516,6 +546,7 @@ impl SettingsChatFactory {
             selection,
             disabled_tools,
             question_branch,
+            delivery_allowed_tools,
         )
     }
 }
@@ -696,6 +727,24 @@ impl TurnProvider for Model {
 }
 
 impl ChatFactory for SettingsChatFactory {
+    fn record_user_message(&self, session_id: &str) {
+        if let Some(pool) = &self.acp_sessions {
+            pool.record_user_message(session_id);
+        }
+    }
+
+    fn shutdown_sessions(&self) -> BoxFuture<'_, ()> {
+        match &self.acp_sessions {
+            Some(pool) => {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    pool.shutdown().await;
+                })
+            }
+            None => Box::pin(async {}),
+        }
+    }
+
     fn prepare(
         &self,
         user: AuthUser,
@@ -740,22 +789,7 @@ impl ChatFactory for SettingsChatFactory {
             if todo_delivery.is_some() && (external_provider.is_some() || default_acp) {
                 return Err(PrepareError::refused(409, "TODO_REQUIRES_NATIVE_JAIT"));
             }
-            // The operator's ACP default can also be selected implicitly when the
-            // thread stores the Jait provider. It cannot enforce a native grant.
-            if selection.handoff.is_some() && (external_provider.is_some() || default_acp) {
-                return Err(PrepareError::refused(
-                    403,
-                    "TEAM_HANDOFF_REQUIRES_NATIVE_JAIT",
-                ));
-            }
-            if team_delivery.is_some_and(|team| {
-                team["allowedTools"]
-                    .as_array()
-                    .is_some_and(|tools| !tools.is_empty())
-            }) && (external_provider.is_some() || default_acp)
-            {
-                return Err(PrepareError::refused(403, "TEAM_TOOL_SCOPE_UNSUPPORTED"));
-            }
+
             let question_branch = metadata["branch"]["kind"] == "question";
             // ACP adapters can act directly on the host without an ACP permission callback.
             if selection.ask_mode && (external_provider.is_some() || default_acp) {
@@ -813,6 +847,7 @@ impl ChatFactory for SettingsChatFactory {
                         &selection,
                         disabled_tools,
                         question_branch,
+                        delivery_allowed_tools,
                     )
                     .await
                     .map(with_acp_summary);
@@ -834,6 +869,7 @@ impl ChatFactory for SettingsChatFactory {
                         &selection,
                         disabled_tools,
                         question_branch,
+                        delivery_allowed_tools,
                     )
                     .map(with_acp_summary);
             }
@@ -949,11 +985,15 @@ impl ChatFactory for SettingsChatFactory {
                     proposal_db: session.project_id.as_ref().map(|_| self.auth.worker()),
                     decision_db: Some(self.auth.worker()),
                     attachment_db: Some(self.auth.worker()),
+                    meeting_notes_db: Some(self.auth.worker()),
                     messenger: self.messenger.clone(),
                     calendar: self.calendar.clone(),
                     team_tools: self.team_tools.clone(),
                     query_tools: self.query_tools.clone(),
-                    browser_tools: self.browser_tools.clone(),
+                    browser_tools: self
+                        .browser_tools
+                        .as_ref()
+                        .map(|tools| tools.for_jait_turn(&user.id, &session.id, resolved.clone())),
                     floorplan: self.floorplan.clone(),
                     homeassistant: self.homeassistant.clone(),
                     allowed_tools: allowed_tools.as_ref(),
@@ -968,8 +1008,8 @@ impl ChatFactory for SettingsChatFactory {
                 self.auth.clone(),
                 self.project_root.clone(),
             );
-            // Loop tools are mounted for every chat, as in the reference registry,
-            // so a fresh chat can create its first goal (with checks) by tool call.
+            // Loop tools are mounted below only for top-level chats without a persona,
+            // matching TS; a fresh chat can create its first goal by tool call.
             let mut system = system_prompt(selection.response_style.as_deref(), read_only);
             if let Some(instructions) = selection.persona.instructions() {
                 system.push_str("\n\n");
@@ -981,24 +1021,12 @@ impl ChatFactory for SettingsChatFactory {
                 system.push_str("\n\n");
                 system.push_str(crate::services::system_one::SYSTEM_ONE_PROMPT);
             }
+            // Loop tools are top-level-chat only, matching TS
+            // `withoutLoopToolsForAgent` in tools/meta-tools.ts.
             let turn_tools: Arc<dyn TurnTools> = if let Some(loops) = &self.loops
                 && selection.persona.id().is_none()
             {
-                tools.extend(
-                    loop_tools::metadata()
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|definition| {
-                            let name = definition["name"].as_str()?;
-                            (matches!(name, "loop.status" | "loop.check" | "loop.goal")
-                                && allowed_tools
-                                    .as_ref()
-                                    .is_none_or(|allowed| allowed.contains(name))
-                                && !is_tool_disabled(name, &disabled_tools))
-                            .then(|| super::chat_tools::turn_tool(definition, name))
-                        }),
-                );
+                tools.extend(mounted_loop_tools(allowed_tools.as_ref(), &disabled_tools));
                 Arc::new(SavedLoopTools {
                     project: executor,
                     loops: loops.clone(),
@@ -1054,9 +1082,82 @@ impl ChatFactory for SettingsChatFactory {
     }
 }
 
+fn mounted_loop_tools(
+    allowed_tools: Option<&HashSet<String>>,
+    disabled_tools: &HashSet<String>,
+) -> Vec<super::chat_turn::TurnTool> {
+    loop_tools::metadata()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|definition| {
+            let name = definition["name"].as_str()?;
+            (matches!(
+                name,
+                "loop.status" | "loop.check" | "loop.goal" | "loop.resume"
+            ) && allowed_tools.is_none_or(|allowed| allowed.contains(name))
+                && !is_tool_disabled(name, disabled_tools))
+            .then(|| super::chat_tools::turn_tool(definition, name))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PROMPT, system_prompt};
+    use super::{PROMPT, mounted_loop_tools, system_prompt};
+    use std::collections::HashSet;
+
+    #[test]
+    fn composed_registry_mounts_loop_tools_with_allow_and_disable_filters() {
+        let all: Vec<String> = mounted_loop_tools(None, &HashSet::new())
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        let mut sorted = all.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            vec!["loop.check", "loop.goal", "loop.resume", "loop.status"]
+        );
+        let allowed = HashSet::from(["loop.goal".to_owned()]);
+        let allowed_names: Vec<String> = mounted_loop_tools(Some(&allowed), &HashSet::new())
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(allowed_names, vec!["loop.goal"]);
+        let disabled = HashSet::from(["loop.resume".to_owned()]);
+        let enabled: Vec<String> = mounted_loop_tools(None, &disabled)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(enabled.len(), 3);
+        assert!(!enabled.iter().any(|name| name == "loop.resume"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn composed_runtime_installs_loop_gate_for_terminal_verification() {
+        let factory = super::SettingsChatFactory::new(
+            crate::routes::auth::AuthState::new(
+                rusqlite::Connection::open_in_memory().unwrap(),
+                "fixture-secret".into(),
+            )
+            .unwrap(),
+            crate::security::consent_manager::ConsentManager::default(),
+            std::env::temp_dir(),
+        )
+        .with_saved_loops(
+            std::sync::Arc::new(|_, _, _| {}),
+            std::sync::Arc::new(|_| Ok(())),
+            std::env::temp_dir(),
+            crate::services::background_command_monitor::BackgroundCommandMonitor::new(),
+        );
+        let loops = factory.loops.as_ref().expect("saved loops configured");
+        assert!(
+            loops.gate.is_some(),
+            "composed loop tools must evaluate terminal verification checks"
+        );
+    }
 
     #[test]
     fn the_response_style_follows_the_base_prompt() {

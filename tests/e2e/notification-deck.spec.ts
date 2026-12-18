@@ -20,6 +20,42 @@ test('web notifications stack down from the top right and can be dismissed indep
 })
 
 
+test.describe('mobile notification swipes', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 720 } })
+
+  for (const direction of ['left', 'right'] as const) {
+    test(`dismisses a notification by swiping ${direction} from its message`, async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Uses Chromium to dispatch touch gestures')
+      await page.goto('/src/e2e-fixtures/notification-deck.html')
+      await page.getByRole('button', { name: 'Add notifications' }).tap()
+
+      const cards = page.locator('[data-sonner-toast]')
+      const card = cards.filter({ hasText: 'First notification' })
+      const message = card.locator('[data-description]')
+      await message.tap({ trial: true })
+      const { x, y, width, height } = (await message.boundingBox())!
+      const start = { x: x + width / 2, y: y + height / 2 }
+      const cardX = (await card.boundingBox())!.x
+      const sign = direction === 'left' ? -1 : 1
+      const touch = await page.context().newCDPSession(page)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+      await expect(card).toHaveAttribute('data-swiping', 'true')
+      for (const distance of [12, 35, 75]) {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: start.x + sign * distance, y: start.y + distance / 10 }],
+        })
+      }
+      await expect.poll(() => card.evaluate(element => element.getBoundingClientRect().x))
+        .toBeCloseTo(cardX + sign * 75, 0)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+
+      await expect(card).toHaveCount(0)
+      await expect(cards).toHaveCount(2)
+    })
+  }
+})
+
 test('notification progress is centered and stays visible until the operation completes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.clock.install()

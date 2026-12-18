@@ -211,15 +211,48 @@ fn compare(calls: Vec<Value>) -> Vec<Value> {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let expected = internal_driver::call(
-        &root,
-        &root.join(".jait/artifacts/gateway-rust/context-budget"),
-        json!({"version":1,"calls":calls}),
-        &|| false,
-    )
-    .unwrap();
+    // The internal driver rejects requests over 64 KiB; chunk large call
+    // batches (e.g. repeated fitRequest cases embedding full histories).
+    let mut expected = Vec::with_capacity(calls.len());
+    let mut batch: Vec<Value> = Vec::new();
+    let mut batch_bytes = 0usize;
+    for call in &calls {
+        let size = serde_json::to_string(call).unwrap().len();
+        if batch_bytes + size > 60_000 && !batch.is_empty() {
+            expected.extend(
+                internal_driver::call(
+                    &root,
+                    &root.join(".jait/artifacts/gateway-rust/context-budget"),
+                    json!({"version":1,"calls":batch}),
+                    &|| false,
+                )
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .clone(),
+            );
+            batch = Vec::new();
+            batch_bytes = 0;
+        }
+        batch_bytes += size;
+        batch.push(call.clone());
+    }
+    if !batch.is_empty() {
+        expected.extend(
+            internal_driver::call(
+                &root,
+                &root.join(".jait/artifacts/gateway-rust/context-budget"),
+                json!({"version":1,"calls":batch}),
+                &|| false,
+            )
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone(),
+        );
+    }
     let actual: Vec<Value> = calls.iter().map(native).collect();
-    assert_eq!(numbers(json!(actual)), numbers(expected), "calls={calls:?}");
+    assert_eq!(numbers(json!(actual)), numbers(json!(expected)), "calls={calls:?}");
     actual
 }
 #[test]

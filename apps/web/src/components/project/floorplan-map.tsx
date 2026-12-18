@@ -123,13 +123,18 @@ export function FloorplanMap({ controls, projectRoot, theme }: FloorplanMapProps
     [projectRoot, authHeaders, load],
   )
 
+  // The embedded map follows Jait's theme, not the viewer's own Auto setting.
+  const resolvedTheme = theme
+    ?? (typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+
   const pageUrl = (() => {
     if (!projectRoot) return ''
     const token = getAuthToken()
     const params = new URLSearchParams({ projectRoot })
     if (token) params.set('token', token)
-    if (theme) params.set('theme', theme)
-    return `${API_URL}/api/floorplan/page?${params.toString()}`
+    params.set('theme', resolvedTheme)
+    // Previously built maps honor this fragment to skip the first-visit tour.
+    return `${API_URL}/api/floorplan/page?${params.toString()}#tour=0`
   })()
 
   const busyLabel = busy === 'scan' ? 'Scanning the project…' : 'Building the floor plan…'
@@ -186,7 +191,7 @@ export function FloorplanMap({ controls, projectRoot, theme }: FloorplanMapProps
             key={frameKey}
             src={pageUrl}
             title={`Floor plan for ${projectRoot ?? 'this project'}`}
-            className="min-h-0 w-full flex-1 border-0"
+            className="min-h-0 w-full flex-1 border-0 bg-background"
             sandbox="allow-scripts allow-same-origin allow-popups allow-downloads allow-forms"
           />
         </>

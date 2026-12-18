@@ -484,6 +484,92 @@ async fn remote_account_reply(paired: &mut WsStream, op: &str, result: Value) ->
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ws_paired_provider_account_and_model_ops_do_not_require_agent_grant() {
+    let gw = Gateway::start();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    let (owner_token, owner_id, _foreign_token) =
+        register_owner_and_foreign(&http, &gw.base).await;
+    let node_cred = issue_node_credential(&gw.base, &owner_token).await;
+    let mut paired_ws = connect_node_with_providers(&gw.base, &node_cred, &["codex"]).await;
+
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO provider_accounts (id, user_id, provider_type, node_id, label, created_at, updated_at)
+             VALUES ('remote-codex', ?1, 'codex', 'remote-node-1', 'Remote Codex', '2026-01-01', '2026-01-01')",
+            [&owner_id],
+        )
+        .unwrap();
+    }
+
+    let listing = tokio::spawn(
+        http.get(format!("{}/api/providers", gw.base))
+            .bearer_auth(&owner_token)
+            .send(),
+    );
+    let status = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(status["payload"]["op"], "auth-status");
+    assert_eq!(status["payload"]["providerId"], "remote-codex");
+    ws_send(
+        &mut paired_ws,
+        json!({"type":"provider.op-response","payload":{
+            "requestId":status["payload"]["requestId"],
+            "result":{"authenticated":true,"detail":"Ready"}
+        }}),
+    )
+    .await;
+    let body = listing
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let rows = body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["id"] == "remote-codex")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["available"], true);
+
+    let models = tokio::spawn(
+        http.get(format!(
+            "{}/api/providers/remote-codex/models?nodeId=gateway",
+            gw.base
+        ))
+        .bearer_auth(&owner_token)
+        .send(),
+    );
+    let request = ws_wait_type(&mut paired_ws, "provider.op-request").await;
+    assert_eq!(request["payload"]["op"], "list-models");
+    ws_send(
+        &mut paired_ws,
+        json!({"type":"provider.op-response","payload":{
+            "requestId":request["payload"]["requestId"],
+            "result":{"data":[{"id":"m","displayName":"Model"}]}
+        }}),
+    )
+    .await;
+    let body = models
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(body, json!({"models":[{"id":"m","name":"Model"}]}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary() {
     let mut gw = Gateway::start();
     let http = reqwest::Client::builder()
@@ -493,7 +579,7 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
     let (owner_token, owner_id, foreign_token) = register_owner_and_foreign(&http, &gw.base).await;
 
     let node_cred = issue_node_credential(&gw.base, &owner_token).await;
-    let mut paired_ws = connect_registered_node(&gw.base, &node_cred).await;
+    let mut paired_ws = connect_node_with_providers(&gw.base, &node_cred, &["codex"]).await;
 
     {
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
@@ -508,37 +594,77 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         "{}/api/providers/remote-codex/models?nodeId=gateway",
         gw.base
     );
-    for (token, expected) in [(&foreign_token, 404), (&owner_token, 403)] {
-        let response = http
-            .get(&models_url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status().as_u16(), expected);
-    }
+    let foreign_models = http
+        .get(&models_url)
+        .bearer_auth(&foreign_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign_models.status().as_u16(), 404);
+
+    // Listing and auth-status operations do not execute the CLI agent, so the
+    // owner may use them before any agent grant, matching isAgentProviderOp in
+    // the TypeScript gateway.
+    let models = tokio::spawn(http.get(&models_url).bearer_auth(&owner_token).send());
+    remote_account_reply(
+        &mut paired_ws,
+        "list-models",
+        json!({"data":[{"id":"m","displayName":"Model"}]}),
+    )
+    .await;
+    let body = models
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(body, json!({"models":[{"id":"m","name":"Model"}]}));
+
     let auth_url = format!("{}/api/providers/remote-codex/auth", gw.base);
-    for (token, expected) in [(&foreign_token, 404), (&owner_token, 403)] {
-        for path in ["status", "login", "login/input", "logout"] {
-            let url = format!("{auth_url}/{path}");
-            let request = if path == "status" {
-                http.get(url)
-            } else {
-                http.post(url).json(&json!({"code":"placeholder"}))
-            };
-            assert_eq!(
-                request
-                    .bearer_auth(token)
-                    .send()
-                    .await
-                    .unwrap()
-                    .status()
-                    .as_u16(),
-                expected,
-                "{path}"
-            );
-        }
+    for path in ["status", "login", "login/input", "logout"] {
+        let url = format!("{auth_url}/{path}");
+        let request = if path == "status" {
+            http.get(url)
+        } else {
+            http.post(url).json(&json!({"code":"placeholder"}))
+        };
+        assert_eq!(
+            request
+                .bearer_auth(&foreign_token)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            404,
+            "{path}"
+        );
     }
+    let owner_status = tokio::spawn(
+        http.get(format!("{auth_url}/status?nodeId=gateway"))
+            .bearer_auth(&owner_token)
+            .send(),
+    );
+    remote_account_reply(
+        &mut paired_ws,
+        "auth-status",
+        json!({"authenticated":false}),
+    )
+    .await;
+    let owner_status = owner_status
+        .await
+        .unwrap()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(owner_status["authenticated"], false);
+
     let update_url = format!("{}/api/providers/remote-codex/update", gw.base);
     for (token, expected) in [("", 401), (&foreign_token, 404), (&owner_token, 403)] {
         let mut request = http.post(&update_url);
@@ -992,6 +1118,30 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         404
     );
 
+    // A connected paired device does not imply browser RPC support.
+    // The acknowledged terminal request below is also a positive control on this socket.
+    for tool in ["browser.open", "browser.close"] {
+        let response = http
+            .post(format!("{}/api/tools/execute", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({
+                "nodeId": "remote-node-1",
+                "sessionId": session_id,
+                "tool": tool,
+                "input": {}
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{tool}");
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(body["error"], "VALIDATION_ERROR", "{tool}");
+        assert_eq!(
+            body["details"], "This tool cannot run on another device",
+            "{tool}"
+        );
+    }
+
     // 3. Remote tool op: POST /api/tools/execute -> tool.op-request -> tool.op-output -> tool.op-response.
     let http_tool = http.clone();
     let base_tool = gw.base.clone();
@@ -1099,6 +1249,65 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             )
             .unwrap();
         }
+        // Paired threads must accept model selection changes and providers advertised
+        // by the owner's paired node, persisting both without moving the thread off-node.
+        let model_patch = http
+            .patch(format!("{}/api/threads/{thread_id}", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"model": "paired-model-selected"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(model_patch.status().as_u16(), 200, "{thread_id} model PATCH");
+
+        let foreign_patch = http
+            .patch(format!("{}/api/threads/{thread_id}", gw.base))
+            .bearer_auth(&foreign_token)
+            .json(&json!({"model": "foreign-model"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(foreign_patch.status().as_u16(), 404, "{thread_id} foreign PATCH");
+
+        let unavailable_patch = http
+            .patch(format!("{}/api/threads/{thread_id}", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"providerId": "not-on-paired-node"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unavailable_patch.status().as_u16(), 400);
+        assert_eq!(
+            unavailable_patch.json::<Value>().await.unwrap(),
+            json!({"error": "Provider 'not-on-paired-node' is not available for this user"})
+        );
+
+        let provider_patch = http
+            .patch(format!("{}/api/threads/{thread_id}", gw.base))
+            .bearer_auth(&owner_token)
+            .json(&json!({"providerId": "codex"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(provider_patch.status().as_u16(), 200, "{thread_id} provider PATCH");
+
+        let selected: (String, Option<String>, String) = rusqlite::Connection::open(&gw.db_path)
+            .unwrap()
+            .query_row(
+                "SELECT provider_id, model, execution_node_id FROM agent_threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            selected,
+            (
+                "codex".to_owned(),
+                Some("paired-model-selected".to_owned()),
+                "remote-node-1".to_owned()
+            ),
+            "{thread_id} persisted paired selection"
+        );
         let send_url = format!("{}/api/threads/{thread_id}/send", gw.base);
         let foreign = http
             .post(&send_url)
@@ -1193,18 +1402,18 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
         let steer = http
             .post(format!("{}/api/threads/{thread_id}/steer", gw.base))
             .bearer_auth(&owner_token)
-            .json(&json!({"message":"Do not overlap the active paired turn"}));
-        let conflict = tokio::select! {
+            .json(&json!({"message":"Steer the active paired turn"}));
+        let queued = tokio::select! {
             biased;
             operation = ws_wait_type(&mut paired_ws, "provider.op-request") => {
                 panic!("Steering dispatched an overlapping provider operation: {}", operation["payload"]["op"]);
             }
             response = steer.send() => response.unwrap(),
         };
-        assert_eq!(conflict.status().as_u16(), 409);
+        assert_eq!(queued.status().as_u16(), 200);
         assert_eq!(
-            conflict.json::<Value>().await.unwrap(),
-            json!({"error":"CONFLICT","details":"No running thread session to steer"})
+            queued.json::<Value>().await.unwrap(),
+            json!({"ok":true,"steered":true,"status":"queued"})
         );
         let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
         let persisted: (String, i64) = conn
@@ -1255,13 +1464,51 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             }),
         )
         .await;
+        let steered = tokio::select! {
+            biased;
+            operation = ws_wait_type(&mut paired_ws, "provider.op-request") => operation,
+            result = &mut pending => {
+                let result = result.unwrap();
+                let status = result.status();
+                panic!("{thread_id} settled before draining the queued steer: {status}");
+            }
+        };
+        assert_eq!(steered["payload"]["op"], "send-turn");
+        assert_eq!(steered["payload"]["sessionId"], remote_session);
+        assert_eq!(steered["payload"]["providerThreadId"], remote_session);
+        assert_eq!(steered["payload"]["message"], json!("Steer the active paired turn"));
+        let queued_activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
+        assert_eq!(queued_activity["payload"]["threadId"], thread_id);
+        assert_eq!(queued_activity["payload"]["activity"]["payload"]["role"], "user");
+        assert_eq!(
+            queued_activity["payload"]["activity"]["payload"]["fullContent"],
+            "Steer the active paired turn"
+        );
+        let queued_status = ws_wait_type(&mut owner_ws, "thread.status").await;
+        assert_eq!(queued_status["payload"]["threadId"], thread_id);
+        assert_eq!(queued_status["payload"]["status"], "running");
+        assert!(
+            !pending.is_finished(),
+            "the original turn must remain pending while the steered turn runs"
+        );
+        ws_send(
+            &mut paired_ws,
+            json!({
+                "type": "provider.op-response",
+                "payload": {
+                    "requestId": steered["payload"]["requestId"],
+                    "result": { "turnId": "remote-turn-2", "completed": true }
+                }
+            }),
+        )
+        .await;
         let result = pending.await.unwrap();
         assert_eq!(result.status().as_u16(), 200);
         let body: Value = result.json().await.unwrap();
         assert_eq!(body["ok"], true);
         assert_eq!(body["remote"], true);
         assert_eq!(body["sessionId"], remote_session);
-        assert_eq!(body["result"]["turnId"], "remote-turn-1");
+        assert_eq!(body["result"]["turnId"], "remote-turn-2");
         assert_eq!(body["result"]["completed"], true);
         let activity = ws_wait_type(&mut owner_ws, "thread.activity").await;
         assert_eq!(activity["payload"]["activity"]["id"], checkpoint.0);
@@ -2098,6 +2345,56 @@ async fn ws_paired_node_terminal_tool_and_provider_ops_relay_through_the_binary(
             ),
             "private remote node frame leaked to foreign client: {frame}"
         );
+    }
+
+    // A paired-node provider still cannot be selected when the thread's team handoff
+    // carries a tool allowlist, even though the provider is advertised and connected.
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO team_rooms (id, user_id, root_agent_id, data) VALUES ('track3-handoff-room', ?1, 'agent', '{}')",
+            [&owner_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO team_room_messages (id, room_id, client_key, data) VALUES ('track3-handoff-message', 'track3-handoff-room', 'track3-handoff-message', ?1)",
+            [json!({
+                "sender": {"kind": "agent"},
+                "handoffAuthority": {
+                    "runtimeMode": "supervised",
+                    "allowedTools": ["team.chat"],
+                    "consentSessionId": "source-session"
+                }
+            })
+            .to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO team_room_deliveries VALUES ('track3-handoff-delivery', 'track3-handoff-room', 'track3-handoff-message', 'agent', ?1, 'running', NULL)",
+            [thread_id],
+        )
+        .unwrap();
+    }
+    let fenced = http
+        .patch(format!("{}/api/threads/{thread_id}", gw.base))
+        .bearer_auth(&owner_token)
+        .json(&json!({"providerId": "codex"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fenced.status().as_u16(), 403, "handoff provider fence");
+    assert_eq!(
+        fenced.json::<Value>().await.unwrap(),
+        json!({"error": "This thread is limited by the team handoff that started it. Start new work to use broader permissions."})
+    );
+    {
+        let conn = rusqlite::Connection::open(&gw.db_path).unwrap();
+        conn.execute("DELETE FROM team_room_deliveries WHERE id = 'track3-handoff-delivery'", [])
+            .unwrap();
+        conn.execute("DELETE FROM team_room_messages WHERE id = 'track3-handoff-message'", [])
+            .unwrap();
+        conn.execute("DELETE FROM team_rooms WHERE id = 'track3-handoff-room'", [])
+            .unwrap();
     }
 
     // A real process restart moves each running provider handle into thread recovery.

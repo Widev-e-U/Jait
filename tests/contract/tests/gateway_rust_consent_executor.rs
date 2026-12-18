@@ -61,6 +61,7 @@ fn context(work: &Path, cancellation: ProcessCancellation) -> ToolExecutionConte
         runtime_mode: RuntimeMode::Guarded,
         cancellation,
         on_output: None,
+        on_nested_event: None,
     }
 }
 async fn native(call: &Value, work: &Path) -> Value {
@@ -977,7 +978,15 @@ async fn delegate_retains_authenticated_context_and_injected_durable_audit_write
         let worker = executor.clone();
         let task = tokio::spawn(async move {
             worker
-                .execute("file.write", &input, &ctx, ExecuteOptions::default())
+                .execute(
+                    "file.write",
+                    &input,
+                    &ctx,
+                    ExecuteOptions {
+                        scheduler_approved: origin == ExecutionOrigin::Scheduler,
+                        ..Default::default()
+                    },
+                )
                 .await
         });
         if origin == ExecutionOrigin::Agent {
@@ -1006,7 +1015,14 @@ async fn delegate_retains_authenticated_context_and_injected_durable_audit_write
                 .ok
         );
         assert_eq!(*output.lock().unwrap(), vec!["authenticated output"]);
-        assert_eq!(*trust.approvals.lock().unwrap(), vec!["file.write"]);
+        assert_eq!(
+            *trust.approvals.lock().unwrap(),
+            if origin == ExecutionOrigin::Scheduler {
+                vec![]
+            } else {
+                vec!["file.write"]
+            }
+        );
         assert_eq!(
             executor.session_approvals().contains("file.write"),
             origin == ExecutionOrigin::Agent

@@ -8,19 +8,11 @@
 //!
 //! # Platform boundary
 //!
-//! * The HTTP and SSH fixtures are real sockets over `std::net`, bound to
-//!   `127.0.0.1:0`. The HTTP fixture answers with the reference's two headers and
-//!   body, and honours the reference's mutable `fixed` toggle (nosniff is only
-//!   sent once the run has recorded the missing-header finding). The response is
-//!   hand-written HTTP/1.1 rather than produced by `node:http`, so it carries no
-//!   `Date`/keep-alive metadata; only the fixture's own headers and body match
-//!   the reference.
-//! * The certificate step shells out to `openssl` with the reference's exact
-//!   argument vector.
-//! * The HTTPS fixture is **not** implementable here: the reference builds a
-//!   TLS server from `node:https`, and this crate has no TLS server stack. The
-//!   native run therefore reports [`SmokeError::UnsupportedCapability`] at the
-//!   TLS check instead of pretending a TLS listener exists.
+//! * The HTTP, HTTPS and SSH fixtures bind to `127.0.0.1:0`. The HTTP and HTTPS
+//!   fixtures share the reference's body, headers and mutable `fixed` toggle.
+//!   The hand-written HTTP/1.1 response omits Node's date and keep-alive metadata.
+//! * The certificate step uses the reference's `openssl` command and explicitly
+//!   marks the disposable certificate as a TLS leaf.
 //! * Measurement itself is injected: the reference imports the concrete
 //!   assessment service and workbench, while this crate's assessment layer is
 //!   adapter-driven. [`SecuritySmokeMeasurement`] is the seam, and
@@ -43,6 +35,10 @@ use std::{
 };
 
 use serde::Serialize;
+use tokio_rustls::rustls::{
+    self,
+    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+};
 
 /// Body served by both HTTP fixtures.
 pub const FIXTURE_BODY: &str = "fixture body, discarded";
@@ -227,8 +223,7 @@ impl FixtureResponse {
     }
 }
 
-fn respond(stream: &mut TcpStream, nosniff: bool) -> io::Result<()> {
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+fn respond(stream: &mut (impl Read + Write), nosniff: bool) -> io::Result<()> {
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];
     while request.len() < 8192 && !request.windows(4).any(|part| part == b"\r\n\r\n") {
@@ -253,7 +248,26 @@ fn respond(stream: &mut TcpStream, nosniff: bool) -> io::Result<()> {
     stream.flush()
 }
 
-/// Loopback HTTP fixture with the reference's mutable `fixed` toggle.
+fn serve_http(
+    mut socket: TcpStream,
+    fixed: bool,
+    tls: Option<&Arc<rustls::ServerConfig>>,
+) -> io::Result<()> {
+    let timeout = Some(Duration::from_millis(500));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    if let Some(config) = tls {
+        let session =
+            rustls::ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
+        let mut stream = rustls::StreamOwned::new(session, socket);
+        respond(&mut stream, fixed)?;
+        stream.conn.send_close_notify();
+        return stream.flush();
+    }
+    respond(&mut socket, fixed)
+}
+
+/// Loopback HTTP or HTTPS fixture with the reference's mutable `fixed` toggle.
 #[derive(Debug)]
 pub struct HttpFixture {
     addr: SocketAddr,
@@ -265,6 +279,13 @@ pub struct HttpFixture {
 impl HttpFixture {
     /// Bind `127.0.0.1:0` and start answering requests.
     pub fn start() -> Result<Self, SmokeError> {
+        Self::listen(Arc::new(AtomicBool::new(false)), None)
+    }
+
+    fn listen(
+        fixed: Arc<AtomicBool>,
+        tls: Option<Arc<rustls::ServerConfig>>,
+    ) -> Result<Self, SmokeError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|error| SmokeError::io("http fixture", error))?;
         listener
@@ -273,7 +294,6 @@ impl HttpFixture {
         let addr = listener
             .local_addr()
             .map_err(|error| SmokeError::io("http fixture", error))?;
-        let fixed = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
         let worker = {
             let fixed = Arc::clone(&fixed);
@@ -281,8 +301,8 @@ impl HttpFixture {
             thread::spawn(move || {
                 while !shutdown.load(Ordering::SeqCst) {
                     match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let _ = respond(&mut stream, fixed.load(Ordering::SeqCst));
+                        Ok((socket, _)) => {
+                            let _ = serve_http(socket, fixed.load(Ordering::SeqCst), tls.as_ref());
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(2));
@@ -460,23 +480,45 @@ impl Drop for SshFixture {
     }
 }
 
+fn tls_fixture_config(certificate: &Path, key: &Path) -> Result<rustls::ServerConfig, SmokeError> {
+    let tls_error = |error: rustls::Error| SmokeError::Fixture {
+        detail: format!("https fixture: {error}"),
+    };
+    let read = |path| fs::read(path).map_err(|error| SmokeError::io(path, error));
+    let certificate = CertificateDer::from_pem_slice(&read(certificate)?).map_err(|error| {
+        SmokeError::Fixture {
+            detail: format!("https fixture certificate: {error}"),
+        }
+    })?;
+    let key = PrivateKeyDer::from_pem_slice(&read(key)?).map_err(|error| SmokeError::Fixture {
+        detail: format!("https fixture key: {error}"),
+    })?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(tls_error)?
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], key)
+        .map_err(tls_error)
+}
+
 /// Fixtures plus the disposable certificate for one smoke run.
 ///
-/// Dropping the set closes both servers and removes the temporary root, which is
-/// the reference's `finally` block.
+/// Dropping the set closes the servers and removes the temporary root, as the
+/// reference does in its `finally` block.
 #[derive(Debug)]
 pub struct SmokeFixtures {
     root: PathBuf,
     certificate: PathBuf,
     key: PathBuf,
     http: HttpFixture,
+    https: HttpFixture,
     ssh: SshFixture,
-    tls_port: Option<u16>,
+    tls_port_override: Option<u16>,
 }
 
 impl SmokeFixtures {
-    /// Create a temporary root, generate the certificate, and start both
-    /// implementable fixtures.
+    /// Create a temporary root, generate the certificate, and start the fixtures.
     pub fn start() -> Result<Self, SmokeError> {
         let base =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.jait/artifacts/security-smoke");
@@ -489,13 +531,18 @@ impl SmokeFixtures {
         let owned = temporary_root(root)?;
         let result = (|| {
             let (certificate, key) = generate_certificate(&owned)?;
+            let fixed = Arc::new(AtomicBool::new(false));
+            let config = Arc::new(tls_fixture_config(&certificate, &key)?);
+            let http = HttpFixture::listen(Arc::clone(&fixed), None)?;
+            let https = HttpFixture::listen(fixed, Some(config))?;
             Ok(Self {
                 root: owned.clone(),
                 certificate,
                 key,
-                http: HttpFixture::start()?,
+                http,
+                https,
                 ssh: SshFixture::start()?,
-                tls_port: None,
+                tls_port_override: None,
             })
         })();
         if result.is_err() {
@@ -531,21 +578,20 @@ impl SmokeFixtures {
 
     /// Attach an externally provided TLS endpoint.
     ///
-    /// The reference stands up its own HTTPS fixture from the disposable
-    /// certificate; this crate has no TLS server stack, so a caller that wants
-    /// the full check sequence attaches the port of a TLS endpoint it provides
-    /// itself. Without one, [`run_security_smoke`] refuses at the TLS check.
+    /// Overrides the port advertised by the smoke harness. The caller manages
+    /// the lifetime of the replacement loopback endpoint.
     pub fn with_tls_port(mut self, port: u16) -> Self {
-        self.tls_port = Some(port);
+        self.tls_port_override = Some(port);
         self
     }
 
     /// Ports the reference would advertise as `[httpPort, tlsPort, sshPort]`.
-    ///
-    /// The TLS slot is `None` until [`SmokeFixtures::with_tls_port`] attaches an
-    /// endpoint this crate cannot create itself.
     pub fn ports(&self) -> (u16, Option<u16>, u16) {
-        (self.http.port(), self.tls_port, self.ssh.port())
+        (
+            self.http.port(),
+            Some(self.tls_port_override.unwrap_or_else(|| self.https.port())),
+            self.ssh.port(),
+        )
     }
 
     /// Write a file under the fixture root, as the reference does with
@@ -1442,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn certificate_argv_matches_reference() {
+    fn certificate_argv_builds_a_disposable_loopback_leaf() {
         let argv = certificate_argv(Path::new("/tmp/key.pem"), Path::new("/tmp/certificate.pem"));
         let rendered: Vec<String> = argv
             .iter()
@@ -1481,6 +1527,47 @@ mod tests {
         fixture.set_fixed(true);
         let after = fixture.get("/").unwrap();
         assert_eq!(after.header("x-content-type-options"), Some("nosniff"));
+    }
+
+    #[test]
+    fn https_fixture_serves_the_disposable_cert_and_shares_http_fix() {
+        let fixtures = SmokeFixtures::start().unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        let certificate =
+            CertificateDer::from_pem_slice(&fs::read(fixtures.certificate()).unwrap()).unwrap();
+        roots.add(certificate).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let config = Arc::new(config);
+        let (_, https_port, _) = fixtures.ports();
+        let get = || {
+            let session =
+                rustls::ClientConnection::new(Arc::clone(&config), SERVER_NAME.try_into().unwrap())
+                    .unwrap();
+            let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, https_port.unwrap())).unwrap();
+            let timeout = Some(Duration::from_secs(2));
+            socket.set_read_timeout(timeout).unwrap();
+            socket.set_write_timeout(timeout).unwrap();
+            let mut stream = rustls::StreamOwned::new(session, socket);
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: fixture.example\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            parse_response(&raw).unwrap()
+        };
+        let before = get();
+        assert_eq!(before.status, 200);
+        assert_eq!(before.header("X-Frame-Options"), Some("DENY"));
+        assert_eq!(before.header("X-Content-Type-Options"), None);
+        assert_eq!(before.header("Strict-Transport-Security"), None);
+        assert_eq!(before.body, FIXTURE_BODY);
+        fixtures.http().set_fixed(true);
+        assert_eq!(get().header("X-Content-Type-Options"), Some("nosniff"));
     }
 
     #[test]

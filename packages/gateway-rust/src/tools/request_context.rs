@@ -46,7 +46,12 @@ pub fn fit_request_context(
         retain_history_suffix(messages, last_tool_round, true);
     }
     shorten_evidence(messages, 256, true);
-    select_schemas(messages, schemas, &priority, 0, token_limit)
+    let fitted = select_schemas(messages, schemas, &priority, 0, token_limit);
+    if !fitted {
+        // The TS fitWithTools(0) leaves schemas at keep(0) even on failure.
+        schemas.clear();
+    }
+    fitted
 }
 
 fn history_tokens(messages: &[Value]) -> usize {

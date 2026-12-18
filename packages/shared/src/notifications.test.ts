@@ -36,7 +36,7 @@ describe('Android notification copy', () => {
     expect(androidNotificationContent({ kind: 'completion', title: 'Response ready', body: 'Build passed' }))
       .toEqual({ title: '', body: 'Build passed' });
     expect(androidNotificationContent({ kind: 'completion', title: 'Response ready', body: '' }))
-      .toEqual({ title: '', body: '' });
+      .toEqual({ title: '', body: 'New reply in chat.' });
   });
 
   it('keeps meaningful titles and leaves other notifications alone', () => {

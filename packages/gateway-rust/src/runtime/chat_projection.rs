@@ -23,7 +23,8 @@ const INLINE_RECEIPT: &str = "\"inline-terminal-receipt\"";
 const TERMINAL_RECEIPT_EVENT: &str = "rust.chat.terminal_receipt";
 const MAX_TERMINAL_RECEIPTS: usize = 512;
 const MAX_TERMINAL_RECEIPT_BYTES: usize = 4096;
-const MAX_EVENTS: usize = 512;
+const MAX_EVENTS: usize = 16_384;
+const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const SUMMARY_PAGE_BYTES: usize = 1024 * 1024 - 1024;
 const HISTORY_ACCESS: &str = "SELECT s.last_active_at, s.user_id=?2 FROM sessions s
@@ -681,7 +682,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             return Err("Turn projection event exceeds limits".into());
         }
         bytes += size as usize;
-        if count > MAX_EVENTS || bytes > MAX_BYTES {
+        if count > MAX_EVENTS || bytes > MAX_HISTORY_BYTES {
             return Err("Turn projection history exceeds limits".into());
         }
         let log: i64 = record.get(0)?;

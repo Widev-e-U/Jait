@@ -85,6 +85,58 @@ test('mobile reasoning selector renders its selected value once', async ({ page 
 test.describe('mobile chat spacing', () => {
   test.use({ hasTouch: true, reducedMotion: 'reduce' })
 
+  test('places Reasoning before Access mode in the mobile composer', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockMobileProvider(page)
+    await page.goto('/src/e2e-fixtures/index.html?mobile')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+
+    const composer = page.getByTestId('chat-composer')
+    const effort = composer.getByRole('combobox', { name: 'Reasoning effort' })
+    const access = composer.getByRole('button', { name: 'Runtime: Full access' })
+    await expect(effort).toBeVisible()
+    await expect(access).toBeVisible()
+    await expect.poll(async () => (await effort.boundingBox())!.x).toBeLessThan((await access.boundingBox())!.x)
+  })
+
+  function iconRightEdge(icon: SVGSVGElement) {
+    const bounds = icon.getBBox()
+    const matrix = icon.getScreenCTM()!
+    const halfStroke = Number.parseFloat(getComputedStyle(icon).strokeWidth) / 2
+    return matrix.e + (bounds.x + bounds.width + halfStroke) * matrix.a
+  }
+
+  for (const action of ['Send message', 'Stop generating']) {
+    test(`keeps the gap before ${action} when the microphone is hidden`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockMobileProvider(page)
+      const fixture = `/src/e2e-fixtures/index.html?mobile&toggle-voice${action === 'Send message' ? '&idle' : ''}`
+      const composer = page.getByTestId('chat-composer')
+      const mic = composer.getByRole('button', { name: 'Voice input' })
+      const attach = composer.getByRole('button', { name: 'Attach files' })
+      const primary = composer.getByRole('button', { name: action })
+
+      await page.goto(fixture)
+      await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+      await expect(mic).toBeVisible()
+      const micBox = (await mic.boundingBox())!
+      const primaryWithMic = (await primary.boundingBox())!
+      const micEdge = await mic.locator('svg').evaluate(iconRightEdge)
+
+      await page.getByRole('button', { name: 'Hide microphone' }).click()
+      await expect(attach).toBeVisible()
+      await expect(mic).toHaveCount(0)
+      const attachBox = (await attach.boundingBox())!
+      const primaryWithoutMic = (await primary.boundingBox())!
+      const attachEdge = await attach.locator('svg').evaluate(iconRightEdge)
+
+      expect(primaryWithoutMic.x).toBeCloseTo(primaryWithMic.x, 0)
+      expect(primaryWithoutMic.x - attachBox.x - attachBox.width)
+        .toBeCloseTo(primaryWithMic.x - micBox.x - micBox.width, 0)
+      expect(primaryWithoutMic.x - attachEdge).toBeCloseTo(primaryWithMic.x - micEdge, 0)
+    })
+  }
+
   test('keeps selectors on one line with actions and spaces controls evenly', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await mockMobileProvider(page)

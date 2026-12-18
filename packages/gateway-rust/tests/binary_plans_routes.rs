@@ -2,6 +2,8 @@
 #[cfg(target_os = "linux")]
 #[path = "plans/file_gates.rs"]
 mod file_gates;
+#[path = "plans/inert_workspaces.rs"]
+mod inert_workspaces;
 #[cfg(target_os = "linux")]
 #[path = "plans/worker_acp.rs"]
 mod worker_acp;
@@ -10,6 +12,7 @@ mod worker_review;
 #[cfg(target_os = "linux")]
 #[path = "plans/worker_workspace.rs"]
 mod worker_workspace;
+use base64::Engine as _;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -1195,6 +1198,43 @@ async fn meeting_settings_and_live_preview_through_the_binary() {
         checks,
         json!([{"service":"Parakeet","ok":true},{"service":"Nemotron","ok":true}])
     );
+    // With a voice profile enrolled, Parakeet must also advertise speaker recognition.
+    assert_eq!(
+        client
+            .patch(&settings)
+            .bearer_auth(&owner)
+            .json(&json!({"dictationVoiceLabel":"Owner"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .status(),
+        200
+    );
+    let checks: Value = check()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(checks[0], json!({"service":"Parakeet","ok":false}));
+    assert_eq!(checks[1], json!({"service":"Nemotron","ok":true}));
+    assert_eq!(
+        client
+            .patch(&settings)
+            .bearer_auth(&owner)
+            .json(&json!({"dictationVoiceLabel":""}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .status(),
+        200
+    );
     assert_eq!(
         preview(json!({"audio":"!!!!","mimeType":"audio/wav"}))
             .await
@@ -1391,6 +1431,344 @@ async fn meeting_dictation_label_persists_through_the_binary() {
     assert_eq!(cleared["voiceProfileSamples"], 0);
     assert_eq!(cleared["parakeetUrl"], input["parakeetUrl"]);
     assert_eq!(cleared["hasObsidianToken"], true);
+}
+
+#[tokio::test]
+async fn meeting_voice_collection_collects_and_preserves_named_profiles() {
+    use axum::{Json, Router, body::Bytes, http::HeaderMap, routing::post};
+    use base64::Engine as _;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+
+    let model = "a".repeat(64);
+    let vector = |axis: usize| -> Vec<f64> {
+        (0..16)
+            .map(|index| if index == axis { 1.0 } else { 0.0 })
+            .collect()
+    };
+    let pcm = base64::engine::general_purpose::STANDARD.encode(vec![0_u8; 128_000]);
+    let candidate_calls = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture_model = model.clone();
+    let fixture_vector = vector(0);
+    let fixture_pcm = pcm.clone();
+    let fixture_calls = candidate_calls.clone();
+    let mock = Router::new()
+        .route(
+            "/transcribe",
+            post({
+                let model = fixture_model.clone();
+                let vector = fixture_vector.clone();
+                move |headers: HeaderMap, bytes: Bytes| {
+                    let model = model.clone();
+                    let vector = vector.clone();
+                    async move {
+                        assert_eq!(headers["content-type"], "audio/wav");
+                        assert_eq!(
+                            headers
+                                .get("x-jait-speaker-enroll")
+                                .map(|value| value.as_bytes()),
+                            Some(b"1".as_slice())
+                        );
+                        assert!(
+                            bytes.starts_with(b"one")
+                                || bytes.starts_with(b"two")
+                                || bytes.starts_with(b"three")
+                        );
+                        Json(json!({
+                            "segments": [{"start": 0, "text": "dictation"}],
+                            "embedding": {"model": model, "vector": vector},
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/speaker-candidates",
+            post({
+                let calls = fixture_calls.clone();
+                let model = fixture_model.clone();
+                let self_embedding = json!({"model": model, "vector": fixture_vector});
+                let guest_embedding = json!({"model": model, "vector": vector(1)});
+                let pcm = fixture_pcm.clone();
+                move |headers: HeaderMap, bytes: Bytes| {
+                    let calls = calls.clone();
+                    let self_embedding = self_embedding.clone();
+                    let guest_embedding = guest_embedding.clone();
+                    let pcm = pcm.clone();
+                    async move {
+                        assert_eq!(headers["x-jait-speaker-model"], model);
+                        assert_eq!(bytes.as_ref(), &[1, 2, 3]);
+                        calls.fetch_add(1, SeqCst);
+                        let guest = guest_embedding;
+                        let self_ = self_embedding;
+                        Json(json!([
+                            {"embeddings": [self_, self_], "pcm": pcm, "start": 5},
+                            {"embeddings": [guest], "pcm": pcm, "start": 10},
+                            {"embeddings": [guest, self_], "pcm": pcm, "start": 15},
+                            {"embeddings": [guest, guest], "pcm": pcm, "start": 20},
+                            {"embeddings": [guest, guest], "pcm": pcm, "start": 30},
+                        ]))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/chat/completions",
+            post(|| async { Json(json!({"choices": [{"message": {"content": "Summary"}}]})) }),
+        );
+    let fixture = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let (owner, guest) = gateway.register_users(&client).await;
+    let url = |base: &str, path: &str| format!("{base}/api/meeting-recordings/{path}");
+    let settings_url = url(&gateway.base, "settings");
+    let saved: Value = client
+        .put(&settings_url)
+        .bearer_auth(&owner)
+        .json(&json!({
+            "parakeetUrl": endpoint, "nemotronUrl": endpoint, "nemotronModel": "meeting-fixture",
+            "obsidianUrl": "", "obsidianVault": "", "obsidianToken": "fixture-token",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["configured"], true);
+    let setup: Value = client
+        .patch(&settings_url)
+        .bearer_auth(&owner)
+        .json(&json!({"dictationVoiceLabel": "Owner"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(setup["dictationVoiceLabel"], "Owner");
+
+    let collection_url = url(&gateway.base, "speaker-profiles/collection");
+    let collection = |token: &str, enabled: bool| {
+        client
+            .put(&collection_url)
+            .bearer_auth(token)
+            .json(&json!({"enabled": enabled}))
+            .send()
+    };
+    let untrained = collection(&owner, true).await.unwrap();
+    assert_eq!(untrained.status(), 409);
+    assert_eq!(
+        untrained.json::<Value>().await.unwrap(),
+        json!({"error": "Train your own voice profile before enabling meeting voice collection."})
+    );
+    for sample in [b"one".as_slice(), b"two".as_slice(), b"three".as_slice()] {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(sample);
+        let response = client
+            .post(format!("{}/api/voice/transcribe-audio", gateway.base))
+            .bearer_auth(&owner)
+            .json(&json!({"audioBase64": encoded, "chatDictation": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+    }
+    let enabled: Value = collection(&owner, true)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(enabled["learnMeetingVoices"], true);
+    assert_eq!(enabled["configured"], true);
+    assert_eq!(
+        client
+            .get(url(&gateway.base, "speaker-profiles"))
+            .bearer_auth(&guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let voices_url = url(&gateway.base, "speaker-profiles");
+    let record = |id: String| {
+        let jobs = url(&gateway.base, "jobs");
+        let base = gateway.base.clone();
+        let client = client.clone();
+        let owner = owner.clone();
+        async move {
+            let create = client
+                .post(&jobs)
+                .bearer_auth(&owner)
+                .json(&json!({
+                    "id": id, "startedAt": "2026-11-27T08:15:30.000Z",
+                    "totalBytes": 3, "mimeType": "audio/wav",
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(create.status(), 200);
+            let appended = client
+                .put(format!("{jobs}/{id}/audio"))
+                .bearer_auth(&owner)
+                .json(&json!({"offset": 0, "audio": "AQID"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(appended.status(), 200);
+            let submitted = client
+                .post(format!("{jobs}/{id}/submit"))
+                .bearer_auth(&owner)
+                .json(&json!({"complete": true, "transcript": "Meeting", "autoSave": true}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(submitted.status(), 200);
+            for _ in 0..100 {
+                let latest: Value = client
+                    .get(&jobs)
+                    .bearer_auth(&owner)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                if latest["id"] == id && latest["stage"] == "complete" {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("meeting recording did not complete: {base}");
+        }
+    };
+
+    record("80ac90de-7ade-4e4f-8af9-febfc9d6e241".into()).await;
+    let voices: Value = client
+        .get(&voices_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(voices.as_array().unwrap().len(), 1);
+    assert_eq!(voices[0]["name"], Value::Null);
+    assert_eq!(voices[0]["start"], 20);
+    assert_eq!(voices[0]["recordedAt"], "2026-11-27T08:15:30.000Z");
+    let id = voices[0]["id"].as_str().unwrap().to_owned();
+    let sample_url = format!("{voices_url}/{id}/sample");
+    let sample = client
+        .get(&sample_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sample.status(), 200);
+    assert_eq!(sample.headers()["content-type"], "audio/wav");
+    let bytes = sample.bytes().await.unwrap();
+    assert_eq!(bytes.len(), 128_044);
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(
+        client
+            .get(&sample_url)
+            .bearer_auth(&guest)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .patch(format!("{voices_url}/{id}"))
+            .bearer_auth(&owner)
+            .json(&json!({"name": "Maya"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let missing_sample = client
+        .get(&sample_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_sample.status(), 404);
+    assert_eq!(
+        missing_sample.json::<Value>().await.unwrap(),
+        json!({"error": "Voice sample not found."})
+    );
+
+    record("e6e2e0b3-9c15-44d7-b8d6-f0e2e00c065f".into()).await;
+    let voices: Value = client
+        .get(&voices_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        voices,
+        json!([{"id": id, "name": "Maya", "recordedAt": "2026-11-27T08:15:30.000Z", "start": 20}])
+    );
+    assert_eq!(
+        client
+            .delete(format!("{voices_url}/{id}"))
+            .bearer_auth(&owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let voices: Value = client
+        .get(&voices_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(voices, json!([]));
+
+    assert_eq!(collection(&owner, false).await.unwrap().status(), 200);
+    record("a3e7c02a-7e65-4a8a-92e5-2954f2fd4b1e".into()).await;
+    let voices: Value = client
+        .get(&voices_url)
+        .bearer_auth(&owner)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(voices, json!([]));
+    assert_eq!(candidate_calls.load(SeqCst), 2);
+    fixture.abort();
 }
 
 #[tokio::test]
@@ -2001,14 +2379,57 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let (status, refused) = call(M::POST, proposed, &owner, Some(json!({}))).await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["issues"][0]["code"], "task_not_approved");
-    let unsupported = create_plan(json!({"id":"scoped","title":"Write","status":"approved","worker":{"kind":"acp","providerId":"codex"},"resources":{"writes":["out.txt"]}})).await;
+    // A legacy flat check cannot verify an isolated ACP branch. Exercise that
+    // admission guard with a fixture ID that cannot invoke an installed CLI.
+    let unsupported = create_plan(json!({
+        "id":"scoped", "title":"Write", "status":"approved",
+        "worker":{"kind":"acp", "providerId":"missing-track7-fixture"},
+        "resources":{"writes":["out.txt"]},
+        "verification":[{"label":"Ok", "command":"true"}]
+    }))
+    .await;
+    let (status, refused) = call(M::POST, unsupported, &owner, Some(json!({}))).await;
+    assert_eq!(status, 501, "{refused}");
     assert_eq!(
-        call(M::POST, unsupported, &owner, Some(json!({}))).await.0,
-        501
+        refused["error"],
+        "This plan needs a worker, tool or verification gate unavailable in the native queue"
     );
+    for (task, code, message) in [
+        (
+            json!({"id":"ungated","title":"No gate","status":"approved","resources":{}}),
+            "missing_verification",
+            "every task needs at least one verification gate",
+        ),
+        (
+            json!({"id":"malformed-deps","title":"Bad deps","status":"approved","resources":{},
+                "dependsOn":"other",
+                "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]}),
+            "invalid_shape",
+            "dependsOn must be an array of task ids",
+        ),
+        (
+            json!({"id":"unknown-worker","title":"Bad worker","status":"approved","resources":{},
+                "worker":{"kind":"mystery"},
+                "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]}),
+            "invalid_worker",
+            "worker kind must be \"jait\", \"acp\", \"agent\" or \"none\"",
+        ),
+    ] {
+        let plan = create_plan(task).await;
+        let (status, refused) = call(M::POST, plan, &owner, Some(json!({}))).await;
+        assert_eq!(status, 400, "{refused}");
+        assert_eq!(refused["issues"][0]["code"], code, "{refused}");
+        assert!(
+            refused["issues"][0]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(message),
+            "{refused}"
+        );
+    }
 
     let held = create_plan(
-        json!({"id":"held","title":"Hold","status":"approved","resources":{},"maxAttempts":1}),
+        json!({"id":"held","title":"Hold","status":"approved","resources":{},"maxAttempts":1,"verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]}),
     )
     .await;
     assert_eq!(
@@ -2453,6 +2874,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let crash_plan = create_plan(json!({
         "id":"crash", "title":"Crash recovery", "status":"approved",
         "resources":{}, "maxAttempts":2,
+        "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}],
     }))
     .await;
     let (status, run) = call(M::POST, crash_plan, &owner, Some(json!({}))).await;
@@ -2478,6 +2900,70 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(recovered["run"]["tasks"][0]["state"], "interrupted");
     assert_eq!(call(M::GET, crash_run.clone(), &other, None).await.0, 404);
     let resume = format!("{crash_run}/resume");
+    let run_id = recovered["run"]["id"].as_str().unwrap();
+    let repo_id = repository["repo"]["id"].as_str().unwrap();
+    // Use the persisted definition shape written by the TypeScript orchestrator.
+    let legacy_definition = json!({
+        "order":["crash", "dependent"], "originSessionId":null,
+        "tasks":[
+            {"id":"crash", "title":"Crash recovery", "description":"", "dependsOn":[],
+                "claims":{"reads":[], "writes":[], "protects":[]},
+                "worker":{"kind":"jait"}, "tools":[], "priority":0, "maxAttempts":2,
+                "timeoutSeconds":1800,
+                "verification":[{"id":"ok", "label":"Ok", "required":true,
+                    "check":{"kind":"command", "command":"true", "timeoutSeconds":60}}]},
+            {"id":"dependent", "title":"Dependent task", "description":"", "dependsOn":["crash"],
+                "claims":{"reads":[], "writes":[], "protects":[]},
+                "worker":{"kind":"jait"}, "tools":[], "priority":0, "maxAttempts":2,
+                "timeoutSeconds":1800,
+                "verification":[{"id":"ok", "label":"Ok", "required":true,
+                    "check":{"kind":"command", "command":"true", "timeoutSeconds":60}}]},
+        ],
+    });
+    let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    db.execute(
+        "UPDATE orchestration_runs SET definition = ?2, repo_id = NULL WHERE id = ?1",
+        rusqlite::params![run_id, legacy_definition.to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO orchestration_task_runs (run_id, task_id, state, attempt_count, updated_at)
+         VALUES (?1, 'dependent', 'pending', 0, '2026-01-02')",
+        [run_id],
+    )
+    .unwrap();
+    let retry = json!({
+        "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
+    });
+    assert_eq!(
+        call(M::POST, resume.clone(), &other, Some(retry.clone()))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(M::POST, resume.clone(), &owner, Some(retry.clone()))
+            .await
+            .0,
+        501
+    );
+    let unchanged: String = db
+        .query_row(
+            "SELECT definition FROM orchestration_runs WHERE id = ?1",
+            [run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&unchanged).unwrap(),
+        legacy_definition
+    );
+    db.execute(
+        "UPDATE orchestration_runs SET repo_id = ?2 WHERE id = ?1",
+        [run_id, repo_id],
+    )
+    .unwrap();
     assert_eq!(
         call(M::POST, resume.clone(), &owner, Some(json!({})))
             .await
@@ -2486,9 +2972,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     );
     assert!(received.try_recv().is_err());
 
-    let (status, resumed) = call(M::POST, resume, &owner, Some(json!({
-        "decisions":[{"taskId":"crash", "decision":"retry", "note":"Reviewed interrupted worker"}],
-    }))).await;
+    let (status, resumed) = call(M::POST, resume, &owner, Some(retry)).await;
     assert_eq!(status, 200, "{resumed}");
     let retried = tokio::time::timeout(Duration::from_secs(5), received.recv())
         .await
@@ -2516,6 +3000,23 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     assert_eq!(history["attempts"][0]["state"], "interrupted");
     assert_eq!(history["attempts"][1]["id"], retried["attemptId"]);
     assert_eq!(history["attempts"][1]["state"], "passed");
+    let dependent = received
+        .try_recv()
+        .expect("dependent task dispatched after retry");
+    assert_eq!(dependent["taskId"], "dependent");
+    let stored: String = db
+        .query_row(
+            "SELECT definition FROM orchestration_runs WHERE id = ?1",
+            [run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&stored).unwrap();
+    let fields = stored.as_object_mut().unwrap();
+    assert!(fields.remove("rustQueue").is_some());
+    assert!(fields.remove("rustTasks").is_some());
+    assert_eq!(stored, legacy_definition);
+    drop(db);
     assert!(received.try_recv().is_err());
 
     let (status, plan) = call(
@@ -2525,8 +3026,8 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         Some(json!({
             "title":"Halt with ready work",
             "tasks":[
-                {"id":"first", "title":"Hold", "status":"approved"},
-                {"id":"next", "title":"Next", "status":"approved"},
+                {"id":"first", "title":"Hold", "status":"approved", "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+                {"id":"next", "title":"Next", "status":"approved", "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
             ],
         })),
     )
@@ -2602,9 +3103,9 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         Some(json!({
             "title":"Bounded concurrent text work",
             "tasks":[
-                {"id":"first-active", "title":"Hold", "status":"approved"},
-                {"id":"second-active", "title":"Hold", "status":"approved"},
-                {"id":"capacity-wait", "title":"Wait for capacity", "status":"approved"},
+                {"id":"first-active", "title":"Hold", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+                {"id":"second-active", "title":"Hold", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+                {"id":"capacity-wait", "title":"Wait for capacity", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
             ],
         })),
     )
@@ -2674,8 +3175,8 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
         &other,
         "other-workflow",
         json!([
-            {"id":"other-first", "title":"Hold", "status":"approved"},
-            {"id":"other-second", "title":"Hold", "status":"approved"},
+            {"id":"other-first", "title":"Hold", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
+            {"id":"other-second", "title":"Hold", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]},
         ]),
     )
     .await;
@@ -2694,7 +3195,7 @@ async fn approved_text_plan_dispatch_and_cancel_through_the_binary() {
     let global_wait = start_owned_run(
         &third_owner,
         "third-workflow",
-        json!([{"id":"global-wait", "title":"Wait for global capacity", "status":"approved"}]),
+        json!([{"id":"global-wait", "title":"Wait for global capacity", "status":"approved", "resources":{}, "verification":[{"id":"ok","label":"Ok","check":{"kind":"command","command":"true"}}]}]),
     )
     .await;
     assert!(

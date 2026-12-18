@@ -75,6 +75,7 @@ struct State {
     output_chunk_count: usize,
     total_bytes: usize,
     retained_bytes: usize,
+    command_capture: std::sync::Weak<Mutex<handle::CommandCapture>>,
     exit_code: Option<i32>,
     exited: bool,
     command_done_end_offset: usize,
@@ -104,6 +105,7 @@ impl State {
             output_chunk_count: 0,
             total_bytes: 0,
             retained_bytes: 0,
+            command_capture: Default::default(),
             exit_code: None,
             exited: false,
             command_done_end_offset: 0,
@@ -355,6 +357,12 @@ impl RemoteTerminalSurface {
             state.output_chunk_count += 1;
             state.total_bytes = state.total_bytes.saturating_add(data.len());
             state.retained_bytes += data.len();
+            if let Some(capture) = state.command_capture.upgrade() {
+                capture
+                    .lock()
+                    .expect("command capture")
+                    .append(data.as_bytes());
+            }
             state.output.push(data.to_string());
             // Pin the lower toolcard boundary at the OSC 633;D marker: shells
             // bundle that marker into the same PTY read as the next prompt
@@ -705,6 +713,7 @@ mod tests {
                 match op {
                     "start" => self.start_result.lock().unwrap().clone(),
                     "stop" => self.stop_result.lock().unwrap().clone(),
+                    "input" => Ok(serde_json::json!({})),
                     other => Err(format!("unexpected op {other}")),
                 }
             })
@@ -735,6 +744,63 @@ mod tests {
             "node-1",
             RemoteTerminalSurfaceOptions::default(),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn command_completion_survives_replay_eviction() {
+        use crate::routes::terminals::{TerminalHandle, TerminalRun};
+        let plane = Arc::new(FakePlane::default());
+        *plane.start_result.lock().unwrap() = Ok(serde_json::json!({"shell": "pwsh.exe"}));
+        let terminal = surface(plane.clone());
+        terminal.start(start_input()).await.unwrap();
+        terminal.ingest_output(SHELL_INTEGRATION_PROMPT_MARKER);
+        let marker = "__JAIT_EXIT__retention__";
+        let command = || {
+            terminal.run(TerminalRun {
+                command: "Get-Location",
+                marker,
+                timeout_ms: 1000.0,
+            })
+        };
+        let mut run = command();
+        tokio::select! { biased; _ = &mut run => panic!("completed before output"), _ = std::future::ready(()) => {} }
+        {
+            let calls = plane.calls.lock().unwrap();
+            let (node, op, args) = calls.last().unwrap();
+            assert_eq!(node, "node-1");
+            assert_eq!(op, "input");
+            assert_eq!(args["terminalId"], "term-1");
+            assert!(!args["data"].as_str().unwrap().contains(marker));
+        }
+        terminal.ingest_output(&"x".repeat(handle::BUFFER_BYTES + 64));
+        terminal.ingest_output("\nend of output\n__JAIT_EXIT__");
+        terminal.ingest_output("retention__-2");
+        tokio::select! { biased; _ = &mut run => panic!("accepted partial status"), _ = std::future::ready(()) => {} }
+        terminal.ingest_output("\r\n");
+        terminal.ingest_output(&"y".repeat(handle::BUFFER_BYTES + 1));
+        let replay = terminal.output_since(0);
+        assert_eq!(replay.bytes.len(), handle::BUFFER_BYTES);
+        assert!(replay.bytes.iter().all(|b| *b == b'y'));
+        let result = run.await.unwrap();
+        assert_eq!(result.raw_output.len(), handle::BUFFER_BYTES);
+        assert!(
+            result
+                .raw_output
+                .ends_with("end of output\n__JAIT_EXIT__retention__-2\r")
+        );
+        assert_eq!(result.exit_code, Some(-2));
+        assert!(!result.timed_out);
+
+        let mut cancelled = command();
+        tokio::select! { biased; _ = &mut cancelled => panic!("unexpected completion"), _ = std::future::ready(()) => {} }
+        terminal.ingest_output("__JAIT_EXIT__");
+        drop(cancelled);
+        let mut fresh = command();
+        tokio::select! { biased; _ = &mut fresh => panic!("unexpected completion"), _ = std::future::ready(()) => {} }
+        terminal.ingest_output("retention__0\n");
+        let result = fresh.await.unwrap();
+        assert_eq!(result.exit_code, None);
+        assert!(result.timed_out);
     }
 
     #[tokio::test]

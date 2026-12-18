@@ -13,6 +13,7 @@
  */
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { registerAgentTestUser } from './helpers/agent-user'
@@ -47,6 +48,51 @@ test('Rust preview inspection distinguishes hidden and visible targets without r
   await page.locator('#ready').evaluate(element => element.removeAttribute('hidden'))
   expect((await inspect('#ready'))?.target).toMatchObject({ found: true, visible: true })
   expect(JSON.stringify(await inspect('input'))).not.toContain('private-fixture-value')
+})
+
+test('Rust preview reviews the associated submit control and requires fresh consent after label reassociation', async ({ page }) => {
+  const url = 'https://label-fixture.invalid/form'
+  await page.route(url, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    <form action="/save" method="post">
+      <label id="submit-label" for="first">Save changes</label>
+      <button id="first" type="submit">Save</button>
+      <button id="second" type="submit">Save</button>
+      <input name="title" value="Draft">
+      <input name="token" type="hidden" value="private-fixture-token">
+      <fieldset disabled><input name="omitted" value="Disabled"></fieldset>
+      <input value="Unnamed">
+    </form><output id="result">idle</output>` }))
+  await page.goto(url)
+  await page.evaluate(() => document.querySelector('form')!.addEventListener('submit', event => {
+    event.preventDefault()
+    document.querySelector('output')!.textContent = event.submitter?.id ?? 'unknown'
+  }))
+  await page.addScriptTag({ path: resolve(__dirname, '../../packages/gateway-rust/src/runtime/preview_inspect.js') })
+  type Review = Record<string, unknown>
+  type Operation = { kind: 'reviewClick' | 'click', ticket: string, review?: Review }
+  const inspect = (operation: Operation) => page.evaluate(operation => {
+    const { inspectPreview } = window as unknown as { inspectPreview: (
+      url: string, selector: string, operation: Operation,
+    ) => { page?: { clickReview: Review }, clickApplied?: boolean } | null }
+    return inspectPreview(location.href, '#submit-label', operation)
+  }, operation)
+
+  const requireGateway = createRequire(resolve(__dirname, '../../packages/gateway/package.json'))
+  const { readBrowserClickReview } = requireGateway('./src/surfaces/browser-cursor.cjs')
+  const reference = await readBrowserClickReview(page, '#first')
+  const review = (await inspect({ kind: 'reviewClick', ticket: 'original' }))?.page?.clickReview
+  expect(review).toMatchObject({ kind: 'submit', method: 'POST', destination: new URL('/save', url).href,
+    fields: [{ name: 'title', value: 'Draft' }, { name: 'token', value: '[protected]' }] })
+  expect(review?.fields).toEqual(reference.fields)
+  expect(JSON.stringify(review)).not.toContain('private-fixture-token')
+
+  await page.locator('#submit-label').evaluate(label => label.setAttribute('for', 'second'))
+  expect(await inspect({ kind: 'click', ticket: 'original', review })).toBeNull()
+  await expect(page.locator('#result')).toHaveText('idle')
+  const updated = (await inspect({ kind: 'reviewClick', ticket: 'updated' }))?.page?.clickReview
+  expect(updated).toEqual(review)
+  expect(await inspect({ kind: 'click', ticket: 'updated', review: updated })).toEqual({ clickApplied: true })
+  await expect(page.locator('#result')).toHaveText('second')
 })
 
 test('Rust gateway browser smoke: login, projects, chat, threads, settings, terminal, files', async ({ page, request }) => {

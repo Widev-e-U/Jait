@@ -180,13 +180,48 @@ async fn list_update_nodes(State(state): State<UpdateRoutes>, request: Request) 
     }
 }
 
-fn valid_release_version(version: &str) -> bool {
+pub(crate) fn valid_release_version(version: &str) -> bool {
     let mut parts = version.split('.');
     (0..3).all(|_| {
         parts
             .next()
             .is_some_and(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     }) && parts.next().is_none()
+}
+
+fn release_version_parts(version: &str) -> Option<[u64; 3]> {
+    if !valid_release_version(version) {
+        return None;
+    }
+    let mut parts = version.split('.');
+    Some([
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ])
+}
+
+pub(crate) fn validate_remote_update_version(
+    current: &str,
+    requested: &str,
+    latest: &str,
+) -> Result<(), &'static str> {
+    if !valid_release_version(requested) {
+        return Err("Invalid version");
+    }
+    let (Some(current_parts), Some(requested_parts)) =
+        (release_version_parts(current), release_version_parts(requested))
+    else {
+        return Err("Requested version is not the latest newer release");
+    };
+    if latest.trim() != requested || requested_parts <= current_parts {
+        return Err("Requested version is not the latest newer release");
+    }
+    Ok(())
+}
+
+pub(crate) async fn latest_release_version() -> Result<String, String> {
+    npm_latest().await.map_err(|error| error.detail)
 }
 
 #[derive(Deserialize)]
@@ -434,7 +469,7 @@ impl UpdateBackend for NativeUpdateBackend {
             std::fs::create_dir_all(&stage_root).map_err(update_error)?;
             let stage = stage_root.join(format!("stage-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir(&stage).map_err(update_error)?;
-            let _cleanup = StageCleanup(stage.clone());
+            let mut cleanup = Some(StageCleanup(stage.clone()));
 
             let args = npm_install_args(&stage, &version).map_err(update_error)?;
             let npm_bin = std::env::var("JAIT_UPDATE_NPM_BIN")
@@ -497,59 +532,154 @@ impl UpdateBackend for NativeUpdateBackend {
             };
             let new_version = inspect_staged_package(&candidate).map_err(update_error)?;
 
-            let systemctl_bin = std::env::var("JAIT_UPDATE_SYSTEMCTL_BIN")
+            // Detached activation (TS `launchSystemdUpdate`): write the plan
+            // and launch a transient systemd unit running this executable as
+            // the activation controller. The stage and lock transfer to that
+            // unit; they are discarded only when launching fails. Passing the
+            // stage through `systemctl restart`'s environment cannot work:
+            // systemd does not propagate it into the service.
+            let live = match std::env::var("JAIT_GATEWAY_LIVE_DIR") {
+                Ok(value) if !value.trim().is_empty() => {
+                    std::path::PathBuf::from(value.trim())
+                }
+                _ => crate::update::safe_update::default_live_directory(
+                    &std::env::current_exe().map_err(update_error)?,
+                ),
+            };
+            let manifest: Value = serde_json::from_slice(
+                &std::fs::read(live.join("package.json")).map_err(update_error)?,
+            )
+            .map_err(update_error)?;
+            if manifest.get("name").and_then(Value::as_str) != Some("@jait/gateway") {
+                return Err(update_error(format!(
+                    "live gateway package at {} is not @jait/gateway; refusing to stage an update over it",
+                    live.display()
+                )));
+            }
+            let previous_version =
+                crate::update::safe_update::live_version(&live).map_err(update_error)?;
+            let plan = crate::update::safe_update::staged_plan(
+                &live,
+                &stage,
+                new_version.clone(),
+                previous_version,
+            );
+            if std::fs::create_dir(&plan.lock).is_err() {
+                let _ = crate::update::safe_update::discard_staged_update(&plan);
+                return Err(update_error(crate::update::safe_update::pending_update_message(
+                    &plan.lock,
+                )));
+            }
+            let now_millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+                .unwrap_or(0);
+            let discard = |plan: &crate::update::safe_update::UpdatePlan| {
+                let _ = crate::update::safe_update::discard_staged_update(plan);
+            };
+            if let Err(error) = std::fs::write(
+                plan.lock.join("owner.json"),
+                crate::update::safe_update::owner_record(
+                    std::process::id(),
+                    &crate::update::safe_update::iso_timestamp(now_millis),
+                ),
+            )
+            .and_then(|()| {
+                std::fs::write(
+                    stage.join("plan.json"),
+                    serde_json::to_string(&plan).map_err(std::io::Error::other)?,
+                )
+            }) {
+                discard(&plan);
+                return Err(update_error(error));
+            }
+            let port: u16 = std::env::var("PORT")
+                .ok()
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(8000);
+            let runner = std::env::var("JAIT_UPDATE_SYSTEMD_RUN_BIN")
                 .ok()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "systemctl".to_owned());
-            let mut restart = tokio::process::Command::new(&systemctl_bin);
-            restart
-                .args(["restart", "--no-block", &unit])
-                .env("JAIT_STAGED_UPDATE_PATH", &candidate)
-                .env("JAIT_STAGED_UPDATE_VERSION", &new_version)
+                .unwrap_or_else(|| "systemd-run".to_owned());
+            let executable = std::env::current_exe().map_err(update_error)?;
+            let launch_args = crate::update::safe_update::systemd_run_args(
+                &format!("jait-update-{now_millis}"),
+                &executable,
+                &stage.join("plan.json"),
+                &unit,
+                port,
+            );
+            let mut launch = tokio::process::Command::new(&runner);
+            launch
+                .args(&launch_args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
-            let mut restart_child = restart.spawn().map_err(update_error)?;
-            let mut restart_err = restart_child
-                .stderr
-                .take()
-                .ok_or_else(|| update_error("missing stderr"))?
-                .take(65537);
-            let restart_result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-                let (err, status) = tokio::join!(
-                    async {
-                        let mut buf = Vec::new();
-                        restart_err.read_to_end(&mut buf).await.map(|_| buf)
-                    },
-                    restart_child.wait()
-                );
-                let (err, status) = (err.map_err(update_error)?, status.map_err(update_error)?);
-                if !status.success() {
-                    let detail = String::from_utf8_lossy(&err).trim().to_owned();
-                    return Err(UpdateError {
+            let launched = launch.spawn();
+            let launch_result = match launched {
+                Ok(child) => {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        child.wait_with_output(),
+                    )
+                    .await
+                }
+                Err(error) => {
+                    discard(&plan);
+                    return Err(update_error(error));
+                }
+            };
+            match launch_result {
+                Ok(Ok(output)) if output.status.success() => {
+                    if let Some(guard) = cleanup.take() {
+                        std::mem::forget(guard);
+                    }
+                    Ok(new_version)
+                }
+                Ok(Ok(output)) => {
+                    discard(&plan);
+                    let detail =
+                        String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                    Err(UpdateError {
                         detail: if detail.is_empty() {
-                            format!("systemctl restart exited with status {status}")
+                            format!("systemd-run exited with status {}", output.status)
                         } else {
                             detail
                         },
-                        code: status.code().map(|c| c.to_string()),
-                    });
+                        code: output.status.code().map(|c| c.to_string()),
+                    })
                 }
-                Ok(())
-            })
-            .await;
-            match restart_result {
-                Ok(Ok(())) => Ok(new_version),
-                Ok(Err(error)) => Err(error),
+                Ok(Err(error)) => {
+                    discard(&plan);
+                    Err(update_error(error))
+                }
                 Err(_) => {
-                    let _ = restart_child.kill().await;
-                    Err(update_error("Update activation handoff timed out"))
+                    discard(&plan);
+                    Err(update_error("Update activation launch timed out"))
                 }
             }
         })
     }
+}
+
+/// Stage, validate and activate a requested version for a paired node. This is
+/// the same production pipeline used by the gateway web updater and is only
+/// reachable after the node-side remote-update capability checks succeed.
+pub async fn apply_node_update_version(
+    version: &str,
+    state_dir: &std::path::Path,
+) -> Result<String, String> {
+    if !valid_release_version(version) {
+        return Err("Invalid version".into());
+    }
+    let backend =
+        NativeUpdateBackend::new(state_dir.to_path_buf()).map_err(|error| error.detail)?;
+    backend
+        .apply(version.to_owned())
+        .await
+        .map_err(|error| error.detail)
 }
 
 /// Read-only implementation. Activation is deliberately unavailable until a host
@@ -910,6 +1040,53 @@ mod native_update_backend_focused_tests {
         let payload = mobile_update_payload("1.3.0", &tag_with_spaces);
         assert_eq!(payload["latestVersion"], " v1.4.0 ");
         assert_eq!(payload["hasUpdate"], false);
+    }
+
+    #[test]
+    fn remote_update_requires_the_latest_strictly_newer_release() {
+        for valid in ["1.2.3", "0.0.0", "10.20.30", "01.2.3"] {
+            assert!(valid_release_version(valid), "{valid}");
+        }
+        for invalid in ["", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3-beta", "1.2.3 ", "1.2.x"] {
+            assert!(!valid_release_version(invalid), "{invalid}");
+            assert_eq!(
+                validate_remote_update_version("1.2.3", invalid, "1.2.4"),
+                Err("Invalid version"),
+                "{invalid}"
+            );
+        }
+
+        assert_eq!(
+            validate_remote_update_version("1.2.3", "1.2.4", "1.2.4"),
+            Ok(())
+        );
+        assert_eq!(
+            validate_remote_update_version("1.2.3", "1.3.0", "1.3.0"),
+            Ok(())
+        );
+        assert_eq!(
+            validate_remote_update_version("1.2.3", "2.0.0", "2.0.0"),
+            Ok(())
+        );
+        assert_eq!(
+            validate_remote_update_version("1.2.3", "1.2.4", " 1.2.4\n"),
+            Ok(())
+        );
+        for (current, requested, latest) in [
+            ("1.2.3", "1.2.3", "1.2.3"),
+            ("1.2.3", "1.2.2", "1.2.2"),
+            ("2.0.0", "1.9.9", "1.9.9"),
+            ("1.2.3", "1.2.4", "1.2.5"),
+            ("1.2.3", "1.2.4", "v1.2.4"),
+            ("1.2.3", "1.2.4", ""),
+            ("invalid", "1.2.4", "1.2.4"),
+        ] {
+            assert_eq!(
+                validate_remote_update_version(current, requested, latest),
+                Err("Requested version is not the latest newer release"),
+                "{current} -> {requested} (latest {latest})"
+            );
+        }
     }
 
     #[tokio::test]

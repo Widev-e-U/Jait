@@ -74,6 +74,7 @@ pub struct LocalPreviewDockerHost {
     pending: watch::Sender<usize>,
 }
 
+mod focus;
 mod profiles;
 pub(crate) use profiles::DockerProfileLauncher;
 
@@ -473,24 +474,32 @@ struct ConsoleCaptureGuard {
 
 impl Default for ConsoleCaptureGuard {
     fn default() -> Self {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+}
+
+impl ConsoleCaptureGuard {
+    fn from_lookup<F: Fn(&str) -> Option<String>>(lookup: F) -> Self {
         let setting = |name, fallback| {
-            std::env::var(name)
-                .ok()
-                .and_then(|value| value.trim().parse::<u64>().ok())
-                .filter(|value| *value > 0)
-                .unwrap_or(fallback)
+            // TS `parsePositiveIntegerEnv`: `Number.parseInt` prefix
+            // semantics ("45abc" -> 45) with JS-whitespace skipping.
+            super::playwright_node_bridge::parse_positive_integer_env(
+                lookup(name).as_deref(),
+                fallback,
+            )
         };
         Self {
             arrivals: VecDeque::new(),
             paused_until: None,
             window: Duration::from_millis(setting("BROWSER_CONSOLE_FLOOD_WINDOW_MS", 2000)),
-            threshold: setting("BROWSER_CONSOLE_FLOOD_THRESHOLD", 60).min(4096) as usize,
+            // No TS-side cap on the env threshold (parsePositiveInteger
+            // result is used as-is); clamp only to `usize` range.
+            threshold: usize::try_from(setting("BROWSER_CONSOLE_FLOOD_THRESHOLD", 60))
+                .unwrap_or(usize::MAX),
             cooldown: Duration::from_millis(setting("BROWSER_CONSOLE_FLOOD_COOLDOWN_MS", 30_000)),
         }
     }
-}
 
-impl ConsoleCaptureGuard {
     fn record(&mut self, now: Instant) -> (bool, Option<Value>) {
         if let Some(until) = self.paused_until {
             if now < until {
@@ -503,11 +512,14 @@ impl ConsoleCaptureGuard {
                 "text": "Console capture resumed after flood pause."})),
             );
         }
-        while self
-            .arrivals
-            .front()
-            .is_some_and(|then| now.duration_since(*then) > self.window)
-        {
+        // `checked_duration_since`: an arrival timestamped after `now`
+        // (clock skew between callers) must be kept, as TS's
+        // `at - recent[0] > windowMs` keeps negative diffs — the plain
+        // `duration_since` would panic on it.
+        while self.arrivals.front().is_some_and(|then| {
+            now.checked_duration_since(*then)
+                .is_some_and(|age| age > self.window)
+        }) {
             self.arrivals.pop_front();
         }
         self.arrivals.push_back(now);
@@ -515,7 +527,15 @@ impl ConsoleCaptureGuard {
             return (true, None);
         }
         self.arrivals.clear();
-        self.paused_until = now.checked_add(self.cooldown);
+        // Saturate instead of checked_add: TS float timestamps never
+        // overflow (an absurd env cooldown pauses effectively forever),
+        // while None here would silently end the pause on the next event.
+        // `tokio::time::Instant` has no `saturating_add`, so fall back to
+        // a one-year pause that cannot itself overflow.
+        self.paused_until = Some(
+            now.checked_add(self.cooldown)
+                .unwrap_or_else(|| now + Duration::from_secs(31_536_000)),
+        );
         let window = self.window.as_secs_f64().round();
         let cooldown = self.cooldown.as_secs_f64().round();
         let text = format!(
@@ -527,6 +547,26 @@ impl ConsoleCaptureGuard {
             Some(json!({"type": "console", "level": "warn", "text": text})),
         )
     }
+}
+
+/// Format one CDP RemoteObject console argument the way JS
+/// `String(value)` would for primitives (numbers via JS
+/// number-to-string, e.g. `1e+21`, not serde's `1e21`); objects/arrays
+/// keep compact JSON pending live Playwright `msg.text()` comparison.
+fn format_console_arg(arg: &Value) -> String {
+    if let Some(value) = arg.get("value") {
+        return match value {
+            Value::String(text) => text.clone(),
+            Value::Number(_) => crate::services::calendar::js_text(value),
+            _ => value.to_string(),
+        };
+    }
+    arg["unserializableValue"]
+        .as_str()
+        .or_else(|| arg["description"].as_str())
+        .or_else(|| arg["type"].as_str())
+        .unwrap_or("undefined")
+        .to_string()
 }
 
 impl PreviewEventCapture {
@@ -554,7 +594,10 @@ impl PreviewEventCapture {
             self.observe_runtime(method, params).await;
             return;
         }
-        let Some(id) = params["requestId"].as_str().filter(|id| id.len() <= 128) else {
+        let Some(id) = params["requestId"]
+            .as_str()
+            .filter(|id| id.encode_utf16().count() <= 128)
+        else {
             return;
         };
         let index = self.requests.iter().position(|(key, _)| key == id);
@@ -706,30 +749,22 @@ impl PreviewEventCapture {
                 if index > 0 {
                     text.push(' ');
                 }
-                let value = arg.get("value");
-                let json_value;
-                let part = if let Some(value) = value {
-                    json_value = value.to_string();
-                    value.as_str().unwrap_or(&json_value)
-                } else {
-                    arg["unserializableValue"]
-                        .as_str()
-                        .or_else(|| arg["description"].as_str())
-                        .or_else(|| arg["type"].as_str())
-                        .unwrap_or("undefined")
-                };
+                let part = format_console_arg(arg);
+                // Budget in characters, matching the `chars().take` above
+                // and the pageerror cap; mixing in byte length would cut
+                // non-ASCII console text short of the intended bound.
                 text.extend(
                     part.chars()
-                        .take(MAX_RUNTIME_EVENT_TEXT.saturating_sub(text.len())),
+                        .take(MAX_RUNTIME_EVENT_TEXT.saturating_sub(text.chars().count())),
                 );
-                if text.len() >= MAX_RUNTIME_EVENT_TEXT {
+                if text.chars().count() >= MAX_RUNTIME_EVENT_TEXT {
                     break;
                 }
             }
         }
         let level = details["type"]
             .as_str()
-            .filter(|value| value.len() <= 32)
+            .filter(|value| value.encode_utf16().count() <= 32)
             .unwrap_or("log");
         self.push(json!({"type": "console", "level": level, "text": text}));
     }
@@ -741,13 +776,15 @@ impl PreviewEventCapture {
     }
 
     fn request(&self, value: &Value) -> Option<PreviewRequest> {
-        let url = value["url"].as_str().filter(|url| url.len() <= 2048)?;
+        let url = value["url"]
+            .as_str()
+            .filter(|url| url.encode_utf16().count() <= 2048)?;
         if !self.admits_url(url) {
             return None;
         }
         let method = value["method"]
             .as_str()
-            .filter(|method| !method.is_empty() && method.len() <= 32)?;
+            .filter(|method| !method.is_empty() && method.encode_utf16().count() <= 32)?;
         Some(PreviewRequest {
             method: method.to_owned(),
             url: url.to_owned(),
@@ -799,6 +836,28 @@ fn browser_command<C: cdp::Command>(session: Option<&str>, command: C) -> Value 
         request["sessionId"] = json!(session);
     }
     request
+}
+
+fn full_page_clip(metrics: &Value) -> Option<page::Viewport> {
+    // Prefer the CSS content size, but fall back to the device-pixel
+    // content size when the CSS size is absent or unusable (zero or
+    // non-numeric dimensions) instead of silently degrading to a
+    // viewport capture.
+    let (width, height) = ["cssContentSize", "contentSize"]
+        .into_iter()
+        .find_map(|key| {
+            let size = metrics.get(key)?;
+            let width = size["width"].as_f64().filter(|w| *w > 0.0)?;
+            let height = size["height"].as_f64().filter(|h| *h > 0.0)?;
+            Some((width, height))
+        })?;
+    Some(page::Viewport {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+        scale: 1.0,
+    })
 }
 
 impl PreviewCdpPipe {
@@ -866,8 +925,20 @@ impl PreviewCdpPipe {
         ))
         .await?;
         if self.io.as_ref().is_some_and(|io| io.capture.is_some()) {
-            self.request(browser_command(Some(session), cdp::network::Enable {}))
-                .await?;
+            // TS bridge enables Network with explicit buffer sizes so large
+            // request/response bodies stay available to the recorder
+            // (playwright-node-bridge.cjs:391-394); protocol defaults evict
+            // far sooner. Sent raw because the generated Enable struct's
+            // field surface is not relied on here.
+            self.request(json!({
+                "method": "Network.enable",
+                "params": {
+                    "maxTotalBufferSize": 104_857_600,
+                    "maxResourceBufferSize": 20_971_520,
+                },
+                "sessionId": session,
+            }))
+            .await?;
             // Runtime.enable can replay previous console messages. Accept the active
             // context descriptions during setup and start recording at the reply.
             self.request(browser_command(Some(session), runtime::Enable {}))
@@ -996,13 +1067,22 @@ impl PreviewCdpPipe {
 
     async fn screenshot(&mut self, origin: &url::Origin) -> Result<Option<String>, HostError> {
         let session = self.attach_page().await?;
-        self.capture_page(origin, &session).await
+        self.capture_page(origin, &session, false).await
+    }
+
+    async fn screenshot_full_page(
+        &mut self,
+        origin: &url::Origin,
+    ) -> Result<Option<String>, HostError> {
+        let session = self.attach_page().await?;
+        self.capture_page(origin, &session, true).await
     }
 
     async fn capture_page(
         &mut self,
         origin: &url::Origin,
         session: &str,
+        full_page: bool,
     ) -> Result<Option<String>, HostError> {
         let before = self.main_frame(session).await?;
         if !before["url"]
@@ -1014,6 +1094,21 @@ impl PreviewCdpPipe {
         {
             return Ok(None);
         }
+        // TS parity: user-facing screenshots are full-page by default
+        // (`fullPage: !viewportOnly`); display captures stay viewport-only.
+        let clip = if full_page {
+            let metrics = self
+                .request(json!({
+                    "method": "Page.getLayoutMetrics",
+                    "params": {},
+                    "sessionId": session,
+                }))
+                .await?;
+            full_page_clip(&metrics)
+        } else {
+            None
+        };
+        let capture_beyond = clip.is_some();
         let mut navigated = false;
         let mut captured = self
             .request_bounded(
@@ -1022,6 +1117,8 @@ impl PreviewCdpPipe {
                     page::CaptureScreenshot {
                         format: Some("png"),
                         from_surface: Some(true),
+                        capture_beyond_viewport: capture_beyond.then_some(true),
+                        clip,
                         ..Default::default()
                     },
                 ),
@@ -1099,34 +1196,9 @@ impl PreviewCdpPipe {
         authority: &dyn PreviewBrowserAuthority,
         session: &str,
     ) -> Result<Option<Value>, HostError> {
-        let before = self.main_frame(session).await?;
-        let (Some(url), Some(frame), Some(_)) = (
-            before["url"].as_str(),
-            before["id"].as_str(),
-            before["loaderId"].as_str(),
-        ) else {
-            return Ok(None);
-        };
-        let mut expected_url = url.to_owned();
-        expected_url.push_str(before["urlFragment"].as_str().unwrap_or_default());
-        if expected_url.len() > 4096
-            || !url::Url::parse(&expected_url).is_ok_and(|url| {
-                url.origin() == *origin && url.username().is_empty() && url.password().is_none()
-            })
-        {
-            return Ok(None);
-        }
-        let world = self
-            .request(browser_command(
-                Some(session),
-                page::CreateIsolatedWorld {
-                    frame_id: frame,
-                    world_name: Some("jait-preview-inspection"),
-                    grant_univeral_access: None,
-                },
-            ))
-            .await?;
-        let Some(context) = world["executionContextId"].as_i64().filter(|id| *id > 0) else {
+        let Some((before, expected_url, context)) =
+            self.inspection_context(origin, session).await?
+        else {
             return Ok(None);
         };
         authority.authorize_capture().await?;
@@ -1179,6 +1251,44 @@ impl PreviewCdpPipe {
             return Ok(None);
         }
         Ok(Some(inspection))
+    }
+
+    async fn inspection_context(
+        &mut self,
+        origin: &url::Origin,
+        session: &str,
+    ) -> Result<Option<(Value, String, i64)>, HostError> {
+        let before = self.main_frame(session).await?;
+        let (Some(url), Some(frame), Some(_)) = (
+            before["url"].as_str(),
+            before["id"].as_str(),
+            before["loaderId"].as_str(),
+        ) else {
+            return Ok(None);
+        };
+        let mut expected_url = url.to_owned();
+        expected_url.push_str(before["urlFragment"].as_str().unwrap_or_default());
+        if expected_url.encode_utf16().count() > 4096
+            || !url::Url::parse(&expected_url).is_ok_and(|url| {
+                url.origin() == *origin && url.username().is_empty() && url.password().is_none()
+            })
+        {
+            return Ok(None);
+        }
+        let world = self
+            .request(browser_command(
+                Some(session),
+                page::CreateIsolatedWorld {
+                    frame_id: frame,
+                    world_name: Some("jait-preview-inspection"),
+                    grant_univeral_access: None,
+                },
+            ))
+            .await?;
+        let Some(context) = world["executionContextId"].as_i64().filter(|id| *id > 0) else {
+            return Ok(None);
+        };
+        Ok(Some((before, expected_url, context)))
     }
 
     async fn main_frame(&mut self, session: &str) -> Result<Value, HostError> {
@@ -1877,6 +1987,13 @@ impl PreviewPipeControl for PreviewCdpPipe {
         Box::pin(PreviewCdpPipe::screenshot(self, origin))
     }
 
+    fn screenshot_full_page<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+    ) -> BoxFuture<'a, Result<Option<String>, HostError>> {
+        Box::pin(PreviewCdpPipe::screenshot_full_page(self, origin))
+    }
+
     fn inspect<'a>(
         &'a mut self,
         origin: &'a url::Origin,
@@ -1891,6 +2008,14 @@ impl PreviewPipeControl for PreviewCdpPipe {
             interaction,
             authority,
         ))
+    }
+
+    fn editable_focus<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+        authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<bool, HostError>> {
+        Box::pin(self.read_editable_focus(origin, authority))
     }
 
     fn configure_event_capture(
@@ -1999,6 +2124,111 @@ impl PreviewDockerHost for LocalPreviewDockerHost {
 mod tests {
     use super::*;
     use std::{os::unix::fs::PermissionsExt, task::Poll};
+
+    #[test]
+    fn full_page_clip_uses_css_content_size() {
+        // Playwright full-page capture sizes the clip from the CSS content
+        // size; fall back to the device-pixel content size when absent.
+        let metrics = json!({
+            "cssContentSize": {"width": 800.0, "height": 5000.0},
+            "contentSize": {"width": 800.0, "height": 600.0},
+        });
+        let clip = full_page_clip(&metrics).expect("clip");
+        assert_eq!(
+            (clip.x, clip.y, clip.width, clip.height, clip.scale),
+            (0.0, 0.0, 800.0, 5000.0, 1.0)
+        );
+        let fallback = json!({"contentSize": {"width": 1024.0, "height": 768.0}});
+        assert_eq!(full_page_clip(&fallback).map(|c| c.height), Some(768.0));
+        assert!(full_page_clip(&json!({})).is_none());
+        let zero = json!({"cssContentSize": {"width": 0.0, "height": 10.0}});
+        assert!(full_page_clip(&zero).is_none());
+        // Present-but-unusable CSS size falls back to contentSize
+        // instead of degrading to a viewport capture.
+        let unusable_css = json!({
+            "cssContentSize": {"width": 0.0, "height": 10.0},
+            "contentSize": {"width": 1024.0, "height": 768.0},
+        });
+        assert_eq!(
+            full_page_clip(&unusable_css).map(|c| c.height),
+            Some(768.0)
+        );
+    }
+
+    #[test]
+    fn console_flood_guard_env_uses_parse_positive_integer_semantics() {
+        // TS `parsePositiveIntegerEnv`: BOM-skipping parseInt prefix wins
+        // ("45abc" -> 45, "4.9" -> 4); a NEL prefix is not JS whitespace.
+        let guard = ConsoleCaptureGuard::from_lookup(|name| match name {
+            "BROWSER_CONSOLE_FLOOD_WINDOW_MS" => Some("\u{feff}45abc".to_string()),
+            "BROWSER_CONSOLE_FLOOD_THRESHOLD" => Some("4.9".to_string()),
+            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => Some("\u{85}9000".to_string()),
+            _ => None,
+        });
+        assert_eq!(guard.window, Duration::from_millis(45));
+        assert_eq!(guard.threshold, 4);
+        assert_eq!(guard.cooldown, Duration::from_millis(30_000));
+        // TS applies no cap to the env threshold; an operator-raised
+        // threshold above the old Rust 4096 clamp is honoured as-is.
+        let raised = ConsoleCaptureGuard::from_lookup(|name| match name {
+            "BROWSER_CONSOLE_FLOOD_THRESHOLD" => Some("100000".to_string()),
+            _ => None,
+        });
+        assert_eq!(raised.threshold, 100_000);
+    }
+
+    #[test]
+    fn console_flood_guard_huge_cooldown_saturates_instead_of_ending_pause() {
+        // An env cooldown beyond u64 range saturates the parser; the
+        // pause must then hold (TS float arithmetic never overflows)
+        // rather than silently expiring on the next console event.
+        let mut guard = ConsoleCaptureGuard::from_lookup(|name| match name {
+            "BROWSER_CONSOLE_FLOOD_THRESHOLD" => Some("1".to_string()),
+            "BROWSER_CONSOLE_FLOOD_COOLDOWN_MS" => {
+                Some("99999999999999999999999".to_string())
+            }
+            _ => None,
+        });
+        let now = Instant::now();
+        let (emit, notice) = guard.record(now);
+        assert!(!emit);
+        assert!(notice.is_some());
+        let (emit, notice) = guard.record(now + Duration::from_secs(1));
+        assert!(!emit);
+        assert!(notice.is_none());
+    }
+
+    #[test]
+    fn console_flood_guard_keeps_future_arrivals_without_panicking() {
+        // TS keeps arrivals with negative age (`at - recent[0]` is not
+        // > windowMs); `Instant::duration_since` would panic on them.
+        let mut guard = ConsoleCaptureGuard::from_lookup(|_| None);
+        let now = Instant::now();
+        guard.arrivals.push_back(now + Duration::from_secs(60));
+        let (emit, notice) = guard.record(now);
+        assert!(emit);
+        assert!(notice.is_none());
+        assert_eq!(guard.arrivals.len(), 2);
+    }
+
+    #[test]
+    fn console_arg_formatting_uses_js_number_string() {
+        assert_eq!(format_console_arg(&json!({"value": "hi"})), "hi");
+        assert_eq!(format_console_arg(&json!({"value": 42})), "42");
+        // JS String(1e21) === "1e+21"; serde Number display gives "1e21".
+        assert_eq!(format_console_arg(&json!({"value": 1e21})), "1e+21");
+        assert_eq!(format_console_arg(&json!({"value": true})), "true");
+        assert_eq!(format_console_arg(&json!({"value": null})), "null");
+        assert_eq!(
+            format_console_arg(&json!({"value": {"a": 1}})),
+            "{\"a\":1}"
+        );
+        assert_eq!(
+            format_console_arg(&json!({"type": "number", "unserializableValue": "NaN"})),
+            "NaN"
+        );
+        assert_eq!(format_console_arg(&json!({"type": "undefined"})), "undefined");
+    }
 
     const SOCKET: &str = "/run/jait preview/docker.sock";
     const ENDPOINT: &str = "unix:///run/jait preview/docker.sock";

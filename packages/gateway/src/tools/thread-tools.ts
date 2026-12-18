@@ -1,4 +1,4 @@
-import { routeAuto } from "../services/auto-provider.js";
+import { routeAuto, type AutoUsageSources } from "../services/auto-provider.js";
 import { agentHaltedBody } from "../services/agent-control.js";
 import { sleep } from "../lib/small-utils.js";
 import { existsSync } from "node:fs";
@@ -163,7 +163,7 @@ export interface ThreadControlGit {
   createWorktree?(cwd: string, baseBranch: string, newBranch: string, customPath?: string, options?: { fastPath?: boolean }): Promise<{ path: string; branch: string }>;
 }
 
-export interface ThreadControlToolDeps {
+export interface ThreadControlToolDeps extends AutoUsageSources {
   threadService: ThreadService;
   providerRegistry: ProviderRegistry;
   userService?: UserService;
@@ -322,6 +322,7 @@ export function createThreadControlTool(deps: ThreadControlToolDeps): ToolDefini
     if (recordedSessionSelection(context).providerId !== "auto") return;
     const settings = deps.userService?.getSettings(context.userId);
     return routeAuto({ config: deps.config, registry: deps.providerRegistry, userId: context.userId,
+      providerUsageService: deps.providerUsageService, providerAccountService: deps.providerAccountService,
       task, apiKeys: settings?.apiKeys ?? context.apiKeys ?? {}, signal: context.signal,
       threadBackend: settings?.jaitBackend ?? "openai",
       nativeOnly: Boolean(context.executionNodeId && context.executionNodeId !== "gateway") });

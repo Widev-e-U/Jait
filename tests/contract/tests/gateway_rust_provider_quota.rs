@@ -48,6 +48,7 @@ impl OllamaAuthTransport for Http {
             Ok(OllamaAuthResponse {
                 status: response["status"].as_u64().unwrap_or(200) as u16,
                 body,
+                retry_after: None,
             })
         })
     }

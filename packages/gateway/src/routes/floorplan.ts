@@ -143,7 +143,7 @@ export function registerFloorplanRoutes(
     // An iframe cannot send an Authorization header, so the viewer page
     // accepts the session token as a query parameter and forwards it to the
     // page's own /api calls.
-    const query = request.query as { projectRoot?: string; token?: string };
+    const query = request.query as { projectRoot?: string; token?: string; theme?: string };
     const queryToken = typeof query.token === "string" ? query.token : "";
     if (queryToken && !request.headers.authorization) {
       request.headers.authorization = `Bearer ${queryToken}`;
@@ -158,6 +158,7 @@ export function registerFloorplanRoutes(
     const html = await floorplan.pageHtml(projectRoot, {
       apiBase: apiPrefix,
       token: (request.headers.authorization ?? "").replace(/^Bearer\s+/i, ""),
+      theme: query.theme === "light" || query.theme === "dark" ? query.theme : undefined,
     });
 
     if (!html) {

@@ -1,0 +1,152 @@
+/*
+ * Jait embed theme for the floorplan viewer.
+ *
+ * The gateway injects this stylesheet (and the `jait-embed` class plus a
+ * `data-jait-theme` attribute on <html>) only when serving the built map
+ * inside Jait's Architecture tab. The standalone page and exported copies
+ * keep the upstream look untouched.
+ *
+ * Values mirror apps/web/src/index.css: dark hue 220 / sat 12% surfaces,
+ * primary 217 91%. Every selector is prefixed with `html.jait-embed` so it
+ * outranks the viewer's own rules (including its media queries) no matter
+ * which theme the viewer thinks it is in; `data-jait-theme`, set by the
+ * gateway from Jait's current theme, picks the palette.
+ *
+ * The embed also strips what Jait already provides: the viewer's Ask bar
+ * (questions go to Jait chat) and most of its header (see below). The
+ * standalone page and exports keep the full viewer.
+ */
+
+/* ---------- palette: Jait dark (.dark in index.css) ---------- */
+html.jait-embed[data-jait-theme="dark"] {
+  color-scheme: dark;
+  --bg: hsl(220 12% 5%); --bg-rgb: 11, 12, 14; --grid: hsl(220 12% 10%);
+  --ink: 243, 245, 247;
+  --surface: hsl(220 12% 10%); --surface-hover: hsl(220 12% 13%); --raise: hsl(220 12% 15%); --raise-2: hsl(220 12% 18%);
+  --elev: hsl(220 12% 10% / .88); --hair: rgba(var(--ink), .07); --hair-2: rgba(var(--ink), .11);
+  --text: hsl(210 20% 96%); --text-2: hsl(215 14% 67%); --text-3: hsl(215 14% 60%); --text-4: hsl(215 14% 45%);
+  --on: hsl(217 91% 67%); --on-hover: hsl(217 91% 72%); --on-text: hsl(220 50% 9%); --on-sev-text: hsl(220 50% 9%);
+  --ring: hsl(217 91% 60%); --focus: hsl(217 91% 60% / .18);
+  --dir-bg: hsl(220 12% 10% / .7); --menu-solid: hsl(220 12% 10% / .96); --well: rgba(0, 0, 0, .3);
+  --palette-bg: hsl(220 12% 10% / .98); --modal-bg: hsl(220 12% 10% / .98);
+  --shadow-card: inset 0 0 0 1px hsl(220 12% 24%);
+  --shadow-float: 0 0 0 1px hsl(220 12% 24%), 0 12px 32px -12px rgba(0, 0, 0, .55);
+  --shadow-lift: 0 0 0 1px hsl(220 12% 30%), 0 8px 20px -8px rgba(0, 0, 0, .5);
+  --shadow-deep: 0 16px 40px -16px rgba(0, 0, 0, .6);
+  /* node/edge kind colors: the viewer's dark set, pinned so its light set can never leak in */
+  --k-import: #6e6e6e; --k-http: #7aa7ff; --k-call: #b49cff; --k-rpc: #8f9bff; --k-event: #f19ac7; --k-queue: #f0c36b; --k-data: #63d2b8; --k-config: #6b7280; --k-contains: #4a4a4a;
+  --n-ui: #7cc4ff; --n-service: #b49cff; --n-worker: #f0c36b; --n-library: #6fd7a8; --n-feature: #8fb4ff; --n-data: #63d2b8; --n-config: #a3a3a3;
+  --n-test: #f19ac7; --n-script: #f5a66b; --n-infra: #f28b8b; --n-external: #e3a6f0; --n-misc: #8b8b8b; --n-dir: #a3a3a3; --n-file: #a3a3a3;
+  --n-module: #a3a3a3; --n-symbol: #c7b8ff; --n-route: #7aa7ff; --n-connector: #8b8b8b;
+  --m-GET: #6fd7a8; --m-POST: #7aa7ff; --m-PUT: #f0c36b; --m-PATCH: #c7a3ff; --m-DELETE: #f28b8b; --m-CALL: #6fcfd9; --m-ANY: #a3a3a3;
+}
+
+/* ---------- palette: Jait light (:root in index.css) ---------- */
+html.jait-embed[data-jait-theme="light"] {
+  color-scheme: light;
+  --bg: hsl(210 18% 94%); --bg-rgb: 237, 240, 242; --grid: hsl(210 12% 80%);
+  --ink: 10, 10, 10;
+  --surface: hsl(210 18% 96%); --surface-hover: hsl(210 18% 98%); --raise: hsl(210 14% 88%); --raise-2: hsl(210 14% 84%);
+  --elev: hsl(210 18% 96% / .9); --hair: rgba(var(--ink), .09); --hair-2: rgba(var(--ink), .14);
+  --text: hsl(0 0% 3.9%); --text-2: hsl(215 10% 37%); --text-3: hsl(215 10% 37%); --text-4: hsl(215 10% 45%);
+  --on: hsl(217 91% 42%); --on-hover: hsl(217 91% 48%); --on-text: #fff; --on-sev-text: #fff;
+  --ring: hsl(217 91% 44%); --focus: hsl(217 91% 44% / .16);
+  --dir-bg: hsl(210 18% 96% / .7); --menu-solid: hsl(210 18% 96% / .96); --well: rgba(0, 0, 0, .06);
+  --palette-bg: hsl(210 18% 96% / .98); --modal-bg: hsl(210 18% 96% / .98);
+  --shadow-card: inset 0 0 0 1px hsl(210 12% 80%);
+  --shadow-float: 0 0 0 1px hsl(210 12% 80%), 0 12px 28px -14px rgba(15, 23, 42, .25);
+  --shadow-lift: 0 0 0 1px hsl(210 12% 72%), 0 8px 20px -10px rgba(15, 23, 42, .3);
+  --shadow-deep: 0 16px 40px -16px rgba(15, 23, 42, .35);
+  --k-import: #50555c; --k-http: #1f5fd6; --k-call: #6a45d6; --k-rpc: #4450cf; --k-event: #c43a85; --k-queue: #a8710c; --k-data: #0b7f6b; --k-config: #4f5661; --k-contains: #8d8d8d;
+  --n-ui: #1f7ac4; --n-service: #7a5ad8; --n-worker: #a8710c; --n-library: #1a8a5b; --n-feature: #3b6fd1; --n-data: #0f8a76; --n-config: #666666;
+  --n-test: #c43c86; --n-script: #c06a1d; --n-infra: #c94a4a; --n-external: #a24dbb; --n-misc: #666666; --n-dir: #666666; --n-file: #666666;
+  --n-module: #666666; --n-symbol: #6a55c4; --n-route: #2f6fe0; --n-connector: #666666;
+  --m-GET: #1a8a5b; --m-POST: #2f6fe0; --m-PUT: #a8710c; --m-PATCH: #7a4fd0; --m-DELETE: #c94a4a; --m-CALL: #0d7f8c; --m-ANY: #666666;
+}
+
+/* ---------- shape: Jait --radius is .5rem; flat bordered surfaces, no heavy shadows ---------- */
+html.jait-embed {
+  --r-card: 8px; --r-panel: 10px; --r-ctl: 8px;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+}
+
+/* ---------- canvas: flat Jait background, no dot grid ---------- */
+html.jait-embed #stage { background-image: none; }
+
+/* ---------- top bar: only the map's own navigation stays ----------
+   Jait's tab bar already names the project, and Jait owns theming, search and chat. So the embed keeps
+   just breadcrumbs + Up on the left and the connection-filters + inspector toggles on the right, and
+   hides the rest of the viewer's header: brand, the wide search box, Flows, and every extension button
+   (#hdr-ext: theme, health, tour, screens, recent work, export). The features behind the hidden buttons
+   stay reachable from the inspector panel where the map offers them there, and the "/" palette and
+   right-click Search still work. The tour card and cloud waitlist card are upstream promo chrome. */
+html.jait-embed header {
+  display: flex; height: 40px; padding: 0 6px; gap: 4px;
+  background: var(--bg); border-bottom: 1px solid var(--hair-2);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html.jait-embed .hl { flex: 1 1 auto; min-width: 0; gap: 2px; }
+html.jait-embed .hr { flex: none; gap: 2px; }
+html.jait-embed .brand, html.jait-embed #theme-toggle, html.jait-embed #madewith,
+html.jait-embed .hc, html.jait-embed #hdr-ext, html.jait-embed #flows-btn, html.jait-embed #flowmenu,
+html.jait-embed #cloud-card, html.jait-embed #tour { display: none; }
+html.jait-embed header .btn {
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: 8px; font-size: 12px; color: var(--text-2);
+}
+html.jait-embed header .btn.icon { width: 28px; padding: 0; }
+html.jait-embed header .btn.icon svg.i { width: 15px; height: 15px; }
+html.jait-embed #crumbs button { height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
+html.jait-embed #crumbs button.cur { background: rgba(var(--ink), .07); }
+
+/* ---------- context heading: panel-title scale, not a landing-page hero ---------- */
+html.jait-embed #context { left: 14px; max-width: min(420px, calc(100% - var(--pw) - 48px)); }
+html.jait-embed #context .k { font-size: 11px; }
+html.jait-embed #context h1 { font-size: 16px; margin: 3px 0 2px; }
+html.jait-embed #context p { font-size: 12.5px; line-height: 1.5; }
+
+/* ---------- cards & floating chrome: Jait density ---------- */
+html.jait-embed .card { padding: 12px 14px; gap: 5px; }
+html.jait-embed .title { font-size: 15px; }
+html.jait-embed .lod-mid .title { font-size: 21px; }
+html.jait-embed .lod-low .title { font-size: 26px; }
+html.jait-embed .desc { font-size: 12px; line-height: 17px; max-height: calc(var(--lines, 2) * 17px); }
+html.jait-embed .ico { width: 26px; height: 26px; border-radius: 8px; }
+html.jait-embed #zoom {
+  padding: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.jait-embed #zoom button { width: 26px; height: 26px; }
+html.jait-embed #zoom button svg.i { width: 14px; height: 14px; }
+html.jait-embed .menu { border-radius: 10px; border: 1px solid var(--hair-2); }
+html.jait-embed #panel { border: 1px solid var(--hair-2); }
+html.jait-embed #panel::-webkit-scrollbar { width: 8px; height: 8px; }
+/* ---------- ask: removed in the embed; questions go to Jait chat ----------
+   Hiding #ask drops the form, answer sheet, warnings and engine pill with it. The viewer's freeArea()
+   reads #ask.offsetHeight, so the map reclaims the bottom strip on its own. The toast sat above the
+   ask bar upstream; in the embed it returns to the bottom edge (above the zoom controls' row). */
+html.jait-embed #ask { display: none; }
+/* Previously built maps identify Ask actions only by their spark icon. */
+html.jait-embed #ctxmenu .mi:has(path[d^="M12 3.5 13.8 9"]) { display: none; }
+html.jait-embed #toast { bottom: 16px; }
+html.jait-embed .btn { border-radius: 999px; }
+html.jait-embed header .btn { border-radius: 8px; }
+
+/* Keep the controls on one row and let long breadcrumbs truncate. */
+@media (max-width: 999px), (pointer: coarse) {
+  html.jait-embed header { flex-wrap: nowrap; min-height: 40px; }
+  html.jait-embed .hr { flex-wrap: nowrap; justify-content: flex-end; }
+  html.jait-embed #btn-up { flex: none; }
+  html.jait-embed header .btn { height: 32px; min-width: 32px; }
+  html.jait-embed header .btn.icon { width: 32px; }
+  html.jait-embed #crumbs button { min-height: 32px; }
+  html.jait-embed #zoom button { width: 32px; height: 32px; }
+}
+@media (max-width: 700px) {
+  html.jait-embed #context { left: 12px; right: 12px; max-width: none; }
+  html.jait-embed #context h1 { font-size: 15px; }
+}

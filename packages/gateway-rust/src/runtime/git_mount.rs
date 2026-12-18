@@ -14,7 +14,7 @@ use crate::{
         git::{
             GitAuthority, GitAuthorizationRequest, GitCommandAuthority, GitCommandRequest,
             GitGrant, INVENTORY_REF_ARGS, INVENTORY_ROOT_ARGS, INVENTORY_WORKTREE_ARGS,
-            parse_inventory,
+            parse_inventory, valid_local_branch_name,
         },
     },
     services::projects::{ProjectService, local_execution_allowed},
@@ -192,6 +192,10 @@ fn permitted(arguments: &[String]) -> Result<(), &'static str> {
     match subcommand {
         "rev-parse" | "rev-list" | "merge-base" | "for-each-ref" | "status" | "show" | "diff"
         | "symbolic-ref" | "branch" | "add" | "reset" | "checkout" | "init" => Ok(()),
+        "switch" => match rest.as_slice() {
+            ["--no-guess", "--", branch] if valid_local_branch_name(branch) => Ok(()),
+            _ => Err("Git switch arguments are not authorized"),
+        },
         "rebase" => match rest.as_slice() {
             ["--abort"] => Ok(()),
             [target] if !target.is_empty() && !target.starts_with('-') => Ok(()),
@@ -951,6 +955,9 @@ mod tests {
             &["pull", "--ff-only"],
             &["push"],
             &["worktree", "remove", "x"],
+            &["switch", "-c", "feature/local"],
+            &["switch", "--no-guess", "--", "-invalid"],
+            &["switch", "--no-guess", "--", "feature/local", "extra"],
             &["config", "--global", "user.name", "x"],
             &["config", "core.hooksPath", "/tmp"],
             &["config", "alias.x", "!sh"],
@@ -967,6 +974,7 @@ mod tests {
             &["config", "--global", "user.email"],
             &["remote", "get-url", "origin"],
             &["checkout", "-b", "x"],
+            &["switch", "--no-guess", "--", "feature/local"],
         ] {
             assert!(permitted(&args(ok)).is_ok(), "{ok:?}");
         }

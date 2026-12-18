@@ -9,7 +9,10 @@
 use crate::{
     app_config::AppConfig,
     routes::auth::AuthState,
-    security::http_auth::{current_timestamp, verify_auth_token_claims_at},
+    security::{
+        consent_manager::ConsentManager,
+        http_auth::{current_timestamp, verify_auth_token_claims_at},
+    },
     services::{
         sessions::{SessionRecord, SessionService},
         users::UserService,
@@ -40,6 +43,7 @@ use tokio_tungstenite::{
     },
 };
 
+mod delegation_host;
 mod workspace;
 
 pub const VOICE_ASSISTANT_PATH: &str = "/ws/voice-assistant";
@@ -59,15 +63,37 @@ pub struct VoiceAssistantHost {
     auth: AuthState,
     hub: Arc<WsHub>,
     config: SessionConfig,
+    consent: Option<ConsentManager>,
+    working_directory: String,
+    models_config: crate::services::jait_models::JaitModelsConfig,
+    model_fetchers: Option<Arc<dyn crate::services::jait_models::ModelFetchers>>,
+    system_one: Option<Arc<crate::services::system_one::SystemOne>>,
+    providers: crate::providers::registry::ProviderRegistry,
 }
 
 impl VoiceAssistantHost {
     /// `JAIT_RUST_OPENAI_REALTIME_URL` lets the operator point the relay at another
     /// Realtime-compatible `ws`/`wss` endpoint; users cannot change the destination.
+    fn registered_providers(&self, owner: &str) -> Vec<String> {
+        let mut registered = vec!["jait".to_string()];
+        for provider in self.providers.list() {
+            let id = provider.id();
+            if id != "jait"
+                && self.providers.is_visible_to(id, owner)
+                && !registered.iter().any(|existing| existing == id)
+            {
+                registered.push(id.to_string());
+            }
+        }
+        registered
+    }
+
     pub fn from_lookup(
         auth: AuthState,
         hub: Arc<WsHub>,
         lookup: impl Fn(&str) -> Option<String>,
+        consent: Option<ConsentManager>,
+        providers: crate::providers::registry::ProviderRegistry,
     ) -> Self {
         let app: AppConfig = crate::app_config::load_with(&lookup);
         let nonempty = |key: &str| lookup(key).filter(|v| !v.trim().is_empty());
@@ -75,9 +101,52 @@ impl VoiceAssistantHost {
             .iter()
             .filter_map(|key| lookup(key).map(|value| ((*key).to_owned(), value)))
             .collect();
+        let mut models_config = crate::services::jait_models::JaitModelsConfig::default();
+        if let Some(value) = nonempty("OPENAI_API_KEY") {
+            models_config.openai_api_key = value.trim().to_owned();
+        }
+        if let Some(value) = nonempty("OPENAI_BASE_URL") {
+            models_config.openai_base_url = value.trim().to_owned();
+        }
+        if let Some(value) = nonempty("OLLAMA_URL") {
+            models_config.ollama_url = value.trim().to_owned();
+        }
+        if let Some(value) = nonempty("OMNIROUTE_BASE_URL") {
+            models_config.omniroute_base_url = value.trim().to_owned();
+        }
+        if let Some(value) = nonempty("OMNIROUTE_API_KEY") {
+            models_config.omniroute_api_key = value.trim().to_owned();
+        }
+        let model_fetchers: Option<Arc<dyn crate::services::jait_models::ModelFetchers>> =
+            crate::providers::model_fetchers::SystemCatalogueHttp::new()
+                .ok()
+                .map(|http| {
+                    Arc::new(crate::providers::model_fetchers::ModelFetchers::new(
+                        Arc::new(http),
+                        None,
+                    )) as Arc<dyn crate::services::jait_models::ModelFetchers>
+                });
+        let system_one = crate::services::system_one::HttpDecisionTransport::new(1 << 20)
+            .ok()
+            .map(|transport| {
+                Arc::new(crate::services::system_one::SystemOne::new(Arc::new(
+                    transport,
+                )))
+            });
         Self {
             auth,
             hub,
+            consent,
+            working_directory: lookup("JAIT_RUST_PROJECT_ROOT").unwrap_or_else(|| {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            }),
+            models_config,
+            model_fetchers,
+            system_one,
+            providers,
             config: SessionConfig {
                 model: app.realtime_model,
                 transcribe_model: app.realtime_transcribe_model,
@@ -139,14 +208,30 @@ impl VoiceAssistantHost {
         else {
             return reject(&mut client, "Unauthorized", 4001, "Unauthorized").await;
         };
-        let connection =
-            match config::authorize(Some(user), keys, &self.config, &workspace::tool_schemas()) {
-                Ok(connection) => connection,
-                Err((4002, message)) => {
-                    return reject(&mut client, message, 4002, "Not configured").await;
-                }
-                Err((code, message)) => return reject(&mut client, message, code, message).await,
-            };
+        let owner = user.id.clone();
+        let registered = self.registered_providers(&owner);
+        let consent = self.consent.clone().unwrap_or_default();
+        let provisional = delegation_host::LiveVoiceHost::new(
+            self.auth.clone(),
+            consent.clone(),
+            owner.clone(),
+            format!("voice-pending-{}", uuid::Uuid::new_v4()),
+            self.working_directory.clone(),
+            keys.clone(),
+            registered.clone(),
+            self.models_config.clone(),
+            self.model_fetchers.clone(),
+            self.system_one.clone(),
+            self.providers.clone(),
+        );
+        let schemas = workspace::tool_schemas(&provisional);
+        let connection = match config::authorize(Some(user), keys.clone(), &self.config, &schemas) {
+            Ok(connection) => connection,
+            Err((4002, message)) => {
+                return reject(&mut client, message, 4002, "Not configured").await;
+            }
+            Err((code, message)) => return reject(&mut client, message, code, message).await,
+        };
         let Some(provider) = connect(&connection.provider_url, &connection.api_key).await else {
             return reject(
                 &mut client,
@@ -157,14 +242,50 @@ impl VoiceAssistantHost {
             .await;
         };
         let remaining = expires_at.saturating_sub(current_timestamp());
-        let tools = workspace::ConnectionTools::new(&self.auth, &connection.user.id);
+        let owner = connection.user.id.clone();
+        let voice_session = match self
+            .auth
+            .with_database({
+                let owner = owner.clone();
+                move |db| Ok(SessionService::new(db).create_voice_chat(&owner)?)
+            })
+            .await
+        {
+            Ok(session) => session,
+            Err(_) => {
+                return reject(
+                    &mut client,
+                    "Unable to start voice session",
+                    1011,
+                    "Voice session creation failed",
+                )
+                .await;
+            }
+        };
+        let session_id = voice_session.id.clone();
+        let live_host = delegation_host::LiveVoiceHost::new(
+            self.auth.clone(),
+            consent,
+            owner.clone(),
+            session_id.clone(),
+            self.working_directory.clone(),
+            keys,
+            registered,
+            self.models_config.clone(),
+            self.model_fetchers.clone(),
+            self.system_one.clone(),
+            self.providers.clone(),
+        );
+        let tools = workspace::ConnectionTools::new(&self.auth, &connection.user.id, live_host);
         let mut io = Io {
             client,
             provider,
             transcript: TranscriptWriter {
                 host: &self,
                 owner: connection.user.id.clone(),
-                chat_id: None,
+                chat_id: Some(session_id),
+                pending_session: Some(voice_session),
+                announced: false,
             },
             expires: tokio::time::Instant::now() + Duration::from_secs(remaining),
             expired: false,
@@ -273,11 +394,16 @@ struct TranscriptWriter<'a> {
     host: &'a VoiceAssistantHost,
     owner: String,
     chat_id: Option<String>,
+    pending_session: Option<SessionRecord>,
+    announced: bool,
 }
 
 impl TranscriptWriter<'_> {
     async fn open(&mut self) -> Result<String, String> {
         if let Some(id) = &self.chat_id {
+            if let Some(session) = self.pending_session.take() {
+                return Ok(self.publish_session(session, false));
+            }
             return Ok(id.clone());
         }
         let owner = self.owner.clone();
@@ -309,11 +435,13 @@ impl TranscriptWriter<'_> {
     }
 
     fn publish_session(&mut self, session: SessionRecord, transcript_updated: bool) -> String {
-        let kind = if self.chat_id.is_none() {
-            "chat.created"
-        } else {
+        let kind = if self.announced {
             "chat.updated"
+        } else {
+            "chat.created"
         };
+        self.pending_session = None;
+        self.announced = true;
         self.chat_id = Some(session.id.clone());
         self.host.hub.broadcast_user_event(&self.owner, json!({
             "type": kind,

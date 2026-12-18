@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { getApiUrl } from '@/lib/gateway-url'
 import { getAuthToken } from '@/lib/auth-token'
 import { openNotification } from '@/lib/notification-navigation'
-import { buildCatalogueGraph, catalogueEndpointId, getCatalogueBranch, getCataloguePath, type CatalogueGraphData, type CatalogueTool, type CatalogueSkill, type CatalogueNode, type CatalogueLink } from '@/lib/catalogue-graph'
+import { buildCatalogueGraph, catalogueEndpointId, getCatalogueBranch, getCataloguePath, layoutCatalogueBranch, type CatalogueGraphData, type CatalogueTool, type CatalogueSkill, type CatalogueNode, type CatalogueLink } from '@/lib/catalogue-graph'
 import { useIntegrationConnections } from '@/hooks/useIntegrationConnections'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { CatalogueDetails } from './catalogue-details'
@@ -71,25 +71,22 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
   const lastFittedGraph = useRef<CatalogueGraphData>(undefined)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const pageFilter = branch.page
-  const focusedPage = pageFilter !== 'all'
+  const [scope, setScope] = useState<JaitPageId | 'all'>('all')
   const searching = Boolean(query.trim())
   const branchIds = useMemo(() => new Set(buildCatalogueGraph(tools, 'all', '', skills ?? []).links
     .map(({ source }) => catalogueEndpointId(source))), [tools, skills])
   const graph = useMemo(() => {
     const data = getCatalogueBranch(buildCatalogueGraph(tools, branch.page, query, skills ?? []), branch.id)
-    if (!focusedPage) return data
-    const leaves = data.nodes.filter((node) => node.kind === 'tool' || node.kind === 'skill')
-    const positions = new Map(leaves.map((node, index) => [node.id, (index - (leaves.length - 1) / 2) * 54]))
-    for (const node of data.nodes) {
-      const leafY = positions.get(node.id)
-      const children = data.links.filter((link) => link.source === node.id)
-        .map((link) => positions.get(catalogueEndpointId(link.target))).filter((y): y is number => y !== undefined)
-      node.x = node.fx = node.kind === 'root' ? -180 : node.kind === 'page' ? -85 : node.kind === 'feature' ? 10 : 160
-      node.y = node.fy = leafY ?? (node.kind === 'feature' && children.length
-        ? children.reduce((sum, value) => sum + value, 0) / children.length : 0)
-    }
+    if (data.nodes.filter(node => node.kind === 'page').length === 1) layoutCatalogueBranch(data.nodes)
     return data
-  }, [tools, skills, focusedPage, branch, query])
+  }, [tools, skills, branch, query])
+  const focusedPage = graph.nodes.filter(node => node.kind === 'page').length === 1
+  const results = useMemo(() => {
+    if (!searching) return graph.nodes
+    const exact = query.trim().toLowerCase()
+    const rank = (node: CatalogueNode) => node.label.toLowerCase() === exact ? 0 : node.available === false ? 3 : node.tool || node.skill ? 1 : 2
+    return graph.nodes.filter(node => node.match).sort((a, b) => rank(a) - rank(b))
+  }, [graph, searching, query])
   const path = useMemo(() => {
     const selectedId = graph.nodes.some(({ id }) => id === selection.id) ? selection.id : branch.id
     return getCataloguePath(graph, selectedId, selection.parent)
@@ -106,12 +103,20 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
   const destination = selected.skill ? `${SKILLS_LINK}&${new URLSearchParams({ skillsQ: selected.skill.id })}`
     : skillDestination ? SKILLS_LINK : setup?.href ?? feature?.href ?? page?.path
 
+  const hasLeaves = graph.nodes.some(node => node.kind === 'tool' || node.kind === 'skill')
   const fitGraph = useCallback(() => {
     const graph = graphRef.current
     if (!graph) return
-    graph.zoomToFit(hasFitRef.current ? cameraDuration(280) : 0, focusedPage ? 28 : 45)
+    const duration = hasFitRef.current && !searching ? cameraDuration(220) : 0
+    const bounds = graph.getGraphBbox()
+    if (focusedPage && bounds) {
+      const { x, y } = bounds
+      const labelSpace = hasLeaves ? 160 : 0
+      graph.centerAt((x[0] + x[1] + labelSpace) / 2, (y[0] + y[1]) / 2, duration)
+      graph.zoom(Math.min(1.25, size.width / (x[1] - x[0] + 96 + labelSpace), size.height / (y[1] - y[0] + 80)), duration)
+    } else graph.zoomToFit(duration, 45)
     hasFitRef.current = true
-  }, [focusedPage])
+  }, [focusedPage, searching, size, hasLeaves])
 
   const fitNewGraph = useCallback(() => {
     if (lastFittedGraph.current === graph) return
@@ -121,6 +126,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
 
   const focusPage = (page: JaitPageId | 'all') => {
     const id = page === 'all' ? 'jait' : `page:${page}`
+    setScope(page)
     setBranch({ id, page })
     setSelection({ id })
   }
@@ -134,7 +140,8 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
   const choose = (node: CatalogueNode) => {
     const connected = graph.links.some(({ source, target }) => catalogueEndpointId(source) === selected.id && catalogueEndpointId(target) === node.id)
     setSelection({ id: node.id, parent: connected ? selected.id : node.id === selection.id ? selection.parent : undefined })
-    if (node.id !== branch.id && branchIds.has(node.id)) {
+    if (!searching && node.id !== branch.id && branchIds.has(node.id)) {
+      if (node.id === 'jait') setScope('all')
       setBranch({ id: node.id, page: node.pageId ?? 'all' })
     }
   }
@@ -222,13 +229,15 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
     }
     const isLeaf = node.kind === 'tool' || node.kind === 'skill'
     const isDetail = node.kind === 'feature' || isLeaf
+    if (focusedPage && isDetail && !isSelected && scale < 0.52) return
     if (!focusedPage && isDetail && !pathEdges.has(node.id) && scale < 1 && node.id !== 'feature:settings:installed-skills') return
     ctx.font = `${isSelected ? '600 ' : ''}${12 / scale}px sans-serif`
     ctx.fillStyle = textColorRef.current
-    ctx.textAlign = isLeaf && focusedPage ? 'right' : 'center'
-    ctx.textBaseline = 'top'
+    const sideLabel = isLeaf && focusedPage
+    ctx.textAlign = sideLabel ? 'left' : 'center'
+    ctx.textBaseline = sideLabel ? 'middle' : 'top'
     const label = node.label.length > 42 ? node.label.slice(0, 40) + '…' : node.label
-    ctx.fillText(label, isLeaf && focusedPage ? x - 8 : x, y + radius + 3)
+    ctx.fillText(label, sideLabel ? x + 8 : x, sideLabel ? y : y + radius + 3, (isLeaf ? 170 : 112) * scale)
   }, [selected.id, focusedPage, pathEdges])
 
   const update = () => setRefresh((value) => value + 1)
@@ -249,8 +258,15 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       <div className="relative min-w-40 flex-1">
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input type="search" className="h-10 pl-9" placeholder="Search…" aria-label="Search catalogue"
-          value={query} onChange={(event) => { setQuery(event.target.value); setCollapsed(false) }} />
+        <Input type="search" className="h-10 pl-9" placeholder="Search tools, MCP servers, skills and pages" aria-label="Search catalogue"
+          value={query} onChange={(event) => {
+            setQuery(event.target.value)
+            setCollapsed(false)
+            focusPage(scope)
+          }} onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !searching || event.nativeEvent.isComposing) return
+            if (results.length) choose(results[0])
+          }} />
       </div>
       <Select value={pageFilter} onValueChange={(value) => focusPage(value as JaitPageId | 'all')}>
         <SelectTrigger aria-label="Catalogue page" className="h-10 w-32 shrink-0 sm:w-40"><SelectValue /></SelectTrigger>
@@ -292,7 +308,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
           enableNodeDrag enablePanInteraction={canPan}
           onNodeDragEnd={(node) => { node.fx = node.x; node.fy = node.y }}
           onNodeClick={choose} onEngineStop={fitNewGraph} warmupTicks={50} cooldownTicks={1}
-          d3VelocityDecay={0.4} minZoom={0.2} maxZoom={8} backgroundColor="transparent"
+          d3VelocityDecay={0.4} minZoom={0.08} maxZoom={8} backgroundColor="transparent"
         />}
         {searching && graph.nodes.length === 1 && <p role="status" className="pointer-events-none absolute inset-x-3 top-3 rounded bg-background/95 px-3 py-2 text-sm text-muted-foreground">No matching catalogue entries.</p>}
         <div className="absolute bottom-2 left-2 flex gap-1">
@@ -304,7 +320,7 @@ export default function CatalogueGraph({ onNavigate }: { onNavigate: () => void 
           </Tooltip>)}
         </div>
       </div>
-      <CatalogueDetails nodes={graph.nodes} path={path} selected={selected} collapsed={collapsed} focusedPage={focusedPage}
+      <CatalogueDetails nodes={results} path={path} selected={selected} collapsed={collapsed} focusedPage={focusedPage}
         searching={searching} showInstalledSkills={pageFilter === 'settings'} skillsMessage={skillsMessage} destinationLabel={skillDestination ? 'Open Skills settings' : setup?.label ?? (page && `Open ${page.title}`)}
         onToggle={() => setCollapsed((value) => !value)} onChoose={choose} onNavigate={() => {
           if (destination) {

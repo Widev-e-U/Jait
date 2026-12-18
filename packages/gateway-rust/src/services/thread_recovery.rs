@@ -140,11 +140,13 @@ pub(crate) struct RestartCandidate {
 
 // A paired node may outlive the gateway. Its lease must stay queued until remote
 // provider control can confirm that the previous session has ended.
-const LOCAL_PENDING: &str = "r.pending = 1 AND t.status = 'interrupted' \
-    AND t.provider_session_id IS NULL AND (t.execution_node_id IS NULL OR t.execution_node_id = 'gateway') \
+const RECOVERY_PENDING: &str = "r.pending = 1 AND t.status = 'interrupted' \
+    AND ((t.provider_session_id IS NULL AND (t.execution_node_id IS NULL OR t.execution_node_id = 'gateway' OR t.execution_node_id = '')) \
+         OR (t.provider_session_id IS NOT NULL AND t.provider_session_id <> '' \
+             AND t.execution_node_id IS NOT NULL AND t.execution_node_id <> 'gateway' AND t.execution_node_id <> '')) \
     AND (t.pr_state IS NULL OR t.pr_state NOT IN ('merged', 'closed'))";
 
-pub(crate) fn list_local_restart_candidates(
+pub(crate) fn list_restart_candidates(
     db: &Connection,
     after: Option<&str>,
 ) -> Result<Vec<RestartCandidate>> {
@@ -152,7 +154,7 @@ pub(crate) fn list_local_restart_candidates(
         "SELECT t.id, t.session_id, u.id, u.username, r.attempts \
            FROM thread_recovery r JOIN agent_threads t ON t.id = r.thread_id \
            JOIN users u ON u.id = t.user_id \
-          WHERE {LOCAL_PENDING} AND t.session_id IS NOT NULL AND (?1 IS NULL OR t.id > ?1) \
+          WHERE {RECOVERY_PENDING} AND t.session_id IS NOT NULL AND (?1 IS NULL OR t.id > ?1) \
           ORDER BY t.id LIMIT 32"
     ))?;
     statement
@@ -170,7 +172,7 @@ pub(crate) fn list_local_restart_candidates(
         .collect()
 }
 
-pub(crate) fn pending_owned_local_recovery(
+pub(crate) fn pending_owned_recovery(
     db: &Connection,
     thread_id: &str,
     owner: &str,
@@ -181,10 +183,26 @@ pub(crate) fn pending_owned_local_recovery(
             "SELECT r.thread_id, r.pending, r.attempts, r.stale_provider_session_id \
            FROM thread_recovery r JOIN agent_threads t ON t.id = r.thread_id \
            JOIN users u ON u.id = t.user_id \
-          WHERE {LOCAL_PENDING} AND t.id = ?1 AND u.id = ?2 AND t.session_id = ?3"
+          WHERE {RECOVERY_PENDING} AND t.id = ?1 AND u.id = ?2 AND t.session_id = ?3"
         ),
         params![thread_id, owner, session_id],
         row_to_entry,
+    )
+    .optional()
+}
+
+/// The remote node a pending recovery thread is pinned to, if it is a paired thread.
+pub(crate) fn pending_recovery_node(
+    db: &Connection,
+    thread_id: &str,
+    owner: &str,
+) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT execution_node_id FROM agent_threads \
+          WHERE id = ?1 AND user_id = ?2 AND execution_node_id IS NOT NULL \
+            AND execution_node_id <> '' AND execution_node_id <> 'gateway'",
+        params![thread_id, owner],
+        |row| row.get(0),
     )
     .optional()
 }
@@ -242,7 +260,13 @@ pub fn queue_restart_recovery(connection: &mut Connection, now: &str) -> Result<
         };
         transaction.execute(
             "update agent_threads \
-                set status = 'interrupted', provider_session_id = null, error = ?2, updated_at = ?3 \
+                set status = 'interrupted', \
+                    provider_session_id = case \
+                        when execution_node_id is not null \
+                             and execution_node_id <> '' \
+                             and execution_node_id <> 'gateway' \
+                        then provider_session_id else null end, \
+                    error = ?2, updated_at = ?3 \
               where id = ?1",
             params![thread.id, RESTART_ERROR, now],
         )?;
@@ -420,6 +444,70 @@ mod tests {
                 params![id, status, session],
             )
             .expect("insert thread");
+    }
+
+    #[test]
+    fn paired_recovery_keeps_provider_session_and_pinned_node() {
+        let mut connection = database();
+        insert_thread(&connection, "paired", "running", Some("provider-a"));
+        connection
+            .execute(
+                "insert into users (id, username, password_hash, created_at, updated_at) \
+                 values ('owner-a', 'owner-a', 'hash', 't0', 't0')",
+                [],
+            )
+            .expect("insert owner");
+        let pinned = connection
+            .execute(
+                "update agent_threads set execution_node_id = 'node-a', user_id = 'owner-a', session_id = 'paired' where id = 'paired'",
+                [],
+            )
+            .expect("pin paired thread");
+        assert_eq!(pinned, 1, "pin paired thread rows");
+        let owner_after_pin: String = connection
+            .query_row(
+                "select user_id from agent_threads where id = 'paired'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("owner after pin");
+        assert_eq!(owner_after_pin, "owner-a");
+        let queued = queue_restart_recovery(&mut connection, "t1").expect("queue");
+        assert!(queued.contains(&"paired".to_string()));
+        let (status, session, recovery_session): (String, Option<String>, Option<String>) = connection
+            .query_row(
+                "select t.status, t.provider_session_id, r.stale_provider_session_id \
+                   from agent_threads t join thread_recovery r on r.thread_id = t.id \
+                  where t.id = 'paired'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("paired recovery row");
+        assert_eq!(status, "interrupted");
+        assert_eq!(session.as_deref(), Some("provider-a"));
+        assert_eq!(recovery_session.as_deref(), Some("provider-a"));
+        let owner: String = connection
+            .query_row(
+                "select user_id from agent_threads where id = 'paired'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("owner");
+        let candidates = list_restart_candidates(&connection, None).expect("candidates");
+        assert!(candidates.iter().any(|candidate| candidate.thread_id == "paired"));
+        assert!(pending_owned_recovery(&connection, "paired", "someone-else", "paired")
+            .expect("ownership")
+            .is_none());
+        assert_eq!(
+            pending_recovery_node(&connection, "paired", &owner)
+                .expect("pinned node")
+                .as_deref(),
+            Some("node-a")
+        );
+        let entry = pending_owned_recovery(&connection, "paired", &owner, "paired")
+            .expect("owned recovery")
+            .expect("recovery entry");
+        assert_eq!(entry.stale_provider_session_id.as_deref(), Some("provider-a"));
     }
 
     #[test]

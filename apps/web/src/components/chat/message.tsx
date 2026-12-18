@@ -1,4 +1,5 @@
 import { MessageText } from '@/components/ui/message-text'
+import { navigateInternalLink } from '@/lib/notification-navigation'
 import { MessageReadStatus } from './message-read-status'
 import type { MessengerReadReceipt } from '@/lib/messenger/model'
 import { AgentAvatar } from '@/components/manager/agent-avatar'
@@ -933,7 +934,7 @@ function MessageInner({
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span className="font-semibold text-primary">{persona.name}</span>
             <PersonaProviderChip persona={persona} />
-            {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
+            {personaSource && <a className="text-primary underline-offset-2 hover:underline focus-visible:underline" href={personaSource.href} onClick={(event) => { navigateInternalLink(event, personaSource.href) }} aria-label={`Open ${persona.name}’s ${personaSource.label.toLowerCase()}`}>{personaSource.label}</a>}
             {persona.sourceThreadId && (
               <MessageAgentActivity
                 key={persona.sourceThreadId}

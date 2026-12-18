@@ -43,6 +43,7 @@ pub fn output(ok: bool, message: impl Into<String>, data: Option<Value>) -> Memo
         ok: json!(ok),
         message: Utf16Text::from(message.into()),
         data,
+        change_fields: None,
     }
 }
 pub fn owner(fields: &Value) -> Value {

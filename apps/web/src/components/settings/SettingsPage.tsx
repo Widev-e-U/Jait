@@ -26,7 +26,6 @@ import { SkillSettings } from './SkillSettings'
 import { ChannelSettings } from './ChannelSettings'
 import { EmailSettings } from './EmailSettings'
 import { CalendarSettings } from './CalendarSettings'
-import { ChatUsageCard } from './ChatUsageCard'
 import { UsageSettings } from './UsageSettings'
 import { NodesPermissionsTab } from './NodesPermissionsTab'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
@@ -1404,7 +1403,6 @@ export function SettingsPage({
   const showAgentSandboxSection = matchesSearch(
     'agent shell sandbox docker podman container isolation security default run commands',
   )
-  const showChatUsageSection = matchesSearch('chat usage statistics token consumption estimated cost average graph history week month year provider model filters')
   const showChatBehaviorSection = matchesSearch(
     'chat streaming behavior default action steer queue thread interrupt while agent running busy message submit enter',
   )
@@ -1417,7 +1415,7 @@ export function SettingsPage({
       case 'browser':
         return matchesSearch('Browser profiles', 'Chromium Chrome extensions Bitwarden passkeys Teams agents private setup')
       case 'general':
-        return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showAgentSandboxSection || showChatBehaviorSection || showChatUsageSection
+        return showAndroidPermissionsSection || showAndroidDownloadSection || showUpdateSection || showWatchSection || showThemeSection || showDesktopSection || showGatewaySection || showArchiveSection || showProjectArchiveSection || showChatAccessSection || showAgentSandboxSection || showChatBehaviorSection
       case 'voice':
         return showVoiceSection || showMeetingSection
       case 'api':
@@ -1844,8 +1842,6 @@ const providerAccountsCard = (
               <AndroidAppDownload variant="outline" />
             </Card>
           )}
-
-          {showChatUsageSection && <ChatUsageCard token={token} title={highlight('Chat usage')} />}
 
           {showWatchSection && (
             <Card className="space-y-4 p-5">

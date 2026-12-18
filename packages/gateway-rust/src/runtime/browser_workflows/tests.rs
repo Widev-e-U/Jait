@@ -15,12 +15,38 @@ pub(super) fn fixture() -> (Connection, ToolExecutionContext, Value) {
         runtime_mode: RuntimeMode::Guarded,
         cancellation: ProcessCancellation::default(),
         on_output: None,
+        on_nested_event: None,
     };
     let definition=definition::parse(json!({"formatVersion":1,"name":"Smoke","inputs":[{"name":"title","description":"Title"}],"steps":[
         {"action":"open","url":"https://example.test/","label":"Start"},
         {"action":"checkpoint","message":"Review {{title}}","label":"Review {{title}}"},
         {"action":"snapshot","label":"Finish"}]})).unwrap();
     (db, ctx, definition)
+}
+
+#[tokio::test]
+async fn advisory_model_is_bound_only_on_the_selected_turn_clone() {
+    use crate::services::{jait_llm::ResolvedJaitLlmConfig, jait_models::JaitBackend};
+    let (db, ctx, _) = fixture();
+    let workflows = Workflows::new(DatabaseWorker::new(db, NonZeroU16::MIN).unwrap());
+    let mut native = workflows.clone();
+    let selected = ResolvedJaitLlmConfig {
+        backend: JaitBackend::OpenAi,
+        openai_base_url: "https://example.test/v1".into(),
+        openai_api_key: String::new(),
+        openai_model: "selected-for-this-turn".into(),
+        context_window: 8192., num_ctx: None,
+    };
+    native.bind_jait_turn_model(&ctx.user_id, &ctx.session_id, selected);
+    assert!(workflows.model_for(&ctx).is_none());
+    assert_eq!(native.model_for(&ctx).unwrap().openai_model, "selected-for-this-turn");
+    let mut other = ctx.clone();
+    other.user_id = "other".into();
+    assert!(native.model_for(&other).is_none());
+    other = ctx.clone();
+    other.session_id = "other".into();
+    assert!(native.model_for(&other).is_none());
+    workflows.db.shutdown().await.unwrap();
 }
 
 #[test]
@@ -120,6 +146,115 @@ async fn only_the_owner_in_the_same_project_can_cancel_a_live_run() {
     tools.db.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn scheduled_job_approval_stops_at_the_workflow_boundary() {
+    use crate::{
+        runtime::{browser_tools::BrowserTools, chat_tools::default_project_permissions},
+        security::{
+            consent_executor::{ConsentExecutorOptions, ExecuteOptions},
+            consent_manager::ConsentManager,
+            trust_worker::TrustWorker,
+        },
+        services::browser_profiles::BrowserProfiles,
+    };
+    let (db, mut ctx, _) = fixture();
+    let scope = owner(&ctx).unwrap();
+    let definition = definition::parse(json!({"formatVersion":1,"name":"Read the page","steps":[
+        {"action":"open","url":"https://example.test/","label":"Open"},
+        {"action":"snapshot","label":"Read"}]}))
+    .unwrap();
+    let saved = scope.save(&db, None, None, &definition).unwrap().unwrap();
+    let input = json!({"id":saved.id,"expectedRevision":saved.revision});
+    let db = DatabaseWorker::new(db, NonZeroU16::MIN).unwrap();
+    let browsers = BrowserTools::new(BrowserProfiles::new(&ctx.project_root), db.clone());
+    let consent = ConsentManager::default();
+    consent
+        .enable_approve_all_for_session(&ctx.session_id)
+        .unwrap();
+    let effects = Arc::new(Mutex::new(Vec::new()));
+    let observed = effects.clone();
+    let executor = ConsentAwareExecutor::new(
+        ConsentExecutorOptions {
+            user_id: ctx.user_id.clone(),
+            session_id: ctx.session_id.clone(),
+            permissions: default_project_permissions()
+                .into_iter()
+                .map(|p| (p.tool_name.clone(), p))
+                .collect(),
+            session_approvals: Default::default(),
+            profile_name: None,
+            max_concurrent: NonZeroU16::MIN,
+        },
+        consent,
+        Arc::new(TrustWorker::from_worker(db.clone())),
+        Arc::new(move |name, _, _, _| {
+            observed.lock().unwrap().push(name.to_owned());
+            Box::pin(async { Ok(ToolResult::message(true, "Fixture page")) })
+        }),
+    )
+    .with_browser_operation(Some(browsers.operation()));
+    ctx.origin = ExecutionOrigin::Scheduler;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    ctx.on_nested_event = Some(Arc::new(move |event| sink.lock().unwrap().push(event)));
+    let tool = "browser.workflow.run";
+    let unreviewed = executor
+        .execute(tool, &input, &ctx, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(unreviewed, ToolResult::schedule_review_required());
+    let history = Workflows::new(db.clone());
+    let list = history
+        .execute("browser.workflow.runs", &json!({}), &ctx)
+        .await;
+    assert_eq!(list["data"], json!([]));
+    let reviewed = ExecuteOptions {
+        scheduler_approved: true,
+        ..Default::default()
+    };
+    let result = executor
+        .execute(tool, &input, &ctx, reviewed)
+        .await
+        .unwrap();
+    assert!(!result.ok);
+    assert!(effects.lock().unwrap().is_empty());
+    let run = result.data.unwrap();
+    let stored = history
+        .execute("browser.workflow.runs", &json!({"runId":run["id"]}), &ctx)
+        .await;
+    let stored = &stored["data"];
+    assert_eq!(stored["status"], "failed");
+    assert_eq!(stored["sessionId"], ctx.session_id.as_str());
+    assert_eq!(stored["workflowId"], saved.id.as_str());
+    assert_eq!(stored["revision"], saved.revision);
+    assert_eq!(stored["nextStep"], 0);
+    assert_eq!(
+        stored["steps"],
+        json!([{"label":"Open","status":"failed"},{"label":"Read","status":"pending"}])
+    );
+    {
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "tool_start");
+        assert_eq!(events[0]["tool"], "browser.open");
+        assert_eq!(events[1]["type"], "tool_result");
+        assert_eq!(events[1]["call_id"], events[0]["call_id"]);
+        assert_eq!(events[1]["ok"], false);
+        assert_eq!(events[1]["data"]["scheduleReviewRequired"], true);
+    }
+    ctx.origin = ExecutionOrigin::Agent;
+    let interactive = executor
+        .execute(tool, &input, &ctx, Default::default())
+        .await
+        .unwrap();
+    assert!(interactive.ok, "{}", interactive.message);
+    assert_eq!(
+        *effects.lock().unwrap(),
+        ["browser.open", "browser.snapshot"]
+    );
+    db.shutdown().await.unwrap();
+}
+
 #[test]
 fn published_schema_accepts_numeric_version_and_preserves_template_fields() {
     use crate::tools::validate::{ToolInput, validate_tool_input};
@@ -136,4 +271,142 @@ fn published_schema_accepts_numeric_version_and_preserves_template_fields() {
     let mut future = value["definition"].clone();
     future["formatVersion"] = json!(2);
     assert!(definition::parse(future).is_err());
+}
+
+#[test]
+fn browser_steps_preserve_background_and_restricted_origins() {
+    use ExecutionOrigin::*;
+    let (_, mut parent, _) = fixture();
+    for (origin, expected) in [
+        (Scheduler, Scheduler),
+        (Workflow, Workflow),
+        (McpAccount, McpAccount),
+        (PairedUpload, PairedUpload),
+        (AcpTerminal, AcpTerminal),
+        (Agent, InteractiveBrowser),
+        (Mcp, InteractiveBrowser),
+        (User, InteractiveBrowser),
+        (InteractiveBrowser, InteractiveBrowser),
+    ] {
+        parent.origin = origin;
+        let child = step_context(&parent, ProcessCancellation::default());
+        assert_eq!(child.origin, expected);
+        assert_eq!(child.session_id, parent.session_id);
+        assert_eq!(child.user_id, parent.user_id);
+        assert_eq!(child.project_root, parent.project_root);
+    }
+}
+
+#[tokio::test]
+async fn nested_error_preserves_progress_and_hides_typed_input() {
+    use crate::{
+        runtime::chat_tools::default_project_permissions,
+        security::{
+            consent_executor::ConsentExecutorOptions, consent_manager::ConsentManager,
+            trust_worker::TrustWorker,
+        },
+    };
+    const TYPED: &str = "fixture-resolved-value";
+    const ERROR: &str = "fixture-private-driver-error";
+    let (db, mut ctx, _) = fixture();
+    let scope = owner(&ctx).unwrap();
+    let definition = definition::parse(json!({
+        "formatVersion":1,"name":"Input failure","inputs":[{"name":"value","description":"Sample"}],
+        "steps":[
+            {"action":"open","url":"https://example.test/","label":"Open"},
+            {"action":"type","selector":"#field","text":"{{value}}","label":"Enter {{value}}"},
+            {"action":"snapshot","label":"Read"}
+        ]
+    }))
+    .unwrap();
+    let saved = scope.save(&db, None, None, &definition).unwrap().unwrap();
+    let db = DatabaseWorker::new(db, NonZeroU16::MIN).unwrap();
+    let workflows = Workflows::new(db.clone());
+    let consent = ConsentManager::default();
+    consent
+        .enable_approve_all_for_session(&ctx.session_id)
+        .unwrap();
+    let effects = Arc::new(Mutex::new(Vec::new()));
+    let observed = effects.clone();
+    let executor = ConsentAwareExecutor::new(
+        ConsentExecutorOptions {
+            user_id: ctx.user_id.clone(),
+            session_id: ctx.session_id.clone(),
+            permissions: default_project_permissions()
+                .into_iter()
+                .map(|p| (p.tool_name.clone(), p))
+                .collect(),
+            session_approvals: Default::default(),
+            profile_name: None,
+            max_concurrent: NonZeroU16::MIN,
+        },
+        consent,
+        Arc::new(TrustWorker::from_worker(db.clone())),
+        Arc::new(move |name, args, _, _| {
+            observed.lock().unwrap().push(name.to_owned());
+            Box::pin(async move {
+                match name {
+                    "browser.open" => Ok(ToolResult::message(true, "Opened")),
+                    "browser.type" => {
+                        assert_eq!(args["text"], TYPED);
+                        Err(ERROR.to_owned())
+                    }
+                    _ => panic!("Unexpected workflow action {name}"),
+                }
+            })
+        }),
+    );
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    ctx.on_nested_event = Some(Arc::new(move |event| sink.lock().unwrap().push(event)));
+    let output = Arc::new(Mutex::new(String::new()));
+    let chunks = output.clone();
+    ctx.on_output = Some(Arc::new(move |chunk| {
+        chunks.lock().unwrap().push_str(&chunk)
+    }));
+    let input = json!({"id":saved.id,"expectedRevision":saved.revision,"values":{"value":TYPED}});
+    let result = workflows.run(&executor, &input, &ctx).await;
+    assert!(!result.ok);
+    assert_eq!(*effects.lock().unwrap(), ["browser.open", "browser.type"]);
+    let run = result.data.as_ref().unwrap();
+    let stored = workflows
+        .execute("browser.workflow.runs", &json!({"runId":run["id"]}), &ctx)
+        .await;
+    assert_eq!(stored["ok"], true);
+    for record in [run, &stored["data"]] {
+        assert_eq!(record["status"], "failed");
+        assert_eq!(record["nextStep"], 1);
+        assert_eq!(
+            record["steps"],
+            json!([
+                {"label":"Open","status":"succeeded"},
+                {"label":"Enter {{value}}","status":"failed"},
+                {"label":"Read","status":"pending"}
+            ])
+        );
+    }
+    {
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["type"], "tool_start");
+        assert_eq!(events[0]["tool"], "browser.open");
+        assert_eq!(events[1]["type"], "tool_result");
+        assert_eq!(events[1]["call_id"], events[0]["call_id"]);
+        assert_eq!(events[2]["type"], "tool_start");
+        assert_eq!(events[2]["tool"], "browser.type");
+        assert_eq!(events[2]["args"]["text"], "[provided text]");
+        let visible = json!([
+            result.message,
+            run,
+            stored,
+            &*events,
+            &*output.lock().unwrap()
+        ])
+        .to_string();
+        for private in [TYPED, ERROR] {
+            assert!(!visible.contains(private));
+        }
+    }
+    assert!(workflows.acquire("after-error", &ctx.session_id).is_ok());
+    db.shutdown().await.unwrap();
 }

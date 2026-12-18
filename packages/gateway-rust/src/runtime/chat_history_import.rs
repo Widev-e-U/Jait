@@ -168,8 +168,20 @@ pub(super) const MAX_SUMMARIZED_PROMPTS: u64 = 9_007_199_254_740_991;
 pub(super) fn valid_summary(text: &str) -> bool {
     text.starts_with("[conversation-summary]\n")
         && text.ends_with("\n[/conversation-summary]")
-        && text.len() <= 384 * 1024
         && text.encode_utf16().count() <= 256_000
+}
+
+fn safe_summarized_prompts(value: &Value) -> Option<u64> {
+    let number = value.get("summarizedPrompts")?;
+    if let Some(count) = number.as_u64() {
+        return (count <= MAX_SUMMARIZED_PROMPTS).then_some(count);
+    }
+    let count = number.as_f64()?;
+    (count.is_finite()
+        && count.fract() == 0.0
+        && count >= 0.0
+        && count <= MAX_SUMMARIZED_PROMPTS as f64)
+        .then_some(count as u64)
 }
 
 pub(super) fn checkpoint(
@@ -187,8 +199,7 @@ pub(super) fn checkpoint(
         "SELECT m.id,m.created_at,c.summary FROM chat_history_checkpoints c
         JOIN messages m ON m.session_id=c.session_id AND m.id=c.first_retained_id AND m.role='user'
         JOIN messages p ON p.session_id=c.session_id AND p.id=c.source_prompt_id AND p.role='user'
-        WHERE c.session_id=?1 AND c.user_id=?2 AND (m.created_at,m.id)<=(p.created_at,p.id)
-        AND length(CAST(c.summary AS BLOB))<=1536000",
+        WHERE c.session_id=?1 AND c.user_id=?2 AND (m.created_at,m.id)<=(p.created_at,p.id)",
     );
     if registered {
         sql.push_str(" AND m.id IN (SELECT message_id FROM rust_chat_imports WHERE session_id=?1 AND owner_id=?2)
@@ -208,12 +219,9 @@ pub(super) fn checkpoint(
         return Ok(None);
     };
     if let Ok(value) = serde_json::from_str::<Value>(&item.summary) {
-        let Some(count) = value["summarizedPrompts"].as_u64() else {
+        let Some(count) = safe_summarized_prompts(&value) else {
             return Ok(None);
         };
-        if count > MAX_SUMMARIZED_PROMPTS {
-            return Ok(None);
-        }
         item.summarized_prompts = count;
         item.summary = value["summary"].as_str().unwrap_or_default().into();
     }

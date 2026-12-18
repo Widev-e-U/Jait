@@ -1,6 +1,6 @@
 //! Provider quota parsing and read-only requests. Process and HTTP dependencies are explicit.
 use super::ollama_device_auth::{
-    OllamaAuthError, OllamaAuthRequest, OllamaAuthTransport, OllamaCloudAccount,
+    OllamaAuthError, OllamaAuthRequest, OllamaAuthResponse, OllamaAuthTransport, OllamaCloudAccount,
 };
 use super::subscription_usage_fetchers::js_date_parse;
 use crate::text::js_trim;
@@ -245,6 +245,8 @@ pub async fn verify_ollama_usage_key(
 pub struct OllamaAccountProbe {
     pub reachable: bool,
     pub account: Option<OllamaCloudAccount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_retry_after: Option<String>,
 }
 pub async fn probe_ollama_account(
     transport: &dyn OllamaAuthTransport,
@@ -265,12 +267,18 @@ pub async fn probe_ollama_account(
                 timeout_ms,
             })
             .await?;
+        if response.status == 429 {
+            return Ok::<_, OllamaAuthError>((
+                None,
+                Some(response.retry_after.unwrap_or_default()),
+            ));
+        }
         if !(200..300).contains(&response.status) {
-            return Ok(None);
+            return Ok((None, None));
         }
         let body = response.body?;
         if !object(&body) {
-            return Ok(None);
+            return Ok((None, None));
         }
         let field = |a, b| {
             body.get(a)
@@ -279,21 +287,26 @@ pub async fn probe_ollama_account(
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        Ok::<_, OllamaAuthError>(Some(OllamaCloudAccount {
-            email: field("email", "Email"),
-            name: field("name", "Name"),
-            plan: field("plan", "Plan"),
-        }))
+        Ok((
+            Some(OllamaCloudAccount {
+                email: field("email", "Email"),
+                name: field("name", "Name"),
+                plan: field("plan", "Plan"),
+            }),
+            None,
+        ))
     }
     .await;
     match result {
-        Ok(account) => OllamaAccountProbe {
+        Ok((account, rate_limit_retry_after)) => OllamaAccountProbe {
             reachable: true,
             account,
+            rate_limit_retry_after,
         },
         Err(_) => OllamaAccountProbe {
             reachable: false,
             account: None,
+            rate_limit_retry_after: None,
         },
     }
 }
@@ -444,4 +457,63 @@ pub async fn fetch_codex_rate_limits(
     }
     drop(reader);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::future::BoxFuture;
+
+    struct StubTransport {
+        status: u16,
+        retry_after: Option<String>,
+        body: Value,
+    }
+
+    impl OllamaAuthTransport for StubTransport {
+        fn send<'a>(
+            &'a self,
+            _request: OllamaAuthRequest,
+        ) -> BoxFuture<'a, Result<OllamaAuthResponse, OllamaAuthError>> {
+            let status = self.status;
+            let retry_after = self.retry_after.clone();
+            let body = self.body.clone();
+            Box::pin(async move {
+                Ok(OllamaAuthResponse {
+                    status,
+                    body: Ok(body),
+                    retry_after,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_reports_rate_limit_retry_after() {
+        let transport = StubTransport {
+            status: 429,
+            retry_after: Some("120".to_owned()),
+            body: json!({ "error": "rate limited" }),
+        };
+        let probe = probe_ollama_account(&transport, "https://ollama.com", Some("key"), 1000).await;
+        assert!(probe.reachable);
+        assert!(probe.account.is_none());
+        assert_eq!(probe.rate_limit_retry_after.as_deref(), Some("120"));
+    }
+
+    #[tokio::test]
+    async fn probe_reads_account_fields() {
+        let transport = StubTransport {
+            status: 200,
+            retry_after: None,
+            body: json!({ "email": "user@example.com", "name": "User", "plan": "pro" }),
+        };
+        let probe = probe_ollama_account(&transport, "https://ollama.com", None, 1000).await;
+        assert!(probe.reachable);
+        assert!(probe.rate_limit_retry_after.is_none());
+        let account = probe.account.expect("account");
+        assert_eq!(account.email.as_deref(), Some("user@example.com"));
+        assert_eq!(account.name.as_deref(), Some("User"));
+        assert_eq!(account.plan.as_deref(), Some("pro"));
+    }
 }

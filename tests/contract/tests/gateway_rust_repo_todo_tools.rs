@@ -89,6 +89,9 @@ async fn owned_repositories_todo_fields_previews_provenance_and_failures_match()
                     if let Some(data) = result.data {
                         value["data"] = data;
                     }
+                    if let Some(change_fields) = result.change_fields {
+                        value["changeFields"] = change_fields;
+                    }
                     json!({"ok":true,"result":value})
                 }
                 Err(HostError::Error(message)) => {

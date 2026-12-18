@@ -1302,6 +1302,56 @@ server.listen(port, "127.0.0.1", () => {
     assert_eq!(started["session"]["status"], "ready", "{started}");
     assert_eq!(started["session"]["port"], free_port);
     assert_eq!(started["session"]["sharedWithAgent"], false);
+    let viewer_grant = |token: &str, source: &str| {
+        client
+            .post(format!("{}/api/preview/access", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"source": source}))
+            .send()
+    };
+    let open_viewer = async |session: &Value| {
+        let remote = &session["remoteBrowser"];
+        let handle = remote["novncPort"].as_u64().unwrap();
+        assert!((65536..(1 << 53)).contains(&handle));
+        let socket = format!("api/live-view/{handle}/websockify");
+        let source = format!("/noVNC/vnc_lite.html?path={socket}");
+        assert_eq!(session["url"], source);
+        assert_eq!(remote["novncUrl"], source);
+        assert!(remote["vncPort"].is_null());
+        let denied = viewer_grant(&other, &source).await.unwrap();
+        assert_eq!(denied.status(), 404);
+        let grant = viewer_grant(&owner, &source)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let url = reqwest::Url::parse(grant["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.path(), "/noVNC/vnc_lite.html");
+        let socket = url.query_pairs().find(|(k, _)| k == "path").unwrap().1;
+        assert!(socket.starts_with("preview/"));
+        assert!(socket.ends_with(&format!("/live/{handle}/websockify")));
+        let signed_ws = format!("{}/{socket}", gateway.base.replacen("http://", "ws://", 1));
+        let (mut stream, _) = tokio_tungstenite::connect_async(&signed_ws).await.unwrap();
+        let version = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data();
+        assert_eq!(&version[..], b"RFB 003.008\n");
+        stream.send(Message::Binary(version)).await.unwrap();
+        let security = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data();
+        assert_eq!(&security[..], &[1, 1]);
+        (signed_ws, stream)
+    };
     let mut viewer = None;
     let mut viewer_socket = None;
     if managed {
@@ -1338,56 +1388,7 @@ server.listen(port, "127.0.0.1", () => {
         assert_eq!(metrics["url"], startup_url);
         assert_eq!(metrics["title"], "Startup page");
         assert_eq!(metrics["sampledAt"], started["session"]["updatedAt"]);
-        let remote = &started["session"]["remoteBrowser"];
-        let handle = remote["novncPort"].as_u64().unwrap();
-        assert!((65536..(1 << 53)).contains(&handle));
-        let socket = format!("api/live-view/{handle}/websockify");
-        let source = format!("/noVNC/vnc_lite.html?path={socket}");
-        assert_eq!(started["session"]["url"], source);
-        assert_eq!(remote["novncUrl"], source);
-        assert!(remote["vncPort"].is_null());
-        let denied = client
-            .post(format!("{}/api/preview/access", gateway.base))
-            .bearer_auth(&other)
-            .json(&json!({"source": source}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(denied.status(), 404);
-        let grant = client
-            .post(format!("{}/api/preview/access", gateway.base))
-            .bearer_auth(&owner)
-            .json(&json!({"source": source}))
-            .send()
-            .await
-            .unwrap()
-            .error_for_status()
-            .unwrap()
-            .json::<Value>()
-            .await
-            .unwrap();
-        let url = reqwest::Url::parse(grant["url"].as_str().unwrap()).unwrap();
-        assert_eq!(url.path(), "/noVNC/vnc_lite.html");
-        let socket = url.query_pairs().find(|(k, _)| k == "path").unwrap().1;
-        assert!(socket.starts_with("preview/"));
-        assert!(socket.ends_with(&format!("/live/{handle}/websockify")));
-        let signed_ws = format!("{}/{socket}", gateway.base.replacen("http://", "ws://", 1));
-        let (mut stream, _) = tokio_tungstenite::connect_async(&signed_ws).await.unwrap();
-        let version = tokio::time::timeout(Duration::from_secs(5), stream.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .into_data();
-        assert_eq!(&version[..], b"RFB 003.008\n");
-        stream.send(Message::Binary(version)).await.unwrap();
-        let security = tokio::time::timeout(Duration::from_secs(5), stream.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .into_data();
-        assert_eq!(&security[..], &[1, 1]);
+        let (signed_ws, stream) = open_viewer(&started["session"]).await;
         viewer = Some(signed_ws);
         viewer_socket = Some(stream);
     }
@@ -1660,7 +1661,28 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert_eq!(private_state["session"]["browserEvents"], json!([]));
+        let handle = started["session"]["remoteBrowser"]["novncPort"]
+            .as_u64()
+            .unwrap();
+        let focus = |token: &str| {
+            client
+                .get(format!("{}/api/live-view/{handle}/focus", gateway.base))
+                .bearer_auth(token)
+                .send()
+        };
+        assert_eq!(focus(&other).await.unwrap().status(), 403);
+        let suppressed = focus(&owner).await.unwrap().error_for_status().unwrap();
+        assert_eq!(
+            suppressed.json::<Value>().await.unwrap(),
+            json!({"editing": false})
+        );
         secret_safe("false");
+        let editable = focus(&owner).await.unwrap().error_for_status().unwrap();
+        assert_eq!(editable.headers()["cache-control"], "no-store");
+        assert_eq!(
+            editable.json::<Value>().await.unwrap(),
+            json!({"editing": true})
+        );
 
         let hold = gateway.directory.join("hold-inspection");
         std::fs::write(&hold, "").unwrap();
@@ -2257,6 +2279,15 @@ server.listen(port, "127.0.0.1", () => {
             .await
             .unwrap();
         assert!(!matches!(closed, Some(Ok(Message::Binary(_)))));
+        let old_source = started["session"]["remoteBrowser"]["novncUrl"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            viewer_grant(&owner, old_source).await.unwrap().status(),
+            404
+        );
+        let (_, mut replacement) = open_viewer(&restart_resp["session"]).await;
+        replacement.close(None).await.unwrap();
     }
 
     // POST /api/preview/stop unregisters the port and stops the preview.

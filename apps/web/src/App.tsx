@@ -5,7 +5,7 @@ import { handleMessengerNotification } from '@/lib/messenger/notification-action
 import { applyPendingApprovalEvent } from '@/lib/pending-approvals'
 import { applyPendingQuestionEvent, pendingQuestionSessionIds } from '@/lib/pending-questions'
 import { applySessionWaitEvent, type SessionWaitMap } from '@/lib/session-waits'
-import { safeNotificationLink } from '@jait/shared'
+import { jaitDestinationHref, safeNotificationLink } from '@jait/shared'
 import { openNotification, subscribeNotificationNavigation, retryNotificationNavigation, androidNotificationBridge, setAndroidNotificationContext, watchAndroidNotifications } from '@/lib/notification-navigation'
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type FocusEvent } from 'react'
 import { Capacitor } from '@capacitor/core'
@@ -115,7 +115,8 @@ import { useVoiceRecording } from '@/hooks/useVoiceRecording'
 import { useVoiceSession } from '@/hooks/useVoiceSession'
 import { useGatewayReachable } from '@/hooks/useGatewayReachable'
 import { isLegacyTeamChatLocation, useViewRouting } from '@/hooks/useViewRouting'
-import { useUrlSearchState } from '@/hooks/useUrlSearchState'
+import { useJaitDestination } from '@/hooks/useJaitDestination'
+import { URL_SEARCH_CHANGE, useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { TeamChatsPanel } from '@/components/manager/team-chats-panel'
 import { TeamRoomView } from '@/components/manager/team-room'
 import { AgentChatList } from '@/components/chat/agent-chat-list'
@@ -667,11 +668,26 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     showFewerProjects,
     projectListLimit,
     handleProjectEvent,
-    markSessionViewed
+    markSessionViewed,
+    markProjectViewed,
   } = useProjects(
     token,
     onLoginRequired
   )
+  const handleMarkSessionRead = useCallback(async (sessionId: string, lastActiveAt: string) => {
+    await markSessionViewed(sessionId, lastActiveAt)
+    scheduleUnreadChatsRefresh()
+  }, [markSessionViewed, scheduleUnreadChatsRefresh])
+
+  const handleMarkProjectRead = useCallback(async (projectId: string) => {
+    try {
+      await markProjectViewed(projectId)
+      scheduleUnreadChatsRefresh()
+    } catch {
+      toast.error('Could not mark project chats as read')
+    }
+  }, [markProjectViewed, scheduleUnreadChatsRefresh])
+
   const loadDraftSettings = useCallback(async () => {
     if (!token) return
     draftSettingsAbortRef.current?.abort()
@@ -1060,7 +1076,52 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   const screenShare = useScreenShare({ token })
 
   // ── Automation / Manager mode state ───────────────────────────────
-  const automation = useAutomation()
+  const automation = useAutomation(true, token)
+  const linkedThreadId = useJaitDestination('threads.thread')?.threadId ?? null
+  const openThread = useCallback((threadId: string) => {
+    automation.setSelectedThreadId(threadId)
+    setCurrentView('threads')
+    const href = jaitDestinationHref('threads.thread', { threadId })
+    if (href && typeof window !== 'undefined' && `${window.location.pathname}${window.location.search}` !== href) {
+      window.history.pushState(window.history.state, '', href)
+      window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
+    }
+  }, [automation.setSelectedThreadId])
+  const closeSelectedThread = useCallback(() => {
+    automation.setSelectedThreadId(null)
+    if (typeof window !== 'undefined' && window.location.pathname === appViewToPath('threads') && new URLSearchParams(window.location.search).has('threadId')) {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('threadId')
+      window.history.pushState(window.history.state, '', url.pathname + url.search + url.hash)
+      window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
+    }
+  }, [automation.setSelectedThreadId])
+  const prevLinkedThreadIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (linkedThreadId) {
+      automation.setSelectedThreadId(linkedThreadId)
+      setCurrentView('threads')
+    } else if (prevLinkedThreadIdRef.current) {
+      automation.setSelectedThreadId(null)
+    }
+    prevLinkedThreadIdRef.current = linkedThreadId
+  }, [linkedThreadId, automation.setSelectedThreadId])
+  const prevSelectedThreadIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (
+      prevSelectedThreadIdRef.current
+      && !automation.selectedThreadId
+      && typeof window !== 'undefined'
+      && window.location.pathname === appViewToPath('threads')
+      && new URLSearchParams(window.location.search).has('threadId')
+    ) {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('threadId')
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+      window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
+    }
+    prevSelectedThreadIdRef.current = automation.selectedThreadId
+  }, [automation.selectedThreadId])
   const userQuestionInput = useUserQuestionPrompt({
     token,
     sessionId: currentView === 'threads' ? automation.selectedThreadId
@@ -5682,7 +5743,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
       showTerminal={showTerminal}
       viewMode={viewMode}
       onBackFromManagerThread={() => {
-        automation.setSelectedThreadId(null)
+        closeSelectedThread()
         setInputValue('')
       }}
       onMobileProjectTargetAction={(target) => {
@@ -5779,6 +5840,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
               isMaximized={isMaximized}
               isMobile={isMobile}
               onOpenMobileNav={() => setShowMobileToolbar(true)}
+              onOpenThread={openThread}
               openScreenSharePanel={openScreenSharePanel}
               remainingPrompts={remainingPrompts}
               screenShare={screenShare}
@@ -5862,7 +5924,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       onResponseStyleChange={handleChatResponseStyleChange}
                       onSearchFiles={handleSearchFiles}
                       onSelectRepository={automation.setSelectedRepoId}
-                      onSelectThread={automation.setSelectedThreadId}
+                      onSelectThread={openThread}
+                      onClearSelectedThread={closeSelectedThread}
                       onSendManagerQueueItemToParallelThread={sendManagerQueueItemToParallelThread}
                       onSetProjectEditorVisible={setShowProjectEditor}
                       onSetProjectVisible={setShowProject}
@@ -5887,7 +5950,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                       availableSkills={availableSkills}
                       onRefreshSkills={refreshSkills}
                       threads={managerThreads}
-                      onOpenThread={(id) => { automation.setSelectedThreadId(id); setCurrentView('threads') }}
+                      onOpenThread={openThread}
                       onRefreshThreads={() => { void automation.refresh() }}
                       onOpenSettings={(tab) => { window.localStorage.setItem('jait.settings.activeTab', tab); setCurrentView('settings') }}
                     />
@@ -6077,6 +6140,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         void handleNewChatInProject(projectId)
                       }}
                       onRenameSession={renameSession}
+                      onMarkSessionRead={handleMarkSessionRead}
+                      onMarkProjectRead={handleMarkProjectRead}
                       onSelectProjectSession={(projectId, sessionId) => {
                         closeTeamChats()
                         void handleSelectProjectSession(projectId, sessionId)
@@ -6198,7 +6263,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         agentPanelOpen={showAgentSidePanel}
                         onToggleAgentPanel={activeChatAgent ? handleToggleAgentPanel : undefined}
                         agentActiveThreads={chatAgentActiveThreads}
-                        onOpenAgentThread={(threadId) => { automation.setSelectedThreadId(threadId); setCurrentView('threads') }}
+                        onOpenAgentThread={openThread}
                         newChatContext={
                           <NewChatContextSelector
                             projects={projects}
@@ -6392,10 +6457,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                             availableSkills={availableSkills}
                             threads={managerThreads}
                             onClose={() => setOpenAgentPanelId(null)}
-                            onOpenThread={(threadId) => {
-                              automation.setSelectedThreadId(threadId)
-                              setCurrentView('threads')
-                            }}
+                            onOpenThread={openThread}
                             onRefreshThreads={() => { void automation.refresh() }}
                             onOpenSettings={(settingsTab) => {
                               window.localStorage.setItem('jait.settings.activeTab', settingsTab)
@@ -6486,6 +6548,8 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
                         void handleNewChatInProject(projectId)
                       }}
                       onRenameSession={renameSession}
+                      onMarkSessionRead={handleMarkSessionRead}
+                      onMarkProjectRead={handleMarkProjectRead}
                       onSelectProjectSession={(projectId, sessionId) => {
                         closeTeamChats()
                         setCurrentView('chat')

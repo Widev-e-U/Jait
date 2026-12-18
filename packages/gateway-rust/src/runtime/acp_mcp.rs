@@ -20,7 +20,8 @@ pub(crate) fn session_tool(tool: &str, terminal: bool, attachments: bool) -> boo
         || (attachments
             && matches!(
                 tool,
-                super::chat_attachments::LIST
+                crate::tools::code_mode::NAME
+                    | super::chat_attachments::LIST
                     | super::chat_attachments::READ
                     | super::chat_attachments::SAVE
             ))
@@ -76,6 +77,7 @@ pub(crate) struct Grant {
     pub terminal: bool,
     pub attachments: bool,
     pub settings: bool,
+    pub active: bool,
     pub revoked: ProcessCancellation,
 }
 
@@ -84,7 +86,7 @@ pub(crate) struct Lease {
     token: String,
     settings_signature: Option<String>,
     endpoint: SocketAddr,
-    revoked: ProcessCancellation,
+    revoked: Mutex<ProcessCancellation>,
 }
 
 impl Grants {
@@ -148,6 +150,7 @@ impl Grants {
                     &scope,
                 ),
                 scope,
+                active: true,
                 revoked: revoked.clone(),
             },
         );
@@ -156,16 +159,52 @@ impl Grants {
             settings_signature,
             token,
             endpoint,
-            revoked,
+            revoked: Mutex::new(revoked),
         })
     }
 
     pub(crate) fn lookup(&self, token: &str) -> Option<Grant> {
-        self.0.active.lock().unwrap().get(token).cloned()
+        self.0
+            .active
+            .lock()
+            .unwrap()
+            .get(token)
+            .filter(|grant| grant.active)
+            .cloned()
     }
 }
 
 impl Lease {
+    /// Disarm the grant while an ACP session is parked idle between turns:
+    /// cancels any in-flight MCP calls from the ending turn and rejects new
+    /// calls until [`Self::resume_turn`] arms the next turn.
+    pub(crate) fn pause_turn(&self) {
+        self.revoked.lock().unwrap().cancel();
+        if let Some(grant) = self.grants.0.active.lock().unwrap().get_mut(&self.token) {
+            grant.active = false;
+            grant.revoked.cancel();
+        }
+    }
+
+    /// Re-arm the grant for the next turn on a reused ACP session with a fresh
+    /// cancellation token and updated turn scope.
+    pub(crate) fn resume_turn(&self, scope: QuestionResume, question_branch: bool) {
+        let next = ProcessCancellation::default();
+        *self.revoked.lock().unwrap() = next.clone();
+        if let Some(grant) = self.grants.0.active.lock().unwrap().get_mut(&self.token) {
+            grant.attachments =
+                !question_branch && !scope.selection.ask_mode && scope.selection.handoff.is_none();
+            grant.terminal = terminal_allowed(
+                std::env::var("JAIT_ACP_TERMINAL").as_deref() == Ok("1"),
+                question_branch,
+                &scope,
+            );
+            grant.scope = scope;
+            grant.revoked = next;
+            grant.active = true;
+        }
+    }
+
     pub(crate) fn instructions(&self, provider: &str) -> Option<String> {
         let grant = self.grants.lookup(&self.token)?;
         crate::providers::tool_surface::instructions(provider, grant.terminal)
@@ -187,7 +226,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.revoked.cancel();
+        self.revoked.lock().unwrap().cancel();
         self.grants.0.active.lock().unwrap().remove(&self.token);
     }
 }
@@ -217,6 +256,10 @@ mod tests {
             let token = lease.token.clone();
             let grant = grants.lookup(&token).unwrap();
             assert_eq!(grant.attachments, allowed);
+            assert_eq!(
+                session_tool(crate::tools::code_mode::NAME, false, grant.attachments),
+                allowed
+            );
             for name in [
                 "chat.attachment.list",
                 "chat.attachment.read",
@@ -301,5 +344,40 @@ mod tests {
         for cmd in ["", " ", "echo ok\nexit", "echo ok\r", "\u{3}"] {
             assert!(!valid_command(&json!({"command":cmd})));
         }
+    }
+
+    #[test]
+    fn paused_acp_lease_denies_idle_calls_and_rearms_for_next_turn() {
+        let grants = Grants::default();
+        grants.set_endpoint("127.0.0.1:1234".parse().unwrap());
+        let scope = QuestionResume {
+            project_id: Some("local".into()),
+            project_root: "/project".into(),
+            selection: Default::default(),
+        };
+        let lease = grants
+            .issue("owner".into(), "sess-1".into(), scope.clone(), false)
+            .unwrap();
+        let token = lease.token.clone();
+        let first = grants.lookup(&token).expect("active on turn 1");
+        assert!(!first.revoked.is_cancelled());
+
+        lease.pause_turn();
+        assert!(
+            first.revoked.is_cancelled(),
+            "turn 1 cancellation fires on pause"
+        );
+        assert!(
+            grants.lookup(&token).is_none(),
+            "idle ACP session cannot invoke MCP tools between turns"
+        );
+
+        lease.resume_turn(scope, false);
+        let second = grants.lookup(&token).expect("re-armed for turn 2");
+        assert!(!second.revoked.is_cancelled());
+
+        drop(lease);
+        assert!(second.revoked.is_cancelled());
+        assert!(grants.lookup(&token).is_none());
     }
 }

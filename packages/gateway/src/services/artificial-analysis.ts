@@ -52,17 +52,18 @@ async function download(key: string) {
 }
 
 const day = 86_400_000;
-interface Snapshot { index: Index; updated: number; retry: number; pending?: Promise<Index> }
+interface Snapshot { index: Index; updated?: number; retry: number; pending?: Promise<Index> }
 const snapshots = new Map<string, Snapshot>();
 
 // Coalesce concurrent agents. Never cache keys, task text or provider lists.
-export async function benchmarks(key?: string, now = Date.now()): Promise<Index> {
+export async function benchmarks(key?: string, now = Date.now(), background = false): Promise<Index> {
   if (!key?.trim()) return new Map();
   const hash = createHash("sha256").update(key).digest("hex");
-  const snapshot: Snapshot = snapshots.get(hash) ?? { index: new Map(), updated: 0, retry: 0 };
-  const usable = () => now - snapshot.updated < 7 * day ? snapshot.index : new Map();
+  const snapshot: Snapshot = snapshots.get(hash) ?? { index: new Map(), retry: 0 };
+  const hasUsableSnapshot = snapshot.updated !== undefined && now - snapshot.updated < 7 * day;
+  const usable = () => hasUsableSnapshot ? snapshot.index : new Map();
   if (now < snapshot.retry) return usable();
-  if (snapshot.pending) return snapshot.pending;
+  if (snapshot.pending) return background ? usable() : snapshot.pending;
   if (snapshots.size >= 64 && !snapshots.has(hash)) snapshots.delete(snapshots.keys().next().value!);
   snapshots.set(hash, snapshot);
   snapshot.pending = download(key.trim()).then(index => {
@@ -74,5 +75,5 @@ export async function benchmarks(key?: string, now = Date.now()): Promise<Index>
     snapshot.retry = now + 300_000;
     return usable();
   }).finally(() => { delete snapshot.pending; });
-  return snapshot.pending;
+  return background ? usable() : snapshot.pending;
 }

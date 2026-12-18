@@ -11,6 +11,7 @@ import { loadConfig } from "../config.js";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import { messages } from "../db/schema.js";
 import type { CliProviderAdapter, ProviderEvent, ProviderInfo, ProviderSession, StartSessionOptions } from "../providers/contracts.js";
+import { ProviderUsageService } from "../services/provider-usage.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { signAuthToken } from "../security/http-auth.js";
 import { ChatLoopService } from "../services/chat-loops.js";
@@ -435,7 +436,7 @@ describe("chat external provider runtime mode selection", () => {
       expect(provider.sendTurn.mock.calls[0]?.[0]).not.toBe(provider.sendTurn.mock.calls[1]?.[0]);
     } finally { await app.close(); sqlite.close(); }
   });
-  it("resolves Auto to an owned adapter and model while keeping the chat on Auto", async () => {
+  it("resolves Auto past an exhausted account while keeping the chat on Auto", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const sessionService = new SessionService(db);
@@ -447,7 +448,15 @@ describe("chat external provider runtime mode selection", () => {
     const providerRegistry = new ProviderRegistry();
     const provider = new MockChatProvider();
     providerRegistry.register(Object.assign(provider, { listModels: async () => [{ id: "chat-model", name: "Chat model" }] }));
-    const app = await createServer(testConfig, { db, sqlite, sessionService, sessionState, userService, providerRegistry });
+    const exhausted = Object.assign(new MockChatProvider(), {
+      id: "exhausted-codex", ownerUserId: user.id, listModels: async () => [{ id: "blocked-model", name: "Blocked model" }],
+    });
+    providerRegistry.register(exhausted);
+    const providerUsageService = new ProviderUsageService(db);
+    providerUsageService.recordClaudeRateLimit(exhausted.id, "claude-code", {
+      status: "rejected", utilization: 1, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 60,
+    });
+    const app = await createServer(testConfig, { db, sqlite, sessionService, sessionState, userService, providerRegistry, providerUsageService });
     const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
     try {
       const send = () => app.inject({ method: "POST", url: "/api/chat", headers: { authorization: `Bearer ${token}` },
@@ -455,7 +464,13 @@ describe("chat external provider runtime mode selection", () => {
       expect((await send()).statusCode).toBe(400);
       expect(provider.startSession).not.toHaveBeenCalled();
       userService.updateSettings(user.id, { apiKeys: { JEV_API_KEY: "test-auto" } });
-      expect((await send()).statusCode).toBe(200);
+      const response = await send();
+      expect(response.statusCode).toBe(200);
+      expect(exhausted.startSession).not.toHaveBeenCalled();
+      expect(response.body).toContain('"autoProviderLabel":"Mock Codex"');
+      const history = await app.inject({ method: "GET", url: `/api/sessions/${session.id}/messages`,
+        headers: { authorization: `Bearer ${token}` } });
+      expect(history.json().autoProviderLabel).toBe("Mock Codex");
       expect(provider.startSession.mock.calls[0]?.[0].model).toBe("chat-model");
       expect(sessionState.get(session.id, ["chat.provider"])["chat.provider"]).toBe("auto");
     } finally { await app.close(); sqlite.close(); }
@@ -642,7 +657,7 @@ describe("chat external provider runtime mode selection", () => {
     }
   });
 
-  it.each(["regular chat", "direct agent chat"])("sends CLI completion alerts for user chats (%s)", async (chatKind) => {
+  it.each(["regular chat", "direct agent chat", "failed chat"])("sends CLI completion alerts for user chats (%s)", async (chatKind) => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);
     const userService = new UserService(db);
@@ -661,6 +676,7 @@ describe("chat external provider runtime mode selection", () => {
       : sessionService.create({ userId: user.id, name: chatKind });
     const provider = new MockChatProvider();
     provider.sendTurn.mockImplementation(async (sessionId) => {
+      if (chatKind === "failed chat") throw new Error("Private provider failure");
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
       provider.emitForTest({ type: "turn.completed", sessionId });
     });
@@ -679,10 +695,18 @@ describe("chat external provider runtime mode selection", () => {
         payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
       });
       expect(response.statusCode).toBe(200);
+      if (chatKind === "failed chat") {
+        await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
+        expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
+          level: "error", sessionId: session.id, includeToast: true, link: `/chat?sessionId=${session.id}`,
+        }));
+        expect(JSON.stringify(sendChatCompleted.mock.calls)).not.toContain("Private provider failure");
+        return;
+      }
       expect(response.body).toContain("Connection worked");
       await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
       expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
-        kind: "completion", title: "Checked the connection", body: "", sessionId: session.id,
+        kind: "completion", includeToast: true, title: "Checked the connection", body: "", sessionId: session.id,
       }));
       expect(sendChatCompleted.mock.calls[0]?.[1].agentName).toBe(directAgent ? "James" : undefined);
       expect(response.body).not.toContain("Checked the connection");

@@ -49,6 +49,7 @@ pub struct TranscriptMessage {
     pub role: TranscriptRole,
     pub content: String,
     pub identity: TranscriptIdentity,
+    pub handoff_provider: Option<String>,
 }
 #[derive(Debug, PartialEq)]
 pub enum Effect {
@@ -77,6 +78,12 @@ struct AudioItem {
     content_index: i64,
     bytes: u64,
 }
+#[derive(Debug, PartialEq)]
+enum PendingAnnouncement {
+    Text(String),
+    Instruction(Value),
+}
+
 #[derive(Default)]
 pub struct RealtimeSession {
     ready: bool,
@@ -87,7 +94,7 @@ pub struct RealtimeSession {
     suppress_audio: bool,
     accepted_initial_text: bool,
     closed: bool,
-    announcements: VecDeque<String>,
+    announcements: VecDeque<PendingAnnouncement>,
     audio_items: VecDeque<AudioItem>,
     calls: BTreeSet<String>,
     last_transcript_ms: i64,
@@ -158,6 +165,7 @@ impl RealtimeSession {
                         role,
                         content: text.trim().to_owned(),
                         identity,
+                        handoff_provider: None,
                     },
                     publish: true,
                 });
@@ -221,6 +229,7 @@ impl RealtimeSession {
                             role: TranscriptRole::User,
                             content: text.to_owned(),
                             identity: self.transcript_identity(None),
+                            handoff_provider: None,
                         },
                         publish: false,
                     });
@@ -284,7 +293,8 @@ impl RealtimeSession {
                     if text.len() > 8192 || self.announcements.len() >= 32 {
                         return Err("Announcement capacity reached".into());
                     }
-                    self.announcements.push_back(text.into());
+                    self.announcements
+                        .push_back(PendingAnnouncement::Text(text.into()));
                     if !self.response_in_progress {
                         self.flush(&mut effects);
                     }
@@ -519,6 +529,40 @@ impl RealtimeSession {
         }
         Ok(effects)
     }
+    pub fn enqueue_instruction(&mut self, response: Value) -> Result<Vec<Effect>, String> {
+        if !self.ready || self.closed {
+            return Ok(vec![]);
+        }
+        if self.announcements.len() >= 32 {
+            return Err("Announcement capacity reached".into());
+        }
+        let mut effects = vec![];
+        self.announcements
+            .push_front(PendingAnnouncement::Instruction(response));
+        if !self.response_in_progress {
+            self.flush(&mut effects);
+        }
+        Ok(effects)
+    }
+
+    pub fn remove_announcement(&mut self, text: &str) {
+        if let Some(position) = self.announcements.iter().position(
+            |item| matches!(item, PendingAnnouncement::Text(existing) if existing == text),
+        ) {
+            self.announcements.remove(position);
+        }
+    }
+
+    pub fn remove_instruction(&mut self, response: &Value) {
+        if let Some(position) = self
+            .announcements
+            .iter()
+            .position(|item| matches!(item, PendingAnnouncement::Instruction(existing) if existing == response))
+        {
+            self.announcements.remove(position);
+        }
+    }
+
     fn request_response(&mut self, effects: &mut Vec<Effect>) {
         self.response_in_progress = true;
         effects.push(Effect::Provider(json!({"type":"response.create"})));
@@ -527,9 +571,18 @@ impl RealtimeSession {
         if self.response_in_progress || self.user_speaking {
             return;
         }
-        if let Some(text) = self.announcements.pop_front() {
-            effects.push(Effect::Provider(json!({"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("System update. Speak this update to the user in one short sentence: {text}")}]}})));
-            self.request_response(effects);
+        match self.announcements.pop_front() {
+            Some(PendingAnnouncement::Text(text)) => {
+                effects.push(Effect::Provider(json!({"type":"conversation.item.create","item":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("System update. Speak this update to the user in one short sentence: {text}")}]}})));
+                self.request_response(effects);
+            }
+            Some(PendingAnnouncement::Instruction(response)) => {
+                self.response_in_progress = true;
+                effects.push(Effect::Provider(
+                    json!({"type":"response.create","response":response}),
+                ));
+            }
+            None => {}
         }
     }
     fn track_audio(&mut self, id: &str, content_index: i64, delta: &str) {

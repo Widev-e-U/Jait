@@ -383,12 +383,14 @@ fn issue(code: &str, id: Option<&str>, message: impl Into<String>) -> Value {
     json!({"code":code,"taskId":id,"message":message.into()})
 }
 
-fn integer(value: Option<&Value>, default: u64, maximum: u64) -> Option<u64> {
+// All plan bounds are small enough to use JavaScript's JSON-number semantics.
+fn integer(value: Option<&Value>, default: i64, minimum: i64, maximum: i64) -> Option<i64> {
     let number = match value {
-        None => default,
-        Some(value) => value.as_u64()?,
+        None => default as f64,
+        Some(value) => value.as_f64()?,
     };
-    (1..=maximum).contains(&number).then_some(number)
+    (number.fract() == 0.0 && (minimum as f64..=maximum as f64).contains(&number))
+        .then_some(number as i64)
 }
 
 fn parse_verification(
@@ -454,7 +456,7 @@ fn parse_verification(
             .chars()
             .take(120)
             .collect();
-        let Some(timeout_seconds) = integer(obj.get("timeoutSeconds"), 60, 600) else {
+        let Some(timeout_seconds) = integer(obj.get("timeoutSeconds"), 60, 1, 600) else {
             return Err(invalid(format!(
                 "verification gate #{} timeoutSeconds must be 1-600",
                 idx + 1
@@ -464,7 +466,7 @@ fn parse_verification(
             label,
             check: VerificationCheck::Command {
                 command: command.to_owned(),
-                timeout_seconds,
+                timeout_seconds: timeout_seconds as u64,
             },
             id: None,
             required: true,
@@ -567,16 +569,9 @@ fn parse_command_check(
     if command.is_empty() || command.encode_utf16().count() > 2000 || command.contains('\0') {
         return Err(format!("gate {id:?}: command must be 1-2000 characters"));
     }
-    let timeout_seconds = match check.get("timeoutSeconds") {
-        None => 600,
-        Some(value) => value
-            .as_f64()
-            .filter(|number| number.fract() == 0.0 && (1.0..=3600.0).contains(number))
-            .map(|number| number as u64)
-            .ok_or_else(|| {
-                format!("gate {id:?} timeoutSeconds must be an integer from 1 to 3600")
-            })?,
-    };
+    let timeout_seconds = integer(check.get("timeoutSeconds"), 600, 1, 3600)
+        .ok_or_else(|| format!("gate {id:?} timeoutSeconds must be an integer from 1 to 3600"))?
+        as u64;
     Ok(VerificationCheck::Command {
         command: command.to_owned(),
         timeout_seconds,
@@ -643,14 +638,14 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             "description must be at most 4000 characters".into(),
         ));
     }
-    let Some(max_attempts) = integer(task.get("maxAttempts"), 2, 5) else {
+    let Some(max_attempts) = integer(task.get("maxAttempts"), 2, 1, 5) else {
         return Err(invalid(
             "invalid_attempts",
             Some(id),
             "maxAttempts must be an integer from 1 to 5".into(),
         ));
     };
-    let Some(timeout_seconds) = integer(task.get("timeoutSeconds"), 1800, 86_400) else {
+    let Some(timeout_seconds) = integer(task.get("timeoutSeconds"), 1800, 1, 86_400) else {
         return Err(invalid(
             "invalid_timeout",
             Some(id),
@@ -694,7 +689,13 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
                 )
             })?
         }
-        _ => return Err(CreateRun::Unsupported),
+        _ => {
+            return Err(invalid(
+                "invalid_worker",
+                Some(id),
+                "worker kind must be \"jait\", \"acp\", \"agent\" or \"none\"".into(),
+            ));
+        }
     };
     let worker_valid = match &worker {
         NativeWorker::Jait { model, backend } => {
@@ -722,18 +723,12 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             "Invalid worker id, model or backend".into(),
         ));
     }
-    let priority = match task.get("priority") {
-        None => 0,
-        Some(p) => match p.as_i64().filter(|p| (-10..=10).contains(p)) {
-            Some(p) => p,
-            None => {
-                return Err(invalid(
-                    "invalid_priority",
-                    Some(id),
-                    "priority must be an integer from -10 to 10".into(),
-                ));
-            }
-        },
+    let Some(priority) = integer(task.get("priority"), 0, -10, 10) else {
+        return Err(invalid(
+            "invalid_priority",
+            Some(id),
+            "priority must be an integer from -10 to 10".into(),
+        ));
     };
     let claims = claims::parse(task.get("resources"), id)?;
     let tools = claims::tools(task.get("tools"), id, &claims, &worker)?;
@@ -747,20 +742,13 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
     let depends_on = match task.get("dependsOn") {
         None => Vec::new(),
         Some(Value::Array(items)) => {
-            if items.len() > 200 {
-                return Err(invalid(
-                    "invalid_depends_on",
-                    Some(id),
-                    "dependsOn may list at most 200 tasks".into(),
-                ));
-            }
             let mut deps = Vec::with_capacity(items.len());
             for item in items {
                 let Some(dep) = item.as_str() else {
                     return Err(invalid(
-                        "invalid_depends_on",
+                        "invalid_shape",
                         Some(id),
-                        "dependsOn entries must be task ID strings".into(),
+                        "dependsOn must be an array of task ids".into(),
                     ));
                 };
                 if dep == id {
@@ -783,28 +771,28 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
         }
         Some(_) => {
             return Err(invalid(
-                "invalid_depends_on",
+                "invalid_shape",
                 Some(id),
-                "dependsOn must be an array".into(),
+                "dependsOn must be an array of task ids".into(),
             ));
         }
     };
     let verification = parse_verification(task.get("verification"), id)?;
-    if matches!(worker, NativeWorker::None) {
-        if task.get("resources").is_none() || !claims.writes.is_empty() {
-            return Err(invalid(
-                "invalid_worker",
-                Some(id),
-                "none cannot declare writes. Declare reads for the files its gates check".into(),
-            ));
-        }
-        if verification.is_empty() {
-            return Err(invalid(
-                "missing_verification",
-                Some(id),
-                "every task needs at least one verification gate".into(),
-            ));
-        }
+    if verification.is_empty() {
+        return Err(invalid(
+            "missing_verification",
+            Some(id),
+            "every task needs at least one verification gate".into(),
+        ));
+    }
+    if matches!(worker, NativeWorker::None)
+        && (task.get("resources").is_none() || !claims.writes.is_empty())
+    {
+        return Err(invalid(
+            "invalid_worker",
+            Some(id),
+            "none cannot declare writes. Declare reads for the files its gates check".into(),
+        ));
     }
     Ok((
         TextTask {
@@ -812,7 +800,7 @@ fn parse_task(raw: &Value, index: usize) -> Result<(TextTask, i64), CreateRun> {
             title: title.into(),
             description: description.into(),
             worker,
-            timeout_seconds,
+            timeout_seconds: timeout_seconds as u64,
             max_attempts: max_attempts as u32,
             depends_on,
             claims,
@@ -914,16 +902,20 @@ fn parse_plan_tasks(raw_tasks: &[Value]) -> Result<ParsedPlanTasks, CreateRun> {
         }
         parsed.push((task, priority));
     }
+    let mut dependency_issues = Vec::new();
     for (task, _) in &parsed {
         for dep in &task.depends_on {
             if !seen.contains(dep) {
-                return Err(CreateRun::Invalid(vec![issue(
-                    "unknown_dependency",
+                dependency_issues.push(issue(
+                    "missing_dependency",
                     Some(&task.id),
                     format!("task \"{}\" depends on unknown task \"{}\"", task.id, dep),
-                )]));
+                ));
             }
         }
+    }
+    if !dependency_issues.is_empty() {
+        return Err(CreateRun::Invalid(dependency_issues));
     }
 
     // At every step, take the earliest-defined task whose dependencies are satisfied.
@@ -1124,6 +1116,69 @@ fn completed_dependencies(
     Ok(summaries)
 }
 
+// TypeScript uses nested verification checks and stores normalized claims.
+// Keep that definition intact for rollback and store the native dispatch data beside it.
+fn typescript_dispatch_tasks(definition: &Value) -> Option<Vec<TextTask>> {
+    let mut tasks = definition["tasks"].as_array()?.clone();
+    if definition.get("rustQueue").is_some() || definition.get("rustTasks").is_some() {
+        return None;
+    }
+    for task in &mut tasks {
+        let fields = task.as_object_mut()?;
+        let claims = fields.remove("claims")?;
+        fields.insert("resources".into(), claims);
+        if fields
+            .get("worker")
+            .is_some_and(|worker| worker["kind"] == "none")
+            && fields
+                .get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        {
+            fields.remove("tools");
+        }
+        if fields.get("tools").is_none()
+            && fields
+                .get("worker")
+                .is_none_or(|worker| worker["kind"] == "jait")
+        {
+            let claims = claims::parse(fields.get("resources"), "").ok()?;
+            let tools = if claims.has_writes() {
+                json!(["file.read", "file.list", "file.write", "file.patch"])
+            } else if claims.has_files() {
+                json!(["file.read", "file.list"])
+            } else {
+                json!([])
+            };
+            fields.insert("tools".into(), tools);
+        }
+    }
+    let (order, tasks) = parse_plan_tasks(&tasks).ok()?;
+    if definition["order"] != json!(order) {
+        return None;
+    }
+    let mut native = Vec::with_capacity(tasks.len());
+    for (mut task, _) in tasks {
+        if !matches!(task.worker, NativeWorker::Jait { .. } | NativeWorker::None)
+            || !task.supported_by_queue()
+        {
+            return None;
+        }
+        task.worktree = task.claims.has_files();
+        if task.worktree && !cfg!(target_os = "linux") {
+            return None;
+        }
+        native.push(task);
+    }
+    Some(native)
+}
+
+fn dispatch_tasks(definition: &Value) -> rusqlite::Result<Vec<TextTask>> {
+    let tasks = definition.get("rustTasks").unwrap_or(&definition["tasks"]);
+    serde_json::from_value(tasks.clone())
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
 fn text_queue_full(db: &Connection, owner: &str) -> rusqlite::Result<bool> {
     let (total, owned): (i64, i64) = db.query_row(
         "SELECT count(*), coalesce(sum(user_id = ?1), 0) FROM orchestration_runs
@@ -1274,11 +1329,11 @@ impl PlanRunStore<'_> {
         decisions: &[InspectionDecision],
     ) -> rusqlite::Result<ResumeRun> {
         let saved = tx.query_row(
-            "SELECT status, paused, definition FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
+            "SELECT status, paused, definition, repo_id FROM orchestration_runs WHERE id = ?1 AND user_id = ?2",
             params![run, owner],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
         ).optional()?;
-        let Some((status, paused, definition)) = saved else {
+        let Some((status, paused, definition, repo_id)) = saved else {
             return Ok(ResumeRun::Missing);
         };
         let now = now();
@@ -1289,13 +1344,34 @@ impl PlanRunStore<'_> {
         if !matches!(status.as_str(), "running" | "interrupted") {
             return conflict(format!("run is {status}; there is nothing to resume"));
         }
-        let definition: Value = serde_json::from_str(&definition)
+        let mut definition: Value = serde_json::from_str(&definition)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        if definition["rustQueue"] != TEXT_QUEUE {
-            return Ok(ResumeRun::Unsupported);
-        }
-        let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        let adopting = definition["rustQueue"] != TEXT_QUEUE;
+        let tasks = if adopting {
+            if !paused {
+                return Ok(ResumeRun::Unsupported);
+            }
+            let Some(tasks) = typescript_dispatch_tasks(&definition) else {
+                return Ok(ResumeRun::Unsupported);
+            };
+            let needs_root = tasks.iter().any(|task| {
+                task.worktree
+                    || task.tools.iter().flatten().any(|tool| tool.starts_with("codegraph."))
+                    || task.verification.iter().any(|gate| {
+                        !matches!(&gate.check, VerificationCheck::Review { review } if review.paths.is_none())
+                    })
+            });
+            if needs_root
+                && PlanRunStore(tx)
+                    .owned_local_root(owner, repo_id.as_deref())?
+                    .is_none()
+            {
+                return Ok(ResumeRun::Unsupported);
+            }
+            tasks
+        } else {
+            dispatch_tasks(&definition)?
+        };
         let task_by_id: HashMap<&str, &TextTask> =
             tasks.iter().map(|t| (t.id.as_str(), t)).collect();
         let mut stmt = tx.prepare(
@@ -1310,6 +1386,29 @@ impl PlanRunStore<'_> {
             })?
             .collect::<rusqlite::Result<_>>()?;
         drop(stmt);
+        if adopting
+            && (rows.len() != tasks.len()
+                || tasks.iter().any(|task| {
+                    rows.get(&task.id).is_none_or(|(state, _)| {
+                        !matches!(
+                            state.as_str(),
+                            "pending"
+                                | "ready"
+                                | "interrupted"
+                                | "passed"
+                                | "failed"
+                                | "blocked"
+                                | "cancelled"
+                        ) || (matches!(state.as_str(), "ready" | "interrupted")
+                            && task
+                                .depends_on
+                                .iter()
+                                .any(|id| rows.get(id).is_none_or(|(state, _)| state != "passed")))
+                    })
+                }))
+        {
+            return Ok(ResumeRun::Unsupported);
+        }
 
         let mut inspections: HashMap<String, (bool, String)> = HashMap::new();
         for decision in decisions {
@@ -1361,6 +1460,14 @@ impl PlanRunStore<'_> {
         // Interrupted runs are outside the dispatch queue even without an explicit pause.
         if (paused || status == "interrupted") && will_run && text_queue_full(tx, owner)? {
             return Ok(ResumeRun::Full);
+        }
+        if adopting {
+            definition["rustQueue"] = json!(TEXT_QUEUE);
+            definition["rustTasks"] = json!(tasks);
+            tx.execute(
+                "UPDATE orchestration_runs SET definition = ?2 WHERE id = ?1",
+                params![run, definition.to_string()],
+            )?;
         }
         for (task_id, (retry, note)) in &inspections {
             let (next, action, finished) = if *retry {
@@ -1426,8 +1533,7 @@ impl PlanRunStore<'_> {
             let task_id: String = row.get(6)?;
             let definition: Value = serde_json::from_str(&def_raw)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-            let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let tasks = dispatch_tasks(&definition)?;
             let Some(task) = tasks.iter().find(|t| t.id == task_id).cloned() else {
                 continue;
             };
@@ -1655,8 +1761,7 @@ impl PlanRunStore<'_> {
         )?;
         let definition: Value = serde_json::from_str(&def_raw)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        let tasks: Vec<TextTask> = serde_json::from_value(definition["tasks"].clone())
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let tasks = dispatch_tasks(&definition)?;
 
         if next == "passed" {
             // Unlock any pending task whose dependencies are all passed.
@@ -1996,6 +2101,54 @@ mod plan_worker_selection_tests {
         assert!(parse_task(&omitted, 0).is_err());
     }
     #[test]
+    fn rejects_malformed_dependencies_unknown_workers_and_missing_gates() {
+        fn code(raw: &Value) -> String {
+            match parse_task(raw, 0).err() {
+                Some(CreateRun::Invalid(issues)) => issues[0]["code"].as_str().unwrap().to_string(),
+                _ => panic!("expected Invalid issue"),
+            }
+        }
+        let mut malformed = checks();
+        malformed["dependsOn"] = json!("first");
+        assert_eq!(code(&malformed), "invalid_shape");
+
+        let mut array_entry = checks();
+        array_entry["dependsOn"] = json!(["first", 2]);
+        assert_eq!(code(&array_entry), "invalid_shape");
+
+        let mut unknown_worker = checks();
+        unknown_worker["worker"] = json!({"kind":"mystery"});
+        assert_eq!(code(&unknown_worker), "invalid_worker");
+
+        let mut ungated = checks();
+        ungated.as_object_mut().unwrap().remove("verification");
+        assert_eq!(code(&ungated), "missing_verification");
+    }
+    #[test]
+    fn equivalent_json_numbers_have_the_same_plan_bounds() {
+        let mut task = checks();
+        task["maxAttempts"] = json!(2.0);
+        task["timeoutSeconds"] = json!(1800.0);
+        task["priority"] = json!(-10.0);
+        let Ok((parsed, priority)) = parse_task(&task, 0) else {
+            panic!("integer-valued JSON numbers should be accepted");
+        };
+        assert_eq!(
+            (parsed.max_attempts, parsed.timeout_seconds, priority),
+            (2, 1800, -10)
+        );
+        for (field, invalid) in [
+            ("maxAttempts", json!(2.5)),
+            ("timeoutSeconds", json!(0.0)),
+            ("priority", json!(-11.0)),
+        ] {
+            let mut task = task.clone();
+            task[field] = invalid;
+            assert!(parse_task(&task, 0).is_err(), "accepted invalid {field}");
+        }
+    }
+
+    #[test]
     fn stored_worker_does_not_silently_discard_the_selected_backend_and_model() {
         let mut task = checks();
         task["worker"] = json!({"kind":"jait","model":"user-model","backend":"openai"});
@@ -2083,6 +2236,28 @@ mod plan_worker_selection_tests {
             };
             assert_eq!(claims_conflict(&writer, &reader), overlap);
             assert_eq!(claims_conflict(&reader, &writer), overlap);
+        }
+    }
+    #[test]
+    fn collects_missing_dependency_issues_for_every_task_and_dependency() {
+        let mut first = checks();
+        first["id"] = json!("first");
+        first["dependsOn"] = json!(["ghost-a", "ghost-b"]);
+        let mut second = checks();
+        second["id"] = json!("second");
+        second["dependsOn"] = json!(["ghost-c"]);
+        let Err(CreateRun::Invalid(issues)) = parse_plan_tasks(&[first, second]) else {
+            panic!("unknown dependencies were admitted");
+        };
+        assert_eq!(issues.len(), 3);
+        for (issue, (task, dependency)) in issues.iter().zip([
+            ("first", "ghost-a"),
+            ("first", "ghost-b"),
+            ("second", "ghost-c"),
+        ]) {
+            assert_eq!(issue["code"], "missing_dependency");
+            assert_eq!(issue["taskId"], task);
+            assert!(issue["message"].as_str().unwrap().contains(dependency));
         }
     }
 }

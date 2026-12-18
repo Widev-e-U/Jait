@@ -45,6 +45,21 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
     focusHeadingRef.current = keyboard && node.id !== selectedId
     onChoose(node)
   }
+  const renderEntries = (entries: CatalogueNode[]) => (
+    <ul className="space-y-0.5 pb-1" role="list">
+      {entries.map((node) => <li key={node.id}>
+        <button type="button" aria-current={node.id === selectedId ? 'true' : undefined} onClick={(event) => selectFromList(node, event.detail === 0)}
+          className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left text-compact-label transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-primary/15 aria-[current=true]:font-medium">
+          <span className="min-w-0 break-words">{!searching && node.kind === 'feature' && node.pageId && `${JAIT_PAGES[node.pageId].title} · `}{node.label}</span>
+          {node.available === false && <span className="shrink-0 text-2xs text-amber-700 dark:text-amber-300">Unavailable</span>}
+          {node.skill && <span className="shrink-0 text-2xs capitalize text-muted-foreground">{node.skill.source}</span>}
+          {searching && !node.skill && node.available !== false && <span aria-hidden="true" className="shrink-0 text-2xs capitalize text-muted-foreground">
+            {node.id.startsWith('integration:') ? 'Integration' : node.kind}
+          </span>}
+        </button>
+      </li>)}
+    </ul>
+  )
   const toggleLabel = collapsed ? 'Expand catalogue details' : 'Collapse catalogue details'
   const ToggleIcon = collapsed ? PanelRightOpen : PanelRightClose
 
@@ -52,7 +67,7 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
     collapsed ? 'md:w-12' : 'h-1/2 md:h-auto md:w-[19rem] xl:w-[21rem]')}>
     <div className={cn('flex min-h-11 shrink-0 items-center gap-2 px-2', collapsed ? 'md:justify-center' : 'border-b')}>
       <div className={cn('min-w-0 flex-1 truncate pl-2 text-sm font-medium', collapsed && 'md:sr-only')}>
-        {collapsed ? selected.label : 'Browse catalogue'}
+        {collapsed ? selected.label : searching ? `Search results (${nodes.length})` : 'Browse catalogue'}
       </div>
       <Tooltip>
         <TooltipTrigger asChild>
@@ -87,10 +102,10 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
         </div>
       </div>
       <nav aria-label="Browse catalogue entries" className="space-y-1 p-2">
-        {sections.map(({ kind, label, Icon }) => {
+        {searching ? renderEntries(nodes) : sections.map(({ kind, label, Icon }) => {
           const entries = nodes.filter((node) => node.kind === kind)
           if (!entries.length && (kind !== 'skill' || !skillsMessage)) return null
-          return <details key={kind} className="group rounded-md" open={searching || (focusedPage && kind === 'tool') || (kind === 'skill' && showInstalledSkills)}>
+          return <details key={kind} className="group rounded-md" open={(focusedPage && kind === 'tool') || (kind === 'skill' && showInstalledSkills)}>
             <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
               <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
               <span>{label}</span>
@@ -98,16 +113,7 @@ export function CatalogueDetails({ nodes, path, selected, collapsed, focusedPage
               <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
             </summary>
             {!entries.length ? <div className="px-3 py-2 text-sm text-muted-foreground">{skillsMessage}</div> :
-              <ul className="space-y-0.5 pb-1" role="list">
-                {entries.map((node) => <li key={node.id}>
-                  <button type="button" aria-current={node.id === selectedId ? 'true' : undefined} onClick={(event) => selectFromList(node, event.detail === 0)}
-                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left text-compact-label transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=true]:bg-primary/15 aria-[current=true]:font-medium">
-                    <span className="min-w-0 break-words">{kind === 'feature' && node.pageId && `${JAIT_PAGES[node.pageId].title} · `}{node.label}</span>
-                    {node.available === false && <span className="shrink-0 text-2xs text-amber-700 dark:text-amber-300">Unavailable</span>}
-                    {node.skill && <span className="shrink-0 text-2xs capitalize text-muted-foreground">{node.skill.source}</span>}
-                  </button>
-                </li>)}
-              </ul>}
+              renderEntries(entries)}
           </details>
         })}
       </nav>

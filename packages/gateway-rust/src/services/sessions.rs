@@ -93,6 +93,24 @@ pub struct SessionRecord {
 impl SessionRecord {
     /// A personal chat chooses its own node. Neither a stale local path nor
     /// conflicting legacy metadata may turn a remote chat into local access.
+    pub(crate) fn execution_node_id(&self) -> Option<String> {
+        let raw = self.metadata.as_deref()?;
+        let Ok(Value::Object(metadata)) = serde_json::from_str::<Value>(raw) else {
+            return None;
+        };
+        let node = metadata
+            .get("chat")
+            .and_then(Value::as_object)
+            .and_then(|chat| chat.get("nodeId"))
+            .or_else(|| metadata.get("nodeId"));
+        match node {
+            Some(Value::String(node)) if !node.trim().is_empty() && node != "gateway" => {
+                Some(node.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn has_local_node(&self) -> bool {
         let Some(raw) = &self.metadata else {
             return true;
@@ -392,15 +410,75 @@ impl<'a> SessionService<'a> {
             None => self.create_voice_chat(owner)?,
         };
         let author = (message.role == TranscriptRole::User).then_some(owner);
+        let context_flow = message
+            .handoff_provider
+            .as_deref()
+            .filter(|provider| !provider.is_empty())
+            .map(|provider| json!({"provider": provider, "rounds": []}).to_string());
         tx.execute(
-            "INSERT INTO messages(id,session_id,role,content,created_at,author_user_id) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO messages(id,session_id,role,content,context_flow,created_at,author_user_id) VALUES(?,?,?,?,?,?,?)",
             params![message.identity.id, session.id, message.role.as_str(),
-                message.content, message.identity.created_at, author],
+                message.content, context_flow, message.identity.created_at, author],
         )?;
         self.touch(&session.id)?;
         let updated = self.get(&session.id, Some(owner))?;
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// Mirrors `SessionService.recentProviderUsage`: assistant replies over the last 90 days
+    /// grouped by `usage_provider`, ordered by count descending, latest reply descending, id.
+    pub(crate) fn recent_provider_usage(
+        &self,
+        user_id: &str,
+        now_ms: i64,
+    ) -> rusqlite::Result<Vec<(String, i64, String)>> {
+        let since = self.iso(now_ms - 90 * 86_400_000)?;
+        let mut statement = self.db.prepare(
+            "SELECT m.usage_provider, COUNT(*), MAX(m.created_at)
+             FROM messages m
+             INNER JOIN sessions s ON s.id = m.session_id
+             WHERE s.user_id = ?1 AND m.role = 'assistant' AND m.created_at >= ?2
+             GROUP BY m.usage_provider
+             HAVING typeof(m.usage_provider) = 'text'
+             ORDER BY COUNT(*) DESC, MAX(m.created_at) DESC, m.usage_provider",
+        )?;
+        let rows = statement.query_map(params![user_id, since], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect()
+    }
+
+    /// Mirrors `SessionService.recentChatMessages`: most recent user/assistant messages in
+    /// chronological order for an owner-scoped chat.
+    pub(crate) fn recent_chat_messages(
+        &self,
+        session_id: &str,
+        owner: &str,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<Value>> {
+        if self.get(session_id, Some(owner))?.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.db.prepare(
+            "SELECT role, content, created_at FROM (
+                SELECT role, content, created_at, id FROM messages
+                WHERE session_id = ?1 AND role IN ('user', 'assistant')
+                ORDER BY created_at DESC, id DESC LIMIT ?2
+             ) ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![session_id, limit], |row| {
+            Ok(json!({
+                "role": row.get::<_, String>(0)?,
+                "content": row.get::<_, String>(1)?,
+                "createdAt": row.get::<_, String>(2)?,
+            }))
+        })?;
+        rows.collect()
     }
 
     pub fn touch(&self, id: &str) -> rusqlite::Result<()> {

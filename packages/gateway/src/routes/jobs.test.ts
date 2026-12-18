@@ -13,6 +13,52 @@ async function authHeader(jwtSecret: string, userId: string) {
 }
 
 describe("job routes", () => {
+  it("detaches deleted schedules without losing tasks or restoring stale links on a model change", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const agents = new ThreadService(db);
+    const owner = "agent-owner";
+    const onProfilesChanged = vi.fn();
+    const scheduler = new SchedulerService({ db, executeTool: vi.fn(), onProfilesChanged });
+    const app = Fastify();
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret" };
+    registerJobRoutes(app, config, scheduler);
+    try {
+      const create = (name: string) => scheduler.create({
+        userId: owner, name, cron: "30 8 * * *", toolName: "thread.control",
+        input: { action: "create", personaAgentId: "james", prompt: name }, enabled: false,
+      });
+      const morning = create("Morning");
+      const other = create("Other");
+      const task = { id: "briefing", name: "Morning", prompt: "Check news", repositoryId: "repo" };
+      const keep = { id: "other", name: "Other", prompt: "Check mail", jobId: other.id, cron: other.cron };
+      const schedule = { kind: "adaptive", rules: "Check daily" };
+      const stale = agents.savePersonaAgent(owner, {
+        id: "james", providerId: "jait", schedule,
+        tasks: [{ ...task, jobId: morning.id, cron: morning.cron }, keep],
+      });
+      const remove = async (user: string) => app.inject({
+        method: "DELETE", url: `/api/jobs/${morning.id}`, headers: await authHeader(config.jwtSecret, user),
+      });
+      expect((await remove("someone-else")).statusCode).toBe(404);
+      expect(agents.getPersonaAgent("james", owner)).toEqual(stale);
+      expect(onProfilesChanged).not.toHaveBeenCalled();
+
+      expect((await remove(owner)).statusCode).toBe(204);
+      const tasks = [{ ...task, cron: "" }, keep];
+      expect(agents.getPersonaAgent("james", owner)?.tasks).toEqual(tasks);
+      expect(onProfilesChanged).toHaveBeenCalledExactlyOnceWith(owner);
+      const saved = agents.savePersonaAgent(owner, { ...stale, model: "new-model" });
+      expect(saved).toMatchObject({ model: "new-model", schedule });
+      expect(saved.tasks).toEqual(tasks);
+      expect(scheduler.get(morning.id)).toBeNull();
+      expect(scheduler.get(other.id)).toEqual(other);
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
+
   it("creates and triggers agent_task automations as isolated delivery threads", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

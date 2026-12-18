@@ -263,6 +263,11 @@ impl TurnConfig {
                 (1..=MAX_CHECKPOINT_INTERVAL).contains(&checkpoint_every)
             }
         };
+        let advertised_tools = self
+            .tools
+            .iter()
+            .filter(|tool| !tool.compatibility_only)
+            .count();
         if self.model.trim().is_empty()
             || !valid_rounds
             || !(1..=MAX_TOOL_CALLS_PER_ROUND).contains(&self.max_tool_calls)
@@ -270,7 +275,7 @@ impl TurnConfig {
             || !(256..=1024 * 1024).contains(&self.max_tool_result_bytes)
             || self.timeout.is_zero()
             || self.timeout > Duration::from_secs(3600)
-            || self.tools.len() > 128
+            || advertised_tools > 128
         {
             return Err(TurnError::InvalidConfiguration);
         }
@@ -425,7 +430,7 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
             let id = child.action_id.clone();
             sink(json!({
                 "type":"tool_start", "call_id":id, "tool":name,
-                "args":args, "parentCallId":call_id,
+                "args":args, "parent_call_id":call_id,
             }))
             .await
             .map_err(|_| "Event delivery stopped")?;
@@ -439,7 +444,7 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
             }
             sink(json!({
                 "type":"tool_result", "call_id":id, "tool":name,
-                "ok":result.ok, "message":result.message, "parentCallId":call_id,
+                "ok":result.ok, "message":result.message, "parent_call_id":call_id,
             }))
             .await
             .map_err(|_| "Event delivery stopped")?;
@@ -1055,6 +1060,15 @@ impl TurnCoordinator<'_> {
                 // Authenticated context is copied intact; only the action id is new.
                 let mut execution_context = context.clone();
                 execution_context.action_id = uuid::Uuid::new_v4().to_string();
+                let mut nested_events = None;
+                if context.on_nested_event.is_none() {
+                    let (nested_tx, nested_rx) =
+                        tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+                    execution_context.on_nested_event = Some(std::sync::Arc::new(move |event| {
+                        let _ = nested_tx.send(event);
+                    }));
+                    nested_events = Some(nested_rx);
+                }
                 let result = if stop.is_some() || context.cancellation.is_cancelled() {
                     if stop.is_none() {
                         cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
@@ -1146,6 +1160,20 @@ impl TurnCoordinator<'_> {
                         "Tool is not advertised or arguments are not a bounded JSON object",
                     )
                 };
+                if let Some(mut nested_rx) = nested_events {
+                    execution_context.on_nested_event = None;
+                    while let Some(event) = nested_rx.recv().await {
+                        if let Err(error) =
+                            emit_tool_event(&sink, event, &context.cancellation, deadline).await
+                        {
+                            cleanup_deadline = Some(Instant::now() + Duration::from_secs(5));
+                            if stop.is_none() {
+                                stop = Some(error);
+                            }
+                            break;
+                        }
+                    }
+                }
                 let result = if serde_json::to_vec(&result)
                     .map_or(true, |v| v.len() > self.config.max_tool_result_bytes)
                 {
@@ -1524,6 +1552,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         }
     }
     fn sink() -> EventSink {
@@ -1611,8 +1640,14 @@ mod tests {
             tools: &tools,
             persistence: &store,
         };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = events.clone();
+        let sink: EventSink = Arc::new(move |event| {
+            recorded.lock().unwrap().push(event);
+            Box::pin(async { Ok(()) })
+        });
         let outcome = coordinator
-            .run(vec![], "Read".into(), &context, sink())
+            .run(vec![], "Read".into(), &context, sink)
             .await
             .unwrap();
         assert_eq!(outcome.tool_calls, 2);
@@ -1623,6 +1658,13 @@ mod tests {
         assert_eq!(calls[0].2.session_id, context.session_id);
         assert_eq!(calls[0].2.user_id, context.user_id);
         assert_ne!(calls[0].2.action_id, context.action_id);
+        let emitted = events.lock().unwrap();
+        assert!(emitted.iter().any(|e| e["type"] == "tool_start"
+            && e["tool"] == "file.read"
+            && e["parent_call_id"] == "nested"));
+        assert!(emitted.iter().any(|e| e["type"] == "tool_result"
+            && e["tool"] == "file.read"
+            && e["parent_call_id"] == "nested"));
         assert!(store.events.lock().unwrap().iter().any(|e|matches!(e,TurnEvent::Tool{result,..} if !result.ok && result.message.contains("Turn tool call limit"))));
     }
 
@@ -2022,6 +2064,38 @@ mod tests {
             TurnError::InvalidConfiguration
         );
     }
+
+    #[test]
+    fn compatibility_only_tools_do_not_count_toward_model_tool_limit() {
+        let mut settings = config();
+        settings.tools = (0..128)
+            .map(|index| TurnTool {
+                name: format!("test.tool_{index}"),
+                description: "advertised".into(),
+                compatibility_only: false,
+                parameters: json!({"type": "object"}),
+            })
+            .chain((0..8).map(|index| TurnTool {
+                name: format!("legacy.alias_{index}"),
+                description: "compatibility alias".into(),
+                compatibility_only: true,
+                parameters: json!({"type": "object"}),
+            }))
+            .collect();
+        assert!(settings.tools().is_ok());
+
+        settings.tools.push(TurnTool {
+            name: "test.overflow".into(),
+            description: "over budget".into(),
+            compatibility_only: false,
+            parameters: json!({"type": "object"}),
+        });
+        assert_eq!(
+            settings.tools().unwrap_err(),
+            TurnError::InvalidConfiguration
+        );
+    }
+
     #[tokio::test]
     async fn quota_rejection_precedes_assistant_append_and_tool_effects() {
         let provider = Provider::new(vec![reply(vec![call("a", "file_read", "{}")])]);

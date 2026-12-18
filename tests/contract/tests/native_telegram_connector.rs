@@ -216,6 +216,46 @@ async fn polling_normalizes_messages_advances_offsets_and_stop_cancels_pending_p
 }
 
 #[tokio::test]
+async fn captioned_media_updates_are_ignored_but_text_with_keyboard_is_delivered() {
+    // Mirrors the live TS connector observations: captioned photo/document
+    // updates carry no `text` and are ignored, while a text message with an
+    // inline keyboard is delivered; offsets still advance past ignored work.
+    let f = fixture(true);
+    f.connector
+        .start_connector(f.events.clone(), paired_config(), None)
+        .await
+        .unwrap();
+    assert_eq!(f.connector.status(), ChannelStatus::Connected);
+    let sender = json!({"id":7,"username":"owner"});
+    f.updates
+        .send(json!({"ok":true,"result":[
+            {"update_id":10,"message":{"message_id":21,"chat":{"id":-42},"from":sender,"date":1700000000,"photo":[{"file_id":"ph1"}],"caption":"look at this"}},
+            {"update_id":11,"message":{"message_id":22,"chat":{"id":-42},"from":sender,"date":1700000001,"document":{"file_id":"doc1"},"caption":"see attached"}},
+            {"update_id":12,"message":{"message_id":23,"chat":{"id":-42},"from":sender,"date":1700000002,"text":"hello with keyboard","reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"choice:yes"}]]}}}
+        ]}))
+        .await
+        .unwrap();
+    until(|| f.inbound.lock().unwrap().len() == 1).await;
+    until(|| {
+        f.transport
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, v)| m == "getUpdates" && v["offset"] == 13)
+    })
+    .await;
+    {
+        let inbound = f.inbound.lock().unwrap();
+        assert_eq!(inbound.len(), 1);
+        assert_eq!(inbound[0].text, "hello with keyboard");
+        assert_eq!(inbound[0].conversation_id, "-42");
+    }
+    f.connector.stop_connector().await.unwrap();
+    assert_eq!(f.connector.status(), ChannelStatus::Stopped);
+}
+
+#[tokio::test]
 async fn deep_link_pairs_once_and_consumes_start_without_agent_dispatch() {
     let f = fixture(true);
     f.connector

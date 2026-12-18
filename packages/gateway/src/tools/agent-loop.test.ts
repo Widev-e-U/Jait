@@ -1709,7 +1709,7 @@ describe("runAgentLoop provider completion", () => {
     const result = await run.result;
 
     expect(run.events).toContainEqual({
-      type: "error", message: expect.stringMatching(/stream closed.*turn is incomplete/i),
+      type: "error", providerFailure: true, message: expect.stringMatching(/stream closed.*turn is incomplete/i),
     });
     expect(run.rounds[1]).toMatchObject({ streamEnd: { kind: "eof", finishReason: null } });
     expect(result.executedToolCalls.map(call => call.tool)).toEqual(["file.read"]);
@@ -2086,6 +2086,27 @@ describe("runAgentLoop persistence", () => {
     const steers = events.filter(event => event.type === "steering");
     expect(steers.length).toBeGreaterThan(0);
     for (const steer of steers) expect(steer).toMatchObject({ hidden: true });
+  });
+
+  it("sends a bounded output request when OpenRouter credits cannot cover the model limit", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { max_tokens: limit = 131_072 } = JSON.parse(String(init?.body));
+      if (limit > 5_286) return new Response("Insufficient credits", { status: 402 });
+      return new Response([
+        'data: {"choices":[{"delta":{"content":"Review done."}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ].join("\n\n") + "\n\n");
+    });
+    const result = await runAgentLoop({
+      llm: { openaiApiKey: "test-key", openaiBaseUrl: "https://openrouter.ai/api/v1", openaiModel: "deepseek/test", contextWindow: 100_000 },
+      history: [{ role: "user", content: "Check assigned work" }],
+      toolSchemas: [], hasTools: false, sessionId: "self-check", abort: new AbortController(),
+      maxRounds: 1, maxOutputTokens: 4_096,
+    }, async () => ({ ok: true, message: "" }));
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(result.content).toBe("Review done.");
   });
 
   it("calls onPersist exactly once and reports persisted=true on normal completion", async () => {

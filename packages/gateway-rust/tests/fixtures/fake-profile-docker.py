@@ -23,9 +23,17 @@ if verb == "info":
     assert args == ["--format", "{{.ServerVersion}}"]
     print("27.0")
 elif verb == "ps":
-    assert args == ["--filter", "name=jait-browser-sb-", "--format", "{{.Names}}"]
-    if mode == "full":
-        print("jait-browser-sb-already-in-use")
+    if args[:1] == ["--all"]:
+        assert args == ["--all", "--no-trunc", "--quiet", "--filter", "id=" + identity]
+        if mode == "daemon-unavailable":
+            sys.exit(1)
+        lease = json.loads((root / "lease").read_text())
+        if lease["id"] == identity:
+            print(identity)
+    else:
+        assert args == ["--filter", "name=jait-browser-sb-", "--format", "{{.Names}}"]
+        if mode == "full":
+            print("jait-browser-sb-already-in-use")
 elif verb == "image":
     assert args == ["inspect", "--format", "{{.Id}}", "jait/sandbox-browser:stagehand-v4"]
     print("sha256:" + "f" * 64)
@@ -75,7 +83,12 @@ elif verb == "start":
     print(identity)
 elif verb == "stop":
     assert args == ["--time", "8", identity]
-    if mode == "stop-failed":
+    if mode in ("stop-failed", "daemon-unavailable", "reused-name"):
+        if mode == "reused-name":
+            lease = json.loads((root / "lease").read_text())
+            lease.update(id="b" * 64, attempt="replacement")
+            (root / "lease").write_text(json.dumps(lease))
+        print("No such container: " + identity, file=sys.stderr)
         sys.exit(1)
     (root / "lease").unlink()
 elif verb == "rm":

@@ -5,7 +5,7 @@ use crate::{
     services::{
         jait_llm::{
             JaitLlmConfig, ResolveJaitLlmOptions, ResolvedJaitLlmConfig, call_jait_llm_completion,
-            infer_context_window, resolve_jait_llm_config,
+            completion_client, completion_url, infer_context_window, resolve_jait_llm_config,
         },
         jait_models::JaitBackend,
     },
@@ -280,8 +280,8 @@ async fn call_llm(options: &Value, port: &TitleApiPort) -> Result<String, TitleE
 /// The title port for the composed gateway. Jait-backend resolution and the bounded
 /// one-shot completion are the functions chat uses. The resolved key crosses only the
 /// two in-process operations and is never returned to a client. The direct OpenAI and
-/// Ollama branch is not ported: `call_llm` takes it only when the stored `jaitBackend`
-/// is empty, and the settings enum never stores an empty value.
+/// Ollama branch uses the same validated endpoint and bounded HTTP client when a
+/// caller supplies no Jait backend.
 pub fn native_title_port() -> TitleApiPort {
     Arc::new(
         |operation: TitleApiOperation| -> BoxFuture<'static, Result<Value, HostError>> {
@@ -344,8 +344,181 @@ async fn native_title_operation(operation: TitleApiOperation) -> Result<Value, H
             .map_err(HostError::Error)?;
             Ok(Value::String(text))
         }
-        TitleApiOperation::Fetch { .. } => Err(HostError::Error(
-            "Direct title endpoints are not available in the native gateway".into(),
-        )),
+        TitleApiOperation::Fetch { url, headers, body } => {
+            fetch_title_api(&url, &headers, &body).await
+        }
+    }
+}
+
+async fn fetch_title_api(
+    url: &str,
+    headers: &Value,
+    body: &Value,
+) -> Result<Value, HostError> {
+    let url = completion_url(url).map_err(HostError::Error)?;
+    let client = completion_client().map_err(HostError::Error)?;
+    let mut request = client.post(url).json(body);
+    if let Some(headers) = headers.as_object() {
+        for (name, value) in headers {
+            let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| HostError::Error("Invalid title endpoint header".into()))?;
+            let value = value
+                .as_str()
+                .ok_or_else(|| HostError::Error("Invalid title endpoint header".into()))?;
+            let value = reqwest::header::HeaderValue::from_str(value)
+                .map_err(|_| HostError::Error("Invalid title endpoint header".into()))?;
+            request = request.header(name, value);
+        }
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| HostError::Error("Title endpoint request failed".into()))?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| HostError::Error("Title endpoint response failed".into()))?
+    {
+        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err(HostError::Error(
+                "Title endpoint response exceeded byte limit".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let parsed = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) if status.is_success() => {
+            return Err(HostError::Error(
+                "Invalid title endpoint response".into(),
+            ));
+        }
+        // The caller checks status before reading the JSON body, matching the
+        // TypeScript fetch path where response.json() is only called on success.
+        Err(_) => Value::Null,
+    };
+    Ok(json!({"status": status.as_u16(), "body": parsed}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn read_http_request(
+        socket: &mut tokio::net::TcpStream,
+    ) -> (String, Value) {
+        let mut request = Vec::new();
+        let mut bytes = [0; 2048];
+        let header_end = loop {
+            let count = socket.read(&mut bytes).await.unwrap();
+            assert!(count > 0 && request.len() < 32 * 1024);
+            request.extend_from_slice(&bytes[..count]);
+            if let Some(index) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                break index + 4;
+            }
+        };
+        let headers = String::from_utf8(request[..header_end].to_vec()).unwrap();
+        let lower = headers.to_ascii_lowercase();
+        let length = lower
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map(|value| value.trim().parse::<usize>().unwrap())
+            .unwrap_or(0);
+        while request.len() < header_end + length {
+            let count = socket.read(&mut bytes).await.unwrap();
+            assert!(count > 0);
+            request.extend_from_slice(&bytes[..count]);
+        }
+        let body = serde_json::from_slice(&request[header_end..header_end + length]).unwrap();
+        (headers, body)
+    }
+
+    async fn serve_once(
+        response: String,
+    ) -> (
+        String,
+        tokio::task::JoinHandle<(String, Value)>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            socket.write_all(response.as_bytes()).await.unwrap();
+            (headers, body)
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    fn title_options(base_url: &str) -> Value {
+        json!({
+            "task": "fix the build cache",
+            "jaitBackend": "",
+            "apiKeys": {},
+            "config": {
+                "llmProvider": "openai",
+                "openaiApiKey": "test-key",
+                "openaiBaseUrl": base_url,
+                "openaiModel": "gpt-title-test",
+                "ollamaUrl": "",
+                "ollamaModel": ""
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn direct_openai_title_fetch_posts_configured_request_and_parses_response() {
+        let completion =
+            json!({"choices": [{"message": {"content": "Fix build cache"}}]}).to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            completion.len(),
+            completion
+        );
+        let (base_url, server) = serve_once(response).await;
+        let options = title_options(&base_url);
+        let title = tokio::time::timeout(
+            Duration::from_secs(5),
+            generate_title_via_api(&options, &native_title_port()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(String::from_utf16(&title.0).unwrap(), "Fix build cache");
+        let (headers, body) = tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(headers.starts_with("POST /v1/chat/completions HTTP/1.1"));
+        let lower = headers.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer test-key"));
+        assert!(lower.contains("content-type: application/json"));
+        assert_eq!(body["model"], "gpt-title-test");
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["max_tokens"], 512);
+        assert_eq!(body["messages"][0]["content"], THREAD_TITLE_PROMPT);
+        assert_eq!(body["messages"][1]["content"], "fix the build cache");
+    }
+
+    #[tokio::test]
+    async fn direct_title_fetch_reports_non_success_status_without_reading_json() {
+        let response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/unused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+        let (base_url, server) = serve_once(response).await;
+        let options = title_options(&base_url);
+        let error = tokio::time::timeout(
+            Duration::from_secs(5),
+            generate_title_via_api(&options, &native_title_port()),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(error.message(), "OpenAI title generation failed: 302");
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

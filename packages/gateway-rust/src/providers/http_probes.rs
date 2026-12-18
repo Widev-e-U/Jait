@@ -464,6 +464,7 @@ mod tests {
                     Ok(OllamaAuthResponse {
                         status,
                         body: Ok(body),
+                        retry_after: None,
                     })
                 })
             }

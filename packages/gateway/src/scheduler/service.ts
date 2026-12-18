@@ -3,6 +3,7 @@ import { isValidCronExpression } from "./cron.js";
 import { and, eq, desc } from "drizzle-orm";
 import type { JaitDB } from "../db/index.js";
 import { personaAgents, scheduledJobRuns, scheduledJobs } from "../db/schema.js";
+import { detachTaskSchedules } from "../services/persona-task-schedules.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { ToolResult } from "../tools/contracts.js";
 import { ToolName } from "../tools/tool-names.js";
@@ -42,6 +43,7 @@ export interface ScheduledJobRecord {
 interface SchedulerOptions {
   db: JaitDB;
   executeTool: (execution: SchedulerToolExecution) => Promise<ToolResult>;
+  onProfilesChanged?: (userId: string) => void;
   onExecuted?: (result: SchedulerExecutionResult) => void;
   /** Check storage before selecting runnable jobs. */
   beforeTick?: () => Promise<void>;
@@ -381,7 +383,7 @@ export class SchedulerService {
   remove(id: string, userId?: string): boolean {
     const exists = this.get(id, userId);
     if (!exists) return false;
-    this.options.db.delete(scheduledJobs).where(eq(scheduledJobs.id, id)).run();
+    this.deleteJob(exists, false);
     return true;
   }
 
@@ -522,15 +524,29 @@ export class SchedulerService {
     return succeeded ? "delete" : "disarm";
   }
 
-  /**
-   * Delete a job and the run history that belongs to it.
-   *
-   * Runs are keyed by job id with no foreign key behind them, so dropping the
-   * job alone would leave rows nothing can ever join back to a name.
-   */
-  private forget(id: string): void {
-    this.options.db.delete(scheduledJobRuns).where(eq(scheduledJobRuns.jobId, id)).run();
-    this.options.db.delete(scheduledJobs).where(eq(scheduledJobs.id, id)).run();
+  private deleteJob({ id, userId }: ScheduledJobRecord, purgeRuns: boolean): void {
+    const updatedAt = new Date().toISOString();
+    const changed = this.options.db.transaction(tx => {
+      if (purgeRuns) tx.delete(scheduledJobRuns).where(eq(scheduledJobRuns.jobId, id)).run();
+      tx.delete(scheduledJobs).where(eq(scheduledJobs.id, id)).run();
+      if (!userId) return false;
+
+      // Task links live in the owner's profile JSON, independently of the job payload.
+      const removed = new Set([id]);
+      const profiles = tx.select().from(personaAgents).where(eq(personaAgents.userId, userId)).all();
+      let updated = false;
+      for (const row of profiles) {
+        const profile = JSON.parse(row.data) as Record<string, unknown>;
+        const next = detachTaskSchedules(profile, removed);
+        if (next === profile) continue;
+        const data = JSON.stringify({ ...next, updatedAt });
+        tx.update(personaAgents).set({ data, updatedAt })
+          .where(and(eq(personaAgents.id, row.id), eq(personaAgents.userId, userId))).run();
+        updated = true;
+      }
+      return updated;
+    });
+    if (changed && userId) this.options.onProfilesChanged?.(userId);
   }
 
   /**
@@ -547,7 +563,7 @@ export class SchedulerService {
       const ranAt = new Date(job.lastRunAt).getTime();
       return Number.isFinite(ranAt) && ranAt <= cutoff;
     });
-    for (const job of spent) this.forget(job.id);
+    for (const job of spent) this.deleteJob(job, true);
     return spent.length;
   }
 
@@ -609,7 +625,7 @@ export class SchedulerService {
     if (outcome === "delete") {
       // Written and immediately dropped: the run row exists so the failure path
       // above can share this code, and the delivered message is the receipt.
-      this.forget(id);
+      this.deleteJob(job, true);
     } else {
       const reviewRequired = asRecord(result.data)?.["scheduleReviewRequired"] === true;
       const current = reviewRequired && triggeredBy === "schedule" ? this.get(id) : null;

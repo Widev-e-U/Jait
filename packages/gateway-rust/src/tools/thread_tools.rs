@@ -209,6 +209,133 @@ pub fn with_scheduled_provider_preflight<C: Send + Sync + 'static>(
     })
 }
 
+/// Add Auto routing to an existing provider resolver (TS `autoThread` in
+/// `thread-tools.ts`, delegating to `routeAuto`). The recorded-Auto gate
+/// stays in `auto_thread_provider`; this bridge owns only the call into
+/// `auto_provider::route` with the thread context: the authenticated user,
+/// their settings API keys and Jait backend (TS reads
+/// `userService.getSettings(userId)`, falling back to the tool context),
+/// `nativeOnly` for non-gateway execution nodes, and the thread backend
+/// (default OpenAI). Paired dispatch stays with the chat route, matching
+/// TS, whose thread path passes no remote adapter. Routing failures fail
+/// closed as `{error}` values; the adapter turns them into the
+/// operator-facing Auto message.
+pub fn with_auto_thread_provider<C: Send + Sync + 'static>(
+    resolver: JaitPort<C>,
+    runtime: Arc<crate::providers::registry_runtime::RegistryRuntime>,
+    usage: Option<crate::services::provider_usage::ProviderUsageService>,
+    settings_db: Option<crate::db::worker::DatabaseWorker>,
+) -> JaitPort<C> {
+    use crate::services::jait_models::JaitBackend;
+    use std::collections::HashMap;
+    Arc::new(move |method, args, host| {
+        let resolver = resolver.clone();
+        let runtime = runtime.clone();
+        let usage = usage.clone();
+        let settings_db = settings_db.clone();
+        Box::pin(async move {
+            if method != "autoThread" {
+                return resolver(method, args, host).await;
+            }
+            let arg = args.into_iter().next().unwrap_or(Value::Null);
+            let context = &arg["context"];
+            let owner = context["userId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            let Some(owner) = owner else {
+                return Ok(Some(
+                    json!({"error": "Auto provider routing is unavailable on this gateway."}),
+                ));
+            };
+            let task = arg["task"].as_str().unwrap_or_default().to_string();
+            // TS `autoThread`: settings come from the user service
+            // (`getSettings(userId)`), with the tool context only as the
+            // fallback when no settings store is wired or the load fails.
+            let stored = match &settings_db {
+                Some(db) => {
+                    let owner_id = owner.clone();
+                    db.run(move |connection| {
+                        let settings =
+                            crate::services::users::UserService::new(connection)
+                                .get_settings(&owner_id)?;
+                        Ok((
+                            settings
+                                .api_keys
+                                .into_iter()
+                                .collect::<HashMap<String, String>>(),
+                            settings.jait_backend,
+                        ))
+                    })
+                    .await
+                    .ok()
+                }
+                None => None,
+            };
+            let (keys, thread_backend) = match stored {
+                Some((keys, backend)) => (
+                    keys,
+                    Some(JaitBackend::parse(&backend).unwrap_or(JaitBackend::OpenAi)),
+                ),
+                None => {
+                    let keys: HashMap<String, String> = context["apiKeys"]
+                        .as_object()
+                        .map(|object| {
+                            object
+                                .iter()
+                                .filter_map(|(key, value)| {
+                                    value.as_str().map(|text| (key.clone(), text.to_string()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let backend = Some(
+                        context["jaitBackend"]
+                            .as_str()
+                            .and_then(JaitBackend::parse)
+                            .unwrap_or(JaitBackend::OpenAi),
+                    );
+                    (keys, backend)
+                }
+            };
+            let native_only = context["executionNodeId"]
+                .as_str()
+                .is_some_and(|node| !node.is_empty() && node != "gateway");
+            let request = crate::runtime::auto_provider::Request {
+                owner: &owner,
+                keys: &keys,
+                task: &task,
+                native_only,
+                thread_backend,
+                paired: None,
+                conversation: None,
+                signal: None,
+                usage: usage.clone(),
+            };
+            let routed = tokio::time::timeout(
+                std::time::Duration::from_secs(90),
+                crate::runtime::auto_provider::route(&runtime, request),
+            )
+            .await;
+            match routed {
+                Ok(Ok(choice)) => {
+                    let mut selected =
+                        json!({"providerId": choice.provider, "model": choice.model, "providerLabel": choice.provider_label});
+                    if let Some(backend) = choice.backend {
+                        selected["jaitBackend"] = json!(backend);
+                    }
+                    Ok(Some(selected))
+                }
+                Ok(Err(message)) => Ok(Some(json!({"error": message}))),
+                Err(_) => Ok(Some(
+                    json!({"error": "Auto selection timed out. Retry or select a provider manually."}),
+                )),
+            }
+        })
+    })
+}
+
 pub struct ThreadTools<C> {
     /// `deps.threadService`
     pub threads: JaitPort<C>,
@@ -429,6 +556,87 @@ impl<C: Send + Sync> ThreadTools<C> {
         Ok(Ok(resolved_id))
     }
 
+    /// Mirrors `autoThread`: route only when the recorded selection is Auto,
+    /// the caller did not pin a provider/model or another session, and the host
+    /// has an authenticated user. The host owns Auto's account/device checks.
+    async fn auto_thread_provider(
+        &self,
+        context: &Value,
+        prompt: &str,
+        provider_id: &Value,
+        model: &Value,
+        session_id: &Value,
+        host: &C,
+    ) -> Result<Result<Option<Value>, Value>, HostError> {
+        let requested = normalize_thread_provider_id(provider_id);
+        if requested.as_deref().is_some_and(|id| id != "auto") {
+            return Ok(Ok(None));
+        }
+        if model.as_str().is_some_and(|value| !value.trim().is_empty()) {
+            return Ok(Ok(None));
+        }
+        if context["userId"]
+            .as_str()
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            return Ok(Ok(None));
+        }
+        let target_session = session_id.as_str().map(str::trim).unwrap_or_default();
+        if !target_session.is_empty()
+            && context["sessionId"].as_str().map(str::trim) != Some(target_session)
+        {
+            return Ok(Ok(None));
+        }
+        let mut selection_context = context.clone();
+        if !target_session.is_empty()
+            && let Some(object) = selection_context.as_object_mut()
+        {
+            object.insert("sessionId".to_string(), json!(target_session));
+        }
+        let recorded = self
+            .call(
+                &self.threads,
+                "defaults",
+                vec![json!(&selection_context)],
+                host,
+            )
+            .await?
+            .unwrap_or(Value::Null);
+        if normalize_thread_provider_id(&recorded["providerId"]).as_deref() != Some("auto") {
+            return Ok(Ok(None));
+        }
+        let routed = self
+            .optional_call(
+                &self.providers,
+                "autoThread",
+                vec![json!({
+                    "task": prompt,
+                    "providerId": provider_id,
+                    "model": model,
+                    "sessionId": session_id,
+                    "context": selection_context,
+                })],
+                host,
+            )
+            .await?
+            .unwrap_or(Value::Null);
+        let selected_id = routed["providerId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        if selected_id.is_none() {
+            let message = match routed["error"].as_str() {
+                Some(error) if !error.trim().is_empty() => error.trim().to_string(),
+                _ => "Auto provider routing is unavailable on this gateway.".to_string(),
+            };
+            return Ok(Err(fail(message)));
+        }
+        let mut selected = routed;
+        selected["providerId"] = json!(selected_id.unwrap_or_default());
+        Ok(Ok(Some(selected)))
+    }
+
     // The provider host must check registration, availability and, when supported,
     // model listing. Missing or malformed host responses fail closed.
     async fn preflight_scheduled_providers(
@@ -477,6 +685,7 @@ impl<C: Send + Sync> ThreadTools<C> {
         spec: &Value,
         prompt: &str,
         provider_id: &str,
+        automatic_model: Option<&str>,
         host: &C,
     ) -> Result<Value, HostError> {
         let defaults = self
@@ -507,7 +716,10 @@ impl<C: Send + Sync> ThreadTools<C> {
             }
         };
         let model = if spec["model"].is_null() {
-            defaults["model"].clone()
+            automatic_model
+                .filter(|model| !model.trim().is_empty())
+                .map(|model| json!(model))
+                .unwrap_or_else(|| defaults["model"].clone())
         } else {
             spec["model"].clone()
         };
@@ -545,8 +757,31 @@ impl<C: Send + Sync> ThreadTools<C> {
         let Some(prompt) = prompt_of(input) else {
             return Ok(fail("create requires non-empty `prompt`."));
         };
+        let automatic = match self
+            .auto_thread_provider(
+                context,
+                &prompt,
+                &input["providerId"],
+                &input["model"],
+                &input["sessionId"],
+                host,
+            )
+            .await?
+        {
+            Ok(automatic) => automatic,
+            Err(error) => return Ok(error),
+        };
+        let requested_provider = automatic
+            .as_ref()
+            .and_then(|selected| selected["providerId"].as_str())
+            .map(|id| json!(id))
+            .unwrap_or_else(|| input["providerId"].clone());
+        let automatic_model = automatic
+            .as_ref()
+            .and_then(|selected| selected["model"].as_str())
+            .map(str::to_owned);
         let provider_id = match self
-            .resolve_provider(context, &input["providerId"], &input["sessionId"], host)
+            .resolve_provider(context, &requested_provider, &input["sessionId"], host)
             .await?
         {
             Ok(provider_id) => provider_id,
@@ -573,7 +808,15 @@ impl<C: Send + Sync> ThreadTools<C> {
             return Ok(error);
         }
         let thread = self
-            .create_one(context, user_id, input, &prompt, &provider_id, host)
+            .create_one(
+                context,
+                user_id,
+                input,
+                &prompt,
+                &provider_id,
+                automatic_model.as_deref(),
+                host,
+            )
             .await?;
 
         if !self.truthy_field(input, "start") {
@@ -634,10 +877,9 @@ impl<C: Send + Sync> ThreadTools<C> {
             return Ok(fail("create_many requires non-empty `threads`."));
         }
 
-        // Validate the entire batch before creating any thread. A later invalid
-        // spec must not leave earlier threads behind.
-        let mut validated = Vec::with_capacity(specs.len());
-        for spec in &specs {
+        // Check all prompts before asking Auto to route any thread.
+        let mut prompted = Vec::with_capacity(specs.len());
+        for spec in specs {
             let prompt = normalize_prompt(&spec["message"], &spec["prompt"])
                 .or_else(|| normalize_prompt(&input["message"], &input["prompt"]));
             let Some(prompt) = prompt else {
@@ -646,23 +888,51 @@ impl<C: Send + Sync> ThreadTools<C> {
                     str_of(&spec["title"])
                 )));
             };
-            validated.push((spec.clone(), prompt));
+            prompted.push((spec, prompt));
         }
-        for (spec, _) in &validated {
-            let model = if spec["model"].is_null() {
+
+        let mut validated = Vec::with_capacity(prompted.len());
+        for (mut spec, prompt) in prompted {
+            let requested_provider = if spec["providerId"].is_null() {
+                &input["providerId"]
+            } else {
+                &spec["providerId"]
+            };
+            let requested_model = if spec["model"].is_null() {
                 &input["model"]
             } else {
                 &spec["model"]
             };
-            if model.as_str().is_none_or(|model| model.trim().is_empty()) {
-                return Ok(fail(format!(
-                    "create_many requires an explicit model for thread '{}'. Autonomous work never picks a provider or model: ask the user which provider and model to use, then pass both explicitly.",
-                    str_of(&spec["title"])
-                )));
+            let requested_session = if spec["sessionId"].is_null() {
+                &input["sessionId"]
+            } else {
+                &spec["sessionId"]
+            };
+            let automatic = match self
+                .auto_thread_provider(
+                    context,
+                    &prompt,
+                    requested_provider,
+                    requested_model,
+                    requested_session,
+                    host,
+                )
+                .await?
+            {
+                Ok(automatic) => automatic,
+                Err(error) => return Ok(error),
+            };
+            if let Some(selected) = automatic {
+                if let Some(id) = selected["providerId"].as_str() {
+                    spec["providerId"] = json!(id);
+                }
+                if let Some(model) = selected["model"]
+                    .as_str()
+                    .filter(|model| !model.trim().is_empty())
+                {
+                    spec["model"] = json!(model);
+                }
             }
-        }
-        let mut resolved = Vec::with_capacity(validated.len());
-        for (mut spec, prompt) in validated {
             // Batch-level fields provide defaults for each thread.
             for field in [
                 "model",
@@ -679,6 +949,21 @@ impl<C: Send + Sync> ThreadTools<C> {
             if spec["workingDirectory"].is_null() && context["projectRoot"].is_string() {
                 spec["workingDirectory"] = context["projectRoot"].clone();
             }
+            validated.push((spec, prompt));
+        }
+        if let Some((spec, _)) = validated.iter().find(|(spec, _)| {
+            spec["model"]
+                .as_str()
+                .is_none_or(|model| model.trim().is_empty())
+        }) {
+            return Ok(fail(format!(
+                "create_many requires an explicit model for thread '{}'. Autonomous work never picks a provider or model: ask the user which provider and model to use, then pass both explicitly.",
+                str_of(&spec["title"])
+            )));
+        }
+
+        let mut resolved = Vec::with_capacity(validated.len());
+        for (spec, prompt) in validated {
             let provider_id = match self
                 .resolve_provider(context, &spec["providerId"], &spec["sessionId"], host)
                 .await?
@@ -699,7 +984,7 @@ impl<C: Send + Sync> ThreadTools<C> {
         let failures: Vec<Value> = Vec::new();
         for (spec, prompt, provider_id) in resolved {
             let thread = self
-                .create_one(context, user_id, &spec, &prompt, &provider_id, host)
+                .create_one(context, user_id, &spec, &prompt, &provider_id, None, host)
                 .await?;
             created.push(json!({"thread": thread, "spec": spec, "prompt": prompt}));
         }
@@ -1709,6 +1994,70 @@ mod batch_validation_tests {
     }
 
     #[tokio::test]
+    async fn auto_thread_bridge_fails_closed_without_user_or_system_one() {
+        use crate::providers::model_fetchers::{ModelFetchers, SystemCatalogueHttp};
+        use crate::providers::registry::ProviderRegistry;
+        use crate::providers::registry_runtime::{RegistryRuntime, gateway_snapshot};
+        use crate::routes::providers::SettingsStore;
+        use crate::services::jait_models::JaitModelsConfig;
+
+        struct StubSettings;
+        impl SettingsStore for StubSettings {}
+
+        let registry = ProviderRegistry::default();
+        let runtime = Arc::new(RegistryRuntime {
+            snapshot: gateway_snapshot(registry.clone()),
+            registry,
+            settings: Arc::new(StubSettings),
+            fetchers: ModelFetchers::new(
+                Arc::new(SystemCatalogueHttp::with_client(reqwest::Client::new())),
+                None,
+            ),
+            config: JaitModelsConfig::default(),
+        });
+        let host = Host::default();
+        let resolver: JaitPort<Host> =
+            Arc::new(|_, _, _| Box::pin(async { Ok(Some(json!({"providerId":"fallback"}))) }));
+        let port = with_auto_thread_provider(resolver, runtime, None, None);
+
+        // Non-Auto methods still delegate to the wrapped resolver.
+        assert_eq!(
+            port("resolve", vec![], &host).await.unwrap().unwrap()["providerId"],
+            "fallback"
+        );
+        // No authenticated user in the thread context: fail closed here
+        // instead of routing for an empty owner.
+        let anonymous = port(
+            "autoThread",
+            vec![json!({"task":"work","context":{}})],
+            &host,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(anonymous["providerId"], Value::Null);
+        assert!(anonymous["error"].as_str().unwrap().contains("unavailable"));
+        // Authenticated but unconfigured: routing refuses before any
+        // catalog or decision call, and the bridge surfaces its message.
+        let unconfigured = port(
+            "autoThread",
+            vec![json!({"task":"work","context":{"userId":"alice","apiKeys":{}}})],
+            &host,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(unconfigured["providerId"], Value::Null);
+        let message = unconfigured["error"].as_str().unwrap();
+        assert!(
+            message.contains("Auto requires a System One model")
+                || message.contains("Auto found no available models")
+                || message.contains("System One could not choose"),
+            "unexpected Auto failure: {message}"
+        );
+    }
+
+    #[tokio::test]
     async fn scheduled_batch_preflights_distinct_providers_before_creation() {
         let host = Host::default();
         let mut tools = tools();
@@ -2230,5 +2579,172 @@ mod batch_validation_tests {
         assert!(stopped.lock().unwrap().is_empty());
         assert_eq!(*started_thread.lock().unwrap(), Value::Null);
         assert_eq!(thread_state.lock().unwrap()["providerId"], "codex");
+    }
+
+    #[tokio::test]
+    async fn create_routes_auto_for_recorded_auto_threads_and_keeps_explicit_models_direct() {
+        let host = Host::default();
+        let mut tools = tools();
+        let created = Arc::new(Mutex::new(Vec::new()));
+        let created_clone = created.clone();
+        tools.threads = Arc::new(move |method, args, host: &Host| {
+            let created_clone = created_clone.clone();
+            Box::pin(async move {
+                host.calls.lock().unwrap().push(format!("threads.{method}"));
+                if method == "defaults" {
+                    return Ok(Some(json!({"providerId":"auto", "model":"recorded"})));
+                }
+                if method == "create" {
+                    created_clone.lock().unwrap().push(args[0].clone());
+                    return Ok(Some(json!({"id":"created"})));
+                }
+                Ok(Some(json!({})))
+            })
+        });
+        tools.providers = Some(Arc::new(|method, args, host: &Host| {
+            Box::pin(async move {
+                if method == "autoThread" {
+                    host.calls.lock().unwrap().push("autoThread".to_string());
+                    return Ok(Some(json!({"providerId":"routed", "model":"auto-model"})));
+                }
+                let id = args[0]["providerId"].clone();
+                host.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("resolve:{}", str_of(&id)));
+                Ok(Some(json!({"providerId": id})))
+            })
+        }));
+        let result = tools
+            .create(
+                &json!({"title":"Auto thread", "prompt":"work", "providerId":"auto"}),
+                &json!({"userId":"u"}),
+                "u",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(created.lock().unwrap()[0]["providerId"], "routed");
+        assert_eq!(created.lock().unwrap()[0]["model"], "auto-model");
+        assert_eq!(
+            *host.calls.lock().unwrap(),
+            vec![
+                "threads.defaults",
+                "autoThread",
+                "resolve:routed",
+                "threads.defaults",
+                "threads.create",
+                "threads.addActivity"
+            ]
+        );
+
+        host.calls.lock().unwrap().clear();
+        let result = tools
+            .create(
+                &json!({
+                    "title":"Pinned model",
+                    "prompt":"work",
+                    "providerId":"auto",
+                    "model":"explicit-model"
+                }),
+                &json!({"userId":"u"}),
+                "u",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        assert!(
+            !host
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "autoThread")
+        );
+    }
+
+    #[tokio::test]
+    async fn create_many_routes_auto_and_validates_all_prompts_before_routing() {
+        let host = Host::default();
+        let mut tools = tools();
+        let created = Arc::new(Mutex::new(Vec::new()));
+        let created_clone = created.clone();
+        tools.threads = Arc::new(move |method, args, host: &Host| {
+            let created_clone = created_clone.clone();
+            Box::pin(async move {
+                host.calls.lock().unwrap().push(format!("threads.{method}"));
+                if method == "defaults" {
+                    return Ok(Some(json!({"providerId":"auto"})));
+                }
+                if method == "create" {
+                    created_clone.lock().unwrap().push(args[0].clone());
+                    return Ok(Some(
+                        json!({"id": format!("t-{}", created_clone.lock().unwrap().len())}),
+                    ));
+                }
+                Ok(Some(json!({})))
+            })
+        });
+        tools.providers = Some(Arc::new(|method, args, host: &Host| {
+            Box::pin(async move {
+                if method == "autoThread" {
+                    host.calls.lock().unwrap().push("autoThread".to_string());
+                    return Ok(Some(json!({"providerId":"routed", "model":"auto-model"})));
+                }
+                let id = args[0]["providerId"].clone();
+                host.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("resolve:{}", str_of(&id)));
+                Ok(Some(json!({"providerId": id})))
+            })
+        }));
+
+        // A missing later prompt must fail before Auto routes any earlier spec.
+        let invalid = tools
+            .create_many(
+                &json!({"threads":[
+                    {"title":"first", "prompt":"ok", "providerId":"auto"},
+                    {"title":"second", "prompt":"   ", "providerId":"auto"}
+                ]}),
+                &json!({"userId":"u"}),
+                "u",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid["ok"], false);
+        assert!(host.calls.lock().unwrap().is_empty());
+
+        let result = tools
+            .create_many(
+                &json!({"start":false, "threads":[
+                    {"title":"first", "prompt":"one", "providerId":"auto"},
+                    {"title":"second", "prompt":"two", "providerId":"explicit", "model":"m2"}
+                ]}),
+                &json!({"userId":"u"}),
+                "u",
+                &host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        let records = created.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["providerId"], "routed");
+        assert_eq!(records[0]["model"], "auto-model");
+        assert_eq!(records[1]["providerId"], "explicit");
+        assert_eq!(records[1]["model"], "m2");
+        assert_eq!(
+            host.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.as_str() == "autoThread")
+                .count(),
+            1
+        );
     }
 }

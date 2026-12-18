@@ -57,10 +57,52 @@ fn output(ok: bool, message: impl Into<Utf16Text>, data: Option<Value>) -> Memor
         ok: json!(ok),
         message: message.into(),
         data,
+        change_fields: None,
     }
 }
 fn error(message: impl Into<Utf16Text>) -> MemoryToolResult {
     output(false, message, None)
+}
+fn destination_parameter(value: &str) -> bool {
+    value.encode_utf16().count() <= 512
+        && !value.trim().is_empty()
+        && value != "."
+        && value != ".."
+        && !value.chars().any(char::is_control)
+}
+fn form_encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+fn with_todo_destination(
+    mut data: Value,
+    repo_id: Option<&str>,
+    todo_id: Option<&str>,
+    label: &str,
+) -> Value {
+    if let (Some(repo_id), Some(todo_id)) = (repo_id, todo_id)
+        && destination_parameter(repo_id)
+        && destination_parameter(todo_id)
+    {
+        let href = format!(
+            "/todo?repoId={}&todoId={}",
+            form_encode(repo_id),
+            form_encode(todo_id)
+        );
+        if href.len() <= 4096 {
+            data["destinationLinks"] = json!([{"kind":"jait-link","href":href,"label":label}]);
+        }
+    }
+    data
 }
 fn read_string<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key)
@@ -247,11 +289,20 @@ impl<C: Send + Sync> RepoTodoTool<C> {
                 create.as_object_mut().unwrap().remove("userId");
             }
             let todo = (self.port)(TodoService::Todos, "create", vec![create], context).await?;
-            return Ok(output(
+            let todo_id = todo["id"].as_str().map(str::to_owned);
+            let mut result = output(
                 true,
                 format!("Saved a Jait todo for {repo_name}."),
-                Some(json!({"repo":repo,"todo":todo})),
-            ));
+                Some(with_todo_destination(
+                    json!({"repo":repo,"todo":todo}),
+                    repo["id"].as_str(),
+                    todo_id.as_deref(),
+                    "View saved todo",
+                )),
+            );
+            result.change_fields =
+                Some(json!(["message", "status", "priority", "dueDate", "tags"]));
+            return Ok(result);
         }
         if action == "update" || action == "remove" {
             let Some(id) = read_string(body, "todoId") else {
@@ -279,11 +330,23 @@ impl<C: Send + Sync> RepoTodoTool<C> {
                     context,
                 )
                 .await?;
-                return Ok(output(
+                let mut result = output(
                     true,
                     format!("Updated Jait todo for {repo_name}."),
-                    Some(json!({"repo":repo,"todo":value})),
+                    Some(with_todo_destination(
+                        json!({"repo":repo,"todo":value}),
+                        repo["id"].as_str(),
+                        Some(id),
+                        "View updated todo",
+                    )),
+                );
+                result.change_fields = Some(json!(
+                    ["message", "status", "priority", "dueDate", "tags"]
+                        .into_iter()
+                        .filter(|key| body.get(*key).is_some())
+                        .collect::<Vec<_>>()
                 ));
+                return Ok(result);
             }
             (self.port)(TodoService::Todos, "delete", vec![json!(id)], context).await?;
             return Ok(output(

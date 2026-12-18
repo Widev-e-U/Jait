@@ -10,6 +10,7 @@ Public project documentation for Jait lives primarily in the repository root and
 - [channel-assistant.md](channel-assistant.md) — Jait over a messenger: continuity, reminders, model fallback
 - [security-roadmap.md](security-roadmap.md) — security tools, implementation plan, and owned-network pilot
 - [jait.dev](https://jait.dev) — website (maintained in its own repository)
+- [OpenID Connect single sign-on](openid-connect.md)
 - [CONTRIBUTING.md](../CONTRIBUTING.md)
 - [SECURITY.md](../SECURITY.md)
 

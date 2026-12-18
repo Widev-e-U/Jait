@@ -26,7 +26,8 @@ export function androidNotificationContent(notification: { title: string; body: 
   const { title, body, kind, expandedBody, agentName } = notification;
   if (kind !== "completion") return { title, body };
   if (typeof expandedBody === "string" && expandedBody) return { title: agentName || "", body: expandedBody };
-  return { title: title === "Response ready" ? agentName || "" : title, body };
+  if (title !== "Response ready") return { title, body };
+  return { title: agentName || "", body: body || "New reply in chat." };
 }
 
 export interface NotificationAgentIdentity {

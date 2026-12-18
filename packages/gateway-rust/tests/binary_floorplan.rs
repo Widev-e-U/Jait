@@ -719,7 +719,15 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
         .json()
         .await
         .unwrap();
-    assert_eq!(status["status"], http_status);
+    let mut status_payload = status["status"].clone();
+    assert_eq!(
+        status_payload
+            .as_object_mut()
+            .expect("status payload")
+            .remove("pageLinks"),
+        Some(json!([{"pageId": "chat", "title": "Chat", "href": "/"}]))
+    );
+    assert_eq!(status_payload, http_status);
 
     let denied = execute(
         "floorplan.query",
@@ -734,4 +742,138 @@ async fn floorplan_lookup_uses_the_authorized_session_root() {
             "data": { "pageLinks": [{ "pageId": "chat", "title": "Chat", "href": "/" }] },
         })
     );
+}
+
+#[tokio::test]
+async fn real_skill_scan_and_build_embed_every_ui_asset_in_the_viewer_page() {
+    // Spawned-script boundary proof against the real reference skill: the
+    // native gateway runs the actual scan.mjs/build.mjs from the TS skill
+    // directory, and the generated viewer page embeds every ui/*.js asset
+    // (scriptCode-transformed, in sorted order) exactly as the TS build does.
+    fn script_code(src: &str) -> String {
+        // Equivalent of the TS two-step replace in page-safety.mjs.
+        let mut result = String::with_capacity(src.len());
+        let mut i = 0;
+        while i < src.len() {
+            let rest = &src[i..];
+            if rest.as_bytes().len() >= "</script".len()
+                && rest.as_bytes()[.."</script".len()].eq_ignore_ascii_case(b"</script")
+            {
+                result.push_str("<\\/script");
+                i += "</script".len();
+            } else if rest.starts_with("<!--") {
+                result.push_str("\\x3C!--");
+                i += 4;
+            } else {
+                let ch_len = rest.chars().next().unwrap().len_utf8();
+                result.push_str(&rest[..ch_len]);
+                i += ch_len;
+            }
+        }
+        result
+    }
+
+    let skill_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../gateway/skills/floorplan")
+        .canonicalize()
+        .unwrap();
+    let gateway = Gateway::start_configured(|_, command| {
+        command
+            .env("JAIT_FLOORPLAN_SKILL_DIR", &skill_dir)
+            .env("JAIT_NODE_BIN", "node");
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap();
+    let token = login(&client, &gateway).await;
+    let project = gateway.directory.join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(
+        project.join("src/main.ts"),
+        "export const answer = 42;\nconsole.log(answer);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("src/lib.rs"),
+        "pub fn greeting() -> &'static str { \"hi\" }\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("README.md"), "# Fixture project\n").unwrap();
+
+    let response: Value = client
+        .post(format!("{}/api/floorplan/scan", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"projectRoot": project}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["ok"], true, "scan: {response}");
+
+    // The real builder requires the workflow's architecture file between
+    // scan and build (references/schema.md); write the minimal valid one.
+    std::fs::create_dir_all(project.join("floorplan")).unwrap();
+    std::fs::write(
+        project.join("floorplan/architecture.json"),
+        json!({
+            "project": {"name": "Fixture", "summary": "Fixture project.", "entrypoints": ["src/main.ts"]},
+            "nodes": [{"id": "app", "label": "App", "kind": "service", "summary": "Fixture application.", "paths": ["src/**"]}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let response: Value = client
+        .post(format!("{}/api/floorplan/build", gateway.base))
+        .bearer_auth(&token)
+        .json(&json!({"projectRoot": project}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(response["ok"], true, "build: {response}");
+
+    let query = encode(&project);
+    let page = client
+        .get(format!("{}/api/floorplan/page?{query}", gateway.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let ui_dir = skill_dir.join("assets/ui");
+    let mut names: Vec<String> = std::fs::read_dir(&ui_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".js"))
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 9, "expected the nine reference ui assets");
+    let mut cursor = 0usize;
+    for name in &names {
+        let marker = format!("/* ui/{name} */");
+        let at = page[cursor..]
+            .find(&marker)
+            .unwrap_or_else(|| panic!("viewer page missing {marker}"));
+        cursor += at + marker.len();
+        let source = std::fs::read_to_string(ui_dir.join(name)).unwrap();
+        assert!(
+            page.contains(&script_code(&source)),
+            "viewer page does not embed ui/{name} verbatim (scriptCode-transformed)"
+        );
+    }
 }

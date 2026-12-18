@@ -205,6 +205,20 @@ export class ChatLoopService {
       guard: { passed: guard.passed, changed: guard.changed, ...(guard.reason ? { reason: guard.reason.slice(0, 500) } : {}) } };
   }
 
+  /** A direct Continue must restore the goal before even a tool-less provider sees the prompt. */
+  forUserTurn(sessionId: string, userId: string, content: string): ChatLoop | null {
+    const loop = this.get(sessionId, userId);
+    if (loop?.status !== "error") return loop;
+    const request = content.trim().replace(/\s+/g, " ");
+    if (!/^(?:please )?(?:continue|resume)(?: from where you left off| (?:the |this )?(?:goal )?loop| (?:the |this )?goal)?[.!]?$/i.test(request)) return loop;
+    // Older saved loops only have the gateway's formatted provider message.
+    const providerFailure = loop.errorSource === undefined
+      ? /^(?:Rate limited by the model provider\.|You've exceeded your API quota\.|The model provider is experiencing issues|Your API key is invalid or expired\.|Access denied by the model provider\.)/.test(loop.summary)
+      : loop.errorSource === "provider";
+    if (!providerFailure || sessionWaits.list(sessionId).some(wait => wait.blocking)) return loop;
+    return this.control(sessionId, "resume", userId, loop.id);
+  }
+
   control(sessionId: string, action: "pause" | "resume" | "stop", userId?: string, loopId?: string): ChatLoop {
     const current = this.get(sessionId, userId);
     if (!current) throw new Error("This chat has no loop goal");
@@ -216,7 +230,7 @@ export class ChatLoopService {
     }
     if (loop.status === "stopped" && action === "stop") return loop;
     if ((loop.status === "completed" || loop.status === "stopped") && (action !== "resume" || !loopId)) throw new Error("Choose a loop from history to resume it");
-    return this.save(sessionId, { ...loop, revision: current.revision, status: action === "resume" ? "running" : action === "stop" ? "stopped" : "paused", checkedIteration: -1, completionRetry: undefined,
+    return this.save(sessionId, { ...loop, revision: current.revision, errorSource: undefined, status: action === "resume" ? "running" : action === "stop" ? "stopped" : "paused", checkedIteration: -1, completionRetry: undefined,
       ...(action === "resume" ? { budgetStartIteration: loop.iteration, stalledChecks: 0, uncheckedTurns: 0, continuation: undefined, waitForExecution: undefined } : {}),
       ...(action === "stop" ? { continuation: undefined, waitForExecution: undefined } : {}) }, userId);
   }
@@ -499,7 +513,7 @@ export class ChatLoopService {
         ...(decision === "wait" ? { waitUntil: Date.now() + 30000 } : {}) } });
   }
 
-  finishTurn(sessionId: string, error?: string, cancelled = false, durationMs?: number, turnSummary?: string): ChatLoop | null {
+  finishTurn(sessionId: string, error?: string, cancelled = false, durationMs?: number, turnSummary?: string, errorSource?: ChatLoop["errorSource"]): ChatLoop | null {
     const loop = this.get(sessionId);
     if (!loop || loop.status === "stopped") return loop;
     const uncheckedTurns = loop.checkedIteration === loop.iteration ? 0 : (loop.uncheckedTurns ?? 0) + 1;
@@ -512,7 +526,7 @@ export class ChatLoopService {
       ...(budgetSpent ? { status: "paused" as const, summary: `Turn budget spent (${turnsUsed}/${loop.maxTurns}). Last progress: ${loop.summary}`.slice(0, 8000) } : {}),
       ...(loop.status === "running" && sessionWaits.list(sessionId).some(wait => wait.kind === "question" && wait.blocking)
         ? { status: "waiting" as const } : {}),
-      ...(error ? { status: "error" as const, summary: error.slice(0, 8000) }
+      ...(error ? { status: "error" as const, errorSource, summary: error.slice(0, 8000) }
         : cancelled ? { status: "paused" as const } : {}),
       // A turn that skipped its check must review the goal rather than replay
       // an old action. Completed side effects must always be inspected first.

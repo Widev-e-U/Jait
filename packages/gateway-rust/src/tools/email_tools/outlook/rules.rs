@@ -122,6 +122,12 @@ pub(super) fn validate(rule: &Value) -> Result<(), String> {
     for section in ["conditions", "exceptions", "actions"] {
         let block = &rule[section];
         let bounds = &block["withinSizeRange"];
+        if bounds.is_object()
+            && bounds["minimumSize"].is_null()
+            && bounds["maximumSize"].is_null()
+        {
+            return Err("Provide valid message-size bounds in kilobytes.".into());
+        }
         if let (Some(min), Some(max)) = (
             bounds["minimumSize"].as_f64(),
             bounds["maximumSize"].as_f64(),
@@ -157,4 +163,112 @@ pub(super) fn validate(rule: &Value) -> Result<(), String> {
         return Err("Specify at least one action for incoming messages.".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Mirrors packages/gateway/src/tools/outlook-rules-schema.ts (zod):
+    // strict objects, keyword bounds, recipient caps, size-range refine.
+    #[test]
+    fn schema_bounds_match_the_reference_validator() {
+        let full = schema(false);
+        assert_eq!(full["type"], "object");
+        assert_eq!(full["additionalProperties"], false);
+        assert_eq!(full["minProperties"], 1);
+        assert_eq!(
+            full["required"],
+            json!(["displayName", "sequence", "isEnabled", "conditions", "actions"])
+        );
+        assert_eq!(full["properties"]["displayName"]["maxLength"], 255);
+        assert_eq!(full["properties"]["displayName"]["minLength"], 1);
+        assert_eq!(full["properties"]["sequence"]["minimum"], 1);
+        assert_eq!(full["properties"]["sequence"]["maximum"], i32::MAX);
+
+        let partial = schema(true);
+        assert!(partial.get("required").is_none());
+        assert_eq!(partial["minProperties"], 1);
+
+        let predicates = &full["properties"]["conditions"]["properties"];
+        assert_eq!(
+            predicates["sensitivity"]["enum"],
+            json!(["normal", "personal", "private", "confidential"])
+        );
+        assert!(predicates["messageActionFlag"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "replyToAll"));
+        let keywords = &predicates["subjectContains"];
+        assert_eq!(keywords["maxItems"], 25);
+        assert_eq!(keywords["items"]["minLength"], 1);
+        assert_eq!(keywords["items"]["maxLength"], 255);
+        let recipients = &predicates["fromAddresses"];
+        assert_eq!(recipients["maxItems"], 25);
+        assert_eq!(
+            recipients["items"]["properties"]["emailAddress"]["required"],
+            json!(["address"])
+        );
+        assert_eq!(
+            recipients["items"]["properties"]["emailAddress"]["properties"]["address"]["maxLength"],
+            320
+        );
+        let range = &predicates["withinSizeRange"];
+        assert_eq!(range["minProperties"], 1);
+        assert_eq!(range["additionalProperties"], false);
+        assert_eq!(range["properties"]["minimumSize"]["maximum"], i32::MAX);
+        assert_eq!(range["properties"]["minimumSize"]["minimum"], 0);
+
+        let actions = &full["properties"]["actions"]["properties"];
+        assert_eq!(actions["copyToFolder"]["maxLength"], 2048);
+        assert_eq!(actions["moveToFolder"]["minLength"], 1);
+        assert_eq!(actions["assignCategories"]["maxItems"], 25);
+    }
+
+    #[test]
+    fn validate_rejects_the_reference_invalid_cases() {
+        let valid = json!({
+            "displayName": "Focus",
+            "sequence": 1,
+            "isEnabled": true,
+            "conditions": {
+                "subjectContains": ["invoice"],
+                "withinSizeRange": {"minimumSize": 1, "maximumSize": 10},
+                "fromAddresses": [{"emailAddress": {"address": "a@example.com", "name": "A"}}]
+            },
+            "actions": {"markAsRead": true, "forwardTo": [{"emailAddress": {"address": "b@example.com"}}]}
+        });
+        assert!(validate(&valid).is_ok());
+
+        // Size-range refine: empty bounds and inverted bounds both reject.
+        let mut rule = valid.clone();
+        rule["conditions"]["withinSizeRange"] = json!({});
+        assert_eq!(
+            validate(&rule),
+            Err("Provide valid message-size bounds in kilobytes.".to_string())
+        );
+        rule["conditions"]["withinSizeRange"] = json!({"minimumSize": 10, "maximumSize": 1});
+        assert_eq!(
+            validate(&rule),
+            Err("Minimum message size exceeds maximum size.".to_string())
+        );
+
+        // At least one effective action (false/empty do not count).
+        let mut rule = valid.clone();
+        rule["actions"] = json!({});
+        assert_eq!(
+            validate(&rule),
+            Err("Specify at least one action for incoming messages.".to_string())
+        );
+        rule["actions"] = json!({"delete": false, "assignCategories": []});
+        assert!(validate(&rule).is_err());
+
+        // Recipient validation: missing address and invalid email reject.
+        let mut rule = valid.clone();
+        rule["conditions"]["fromAddresses"] = json!([{"emailAddress": {"name": "NoAddr"}}]);
+        assert_eq!(validate(&rule), Err("Missing rule recipient".to_string()));
+        rule["actions"] = json!({"forwardTo": [{"emailAddress": {"address": "not-an-email"}}]});
+        assert!(validate(&rule).is_err());
+    }
 }

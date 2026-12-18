@@ -1,5 +1,4 @@
 //! Validate and bind the provider-specific action to an interactive session.
-#[cfg(target_os = "linux")]
 mod files;
 use super::{MailTools, ToolExecutionContext, ToolResult, denied, invalid};
 use crate::{
@@ -12,7 +11,6 @@ use std::time::Duration;
 #[derive(Default)]
 pub(super) struct Review {
     draft: Option<Value>,
-    #[cfg(target_os = "linux")]
     file: Option<files::Review>,
 }
 
@@ -31,7 +29,6 @@ impl MailTools {
         }
         let mut review = Review {
             draft: None,
-            #[cfg(target_os = "linux")]
             file: if let Some((grant, _)) = &self.paired {
                 files::paired_path(preview.get("path").and_then(Value::as_str))?;
                 preview.insert("projectRoot".into(), json!(grant.scope.project_root));
@@ -76,7 +73,6 @@ impl MailTools {
             Err(e) => return invalid(e),
         };
         let work = async {
-            #[cfg(target_os = "linux")]
             if matches!(name, "email_attachment_save" | "email_draft_attachment_add") {
                 if let Some((grant, hub)) = &self.paired {
                     let account = account.ok_or_else(denied)?;

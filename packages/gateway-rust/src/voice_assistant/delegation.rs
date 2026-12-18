@@ -15,43 +15,81 @@ pub fn resolve_provider(
     registered: &[String],
     defaults: Option<ProviderSelection>,
 ) -> Result<ProviderSelection, String> {
+    resolve_provider_for_handoff(requested, registered, defaults, None)
+}
+
+pub fn resolve_provider_for_handoff(
+    requested: Option<&str>,
+    registered: &[String],
+    defaults: Option<ProviderSelection>,
+    preferred_provider: Option<&str>,
+) -> Result<ProviderSelection, String> {
     let known = ["jait", "codex", "claude-code"];
-    let requested = requested
+    let explicit = requested
         .map(str::trim)
-        .map(str::to_lowercase)
-        .filter(|r| known.contains(&r.as_str()));
-    if let Some(provider) = requested {
-        if !registered.contains(&provider) {
+        .filter(|provider| !provider.is_empty());
+    if let Some(raw_provider) = explicit {
+        let provider = raw_provider.to_lowercase();
+        if !registered
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(&provider))
+        {
             return Err(format!(
-                "Provider '{provider}' is not registered on this gateway."
+                "Provider account '{raw_provider}' is unavailable for a direct voice handoff here. Check list_voice_providers and use start_provider_chat for a provider on the project device."
             ));
         }
+        let model = defaults
+            .as_ref()
+            .filter(|default| default.provider.eq_ignore_ascii_case(&provider))
+            .and_then(|default| default.model.clone());
         return Ok(ProviderSelection {
             provider,
-            model: None,
+            model,
             runtime_mode: "full-access".into(),
         });
     }
-    if let Some(default) = &defaults
-        && known.contains(&default.provider.as_str())
-        && registered.contains(&default.provider)
+    let mut candidates = Vec::new();
+    if let Some(preferred) = preferred_provider
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty())
     {
-        return Ok(default.clone());
+        candidates.push(preferred.to_lowercase());
+    }
+    if let Some(default) = defaults.as_ref() {
+        candidates.push(default.provider.to_lowercase());
     }
     for provider in known {
-        if registered.iter().any(|r| r == provider) {
-            return Ok(ProviderSelection {
-                provider: provider.into(),
-                model: None,
-                runtime_mode: defaults
-                    .as_ref()
-                    .map(|d| d.runtime_mode.clone())
-                    .unwrap_or_else(|| "full-access".into()),
-            });
-        }
+        candidates.push(provider.to_owned());
     }
-    Err("No regular agent provider is registered on this gateway.".into())
+    for provider in registered {
+        candidates.push(provider.to_lowercase());
+    }
+    for provider in candidates {
+        if !registered
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(&provider))
+        {
+            continue;
+        }
+        let matching_default = defaults
+            .as_ref()
+            .filter(|default| default.provider.eq_ignore_ascii_case(&provider));
+        return Ok(ProviderSelection {
+            provider,
+            model: matching_default.and_then(|default| default.model.clone()),
+            runtime_mode: matching_default
+                .map(|default| default.runtime_mode.clone())
+                .or_else(|| {
+                    defaults
+                        .as_ref()
+                        .map(|default| default.runtime_mode.clone())
+                })
+                .unwrap_or_else(|| "full-access".into()),
+        });
+    }
+    Err("No agent provider is available to this call.".into())
 }
+
 pub fn timeout_ms(value: Option<f64>) -> u64 {
     match value {
         Some(v) if v.is_finite() && v > 0.0 => v.floor().clamp(5000.0, 120000.0) as u64,
@@ -69,6 +107,7 @@ pub struct HelperRequest {
     pub question: String,
     pub working_directory: String,
     pub selection: ProviderSelection,
+    pub reasoning_effort: Option<String>,
     pub context: ToolContext,
 }
 /// Lease Drop MUST synchronously signal stop and supervise process cleanup.
@@ -185,5 +224,37 @@ mod tests {
         assert_eq!(timeout_ms(Some(1.5)), 5000);
         assert_eq!(timeout_ms(Some(f64::INFINITY)), 45000);
         assert_eq!(timeout_ms(Some(999999.0)), 120000);
+    }
+    #[test]
+    fn explicit_provider_is_sticky_and_tier_target_is_preferred() {
+        let providers = vec!["jait".into(), "codex".into()];
+        let defaults = Some(ProviderSelection {
+            provider: "jait".into(),
+            model: Some("default-model".into()),
+            runtime_mode: "read-only".into(),
+        });
+        let preferred =
+            resolve_provider_for_handoff(None, &providers, defaults.clone(), Some("codex"))
+                .unwrap();
+        assert_eq!(preferred.provider, "codex");
+        assert_eq!(preferred.model, None);
+        let sticky =
+            resolve_provider_for_handoff(Some("codex"), &providers, defaults.clone(), Some("jait"))
+                .unwrap();
+        assert_eq!(sticky.provider, "codex");
+        assert_eq!(sticky.model, None);
+        let explicit_default =
+            resolve_provider_for_handoff(Some("jait"), &providers, defaults.clone(), Some("codex"))
+                .unwrap();
+        assert_eq!(explicit_default.provider, "jait");
+        assert_eq!(explicit_default.model.as_deref(), Some("default-model"));
+        let fallback = resolve_provider_for_handoff(None, &providers, defaults, None).unwrap();
+        assert_eq!(fallback.provider, "jait");
+        assert_eq!(fallback.model.as_deref(), Some("default-model"));
+        let unavailable = resolve_provider(Some("claude-code"), &providers, None).unwrap_err();
+        assert_eq!(
+            unavailable,
+            "Provider account 'claude-code' is unavailable for a direct voice handoff here. Check list_voice_providers and use start_provider_chat for a provider on the project device."
+        );
     }
 }

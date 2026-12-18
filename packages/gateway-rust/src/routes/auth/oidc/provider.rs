@@ -2,7 +2,10 @@
 use super::OidcSettings;
 use crate::security::{http_auth::current_timestamp, ssrf_guard::SsrfGuard};
 use aws_lc_rs::signature;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -31,7 +34,7 @@ pub(super) enum ProviderError {
 use ProviderError::{InvalidResponse, UnknownKey};
 
 #[cfg(test)]
-type Fixture = dyn Fn(Url, Option<String>) -> Result<Value> + Send + Sync;
+type Fixture = dyn Fn(Url, Option<String>, Option<String>) -> Result<Value> + Send + Sync;
 
 #[derive(Deserialize)]
 struct Discovery {
@@ -40,6 +43,7 @@ struct Discovery {
     token_endpoint: String,
     jwks_uri: String,
     id_token_signing_alg_values_supported: Option<Vec<String>>,
+    token_endpoint_auth_methods_supported: Option<Vec<String>>,
     #[serde(default)]
     authorization_response_iss_parameter_supported: bool,
 }
@@ -52,6 +56,11 @@ pub(in crate::routes::auth) struct Provider {
     jwks: Mutex<Option<(Instant, KeySet)>>,
     #[cfg(test)]
     fixture: Option<Box<Fixture>>,
+}
+
+pub(super) struct VerifiedIdentity {
+    pub(super) subject: String,
+    pub(super) preferred_username: Option<String>,
 }
 
 impl Provider {
@@ -90,7 +99,7 @@ impl Provider {
     #[cfg(test)]
     pub(super) fn with_fixture(
         mut self,
-        fixture: impl Fn(Url, Option<String>) -> Result<Value> + Send + Sync + 'static,
+        fixture: impl Fn(Url, Option<String>, Option<String>) -> Result<Value> + Send + Sync + 'static,
     ) -> Self {
         self.fixture = Some(Box::new(fixture));
         self
@@ -118,7 +127,7 @@ impl Provider {
             let path = format!("{}{WELL_KNOWN}", url.path().trim_end_matches('/'));
             url.set_path(&path);
         }
-        let discovery: Discovery = self.request_json(url, None).await?;
+        let discovery: Discovery = self.request_json(url, None, None).await?;
         // The reference also compares the final verified token's issuer to the configured value.
         if discovery.issuer != self.settings.issuer {
             return Err(InvalidResponse);
@@ -147,7 +156,14 @@ impl Provider {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
         url.query_pairs_mut().extend_pairs([
             ("redirect_uri", redirect_uri),
-            ("scope", "openid"),
+            (
+                "scope",
+                if self.settings.auto_provision {
+                    "openid profile"
+                } else {
+                    "openid"
+                },
+            ),
             ("state", state),
             ("nonce", nonce),
             ("code_challenge", &challenge),
@@ -158,33 +174,69 @@ impl Provider {
         Ok(url)
     }
 
-    pub(super) async fn verified_subject(
+    pub(super) async fn verified_identity(
         &self,
         query: &str,
         redirect_uri: &str,
         state: &str,
         nonce: &str,
         verifier: &str,
-    ) -> Result<String> {
+    ) -> Result<VerifiedIdentity> {
         let discovery = self.discover().await?;
         let code = callback_code(query, &discovery, state)?;
-        let body = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs([
+        let (body, authorization) = {
+            let mut body = url::form_urlencoded::Serializer::new(String::new());
+            body.extend_pairs([
                 ("grant_type", "authorization_code"),
                 ("redirect_uri", redirect_uri),
                 ("code", &code),
                 ("code_verifier", verifier),
-                ("client_id", &self.settings.client_id),
-                ("client_secret", &self.settings.client_secret),
-            ])
-            .finish();
+            ]);
+            let methods = discovery.token_endpoint_auth_methods_supported.as_deref();
+            let authorization = if methods
+                .is_none_or(|methods| methods.iter().any(|m| m == "client_secret_post"))
+            {
+                body.append_pair("client_id", &self.settings.client_id)
+                    .append_pair("client_secret", &self.settings.client_secret);
+                None
+            } else if methods
+                .is_some_and(|methods| methods.iter().any(|m| m == "client_secret_basic"))
+            {
+                let encode = |value: &str| {
+                    url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+                };
+                let credentials = format!(
+                    "{}:{}",
+                    encode(&self.settings.client_id),
+                    encode(&self.settings.client_secret)
+                );
+                Some(format!("Basic {}", STANDARD.encode(credentials)))
+            } else {
+                return Err(InvalidResponse);
+            };
+            (body.finish(), authorization)
+        };
         let token_endpoint = self.endpoint(&discovery.token_endpoint)?;
-        let tokens: TokenResponse = self.request_json(token_endpoint, Some(body)).await?;
+        let tokens: TokenResponse = self
+            .request_json(token_endpoint, Some(body), authorization)
+            .await?;
         tokens.validate()?;
         let token = IdToken::parse(&tokens.id_token, &discovery)?;
         let subject = token.subject(&self.settings, nonce, current_timestamp() as f64)?;
         self.verify_signature(&token, &discovery).await?;
-        Ok(subject.to_owned())
+        if let Some(group) = &self.settings.allowed_group
+            && !token.claims["groups"]
+                .as_array()
+                .is_some_and(|groups| groups.iter().any(|entry| entry.as_str() == Some(group)))
+        {
+            return Err(InvalidResponse);
+        }
+        Ok(VerifiedIdentity {
+            subject: subject.to_owned(),
+            preferred_username: token.claims["preferred_username"]
+                .as_str()
+                .map(str::to_owned),
+        })
     }
 
     async fn verify_signature(&self, token: &IdToken<'_>, discovery: &Discovery) -> Result<()> {
@@ -198,7 +250,7 @@ impl Provider {
             }
         }
         let endpoint = self.endpoint(&discovery.jwks_uri)?;
-        let keys: KeySet = self.request_json(endpoint, None).await?;
+        let keys: KeySet = self.request_json(endpoint, None, None).await?;
         let verified = token.verify(&keys);
         *cache = Some((Instant::now(), keys));
         verified
@@ -208,20 +260,22 @@ impl Provider {
         &self,
         url: Url,
         form: Option<String>,
+        authorization: Option<String>,
     ) -> Result<T> {
         let url = self.endpoint(url.as_str())?;
         #[cfg(test)]
         if let Some(fixture) = &self.fixture {
-            return serde_json::from_value(fixture(url, form)?).map_err(|_| InvalidResponse);
+            return serde_json::from_value(fixture(url, form, authorization)?)
+                .map_err(|_| InvalidResponse);
         }
-        let bytes = tokio::time::timeout(REQUEST_TIMEOUT, request(url, form))
+        let bytes = tokio::time::timeout(REQUEST_TIMEOUT, request(url, form, authorization))
             .await
             .map_err(|_| InvalidResponse)??;
         serde_json::from_slice(&bytes).map_err(|_| InvalidResponse)
     }
 }
 
-async fn request(url: Url, form: Option<String>) -> Result<Vec<u8>> {
+async fn request(url: Url, form: Option<String>, authorization: Option<String>) -> Result<Vec<u8>> {
     let host = url
         .host_str()
         .ok_or(InvalidResponse)?
@@ -249,6 +303,10 @@ async fn request(url: Url, form: Option<String>) -> Result<Vec<u8>> {
             )
             .body(form),
         None => client.get(url),
+    };
+    let request = match authorization {
+        Some(value) => request.header(reqwest::header::AUTHORIZATION, value),
+        None => request,
     };
     let mut response = request
         .header(reqwest::header::ACCEPT, "application/json")
@@ -536,6 +594,7 @@ mod tests {
             token_endpoint: format!("{issuer}/token"),
             jwks_uri: format!("{issuer}/jwks"),
             id_token_signing_alg_values_supported: None,
+            token_endpoint_auth_methods_supported: None,
             authorization_response_iss_parameter_supported: false,
         };
         let settings = OidcSettings {
@@ -544,6 +603,8 @@ mod tests {
             client_secret: "unused".into(),
             label: None,
             endpoint_hosts: vec![],
+            allowed_group: None,
+            auto_provision: false,
         };
         let key = signature::RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
         let public_key = RsaPublicKeyRef::from_der(key.public_key().as_ref()).unwrap();

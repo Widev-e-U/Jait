@@ -39,6 +39,57 @@ impl ScopedFileRoot {
         Ok(Self { directories })
     }
 
+    pub(crate) fn open_canonical(root: &Path) -> io::Result<Self> {
+        Self::open(root)
+    }
+
+    pub(crate) fn open_directory(&self, path: &Path) -> io::Result<Self> {
+        let mut directories = vec![self.root().try_clone()?];
+        if !is_root(path) {
+            validate_literal(path)?;
+            open_directories(&mut directories, path.components(), false)?;
+        }
+        Ok(Self { directories })
+    }
+
+    pub(crate) fn same_directory(&self, other: &Self) -> io::Result<bool> {
+        let ours = file_information(self.root())?;
+        let theirs = file_information(other.root())?;
+        Ok(ours.dwVolumeSerialNumber == theirs.dwVolumeSerialNumber
+            && ours.nFileIndexHigh == theirs.nFileIndexHigh
+            && ours.nFileIndexLow == theirs.nFileIndexLow)
+    }
+
+    pub(crate) fn ensure_directory(&self, path: &Path) -> io::Result<File> {
+        if is_root(path) {
+            return self.root().try_clone();
+        }
+        validate_literal(path)?;
+        let mut directories = vec![self.root().try_clone()?];
+        open_directories(&mut directories, path.components(), true)?;
+        directories
+            .pop()
+            .ok_or_else(|| io::Error::other("scope is unavailable"))
+    }
+
+    pub(crate) fn write_private_checked(
+        &self,
+        path: &Path,
+        data: &[u8],
+        create: bool,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !create {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "replacing an existing scoped file is unavailable on Windows",
+            ));
+        }
+        validate_literal(path)?;
+        check()?;
+        self.write_new_private(path, data)
+    }
+
     fn root(&self) -> &File {
         self.directories.last().expect("volume is open")
     }
@@ -167,6 +218,16 @@ fn is_root(path: &Path) -> bool {
     path.as_os_str().is_empty() || path == Path::new(".")
 }
 
+fn validate_literal(path: &Path) -> io::Result<()> {
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            return Err(invalid_path());
+        };
+        literal_name(name)?;
+    }
+    Ok(())
+}
+
 fn invalid_path() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -293,5 +354,70 @@ mod tests {
         std::fs::hard_link(fixture.0.join(path), fixture.0.join("alias.txt")).unwrap();
         assert!(scope.read(Path::new("alias.txt")).is_err());
         assert!(scope.read(path).is_err());
+    }
+
+    #[test]
+    fn opens_subdirectories_with_identity_and_checked_private_writes() {
+        let fixture = Fixture::new();
+        let scope = ScopedFileRoot::open(&fixture.0).unwrap();
+        let nested = Path::new(r"attachments\march");
+        let directory = scope.ensure_directory(nested).unwrap();
+        assert!(directory.metadata().unwrap().is_dir());
+        assert!(scope.same_directory(&scope).unwrap());
+
+        let opened = scope.open_directory(nested).unwrap();
+        let reopened = scope.open_directory(nested).unwrap();
+        assert!(opened.same_directory(&reopened).unwrap());
+        assert!(
+            !opened
+                .same_directory(&scope.open_directory(Path::new("attachments")).unwrap())
+                .unwrap()
+        );
+        assert!(scope.open_directory(Path::new(r"..\outside")).is_err());
+        assert!(scope.ensure_directory(Path::new("bad:name")).is_err());
+
+        let mut checked = false;
+        scope
+            .write_private_checked(
+                Path::new(r"attachments\march\note.txt"),
+                b"private attachment",
+                true,
+                || {
+                    checked = true;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(checked);
+        assert_eq!(
+            scope
+                .write_private_checked(
+                    Path::new(r"attachments\march\note.txt"),
+                    b"again",
+                    true,
+                    || Ok(())
+                )
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            scope
+                .read(Path::new(r"attachments\march\note.txt"))
+                .unwrap(),
+            b"private attachment"
+        );
+        assert_eq!(
+            scope
+                .write_private_checked(
+                    Path::new(r"attachments\march\other.txt"),
+                    b"replacement",
+                    false,
+                    || Ok(())
+                )
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Unsupported
+        );
     }
 }

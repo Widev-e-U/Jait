@@ -57,8 +57,12 @@ pub mod context_overhead;
 
 pub mod sessions;
 
+pub mod small_utils;
+
 pub mod cli_args;
 pub mod cli_doctor;
+pub mod cli_host;
+pub mod matrix_stack_cli;
 
 pub mod voice;
 

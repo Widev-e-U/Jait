@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -332,6 +332,41 @@ impl<'a> UserService<'a> {
             .optional()
     }
 
+    pub(crate) fn provision_oidc_user(
+        &self,
+        issuer: &str,
+        subject: &str,
+        preferred_username: Option<&str>,
+    ) -> Result<Option<UserRecord>, Error> {
+        let tx = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)?;
+        let users = UserService::new(&tx);
+        let existing = users.find_oidc_user(issuer, subject)?;
+        if existing.is_some() || users.count_users()? == 0 {
+            return Ok(existing);
+        }
+
+        let mut prefix = preferred_username
+            .unwrap_or_default()
+            .split('@')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(40)
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect::<String>();
+        if prefix.is_empty() {
+            prefix.push_str("sso");
+        }
+        let id = crate::db::identifiers::uuidv7().to_string();
+        let username = format!("{prefix}-{}", &id[id.len() - 12..]);
+        let user = users.insert_user(&username, "!", id)?;
+        if users.is_owner(&user.id)? || !users.link_oidc_user(issuer, subject, &user.id, "!")? {
+            return Err("Could not provision the OIDC account".into());
+        }
+        tx.commit()?;
+        Ok(Some(user))
+    }
+
     pub(crate) fn link_oidc_user(
         &self,
         issuer: &str,
@@ -496,9 +531,20 @@ impl<'a> UserService<'a> {
         username: &str,
         password_hash: &str,
     ) -> Result<UserRecord, Error> {
+        self.insert_user(
+            username,
+            password_hash,
+            crate::db::identifiers::uuidv7().to_string(),
+        )
+    }
+    fn insert_user(
+        &self,
+        username: &str,
+        password_hash: &str,
+        id: String,
+    ) -> Result<UserRecord, Error> {
         let username = normalize_username(username);
         let now = self.now()?;
-        let id = crate::db::identifiers::uuidv7().to_string();
         self.db.execute(
             "INSERT INTO users(id,username,password_hash,created_at,updated_at) VALUES(?,?,?,?,?)",
             params![id, username, password_hash, now, now],

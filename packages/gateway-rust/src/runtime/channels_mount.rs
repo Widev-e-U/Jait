@@ -1102,7 +1102,6 @@ pub async fn email_routes(
         resolver,
     )
     .with_loopback_test_host(loopback_test_host);
-    #[cfg(target_os = "linux")]
     let email = email.with_attachment_transport(testing.as_deref())?;
     Ok(crate::routes::email::EmailRoutes {
         auth: auth.clone(),
@@ -1215,13 +1214,36 @@ pub fn github_app_routes(
         .with_api_base(api_base.as_deref())
         .with_public_url(None, public_url),
     );
+    let current_agent_auth = auth.clone();
     let port_owner = NativeGithubPort::new(
         service,
         auth.worker(),
         GithubHost {
             initialize: std::sync::Arc::new(|| Box::pin(async { Ok(()) })),
-            current_agent: std::sync::Arc::new(|_, _| {
-                Box::pin(async { Ok(serde_json::Value::Null) })
+            current_agent: std::sync::Arc::new(move |user, thread| {
+                let auth = current_agent_auth.clone();
+                Box::pin(async move {
+                    // Without a thread there is no persona identity to borrow.
+                    let Some(thread) = thread.filter(|value| !value.is_empty()) else {
+                        return Ok(serde_json::Value::Null);
+                    };
+                    let agent_id = auth
+                        .with_database(move |db| {
+                            let threads = crate::tools::index::SqlPersonaThreads::new(db);
+                            Ok(crate::tools::index::persona_agent_id_for_context(
+                                Some(&threads),
+                                Some(&user),
+                                Some(&thread),
+                            ))
+                        })
+                        .await
+                        .map_err(|error| {
+                            crate::tools::core_io::HostError::Error(error.to_string())
+                        })?;
+                    Ok(agent_id
+                        .map(serde_json::Value::String)
+                        .unwrap_or(serde_json::Value::Null))
+                })
             }),
             effect,
         },
@@ -1680,11 +1702,7 @@ impl ProjectMcpTools {
         ),
     ) -> Result<Self, String> {
         let descriptors = project_mcp_tool_definitions()?
-            .chain(
-                crate::tools::email_tools::definitions()
-                    .into_iter()
-                    .filter(|d| d["name"] == super::tools_mount::OUTLOOK_PROJECT_UPLOAD),
-            )
+            .chain(crate::tools::email_tools::definitions())
             .map(|d| {
                 let name = d["name"].as_str().unwrap_or_default();
                 let risk = match name {
@@ -1770,16 +1788,32 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             Ok(descriptors
                 .iter()
                 .filter(|tool| {
-                    if ctx.paired_grant.is_some() {
-                        return tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD;
+                    if let Some(grant) = &ctx.paired_grant {
+                        return crate::providers::paired_mcp::paired_mcp_tool_allowed(
+                            &tool.name,
+                            grant.scope.handoff.as_ref(),
+                        );
                     }
-                    if tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD {
+                    if tool.name == super::tools_mount::OUTLOOK_PROJECT_UPLOAD
+                        || crate::tools::email_tools::definitions()
+                            .iter()
+                            .any(|d| d["name"] == tool.name.as_str())
+                    {
                         return false;
                     }
                     if account_name(&tool.name) {
                         return ctx.settings_access
                             && !ctx.session_id_inferred
                             && ctx.session_id.is_some();
+                    }
+                    if let Some(handoff) = ctx
+                        .question_resume
+                        .as_ref()
+                        .and_then(|scope| scope.selection.handoff.as_ref())
+                        && let Some(allowed) = &handoff.allowed_tools
+                        && !allowed.iter().any(|name| name == &tool.name)
+                    {
+                        return false;
                     }
                     if tool.name.starts_with("chat.attachment.")
                         && (ctx.session_id.is_none() || ctx.session_id_inferred)
@@ -1848,8 +1882,10 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
             }
             let paired = ctx.paired_grant;
             let (user_id, session_id, project_root) = if let Some(grant) = &paired {
-                if name != super::tools_mount::OUTLOOK_PROJECT_UPLOAD
-                    || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant).await?
+                if !crate::providers::paired_mcp::paired_mcp_tool_allowed(
+                    name,
+                    grant.scope.handoff.as_ref(),
+                ) || !super::tools_mount::paired_mcp_grant_is_current(&self.auth, grant).await?
                 {
                     return Err(
                         "Paired provider execution authority is unavailable for this tool".into(),
@@ -1946,6 +1982,22 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     });
                 }
             }
+            let handoff_scope = ctx
+                .question_resume
+                .as_ref()
+                .and_then(|scope| scope.selection.handoff.as_ref());
+            let handoff_allowed: Option<std::collections::HashSet<String>> = handoff_scope
+                .and_then(|grant| grant.allowed_tools.clone())
+                .map(|tools| tools.into_iter().collect());
+            if let Some(allowed) = &handoff_allowed
+                && !allowed.contains(name)
+            {
+                return Err(format!(
+                    "Tool {name} is not allowed in the active team handoff"
+                ));
+            }
+            let handoff_consent = handoff_scope.map(|grant| grant.consent_session_id.clone());
+            let supervised_handoff = handoff_scope.is_some_and(|grant| grant.requires_supervision());
             let disabled_tools = self.disabled_tools(&user_id).await?;
             let mut personal = self.services.personal_tools.clone();
             let allowed_tools = if let Some(grant) = &paired {
@@ -1956,11 +2008,22 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     .and_then(|hub| hub.clone())
                     .ok_or("Project execution node is not available")?;
                 personal.mail.paired = Some((grant.clone(), hub));
-                Some(std::collections::HashSet::from([
-                    super::tools_mount::OUTLOOK_PROJECT_UPLOAD.to_owned(),
-                ]))
+                Some(
+                    self.descriptors
+                        .iter()
+                        .filter(|tool| {
+                            crate::providers::paired_mcp::paired_mcp_tool_allowed(
+                                &tool.name,
+                                grant.scope.handoff.as_ref(),
+                            ) && handoff_allowed
+                                .as_ref()
+                                .is_none_or(|allowed| allowed.contains(&tool.name))
+                        })
+                        .map(|tool| tool.name.clone())
+                        .collect(),
+                )
             } else {
-                None
+                handoff_allowed
             };
             let (_, mut executor) = super::chat_tools::project_tools_with_terminals(
                 &user_id,
@@ -1970,6 +2033,8 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     disabled_tools,
                     proposal_db: Some(self.auth.worker()),
                     allowed_tools: allowed_tools.as_ref(),
+                    consent_session_id: handoff_consent,
+                    supervised_team_handoff: supervised_handoff,
                     questions: Some(self.questions.clone()),
                     question_resume: ctx.question_resume,
                     personal_tools: (account || paired.is_some()).then_some(personal),
@@ -2013,6 +2078,7 @@ impl crate::routes::mcp_server::McpToolSource for ProjectMcpTools {
                     .or(ctx.acp_revoked.clone())
                     .unwrap_or_default(),
                 on_output: None,
+                on_nested_event: None,
             };
             let execution = executor.execute(
                 name,

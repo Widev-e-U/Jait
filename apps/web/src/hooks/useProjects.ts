@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import type { ProjectKind } from '@jait/shared'
+import { isSessionUnread, type ProjectKind } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
 import type { AutomationRepo, RuntimeMode } from '@/lib/agents-api'
-import { getLatestProjectSessionId } from '@/lib/project-sessions'
+import { getLatestProjectSessionId, isReadOnlyChatSession } from '@/lib/project-sessions'
 import {
   getChatCacheScope,
   readCachedProjectIndex,
@@ -833,6 +833,27 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     }
   }, [onLoginRequired, token])
 
+  const markProjectViewed = useCallback(async (projectId: string) => {
+    if (!token) return
+    let sessions = projects.find(project => project.id === projectId)?.sessions
+    if (!sessions) {
+      const response = await fetch(`${API_URL}/api/projects/${projectId}/sessions?status=active`, {
+        headers: authHeaders(token),
+      })
+      if (response.status === 401) {
+        onLoginRequired?.()
+        return
+      }
+      if (!response.ok) throw new Error('Failed to load project chats')
+      const data = await response.json() as { sessions: ProjectSession[] }
+      sessions = data.sessions
+      if (readReceiptTokenRef.current !== token) return
+    }
+    await Promise.all(sessions
+      .filter(session => !isReadOnlyChatSession(session) && isSessionUnread(session))
+      .map(session => markSessionViewed(session.id, session.lastActiveAt)))
+  }, [markSessionViewed, onLoginRequired, projects, token])
+
   useLayoutEffect(() => {
     const reconcile = (entries: ProjectSession[]) => {
       let changed = false
@@ -848,8 +869,7 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
       })
       return changed ? next : entries
     }
-    setPersonalSessions(reconcile)
-    setProjects(prev => {
+    const reconcileProjects = (prev: ProjectRecord[]) => {
       let changed = false
       const next = prev.map(project => {
         const sessions = reconcile(project.sessions)
@@ -858,8 +878,18 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
         return { ...project, sessions }
       })
       return changed ? next : prev
+    }
+    setPersonalSessions(reconcile)
+    setProjects(reconcileProjects)
+    setSearchResults(prev => {
+      if (!prev) return prev
+      const projects = reconcileProjects(prev.projects)
+      const personalSessions = reconcile(prev.personalSessions)
+      return projects === prev.projects && personalSessions === prev.personalSessions
+        ? prev
+        : { ...prev, projects, personalSessions }
     })
-  }, [personalSessions, projects])
+  }, [personalSessions, projects, searchResults])
 
   const switchSession = useCallback((projectId: string | null, sessionId: string) => {
     selectionVersionRef.current++
@@ -1569,5 +1599,6 @@ export function useProjects(token?: string | null, onLoginRequired?: () => void)
     projectListLimit: PROJECT_LIST_LIMIT,
     handleProjectEvent,
     markSessionViewed,
+    markProjectViewed,
   }
 }

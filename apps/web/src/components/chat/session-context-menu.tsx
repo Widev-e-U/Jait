@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpToLine, ChevronRight, Folder, Loader2, MessageSquare, PanelRightOpen, Pencil, Search, WifiOff } from 'lucide-react'
+import { Archive, ArrowUpToLine, CheckCheck, ChevronRight, Folder, Loader2, MessageSquare, PanelRightOpen, Pencil, Search, WifiOff } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import type { ProjectRecord } from '@/hooks/useProjects'
@@ -21,6 +21,7 @@ const SUBMENU_CLOSE_DELAY_MS = 180
  */
 export function getSessionContextMenuHeight(options: {
   showRename?: boolean
+  showMarkRead?: boolean
   showMoveToTop?: boolean
   showOpenInPanel?: boolean
   showMoveSection: boolean
@@ -31,6 +32,7 @@ export function getSessionContextMenuHeight(options: {
   const ROW_HEIGHT = 30
   let height = 8 // menu padding
   if (options.showRename) height += ROW_HEIGHT
+  if (options.showMarkRead) height += ROW_HEIGHT
   if (options.showMoveToTop) height += ROW_HEIGHT
   if (options.showOpenInPanel) height += ROW_HEIGHT
   if (options.showMoveSection) {
@@ -222,6 +224,8 @@ export interface SessionContextMenuProps {
    * picker can only offer the visible projects.
    */
   onSearchProjects?: (query: string) => Promise<ProjectRecord[]>
+  onMarkRead?: () => void
+  canMarkRead?: boolean
   onClose: () => void
 }
 
@@ -237,6 +241,8 @@ export function SessionContextMenu({
   onArchiveSession,
   onOpenInPanel,
   onRename,
+  onMarkRead,
+  canMarkRead = true,
   onMoveToTop,
   canMoveToTop = true,
   onSearchProjects,
@@ -314,6 +320,23 @@ export function SessionContextMenu({
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => event.stopPropagation()}
       >
+        {onMarkRead && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canMarkRead}
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-accent focus:bg-accent focus:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
+            onClick={() => {
+              onMarkRead()
+              onClose()
+            }}
+            onPointerEnter={scheduleSubmenuClose}
+          >
+            <CheckCheck aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="truncate text-xs">Mark as read</span>
+          </button>
+        )}
+
         {onRename && (
           <button
             type="button"

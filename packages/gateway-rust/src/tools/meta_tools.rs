@@ -33,6 +33,9 @@ pub struct DiscoveryMatch {
 }
 pub trait DiscoveryRegistry {
     fn list_for_mcp(&self) -> Vec<Value>;
+    fn list(&self) -> Vec<Value> {
+        self.list_info()
+    }
     fn list_info(&self) -> Vec<Value>;
     fn rank<'a>(
         &'a self,
@@ -50,6 +53,13 @@ impl<C: Clone> DiscoveryRegistry for NativeDiscovery<'_, C> {
     fn list_for_mcp(&self) -> Vec<Value> {
         self.registry
             .list_for_mcp(&HashSet::new())
+            .iter()
+            .map(|t| t.definition.clone())
+            .collect()
+    }
+    fn list(&self) -> Vec<Value> {
+        self.registry
+            .list()
             .iter()
             .map(|t| t.definition.clone())
             .collect()
@@ -103,6 +113,7 @@ fn result(message: Utf16Text, data: Value) -> MemoryToolResult {
         ok: json!(true),
         message,
         data: Some(data),
+        change_fields: None,
     }
 }
 pub fn list(registry: &dyn DiscoveryRegistry, input: &Value, context: &Value) -> MemoryToolResult {
@@ -191,9 +202,13 @@ pub async fn search(
 ) -> Result<MemoryToolResult, HostError> {
     let query = input["query"].as_str().expect("validated discovery query");
     let limit = search_limit(input);
-    let candidates = (context["requestedBy"] == "mcp-client").then(|| registry.list_for_mcp());
+    let candidates = if context["requestedBy"] == "mcp-client" {
+        registry.list_for_mcp()
+    } else {
+        registry.list()
+    };
     let ranked = registry
-        .rank(query, candidates, limit, context.get("apiKeys"))
+        .rank(query, Some(candidates), limit, context.get("apiKeys"))
         .await?;
     Ok(format_search(query, &ranked))
 }

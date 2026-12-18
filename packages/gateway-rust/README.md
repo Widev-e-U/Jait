@@ -143,7 +143,8 @@ to the model input only. Stored messages retain their original contents.
 ## Code Mode and project reads
 
 A build with the pinned `quickjs-wasi` 3.0.0 reactor embeds it in the Rust
-binary. The build looks in `packages/gateway/node_modules/quickjs-wasi`.
+binary. The build checks the gateway and workspace `node_modules` directories
+for `quickjs-wasi`.
 For a standalone build, set `JAIT_CODE_MODE_WASM` to the absolute path of
 `quickjs.wasm`. The build checks its SHA-256. An incorrect file fails the
 build. A missing default asset produces a warning and omits `tools.execute`.
@@ -154,8 +155,9 @@ round. MCP scripts use the selected server's tool set. Each call goes through
 normal authorization and consent. The sandbox permits eight concurrent scripts,
 16 operations per script and three seconds of guest execution, excluding tool
 waits. It has a 16 MiB QuickJS heap and 32 MiB linear memory limit. Use direct
-tools for private prompts, screenshots and file batches. ACP's existing
-per-turn grants do not include Code Mode.
+tools for private prompts, screenshots and file batches. On ACP turns with
+attachment access, Code Mode uses the same turn-scoped MCP grant. Use
+direct MCP calls for ACP terminal and settings tools.
 
 Saved agents can use `read` for files or directory listings in the current
 project. The gateway checks both `file.read` and `file.list`, applies the
@@ -181,7 +183,9 @@ An optional `ARTIFICIAL_ANALYSIS_API_KEY` enables benchmark data. Only the
 key and page number go to Artificial Analysis. A complete snapshot is reused
 for a day. After a failed refresh, the previous snapshot can be used for up
 to seven days from its successful download. Missing scores stay unknown.
-Paired remote routing and Auto for tool-created child threads remain open.
+On a thread already assigned to a paired device, Auto considers authenticated
+accounts on that device. Paired chats and Auto for tool-created child threads
+remain open.
 
 ## Saved agents and outgoing actions
 
@@ -399,8 +403,12 @@ Saved gateway accounts use their own home directory. The Linux launcher requires
 The account directory is bound at `/home/agent` using its open descriptor. The agent starts in
 `/work` and uses Jait's scoped MCP tools for project access. The launcher exposes system runtime
 paths and the configured agent executable. It omits the gateway's ambient credentials.
-Missing platform support or a replaced account directory prevents launch. Operator commands
-still run on the host. A paired account uses the owner's connected device and its agent grant.
+Non-Linux gateways refuse local saved-account launches. Missing namespace support or a
+replaced account directory also prevents launch. Operator commands still run on the host.
+A paired account uses the owner's connected device and its agent grant.
+
+On a host that permits these namespaces, run the real bubblewrap check with
+`node packages/gateway-rust/run.mjs test --lib acp_account_bubblewrap_isolates_home_work_and_processes -- --ignored`.
 
 The API inventory records test mappings. The [live browser run](docs/live-chat-2026-12-15.md)
 covered a short terminal turn through both provider paths. Private-account launch on a

@@ -85,3 +85,26 @@ it('removes an Android listener that resolves after disposal', async () => {
   resolve({ remove })
   await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce())
 })
+
+it('intercepts unmodified left-clicks on internal thread links for in-app navigation', async () => {
+  const nav = await import('./notification-navigation')
+  const handler = vi.fn(async () => true)
+  const unsubscribe = nav.subscribeNotificationNavigation(handler)
+  const preventDefault = vi.fn()
+
+  expect(nav.navigateInternalLink({ button: 0, preventDefault }, '/threads?threadId=thread-42')).toBe(true)
+  expect(preventDefault).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({
+    id: 'internal-link:/threads?threadId=thread-42',
+    link: '/threads?threadId=thread-42',
+  }))
+
+  const modifiedPreventDefault = vi.fn()
+  expect(nav.navigateInternalLink({ button: 0, metaKey: true, preventDefault: modifiedPreventDefault }, '/threads?threadId=thread-42')).toBe(false)
+  expect(modifiedPreventDefault).not.toHaveBeenCalled()
+
+  const externalPreventDefault = vi.fn()
+  expect(nav.navigateInternalLink({ button: 0, preventDefault: externalPreventDefault }, 'https://example.com')).toBe(false)
+  expect(externalPreventDefault).not.toHaveBeenCalled()
+  unsubscribe()
+})

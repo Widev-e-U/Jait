@@ -40,29 +40,57 @@ struct Assignment {
     message: TeamRoomMessage,
     base: Option<String>,
     mode: String,
+    node: String,
 }
 
 fn halted(db: &Connection, owner: &str) -> Result<bool> {
     AgentControlService::new(db, &String::new).is_halted(owner)
 }
 
+fn absolute_path_for_node(path: &str, node: &str) -> bool {
+    if Path::new(path).is_absolute() {
+        return true;
+    }
+    if node == "gateway" {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    path.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'/' || bytes[2] == b'\\'))
+}
+
 fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
     let row = db.query_row(
         "SELECT r.user_id, d.session_id, d.room_id, d.agent_id, d.message_id, m.data, p.data,
-                t.provider_id, t.model, t.runtime_mode
+                t.provider_id, t.model, t.runtime_mode, coalesce(t.execution_node_id, 'gateway')
          FROM team_room_deliveries d
          JOIN team_room_messages m ON m.id = d.message_id AND m.room_id = d.room_id
          JOIN team_rooms r ON r.id = d.room_id
          JOIN agent_threads t ON t.id = d.session_id AND t.user_id = r.user_id AND t.persona_agent_id = d.agent_id
          JOIN persona_agents p ON p.id = d.agent_id AND p.user_id = r.user_id
          WHERE d.id = ?1 AND d.status = 'running' AND t.kind = 'delivery'
-           AND t.status IN ('idle','completed') AND coalesce(t.execution_node_id, 'gateway') = 'gateway'",
+           AND t.status IN ('idle','completed')",
         [id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,
-            r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?)),
+            r.get::<_,String>(7)?,r.get::<_,Option<String>>(8)?,r.get::<_,String>(9)?,
+            r.get::<_,String>(10)?)),
     ).optional()?;
-    let Some((owner, thread, room_id, agent_id, message_id, raw, profile, provider, model, mode)) =
-        row
+    let Some((
+        owner,
+        thread,
+        room_id,
+        agent_id,
+        message_id,
+        raw,
+        profile,
+        provider,
+        model,
+        mode,
+        node,
+    )) = row
     else {
         return Ok(None);
     };
@@ -104,9 +132,9 @@ fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
         return Ok(None);
     }
     if let Some(tools) = profile.get("allowedTools")
-        && !tools.as_array().is_some_and(|tools| {
-            tools.iter().all(Value::is_string) && (tools.is_empty() || provider == "jait")
-        })
+        && !tools
+            .as_array()
+            .is_some_and(|tools| tools.iter().all(Value::is_string))
     {
         return Ok(None);
     }
@@ -114,22 +142,38 @@ fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
     else {
         return Ok(None);
     };
-    if !local_execution_allowed(db, &owner, Some(project))?
-        || !ProjectService::new(db)
-            .get(project, Some(&owner))?
-            .is_some_and(|p| {
-                p.root_path.as_deref() == Some(root) && p.user_id.as_deref() == Some(&owner)
-            })
+    let Some(project_row) = ProjectService::new(db).get(project, Some(&owner))? else {
+        return Ok(None);
+    };
+    if project_row.root_path.as_deref() != Some(root)
+        || project_row.user_id.as_deref() != Some(&owner)
     {
         return Ok(None);
     }
     let repo = RepositoryService::new(db).find_by_path(root, Some(&owner))?;
-    if repo
-        .as_ref()
-        .and_then(|repo| repo.device_id.as_deref())
-        .is_some_and(|node| node != "gateway")
-    {
-        return Ok(None);
+    if node == "gateway" {
+        if !local_execution_allowed(db, &owner, Some(project))? {
+            return Ok(None);
+        }
+        if repo
+            .as_ref()
+            .and_then(|repo| repo.device_id.as_deref())
+            .is_some_and(|node| node != "gateway")
+        {
+            return Ok(None);
+        }
+    } else {
+        let project_node = project_row.node_id.as_deref().unwrap_or("gateway");
+        let repo_node = repo
+            .as_ref()
+            .and_then(|repo| repo.device_id.as_deref())
+            .unwrap_or("gateway");
+        if (project_node != node && repo_node != node)
+            || (project_node != "gateway" && project_node != node)
+            || (repo_node != "gateway" && repo_node != node)
+        {
+            return Ok(None);
+        }
     }
     Ok(Some(Assignment {
         owner,
@@ -139,6 +183,7 @@ fn assignment(db: &Connection, id: &str) -> Result<Option<Assignment>> {
         profile,
         message,
         mode,
+        node,
         base: repo.map(|repo| repo.default_branch),
     }))
 }
@@ -315,7 +360,11 @@ fn prepare(
     } else {
         String::new()
     };
-    let body = json!({"message":format!("{context}{note}\n\n{prompt}"),"displayContent":format!("{}: {}",msg.sender.name,msg.content)});
+    let body = json!({
+        "message": format!("{context}{note}\n\n{prompt}"),
+        "displayContent": format!("{}: {}", msg.sender.name, msg.content),
+        "attachments": msg.attachments,
+    });
     tx.commit()?;
     Ok(Some(Prepared {
         user: AuthUser {
@@ -357,13 +406,49 @@ impl ChatRoutes {
         let Some(root) = claim.work.room.project_path.as_deref() else {
             return false;
         };
-        if !Path::new(root).is_absolute() || stopped.is_cancelled() {
+        if !absolute_path_for_node(root, &claim.work.node) || stopped.is_cancelled() {
             return false;
         }
-        let Some(workspace) =
-            thread_workspace::team(root, claim.work.base.as_deref(), &claim.work.thread).await
-        else {
-            return false;
+        let workspace = if claim.work.node == "gateway" {
+            let Some(workspace) =
+                thread_workspace::team(root, claim.work.base.as_deref(), &claim.work.thread).await
+            else {
+                return false;
+            };
+            workspace
+        } else {
+            let (owner, thread, fallback, base) = (
+                claim.work.owner.clone(),
+                claim.work.thread.clone(),
+                root.to_owned(),
+                claim.work.base.clone(),
+            );
+            let workspace = self
+                .auth
+                .with_database(move |db| {
+                    Ok(db
+                        .query_row(
+                            "SELECT coalesce(working_directory, ?3), branch, pr_base_branch
+                             FROM agent_threads WHERE id=?1 AND user_id=?2",
+                            rusqlite::params![thread, owner, fallback],
+                            |row| {
+                                Ok((
+                                    row.get::<_, String>(0)?,
+                                    row.get::<_, Option<String>>(1)?,
+                                    row.get::<_, Option<String>>(2)?,
+                                ))
+                            },
+                        )
+                        .optional()?)
+                })
+                .await;
+            let Ok(Some((path, branch, stored_base))) = workspace else {
+                return false;
+            };
+            if !absolute_path_for_node(&path, &claim.work.node) {
+                return false;
+            }
+            (path, branch, stored_base.or(base))
         };
         let stop = stopped.clone();
         let Ok(Some(prepared)) = self
@@ -549,6 +634,54 @@ mod tests {
         )
         .unwrap()
         .expect("approved thread")
+    }
+
+    #[test]
+    fn paired_team_assignment_accepts_the_paired_node_and_rejects_cross_node_projects() {
+        let db = fixture();
+        db.execute_batch(
+            "UPDATE projects SET node_id='paired';
+             UPDATE agent_threads SET execution_node_id='paired' WHERE id='thread';",
+        )
+        .unwrap();
+        let work = assignment(&db, "first")
+            .unwrap()
+            .expect("paired assignment");
+        assert_eq!(work.node, "paired");
+        let prepared = ready(&db);
+        assert_eq!(prepared.admission.work.node, "paired");
+        assert!(
+            prepared
+                .admission
+                .may_admit(&db, "thread", "owner")
+                .unwrap()
+        );
+        db.execute_batch("UPDATE projects SET node_id='other'")
+            .unwrap();
+        assert!(assignment(&db, "first").unwrap().is_none());
+        assert!(
+            !prepared
+                .admission
+                .may_admit(&db, "thread", "owner")
+                .unwrap()
+        );
+        db.execute_batch("UPDATE projects SET node_id='gateway'")
+            .unwrap();
+        assert!(assignment(&db, "first").unwrap().is_none());
+        db.execute_batch("UPDATE projects SET node_id='paired'; UPDATE agent_threads SET execution_node_id='gateway'").unwrap();
+        assert!(assignment(&db, "first").unwrap().is_none());
+    }
+
+    #[test]
+    fn remote_team_workspace_accepts_windows_and_unc_absolute_paths() {
+        assert!(absolute_path_for_node("/repo", "gateway"));
+        assert!(!absolute_path_for_node("repo", "gateway"));
+        assert!(!absolute_path_for_node(r"C:\repo", "gateway"));
+        for path in [r"C:\repo", "C:/repo", r"\\server\share\repo"] {
+            assert!(absolute_path_for_node(path, "paired"), "{path}");
+        }
+        assert!(!absolute_path_for_node(r"repo\sub", "paired"));
+        assert!(absolute_path_for_node("/repo", "paired"));
     }
 
     #[test]

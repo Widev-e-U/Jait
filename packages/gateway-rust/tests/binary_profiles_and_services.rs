@@ -534,12 +534,14 @@ async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_t
         200
     );
     assert!(lease.exists());
-    scenario("stop-failed");
-    assert_eq!(close().await.unwrap().status(), 503);
-    assert_eq!(open(false).await.unwrap().status(), 409);
-    assert_eq!(ops(), "stop\n");
-    assert!(lease.exists());
-    scenario("settings");
+    for mode in ["stop-failed", "daemon-unavailable"] {
+        scenario(mode);
+        assert_eq!(close().await.unwrap().status(), 503, "{mode}");
+        assert_eq!(open(false).await.unwrap().status(), 409, "{mode}");
+        assert_eq!(ops(), "stop\nps\n");
+        assert!(lease.exists());
+    }
+    scenario("reused-name");
     let closed: Value = close()
         .await
         .unwrap()
@@ -550,7 +552,14 @@ async fn browser_profiles_use_pinned_docker_and_reclaim_owned_sessions_through_t
         .unwrap();
     assert!(closed["setup"].is_null());
     assert!(closed["profiles"][0].get("busy").is_none());
-    assert!(!lease.exists());
+    assert_eq!(ops(), "stop\nps\n");
+    let replacement: Value = serde_json::from_slice(&std::fs::read(&lease).unwrap()).unwrap();
+    assert_eq!(replacement["name"], first["name"]);
+    assert_eq!(replacement["id"], json!("b".repeat(64)));
+    assert_eq!(replacement["attempt"], "replacement");
+    // End the fixture's independent replacement before starting another setup.
+    std::fs::remove_file(&lease).unwrap();
+    scenario("settings");
     assert_eq!(open(false).await.unwrap().status(), 200);
     let second: Value = serde_json::from_slice(&std::fs::read(&lease).unwrap()).unwrap();
     assert_eq!(first["name"], second["name"]);

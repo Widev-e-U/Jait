@@ -25,9 +25,13 @@ pub mod team_chat_mount;
 pub mod tools_mount;
 
 pub(crate) mod account_tools;
-mod acp_mcp;
+pub(crate) mod acp_mcp;
 pub(crate) mod auto_provider;
 mod browser_tools;
+mod browser_fast_click;
+mod browser_cursor;
+mod playwright_node_bridge;
+mod browser_sessions;
 #[cfg(unix)]
 mod browser_workflows;
 pub mod channels_host;
@@ -53,6 +57,7 @@ pub(crate) mod mail_tools;
 pub mod maintenance_mount;
 pub mod mobile_mount;
 pub mod node_ws;
+pub mod paired_provider;
 pub(crate) mod plan_integration;
 pub(crate) mod plan_tools;
 #[cfg(unix)]

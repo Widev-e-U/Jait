@@ -127,8 +127,9 @@ pub struct StoredTurnSelection<'a> {
     pub reasoning_effort: Option<&'a str>,
 }
 
-/// The native provider is stored as 'jait' on the thread row and carried
-/// as 'None' in a turn selection; normalize so the two spellings compare equal.
+/// Normalize the native provider spelling for downstream turn dispatch.
+/// The thread row stores 'jait' explicitly, while the composed turn request
+/// carries no explicit provider for the native backend.
 pub fn turn_provider_key(provider_id: Option<&str>) -> Option<&str> {
     provider_id.filter(|id| *id != "jait")
 }
@@ -172,7 +173,7 @@ pub fn session_turn_selection_differs(
     selection: &SessionTurnSelection,
 ) -> bool {
     if let Some(provider_id) = selection.provider_id.as_deref()
-        && turn_provider_key(Some(provider_id)) != turn_provider_key(stored.provider_id)
+        && stored.provider_id != Some(provider_id)
     {
         return true;
     }
@@ -202,8 +203,7 @@ pub fn effective_provider_id(
 
 /// Whether the effective provider differs from the stored one.
 pub fn turn_provider_changed(stored: Option<&str>, selection: &SessionTurnSelection) -> bool {
-    turn_provider_key(effective_provider_id(stored, selection).as_deref())
-        != turn_provider_key(stored)
+    effective_provider_id(stored, selection).as_deref() != stored
 }
 
 /// The model a switching turn runs on. An explicit pick (including 'null'
@@ -319,7 +319,7 @@ mod session_turn_selection_tests {
     }
 
     #[test]
-    fn native_provider_spellings_compare_equal_and_switching_clears_pins() {
+    fn provider_selection_comparisons_use_raw_ids_and_switching_clears_pins() {
         let stored_jait = StoredTurnSelection {
             provider_id: Some("jait"),
             ..stored()
@@ -327,6 +327,20 @@ mod session_turn_selection_tests {
         let pick_jait = parse_session_turn_selection(&json!({"providerId": "jait"}));
         assert!(!session_turn_selection_differs(&stored_jait, &pick_jait));
         assert!(!turn_provider_changed(Some("jait"), &pick_jait));
+
+        // An explicit native pick differs from a thread with no stored provider,
+        // matching TS's raw `providerId !== thread.providerId` comparison.
+        let missing_provider = StoredTurnSelection {
+            provider_id: None,
+            ..stored()
+        };
+        assert!(session_turn_selection_differs(&missing_provider, &pick_jait));
+        assert!(turn_provider_changed(None, &pick_jait));
+        assert_eq!(effective_model(Some("gpt-5-codex"), true, &pick_jait), None);
+        assert_eq!(
+            effective_reasoning_effort(Some("high"), true, &pick_jait),
+            None
+        );
 
         let switch = parse_session_turn_selection(&json!({"providerId": "claude-code"}));
         assert!(turn_provider_changed(Some("codex"), &switch));

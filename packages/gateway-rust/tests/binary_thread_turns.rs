@@ -4145,6 +4145,67 @@ async fn websocket_queue_write_wakes_the_idle_chat_session() {
     model_task.abort();
 }
 
+#[tokio::test]
+async fn websocket_queued_thread_state_wakes_the_idle_thread() {
+    let model = Model::default();
+    let (model_base, model_task) = serve_model(model.clone()).await;
+    let gateway = Gateway::start();
+    let client = client();
+    let base = gateway.base.clone();
+    let owner = register(&client, &base).await;
+    configure_model(&client, &base, &owner, &model_base).await;
+    let (thread, session) =
+        new_thread_of_kind(&client, &base, &owner, &gateway.directory, "chat").await;
+    let mut ws = WsClient::connect(&base, &owner).await;
+    ws.send(json!({"type": "subscribe", "sessionId": session}))
+        .await;
+    let mut queued = serde_json::Map::new();
+    queued.insert(
+        thread.clone(),
+        json!([{"id": "thread-q-1", "content": "queued thread follow up", "queuedAt": 1}]),
+    );
+    ws.send(json!({"type": "ui.state", "payload": {
+        "sessionId": session, "key": "queued_thread_messages",
+        "value": Value::Object(queued)
+    }}))
+    .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let request_seen = !model.requests.lock().unwrap().is_empty();
+        let current = thread_json(&client, &base, &owner, &thread).await;
+        if request_seen && current["status"] == "completed" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "queued thread turn did not finish: {current}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let state = session_state(&client, &base, &owner, &session).await;
+        if state["queued_thread_messages"].is_null() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "queued thread state never cleared: {state}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        serde_json::to_string(&requests[0])
+            .unwrap()
+            .contains("queued thread follow up"),
+        "queued prompt never reached the model: {}",
+        requests[0]
+    );
+    model_task.abort();
+}
+
 /// A web send that waits in the queue keeps the model, effort and display segments the user chose. The
 /// drained turn sends them to the provider, and a retry of the delivered send starts nothing.
 #[tokio::test]
@@ -5912,9 +5973,9 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
             "PROVIDER_NOT_CONFIGURED",
         ),
         (
-            json!({"runtimeMode": "full-access"}),
+            json!({"runtimeMode": "unknown"}),
             400,
-            "RUNTIME_MODE_UNSUPPORTED",
+            "INVALID_CHAT_REQUEST",
         ),
         (
             json!({"reasoningEffort": "not valid"}),
@@ -5941,10 +6002,26 @@ async fn refused_web_choices_start_no_turn_through_the_binary() {
     let messages = session_messages(&client, &base, &owner, &session).await;
     assert!(!messages.contains("should not run"), "{messages}");
 
+    let full_access = client
+        .post(format!("{base}/api/chat"))
+        .bearer_auth(&owner)
+        .json(&json!({
+            "sessionId": session,
+            "content": "full access turn",
+            "runtimeMode": "full-access"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(full_access.status().as_u16(), 200);
+    let full_access_events = stream_events(&full_access.text().await.unwrap());
+    assert_eq!(full_access_events.last().unwrap()["type"], "done", "{full_access_events:?}");
+    assert_eq!(model.requests.lock().unwrap().len(), 1);
+
     let (status, events) = chat_send(&client, &base, &owner, &session, "follow up please").await;
     assert_eq!(status, 200, "{events:?}");
     assert_eq!(events.last().unwrap()["type"], "done", "{events:?}");
-    assert_eq!(model.requests.lock().unwrap().len(), 1);
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
     model_task.abort();
 }
 
@@ -6029,29 +6106,62 @@ async fn delegation_resumes_after_native_interruption_without_approving_pending_
     let (thread, session) =
         new_thread_of_kind(&client, base, &token, &gateway.directory, "delegation").await;
     let mut ws = WsClient::connect(base, &token).await;
-    for (action, payload) in [
-        ("start", json!({"message":"start the note"})),
-        ("stop", json!({})),
-        ("resume", json!({"message":"follow up please (resume)"})),
-    ] {
-        let path = format!("/api/threads/{thread}/{action}");
-        let (status, body) = post_json(&client, base, &token, &path, payload).await;
-        assert_eq!(status, 200, "{action}: {body}");
-        if action == "start" {
-            ws.until("consent.required", WAIT)
-                .await
-                .expect("pending write");
-            continue;
-        }
-        let expected = if action == "stop" {
-            "interrupted"
-        } else {
-            "completed"
-        };
-        let saved = wait_for_status(&client, base, &token, &thread, expected).await;
-        assert_eq!(saved["kind"], "delegation");
-        assert_eq!(saved["sessionId"], session);
-    }
+    let (status, body) = post_json(
+        &client,
+        base,
+        &token,
+        &format!("/api/threads/{thread}/start"),
+        json!({"message": "start the note"}),
+    )
+    .await;
+    assert_eq!(status, 200, "start: {body}");
+    let required = ws
+        .until("consent.required", WAIT)
+        .await
+        .expect("pending write");
+    let consent_id = required["payload"]["id"].as_str().unwrap();
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &token,
+        &format!("/api/threads/{thread}/stop"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "stop: {body}");
+    let resolved = ws
+        .until("consent.resolved", WAIT)
+        .await
+        .expect("stop cancels the pending write");
+    assert_eq!(resolved["payload"]["requestId"], consent_id);
+    assert_eq!(resolved["payload"]["approved"], false);
+    let saved = wait_for_status(&client, base, &token, &thread, "interrupted").await;
+    assert_eq!(saved["kind"], "delegation");
+    assert_eq!(saved["sessionId"], session);
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &token,
+        &format!("/api/consent/{consent_id}/approve"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, 404, "stale approval: {body}");
+
+    let (status, body) = post_json(
+        &client,
+        base,
+        &token,
+        &format!("/api/threads/{thread}/resume"),
+        json!({"message": "follow up please (resume)"}),
+    )
+    .await;
+    assert_eq!(status, 200, "resume: {body}");
+    let saved = wait_for_status(&client, base, &token, &thread, "completed").await;
+    assert_eq!(saved["kind"], "delegation");
+    assert_eq!(saved["sessionId"], session);
     let messages = session_messages(&client, base, &token, &session).await;
     assert!(messages.contains("Follow-up answered."), "{messages}");
     assert_eq!(

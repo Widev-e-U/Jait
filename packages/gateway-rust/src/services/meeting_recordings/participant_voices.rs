@@ -23,7 +23,18 @@ pub(crate) struct ParticipantProfile {
     id: String,
     name: Option<String>,
     recorded_at: String,
+    #[serde(serialize_with = "js_number")]
     start: f64,
+}
+
+fn js_number<S: serde::Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    let text = if value.is_finite() {
+        ryu_js::Buffer::new().format(*value).to_owned()
+    } else {
+        "null".into()
+    };
+    let raw = serde_json::value::RawValue::from_string(text).unwrap();
+    serde::Serialize::serialize(&raw, serializer)
 }
 
 #[derive(Deserialize, Serialize)]

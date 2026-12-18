@@ -29,6 +29,7 @@ fn output(ok: bool, message: impl Into<Utf16Text>, data: Option<Value>) -> Memor
         ok: json!(ok),
         message: message.into(),
         data,
+        change_fields: None,
     }
 }
 fn number(value: &Value) -> String {

@@ -12,7 +12,7 @@ import { ChatLoopService, chatLoopInstructions } from "../services/chat-loops.js
 import { terminalCheckRunner } from "../services/loop-checks.js";
 import type { UserQuestionService } from "../services/user-questions.js";
 import { backgroundWaitKey, sessionWaits } from "../services/session-waits.js";
-import { routeAuto } from "../services/auto-provider.js";
+import { forgetAutoConversation, routeAuto, type AutoUsageSources } from "../services/auto-provider.js";
 import { resolveChatSelection } from "../services/thread-defaults.js";
 import { createLoopTools, LOOP_TOOL_NAMES } from "../tools/loop-tools.js";
 import { getChatUsageHistory } from "../services/chat-usage-history.js";
@@ -1020,6 +1020,9 @@ interface QueuedChatMessage {
    *  until the user explicitly unlocks it. The client re-pushes the
    *  `queued_messages` state on unlock, which re-triggers the drain. */
   held?: boolean;
+  /** Accepted by an active turn's steering queue; never auto-drained as a new turn. */
+  pendingSteer?: boolean;
+  steerQueuedMessageId?: string;
   mode?: ChatMode;
   provider?: ProviderId;
   runtimeMode?: RuntimeMode;
@@ -1244,6 +1247,10 @@ function parseQueuedChatMessages(raw: unknown): QueuedChatMessage[] {
       content: record.content,
       queuedAt: typeof record.queuedAt === "number" ? record.queuedAt : undefined,
       held: record.held === true,
+      ...(record.pendingSteer === true ? { pendingSteer: true } : {}),
+      ...(typeof record.steerQueuedMessageId === "string" && record.steerQueuedMessageId.trim()
+        ? { steerQueuedMessageId: record.steerQueuedMessageId.trim() }
+        : {}),
       ...(record.personaAgentId === null || typeof record.personaAgentId === "string" ? { personaAgentId: record.personaAgentId } : {}),
       mode: isValidChatMode(record.mode) ? record.mode : undefined,
       provider: typeof record.provider === "string" && record.provider.trim()
@@ -1588,6 +1595,24 @@ function accumulateSteering(sessionId: string, content: string, displayContent?:
   notifyStreamDirty(sessionId);
 }
 
+/** Drop an unconsumed steering segment when that message is stopped and sent as a new turn. */
+function removeAccumulatedSteering(sessionId: string, content: string, displayContent?: string): void {
+  const acc = sessionStreamingState.get(sessionId);
+  if (!acc) return;
+  for (let i = acc.segments.length - 1; i >= 0; i--) {
+    const segment = acc.segments[i];
+    if (
+      segment?.type === "steering"
+      && segment.content === content
+      && (displayContent === undefined || segment.displayContent === displayContent)
+    ) {
+      acc.segments.splice(i, 1);
+      notifyStreamDirty(sessionId);
+      return;
+    }
+  }
+}
+
 /**
  * Record a turn-ending error at its live position in the transcript.
  *
@@ -1918,7 +1943,7 @@ export function publishInvitedReply(sessionId: string, reply: { id: string; cont
 
 type StreamEvent =
   | ({ type: "invited_reply" } & { id: string; content: string; persona: PersonaChatSnapshot })
-  | { type: "request"; turnId?: string; authorUserId?: string; persona?: PersonaChatSnapshot; content: string; provider: string; model?: string; mode: string; runtimeMode?: string; attachmentCount?: number; queuedMessageId?: string; systemNotice?: boolean; noticeText?: string; displaySegments?: ReturnType<typeof parseUserDisplaySegments> }
+  | { type: "request"; turnId?: string; authorUserId?: string; persona?: PersonaChatSnapshot; content: string; provider: string; model?: string; autoProviderLabel?: string; mode: string; runtimeMode?: string; attachmentCount?: number; queuedMessageId?: string; systemNotice?: boolean; noticeText?: string; displaySegments?: ReturnType<typeof parseUserDisplaySegments> }
   | { type: "token"; content: string }
   | { type: "thinking"; content: string }
   | { type: "terminal_notice"; content: string }
@@ -2138,6 +2163,7 @@ function clampEventPayload(event: StreamEvent): string {
   return JSON.stringify({
     type: event.type,
     truncated: true,
+    ...(event.type === "request" && event.autoProviderLabel ? { autoProviderLabel: event.autoProviderLabel } : {}),
     original_bytes: Buffer.byteLength(payload),
     message: "event payload truncated for the trajectory log (too large to persist)",
   });
@@ -2279,6 +2305,22 @@ function loadSessionEvents(sessionId: string, minLogIdExclusive?: number): Sessi
     }
   }
   return sessionEventBuffer.get(sessionId) ?? [];
+}
+
+function lastAutoProviderLabel(sessionId: string): string | undefined {
+  try {
+    // Request events flush immediately. Read just the latest turn so a prior
+    // Auto selection does not appear after a manually routed turn.
+    const row = _dbRef
+      ? _dbRef.select({ payload: sessionEventsTable.payload }).from(sessionEventsTable)
+          .where(and(eq(sessionEventsTable.sessionId, sessionId), eq(sessionEventsTable.type, "request")))
+          .orderBy(desc(sessionEventsTable.logId)).limit(1).get()
+      : sessionEventBuffer.get(sessionId)?.findLast(event => event.type === "request");
+    const label = row && JSON.parse(row.payload)?.autoProviderLabel;
+    return typeof label === "string" ? label : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseMessageLimit(raw: unknown): number {
@@ -2932,7 +2974,7 @@ export const __chatTestUtils = {
   seedSessionEventCounter,
 };
 
-export interface ChatRouteDeps {
+export interface ChatRouteDeps extends AutoUsageSources {
   hasPendingConsent?: (ownerId: string) => boolean;
   previewService?: Pick<import("../services/preview.js").PreviewService, "setSharedWithAgent">;
   userQuestionService?: UserQuestionService;
@@ -2980,6 +3022,7 @@ export function registerChatRoutes(
   let mobilePush: MobilePushService | undefined;
   let projectService: ProjectService | undefined;
   let providerRegistry: ProviderRegistry | undefined;
+  let autoUsage: AutoUsageSources | undefined;
   let skillRegistry: SkillRegistry | undefined;
   let teamChat: TeamChatService | undefined;
   let agentControl: AgentControlService | undefined;
@@ -3004,6 +3047,7 @@ export function registerChatRoutes(
     mobilePush = deps.mobilePush;
     projectService = deps.projectService;
     providerRegistry = deps.providerRegistry;
+    autoUsage = { providerUsageService: deps.providerUsageService, providerAccountService: deps.providerAccountService };
     skillRegistry = deps.skillRegistry;
     teamChat = deps.teamChat;
     agentControl = deps.agentControl;
@@ -3128,7 +3172,7 @@ export function registerChatRoutes(
     )?.status === "running") return;
     if ((loop.continuation?.waitUntil ?? 0) > Date.now()) { wakeLoop(sessionId); return; }
     if (sessionWaits.list(sessionId).some(wait => wait.blocking)) return;
-    const queue = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"])["queued_messages"]);
+    const queue = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"])["queued_messages"]).filter((item) => !item.pendingSteer);
     if (queue[0] && !queue[0].held) return;
     const user = userService.findById(session.userId);
     if (!user) return;
@@ -3137,7 +3181,7 @@ export function registerChatRoutes(
       loop = await chatLoops.reviewContinuation(sessionId, loop.revision, userService.getSettings(user.id).apiKeys);
       if (!loop || loop.status !== "running" || activeStreams.has(sessionId) || sessionWaits.list(sessionId).some(wait => wait.blocking)) return;
       if (loop.iteration > 0 && loop.continuation?.iteration !== loop.iteration) return;
-      const nextQueued = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"])["queued_messages"])[0];
+      const nextQueued = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"])["queued_messages"]).find((item) => !item.pendingSteer);
       if (nextQueued && !nextQueued.held) return;
       if ((loop.continuation?.waitUntil ?? 0) > Date.now()) return;
       const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
@@ -3514,6 +3558,32 @@ export function registerChatRoutes(
     broadcastQueuedMessagesState(sessionId, filtered.length > 0 ? filtered : null);
   };
 
+  /** Remove a consumed pending steer from persisted queue state so it can never be drained as a new turn. */
+  const consumePendingSteerFromQueue = (sessionId: string, steerQueuedMessageId?: string): void => {
+    const steerId = steerQueuedMessageId?.trim();
+    if (!steerId) return;
+    const tracked = getConsumedQueueIds(sessionId);
+    const queueIds = new Set([steerId, `steer-${steerId}`]);
+    for (const id of queueIds) {
+      tracked.add(id);
+      if (tracked.size > MAX_TRACKED_CONSUMED_IDS) {
+        const oldest = tracked.values().next().value as string | undefined;
+        if (oldest !== undefined && !queueIds.has(oldest)) tracked.delete(oldest);
+      }
+    }
+    if (!sessionStateService) return;
+    const state = sessionStateService.get(sessionId, ["queued_messages"]);
+    const queue = parseQueuedChatMessages(state["queued_messages"]);
+    const filtered = queue.filter((item) => {
+      if (item.steerQueuedMessageId === steerId) return false;
+      if (item.id && queueIds.has(item.id)) return false;
+      return true;
+    });
+    if (filtered.length === queue.length) return;
+    sessionStateService.set(sessionId, { queued_messages: filtered.length > 0 ? filtered : null });
+    broadcastQueuedMessagesState(sessionId, filtered.length > 0 ? filtered : null);
+  };
+
   const drainQueuedChatMessages = async (sessionId: string): Promise<void> => {
     if (loopsClosed || !sessionStateService || !sessionService || !userService) return;
     if (!sessionId || drainingQueuedSessions.has(sessionId) || activeStreams.has(sessionId)) return;
@@ -3544,8 +3614,14 @@ export function registerChatRoutes(
           return;
         }
 
-        const [nextMessage, ...rest] = freshQueue;
+        // Pending steers belong to the active turn's steering queue, never to
+        // the next-turn queue drain. Skip them so a consumed or interrupted
+        // steer is never re-sent as a brand new user turn.
+        const nextIndex = freshQueue.findIndex((message) => !message.pendingSteer);
+        if (nextIndex < 0) return;
+        const nextMessage = freshQueue[nextIndex];
         if (!nextMessage) return;
+        const rest = [...freshQueue.slice(0, nextIndex), ...freshQueue.slice(nextIndex + 1)];
         // A held message blocks the queue: don't auto-drain it (or anything
         // after it) until the user explicitly unlocks it. The client re-pushes
         // the `queued_messages` state on unlock, which re-triggers this drain.
@@ -3597,7 +3673,7 @@ export function registerChatRoutes(
         // the consumed marker, or the user's message is lost for good.
         const restoreQueuedMessage = (): void => {
           if (nextMessage.id) tracked.delete(nextMessage.id);
-          const restoredQueue = [nextMessage, ...rest];
+          const restoredQueue = [...rest.slice(0, nextIndex), nextMessage, ...rest.slice(nextIndex)];
           sessionStateService.set(sessionId, { queued_messages: restoredQueue });
           broadcastQueuedMessagesState(sessionId, restoredQueue);
         };
@@ -4497,7 +4573,9 @@ export function registerChatRoutes(
     const userSettings = userService?.getSettings(authUser.id);
     const userApiKeys = userSettings?.apiKeys ?? {};
     const auto = requestProvider === "auto";
+    if (!auto) forgetAutoConversation(providerRegistry, authUser.id, sessionId);
     let autoBackend: ResolvedJaitLlmConfig["backend"] | undefined;
+    let autoProviderLabel: string | undefined;
     if (auto) {
       if (!providerRegistry) return reply.status(503).send({ error: "Provider registry unavailable" });
       try {
@@ -4505,7 +4583,12 @@ export function registerChatRoutes(
         const nodeId = resolveChatProviderNode(projectRecord?.nodeId, getPersonalChatNodeId(sessionRecord));
         const choice = await routeAuto({
           registry: providerRegistry, config, apiKeys: userApiKeys, userId: authUser.id,
+          ...autoUsage,
           task: systemNotification ?? content,
+          conversation: {
+            id: sessionId, mode: JSON.stringify([chatMode, requestRuntimeMode, personaProfile?.id]),
+            allowReuse: !systemNotification && !isQuestionBranch && !attachments.length,
+          },
           nativeOnly: chatMode === "swarm" || (nodeId !== "gateway" && !ws),
           remote: nodeId !== "gateway" && ws ? {
             nodeId, adapter: account => new RemoteCliProvider(ws, nodeId, account.id, account.providerType ?? account.id),
@@ -4514,6 +4597,7 @@ export function registerChatRoutes(
         requestProvider = choice.providerId;
         requestBodyModel = choice.model;
         autoBackend = choice.jaitBackend;
+        autoProviderLabel = choice.providerLabel;
       } catch (error) {
         return reply.status(400).send({ error: "AUTO_SELECTION_FAILED", details: (error as Error).message });
       } finally {
@@ -4651,7 +4735,10 @@ export function registerChatRoutes(
       sessionService.update(sessionId, { metadata: { ...metadata, chatPersonaAgentId: requestedPersonaId } }, authUser.id);
     }
     const loopTurnStartedAt = performance.now();
-    const loopAtTurnStart = chatLoops?.get(sessionId, authUser.id) ?? null;
+    const directGoalTurn = !autonomousTurn && !recovering && !personaProfile && chatMode === "agent";
+    const loopAtTurnStart = directGoalTurn
+      ? chatLoops?.forUserTurn(sessionId, authUser.id, content) ?? null
+      : chatLoops?.get(sessionId, authUser.id) ?? null;
     // Agent chats get no loop instructions: agents are loops by behaviour and
     // must not be steered into loop.check calls (core hierarchy, docs/map/chat-sessions-threads.md).
     const loopInstructions = personaProfile ? undefined : chatLoopInstructions(loopAtTurnStart);
@@ -4883,7 +4970,9 @@ export function registerChatRoutes(
     // cancel is deliberately *not* an error — the last message part is an
     // interruption, not a failure.
     let turnErrorMessage: string | undefined;
-    const markTurnErrored = (message: string) => {
+    let turnErrorSource: "provider" | "gateway" | undefined;
+    const markTurnErrored = (message: string, source: "provider" | "gateway") => {
+      turnErrorSource = source;
       turnErrorMessage = message;
     };
     let cliEventUnsubscribe: (() => void) | null = null;
@@ -5018,6 +5107,7 @@ export function registerChatRoutes(
       ...(displaySegments.length ? { displaySegments } : {}),
       attachmentCount: attachments.length,
       provider: requestProvider ?? "jait",
+      ...(autoProviderLabel ? { autoProviderLabel } : {}),
       ...(requestBodyModel ? { model: requestBodyModel } : {}),
       mode: chatMode,
       ...(requestRuntimeMode ? { runtimeMode: requestRuntimeMode } : {}),
@@ -5598,7 +5688,7 @@ export function registerChatRoutes(
             }
             case "session.error":
               sessionError = normalizeProviderSessionError(event.error);
-              markTurnErrored(sessionError);
+              markTurnErrored(sessionError, "provider");
               safeWrite(`data: ${JSON.stringify({ type: "error", message: sessionError })}\n\n`);
               emitToSubscribers(sessionId, { type: "error", message: sessionError });
               break;
@@ -5675,6 +5765,7 @@ export function registerChatRoutes(
         });
 
         const recordSteering = (pending: SteeringMessage) => {
+          consumePendingSteerFromQueue(sessionId, pending.queuedMessageId);
           flushToolGroup();
           flushTextSegment();
           if (!pending.hidden) {
@@ -5765,6 +5856,7 @@ export function registerChatRoutes(
             console.warn(`[chat/cli] sendTurn rejected without recovery: ${providerErrorMessage}`);
             cliTurnDoneUnsubscribe?.();
             cliTurnDoneUnsubscribe = null;
+            markTurnErrored(providerErrorMessage, "provider");
             throw new Error(providerErrorMessage);
           }
 
@@ -5860,7 +5952,9 @@ export function registerChatRoutes(
           } catch (recoveryError) {
             if (isAbortError(recoveryError)) throw recoveryError;
             if (sessionError) throw new Error(sessionError);
-            throw new Error(getProviderRequestErrorMessage(recoveryError));
+            const recoveryMessage = getProviderRequestErrorMessage(recoveryError);
+            markTurnErrored(recoveryMessage, "provider");
+            throw new Error(recoveryMessage);
           }
         }
 
@@ -5901,7 +5995,7 @@ export function registerChatRoutes(
                       ? (event as any).message
                       : "Session error",
                 );
-                markTurnErrored(sessionError);
+                markTurnErrored(sessionError, "provider");
                 activeCliSessions.delete(sessionId);
               }
               void cliSteering?.pause();
@@ -6040,6 +6134,9 @@ export function registerChatRoutes(
 
         const onEvent = (event: AgentLoopEvent) => {
           if (streamAbort.signal.aborted) return;
+          if (event.type === "steering" && event.queuedMessageId) {
+            consumePendingSteerFromQueue(sessionId, event.queuedMessageId);
+          }
           // Persist first — the trajectory log keeps every event, including the
           // internal steering nudges that the chat transcript must never show.
           emitToSubscribers(sessionId, event as StreamEvent);
@@ -6082,7 +6179,7 @@ export function registerChatRoutes(
           // post-loop fallback below is what persists the turn.
           else if (event.type === "error") {
             loopErrorMessage = event.message;
-            markTurnErrored(event.message);
+            markTurnErrored(event.message, event.status !== undefined || event.providerFailure ? "provider" : "gateway");
             accumulateError(sessionId, event.message);
           }
 
@@ -6312,7 +6409,7 @@ export function registerChatRoutes(
       }
       if (!wasCancelled) {
         app.log.error(err, `${providerLabel} streaming error`);
-        markTurnErrored(err instanceof Error ? err.message : `Failed to reach ${providerLabel}`);
+        markTurnErrored(err instanceof Error ? err.message : `Failed to reach ${providerLabel}`, turnErrorSource ?? "gateway");
       }
 
       // Save the live accumulator for real (non-cancel) errors. The loop result
@@ -6578,10 +6675,23 @@ export function registerChatRoutes(
     const loopAtCompletion = chatLoops?.get(sessionId) ?? null;
     const isGoalLoopTurn = loopAtTurnStart?.status === "running"
       || (loopAtCompletion !== null && (loopAtCompletion.id !== loopAtTurnStart?.id || loopAtCompletion.revision !== loopAtTurnStart?.revision));
+    if ((ws || mobilePush) && !isGoalLoopTurn && (turnErrorMessage || loopErrorMessage)
+      && !streamAbort.signal.aborted && !teamChat?.workForSession(authUser.id, sessionId)) {
+      // Keep raw provider errors (which may contain private details) off lock screens.
+      const failure = {
+        id: `chat-error:${sessionId}:${randomUUID()}`, replaceId: `chat-complete:${sessionId}`,
+        kind: "completion" as const, sessionId, level: "error" as const, includeToast: true,
+        title: "Chat failed", body: "Open the chat to review the error.",
+        link: chatNotificationLink(sessionId, completedSession?.projectId),
+        ...notificationAgentContext(personaProfile),
+      };
+      ws?.publishChatNotification(authUser.id, failure);
+      void mobilePush?.sendChatCompleted(authUser.id, failure).catch(() => { /* best effort */ });
+    }
     if ((ws || mobilePush) && !isGoalLoopTurn && !turnErrorMessage && !loopErrorMessage
       && !turnCancelledOrErrored && !hitMaxRounds && !teamChat?.workForSession(authUser.id, sessionId)) {
       const queuedState = sessionStateService?.get(sessionId, ["queued_messages"]);
-      if (parseQueuedChatMessages(queuedState?.queued_messages).length === 0) {
+      if (parseQueuedChatMessages(queuedState?.queued_messages).filter((item) => !item.pendingSteer).length === 0) {
         const cli = summaryProvider;
         const summary = new AbortController();
         pendingNotificationSummaries.set(sessionId, summary);
@@ -6620,7 +6730,7 @@ export function registerChatRoutes(
             body: "",
             ...(detail ? { expandedBody: detail.expandedBody } : {}),
             level: "success" as const,
-            includeToast: false,
+            includeToast: true,
             ...notificationAgentContext(personaProfile),
           };
           ws?.publishChatNotification(authUser.id, notification);
@@ -6632,7 +6742,7 @@ export function registerChatRoutes(
         });
       }
     }
-    const loopAtEnd = isGoalLoopTurn ? chatLoops?.finishTurn(sessionId, turnErrorMessage ?? loopErrorMessage ?? undefined, turnCancelledOrErrored, performance.now() - loopTurnStartedAt, fullContent) : null;
+    const loopAtEnd = isGoalLoopTurn ? chatLoops?.finishTurn(sessionId, turnErrorMessage ?? loopErrorMessage ?? undefined, turnCancelledOrErrored, performance.now() - loopTurnStartedAt, fullContent, turnErrorSource) : null;
     if (loopAtEnd?.status === "error") notifyLoopAttention(sessionId, "Loop stopped", loopAtEnd.summary);
     if (loopAtEnd?.status === "paused" && loopAtEnd.completionRetry?.paused && loopAtEnd.checkedIteration === loopAtEnd.iteration - 1) {
       notifyLoopAttention(sessionId, "Loop verification paused", loopAtEnd.summary);
@@ -6697,15 +6807,31 @@ export function registerChatRoutes(
         return reply.status(409).send({ error: "CONFLICT", details: "No active turn to stop" });
       }
       const state = sessionStateService?.get(sessionId, ["queued_messages"]);
+      const rawQueue = Array.isArray(state?.queued_messages) ? state.queued_messages : [];
+      const rawSelected = rawQueue.find(
+        (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object" && (entry as Record<string, unknown>).id === queuedMessageId),
+      );
+      const steerQueuedMessageId = typeof rawSelected?.steerQueuedMessageId === "string" && rawSelected.steerQueuedMessageId.trim()
+        ? rawSelected.steerQueuedMessageId.trim()
+        : undefined;
       const queue = parseQueuedChatMessages(state?.queued_messages);
       const selected = queue.find(item => item.id === queuedMessageId);
       if (!selected || getConsumedQueueIds(sessionId).has(queuedMessageId)) {
         return reply.status(404).send({ error: "NOT_FOUND", details: "Queued message not found" });
       }
+      // If this entry was a pending steer, remove it from the running turn's
+      // steering queue so the dying turn cannot also consume it before aborting.
+      const steeringController = sessionSteeringControllers.get(sessionId);
+      const removedSteer = (steerQueuedMessageId ? steeringController?.removeByQueuedMessageId(steerQueuedMessageId) : undefined)
+        ?? steeringController?.removeByQueuedMessageId(queuedMessageId);
+      if (removedSteer) {
+        removeAccumulatedSteering(sessionId, removedSteer.message, removedSteer.displayContent);
+      }
       // Commit the selected message before aborting. The existing end-of-turn
       // drain runs only after partial history and tool results are persisted.
       // Explicit selection also releases this message's hold.
-      const reordered = [{ ...selected, held: false }, ...queue.filter(item => item.id !== queuedMessageId)];
+      const { pendingSteer: _pendingSteer, steerQueuedMessageId: _steerQueuedMessageId, ...promoted } = selected;
+      const reordered = [{ ...promoted, held: false }, ...queue.filter(item => item.id !== queuedMessageId)];
       sessionStateService!.set(sessionId, { queued_messages: reordered });
       broadcastQueuedMessagesState(sessionId, reordered);
     }
@@ -7002,7 +7128,7 @@ export function registerChatRoutes(
         state: isSessionWaiting(sessionId, hasPendingConsent) ? "waiting" : "running" } satisfies import("@jait/shared").AgentRuntime;
     }
     const outcome = saved?.outcome;
-    const queued = parseQueuedChatMessages(saved?.queuedMessages).some(message => !message.held);
+    const queued = parseQueuedChatMessages(saved?.queuedMessages).some(message => !message.held && !message.pendingSteer);
     const state = turn ? "interrupted" : queued ? "queued"
       : outcome === "failed" || outcome === "interrupted" || outcome === "completed" ? outcome : "idle";
     return { running, startedAt: null, state } satisfies import("@jait/shared").AgentRuntime;
@@ -7062,6 +7188,7 @@ export function registerChatRoutes(
       sessionId,
       streaming,
       seq: sessionEventCounter.get(sessionId) ?? 0,
+      autoProviderLabel: isOwner && normalizedBefore === undefined && start === undefined ? lastAutoProviderLabel(sessionId) : undefined,
       lastActiveAt: session?.lastActiveAt,
       total: windowed.total,
       hasMore: windowed.hasMore,
@@ -7341,6 +7468,7 @@ export function registerChatRoutes(
         type: "snapshot",
         messages: snapshotMessages,
         streaming: isStreaming,
+        autoProviderLabel: lastAutoProviderLabel(sessionId),
         turnId: sessionSteeringControllers.get(sessionId)?.turnId,
         seq: sessionStreamSeq.get(sessionId) ?? 0,
         total,

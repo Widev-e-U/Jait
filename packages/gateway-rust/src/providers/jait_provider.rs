@@ -178,6 +178,7 @@ mod orchestration_tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: cancel,
             on_output: None,
+            on_nested_event: None,
         };
         let task = {
             let manager = provider.manager.clone();

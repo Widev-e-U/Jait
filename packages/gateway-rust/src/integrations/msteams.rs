@@ -1,7 +1,10 @@
 //! Microsoft Teams activity normalization and service URL admission.
 //! Runtime integration remains pending: the host must supply authenticated HTTP,
 //! JWT/JWKS verification, token transport and supervised listener lifecycle.
-use super::channel_contracts::InboundMessage;
+use super::channel_contracts::{
+    ChannelConfig, ChannelConnector, ChannelConnectorEvents, ChannelPairOptions, ChannelStatus,
+    InboundMessage, OutboundMessage,
+};
 use regex::Regex;
 use serde_json::Value;
 use url::Url;
@@ -519,10 +522,29 @@ pub async fn send_authorized_activity(
     authority: &dyn TeamsOutboundAuthority,
     cancel: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    const DEADLINE: Duration = Duration::from_secs(10);
-    if token.is_empty() || token.len() > 16384 || token.chars().any(char::is_control) {
+    if !valid_bot_token(token) {
         return Err("Invalid Teams credential".into());
     }
+    send_activity_with(
+        service_url,
+        conversation,
+        activity,
+        authority,
+        cancel,
+        async { Ok(token) },
+    )
+    .await
+}
+
+async fn send_activity_with<T: AsRef<str>>(
+    service_url: &str,
+    conversation: &str,
+    activity: &Value,
+    authority: &dyn TeamsOutboundAuthority,
+    cancel: tokio::sync::watch::Receiver<bool>,
+    token: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<(), String> {
+    const DEADLINE: Duration = Duration::from_secs(10);
     let body = serde_json::to_vec(activity).map_err(|_| "Invalid Teams activity".to_string())?;
     if body.len() > MAX_BODY {
         return Err("Teams activity too large".into());
@@ -544,9 +566,179 @@ pub async fn send_authorized_activity(
             .collect();
         validate_outbound_addresses(&addresses)?;
         let client = outbound_client(&host, &addresses, DEADLINE)?;
-        outbound_post(client, url, body, token).await
+        let token = token.await?;
+        outbound_post(client, url, body, token.as_ref()).await
     };
     outbound_with_cancellation(operation, cancel, DEADLINE).await
+}
+
+fn valid_bot_token(token: &str) -> bool {
+    !token.is_empty() && token.len() <= MAX_AUTHORIZATION && !token.chars().any(char::is_control)
+}
+
+struct CachedBotToken {
+    value: String,
+    expires: tokio::time::Instant,
+}
+
+/// The Bot Framework client credential and token cache for one host configuration.
+/// Replace the instance when rotating credentials or changing the tenant.
+pub struct TeamsBotCredentials {
+    app_id: String,
+    secret: String,
+    token_url: Url,
+    cache: tokio::sync::Mutex<Option<CachedBotToken>>,
+}
+
+impl TeamsBotCredentials {
+    pub fn new(app_id: String, secret: String, tenant: &str) -> Result<Self, String> {
+        // Microsoft accepts a tenant ID or domain. Constrain it to one URL
+        // segment so it cannot change the token endpoint's origin or path.
+        if tenant.is_empty()
+            || tenant.len() > 253
+            || matches!(tenant, "." | "..")
+            || !tenant
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+            || app_id.trim().is_empty()
+            || secret.trim().is_empty()
+        {
+            return Err("Invalid Microsoft Teams credential configuration".into());
+        }
+        let token_url = Url::parse(&format!(
+            "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+        ))
+        .map_err(|_| "Invalid Microsoft Teams token endpoint")?;
+        Ok(Self {
+            app_id,
+            secret,
+            token_url,
+            cache: tokio::sync::Mutex::default(),
+        })
+    }
+
+    /// Credentials from `MSTEAMS_APP_ID`, `MSTEAMS_APP_PASSWORD`, and
+    /// `MSTEAMS_TENANT_ID`, matching the TypeScript connector's environment
+    /// fallback. All three must be present and non-empty.
+    pub fn from_env() -> Result<Self, String> {
+        let app_id = std::env::var("MSTEAMS_APP_ID").unwrap_or_default();
+        let secret = std::env::var("MSTEAMS_APP_PASSWORD").unwrap_or_default();
+        let tenant = std::env::var("MSTEAMS_TENANT_ID").unwrap_or_default();
+        if app_id.is_empty() || secret.is_empty() || tenant.is_empty() {
+            return Err(
+                "MSTEAMS_APP_ID, MSTEAMS_APP_PASSWORD, and MSTEAMS_TENANT_ID are required".into(),
+            );
+        }
+        Self::new(app_id, secret, &tenant)
+    }
+
+    pub async fn send(
+        &self,
+        service_url: &str,
+        conversation: &str,
+        activity: &Value,
+        authority: &dyn TeamsOutboundAuthority,
+        cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        send_activity_with(
+            service_url,
+            conversation,
+            activity,
+            authority,
+            cancel,
+            self.token(),
+        )
+        .await
+    }
+
+    async fn token(&self) -> Result<String, String> {
+        self.token_with(async {
+            const HOST: &str = "login.microsoftonline.com";
+            let addresses: Vec<_> = tokio::net::lookup_host((HOST, 443))
+                .await
+                .map_err(|_| "Microsoft Teams token DNS failed")?
+                .take(33)
+                .collect();
+            validate_outbound_addresses(&addresses)?;
+            let client = outbound_client(HOST, &addresses, Duration::from_secs(10))?;
+            self.request_token(&client, self.token_url.clone()).await
+        })
+        .await
+    }
+
+    async fn token_with(
+        &self,
+        request: impl std::future::Future<Output = Result<CachedBotToken, String>>,
+    ) -> Result<String, String> {
+        // All callers share a refresh. Dropping a cancelled refresh releases
+        // the lock and the next caller can retry.
+        let mut cache = self.cache.lock().await;
+        if let Some(token) = cache.as_ref()
+            && token.expires > tokio::time::Instant::now() + Duration::from_secs(60)
+        {
+            return Ok(token.value.clone());
+        }
+        let token = request.await?;
+        let value = token.value.clone();
+        *cache = Some(token);
+        Ok(value)
+    }
+
+    async fn request_token(
+        &self,
+        client: &reqwest::Client,
+        endpoint: Url,
+    ) -> Result<CachedBotToken, String> {
+        use futures_util::StreamExt as _;
+        let form: String = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", &self.app_id)
+            .append_pair("client_secret", &self.secret)
+            .append_pair("grant_type", "client_credentials")
+            .append_pair("scope", "https://api.botframework.com/.default")
+            .finish();
+        let response = client
+            .post(endpoint)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(form)
+            .send()
+            .await
+            .map_err(|_| "Microsoft Teams token request failed")?;
+        if !response.status().is_success() {
+            // No provider body in the error. It may echo the submitted secret.
+            return Err(format!(
+                "Microsoft Teams token request failed (HTTP {})",
+                response.status().as_u16()
+            ));
+        }
+        let mut chunks = response.bytes_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| "Microsoft Teams token response failed")?;
+            if bytes.len().saturating_add(chunk.len()) > MAX_BODY {
+                return Err("Microsoft Teams token response too large".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let payload: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid Microsoft Teams token response")?;
+        let value = payload["access_token"]
+            .as_str()
+            .filter(|value| valid_bot_token(value))
+            .ok_or("Microsoft Teams token response did not include a valid access token")?;
+        let now = tokio::time::Instant::now();
+        let lifetime =
+            Duration::try_from_secs_f64(payload["expires_in"].as_f64().unwrap_or(3600.0).max(0.0))
+                .map_err(|_| "Invalid Microsoft Teams token expiry")?;
+        Ok(CachedBotToken {
+            value: value.to_owned(),
+            expires: now
+                .checked_add(lifetime)
+                .ok_or("Invalid Microsoft Teams token expiry")?,
+        })
+    }
 }
 
 async fn listener_cancelled(cancel: &mut tokio::sync::watch::Receiver<bool>) {
@@ -718,6 +910,162 @@ impl Drop for TeamsListener {
     }
 }
 
+/// Owned `ChannelConnector` adapter for Teams. All credentials, authentication
+/// policy, outbound authority and listener consent come from the runtime-owned
+/// host passed to `new`; channel config and inbound requests cannot select them.
+pub struct TeamsChannelConnector {
+    bind: std::net::SocketAddr,
+    path: String,
+    inner: Arc<tokio::sync::Mutex<TeamsConnector>>,
+    running: std::sync::atomic::AtomicBool,
+    state: tokio::sync::Mutex<TeamsChannelState>,
+}
+
+struct TeamsChannelState {
+    listener: Option<TeamsListener>,
+    inbound_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl TeamsChannelConnector {
+    pub fn new(
+        host: Arc<dyn TeamsHost>,
+        app_id: String,
+        bind: std::net::SocketAddr,
+        path: String,
+    ) -> Self {
+        let inner = Arc::new(tokio::sync::Mutex::new(TeamsConnector::new(host, app_id)));
+        Self {
+            bind,
+            path,
+            inner,
+            running: std::sync::atomic::AtomicBool::new(false),
+            state: tokio::sync::Mutex::new(TeamsChannelState {
+                listener: None,
+                inbound_task: None,
+            }),
+        }
+    }
+
+    /// Bound listener address; useful for local fixture tests.
+    pub async fn local_addr(&self) -> Option<std::net::SocketAddr> {
+        self.state
+            .lock()
+            .await
+            .listener
+            .as_ref()
+            .map(|listener| listener.local_addr)
+    }
+}
+
+impl ChannelConnector for TeamsChannelConnector {
+    type Error = String;
+
+    fn id(&self) -> &str {
+        "msteams"
+    }
+
+    fn label(&self) -> &str {
+        "Microsoft Teams"
+    }
+
+    fn supports_choices(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    fn start(
+        &self,
+        events: Arc<ChannelConnectorEvents>,
+        _config: Option<ChannelConfig>,
+        _options: Option<ChannelPairOptions>,
+    ) -> BoxFuture<'_, Result<(), Self::Error>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering;
+            if self.running.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            {
+                let mut inner = self.inner.lock().await;
+                if let Err(error) = inner.start().await {
+                    self.running.store(false, Ordering::SeqCst);
+                    return Err(error);
+                }
+            }
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<InboundMessage>(64);
+            let listener =
+                match TeamsListener::bind(self.bind, &self.path, self.inner.clone(), tx).await {
+                    Ok(listener) => listener,
+                    Err(error) => {
+                        let _ = self.inner.lock().await.stop().await;
+                        self.running.store(false, Ordering::SeqCst);
+                        return Err(error);
+                    }
+                };
+            let task = tokio::spawn(async move {
+                while let Some(message) = rx.recv().await {
+                    (events.on_inbound)(message);
+                }
+            });
+            let mut state = self.state.lock().await;
+            state.listener = Some(listener);
+            state.inbound_task = Some(task);
+            Ok(())
+        })
+    }
+
+    fn stop(&self) -> BoxFuture<'_, Result<(), Self::Error>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering;
+            if !self.running.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            let (listener, inbound_task) = {
+                let mut state = self.state.lock().await;
+                (state.listener.take(), state.inbound_task.take())
+            };
+            let listener_error = match listener {
+                Some(listener) => listener.stop().await.err(),
+                None => None,
+            };
+            if let Some(task) = inbound_task {
+                task.abort();
+                let _ = task.await;
+            }
+            let mut inner = self.inner.lock().await;
+            let connector_error = inner.stop().await.err();
+            listener_error.or(connector_error).map_or(Ok(()), Err)
+        })
+    }
+
+    fn send(&self, message: OutboundMessage) -> BoxFuture<'_, Result<(), Self::Error>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering;
+            if !self.running.load(Ordering::SeqCst) {
+                return Err("Microsoft Teams connector is stopped".into());
+            }
+            if message.text.len() > MAX_TEXT {
+                return Err("Microsoft Teams message too large".into());
+            }
+            self.inner
+                .lock()
+                .await
+                .send(&message.conversation_id, &message.text)
+                .await
+        })
+    }
+
+    fn status(&self) -> ChannelStatus {
+        if self.running.load(std::sync::atomic::Ordering::SeqCst) {
+            ChannelStatus::Connected
+        } else {
+            ChannelStatus::Stopped
+        }
+    }
+
+    fn current_qr(&self) -> Option<String> {
+        None
+    }
+}
+
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
@@ -854,6 +1202,59 @@ mod lifecycle_tests {
                 .is_err()
         );
     }
+    #[tokio::test]
+    async fn channel_connector_receives_webhook_and_sends_authorized_reply() {
+        let h = host(true);
+        let connector = TeamsChannelConnector::new(
+            h.clone(),
+            "bot".into(),
+            "127.0.0.1:0".parse().unwrap(),
+            "/api/messages".into(),
+        );
+        let (inbound_tx, mut inbound_rx) = tokio::sync::mpsc::unbounded_channel();
+        let events = Arc::new(ChannelConnectorEvents {
+            on_inbound: Arc::new(move |message| {
+                let _ = inbound_tx.send(message);
+            }),
+            on_status: Arc::new(|_, _| {}),
+            on_paired: None,
+        });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            connector.start(events, None, None),
+        )
+        .await
+        .expect("connector start timed out")
+        .unwrap();
+        let base = format!("http://{}", connector.local_addr().await.unwrap());
+        let response = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap()
+            .post(format!("{base}/api/messages"))
+            .bearer_auth("test")
+            .body(body())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 202);
+        let inbound = tokio::time::timeout(std::time::Duration::from_secs(10), inbound_rx.recv())
+            .await
+            .expect("inbound webhook timed out")
+            .unwrap();
+        assert_eq!(inbound.text, "hi");
+        connector
+            .send(OutboundMessage {
+                conversation_id: inbound.conversation_id,
+                text: "reply".into(),
+                choices: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(h.sent.lock().unwrap()[0]["text"], "reply");
+        connector.stop().await.unwrap();
+    }
+
     #[tokio::test]
     async fn listener_handles_literal_routes_and_stalled_clients_on_stop() {
         use tokio::io::AsyncWriteExt;
@@ -1221,3 +1622,148 @@ mod lifecycle_tests {
 #[cfg(test)]
 #[path = "msteams_tls_tests.rs"]
 mod tls_tests;
+
+#[cfg(test)]
+mod bot_credentials_tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        routing::post,
+    };
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn env_credentials_require_all_three_variables() {
+        let names = [
+            "MSTEAMS_APP_ID",
+            "MSTEAMS_APP_PASSWORD",
+            "MSTEAMS_TENANT_ID",
+        ];
+        for name in names {
+            unsafe {
+                std::env::remove_var(name);
+            }
+        }
+        assert_eq!(
+            TeamsBotCredentials::from_env().err().unwrap(),
+            "MSTEAMS_APP_ID, MSTEAMS_APP_PASSWORD, and MSTEAMS_TENANT_ID are required"
+        );
+        unsafe {
+            std::env::set_var("MSTEAMS_APP_ID", "fixture-client");
+            std::env::set_var("MSTEAMS_APP_PASSWORD", "fixture-secret");
+        }
+        assert!(TeamsBotCredentials::from_env().is_err());
+        unsafe {
+            std::env::set_var("MSTEAMS_TENANT_ID", "botframework.com");
+        }
+        let credentials = TeamsBotCredentials::from_env().unwrap();
+        assert_eq!(
+            credentials.token_url.as_str(),
+            "https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token"
+        );
+        for name in names {
+            unsafe {
+                std::env::remove_var(name);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn token_form_refresh_and_authorized_delivery_use_the_bot_framework_contract() {
+        let token_calls = Arc::new(AtomicUsize::new(0));
+        let calls = token_calls.clone();
+        let router = Router::new()
+            .route(
+                "/botframework.com/oauth2/v2.0/token",
+                post(move |headers: HeaderMap, body: String| {
+                    let calls = calls.clone();
+                    async move {
+                        assert_eq!(headers["content-type"], "application/x-www-form-urlencoded");
+                        let form: HashMap<_, _> =
+                            url::form_urlencoded::parse(body.as_bytes()).collect();
+                        assert_eq!(form.len(), 4);
+                        assert_eq!(form["client_id"], "fixture-client");
+                        assert_eq!(form["client_secret"], "test secret+%&");
+                        assert_eq!(form["grant_type"], "client_credentials");
+                        assert_eq!(form["scope"], "https://api.botframework.com/.default");
+                        match calls.fetch_add(1, Ordering::SeqCst) {
+                            0 => (
+                                StatusCode::OK,
+                                Json(json!({"access_token": "short-lived", "expires_in": 30})),
+                            ),
+                            1 => (
+                                StatusCode::OK,
+                                Json(json!({"access_token": "renewed-token"})),
+                            ),
+                            _ => (
+                                StatusCode::BAD_REQUEST,
+                                Json(json!({"error": "test secret+%&"})),
+                            ),
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v3/conversations/{conversation}/activities",
+                post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                    assert_eq!(headers["authorization"], "Bearer renewed-token");
+                    assert_eq!(body, json!({"type": "message", "text": "fixture reply"}));
+                    StatusCode::CREATED
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let credentials = TeamsBotCredentials::new(
+            "fixture-client".into(),
+            "test secret+%&".into(),
+            "botframework.com",
+        )
+        .unwrap();
+        assert_eq!(
+            credentials.token_url.as_str(),
+            "https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token"
+        );
+        let fixture_token_url = endpoint.join(credentials.token_url.path()).unwrap();
+        let request = || credentials.request_token(&client, fixture_token_url.clone());
+        assert_eq!(
+            credentials.token_with(request()).await.unwrap(),
+            "short-lived"
+        );
+        let (first, second) = tokio::join!(
+            credentials.token_with(request()),
+            credentials.token_with(request())
+        );
+        let token = first.unwrap();
+        assert_eq!(token, "renewed-token");
+        assert_eq!(second.unwrap(), token);
+        assert_eq!(token_calls.load(Ordering::SeqCst), 2);
+        outbound_post(
+            client.clone(),
+            endpoint
+                .join("/v3/conversations/fixture/activities")
+                .unwrap(),
+            serde_json::to_vec(&json!({"type": "message", "text": "fixture reply"})).unwrap(),
+            &token,
+        )
+        .await
+        .unwrap();
+        *credentials.cache.lock().await = None;
+        assert_eq!(
+            credentials.token_with(request()).await.unwrap_err(),
+            "Microsoft Teams token request failed (HTTP 400)"
+        );
+        assert!(credentials.cache.lock().await.is_none());
+        server.abort();
+    }
+}

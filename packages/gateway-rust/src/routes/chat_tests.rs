@@ -9,6 +9,66 @@ use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 
 #[test]
+fn paired_auto_start_checks_owned_account_and_persists_concrete_selection() {
+    let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
+    db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+            VALUES ('owner', 'owner', 'fixture', 'old', 'old');
+         INSERT INTO nodes (node_id, user_id, first_seen_at, last_seen_at, created_at, updated_at)
+            VALUES ('node', 'owner', 'old', 'old', 'old', 'old');
+         INSERT INTO node_permissions (node_id, capability, granted, updated_at)
+            VALUES ('node', 'agent', 1, 'old');
+         INSERT INTO projects (id, user_id, title, root_path, node_id, created_at, last_active_at, status)
+            VALUES ('project', 'owner', 'Fixture', '/remote/work', 'node', 'old', 'old', 'active');
+         INSERT INTO sessions (id, user_id, project_id, project_path, created_at, last_active_at, status)
+            VALUES ('chat', 'owner', 'project', '/remote/work', 'old', 'old', 'active');
+         INSERT INTO agent_threads (id, user_id, session_id, title, provider_id, model, reasoning_effort,
+                                    working_directory, execution_node_id, status, created_at, updated_at)
+            VALUES ('thread', 'owner', 'chat', 'Work', 'auto', 'stale-model', 'high',
+                    '/remote/work/task', 'node', 'pending', 'old', 'old');",
+    ).unwrap();
+    let account = "codex-019f7eb3-bc14-784a-ad1d-e24718b934d6";
+    let startup = RemoteStart {
+        previous_status: "pending".into(),
+        previous_session: None,
+        provider: "auto".into(),
+        routed: Some((account.into(), "selected-model".into())),
+        grants: crate::providers::paired_mcp::Grants::from_public_url("https://gateway.example")
+            .unwrap(),
+    };
+    assert_eq!(startup.selected_provider(), account);
+    let binding = RemoteThreadBinding {
+        owner: "owner".into(),
+        thread_id: "thread".into(),
+        chat_session: Some("chat".into()),
+        node: "node".into(),
+        provider_session: "fresh-session".into(),
+    };
+    let persisted = || {
+        db.query_row(
+            "SELECT provider_id, model FROM agent_threads WHERE id='thread'",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .unwrap()
+    };
+    assert!(startup.prepare(&db, &binding).unwrap().is_none());
+    assert_eq!(persisted(), ("auto".into(), "stale-model".into()));
+    db.execute(
+        "INSERT INTO provider_accounts(id,user_id,provider_type,node_id,label,created_at,updated_at)
+         VALUES (?1,'owner','codex','node','Work','old','old')",
+        [account],
+    ).unwrap();
+    let (_lease, params) = startup.prepare(&db, &binding).unwrap().unwrap();
+    assert_eq!(params["providerId"], account);
+    assert_eq!(params["model"], "selected-model");
+    assert_eq!(params["workingDirectory"], "/remote/work/task");
+    assert!(params.get("reasoningEffort").is_none());
+    assert_eq!(persisted(), (account.into(), "selected-model".into()));
+}
+
+#[test]
 fn controlled_queue_keeps_native_provider_and_rejects_mismatched_selection() {
     let mut entry = json!({"content":"later","provider":"jait","model":"fixture","personaAgentId":null,
         "controlScope":{"session":"session","project":null,"path":null,"create":false,
@@ -754,19 +814,72 @@ async fn loop_revision_skips_stale_continuations_and_runs_matching_ones() {
 }
 
 #[tokio::test]
+async fn loop_resume_http_control_wakes_owner_session() {
+    let mut fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    fixture
+        .auth
+        .with_database(|db| {
+            crate::services::chat_loops::ChatLoopService::new(
+                db,
+                crate::services::chat_loops::LoopRuntime::default(),
+            )
+            .goal_with_options(
+                "session",
+                Some(&json!("Ship parity")),
+                Some(&json!(["Ship parity"])),
+                Some("owner"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })
+        .await
+        .unwrap();
+    let paused = fixture
+        .post("/api/sessions/session/loop")
+        .json(&json!({"action":"pause"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(paused.status(), 200);
+    let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+    fixture.routes.loop_wake = Some(wake_tx);
+    let router = fixture.routes.router();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let resumed_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let resumed = fixture
+        .client
+        .post(format!("http://{address}/api/sessions/session/loop"))
+        .bearer_auth(&fixture.token)
+        .json(&json!({"action":"resume"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resumed.status(), 200);
+    let woken = tokio::time::timeout(std::time::Duration::from_secs(1), wake_rx.recv())
+        .await
+        .expect("loop resume should wake the session");
+    assert_eq!(woken.as_deref(), Some("session"));
+    resumed_server.abort();
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn web_options_are_validated_before_preparation() {
     let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
-    // Malformed values and postures the native turn does not run are refused by the route itself.
+    // Malformed values are refused by the route itself.
     for (option, value, expected) in [
         (
             "mode",
             json!("unknown"),
             json!({"error":"UNSUPPORTED_CHAT_OPTION","option":"mode"}),
-        ),
-        (
-            "runtimeMode",
-            json!("full-access"),
-            json!({"error":"RUNTIME_MODE_UNSUPPORTED","runtimeMode":"full-access"}),
         ),
         (
             "runtimeMode",
@@ -879,6 +992,55 @@ async fn web_options_are_validated_before_preparation() {
         "done"
     );
     assert_eq!(fixture.factory.calls.load(Ordering::SeqCst), 3);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn full_access_chat_turn_is_accepted_and_inherited_from_saved_preference() {
+    let fixture = Fixture::new(false, 1, ChatLimits::default()).await;
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId": "session",
+            "content": "hi",
+            "runtimeMode": "full-access",
+            "model": "configured-model"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        frames(&response.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    // A turn that does not repeat the choice inherits the saved full-access preference.
+    let response = fixture
+        .post("/api/chat")
+        .json(&json!({
+            "sessionId": "session",
+            "content": "hi again",
+            "model": "configured-model"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        frames(&response.text().await.unwrap()).last().unwrap()["type"],
+        "done"
+    );
+    let selections = fixture.factory.selections.lock().unwrap().clone();
+    assert_eq!(selections.len(), 2);
+    assert_eq!(
+        selections[0].runtime_mode,
+        Some(crate::providers::contracts::RuntimeMode::FullAccess)
+    );
+    assert_eq!(selections[1].runtime_mode, selections[0].runtime_mode);
+    assert_eq!(
+        crate::security::consent_executor::RuntimeMode::from(selections[1].runtime_mode.unwrap()),
+        crate::security::consent_executor::RuntimeMode::FullAccess
+    );
     fixture.finish().await;
 }
 
@@ -1396,8 +1558,10 @@ async fn a_queued_send_keeps_its_id_and_choices_and_the_drain_replays_them() {
             ask_mode: false,
             operator_acp: false,
             routed_backend: None,
+            routed_label: None,
             persona: persona::Choice::Clear,
             handoff: None,
+            runtime_mode: None,
         }
     );
     // A retry of the delivered send is answered as consumed. No second turn starts.
@@ -3064,8 +3228,10 @@ async fn thread_send_with_new_provider_continues_the_same_thread() {
             ask_mode: false,
             operator_acp: false,
             routed_backend: None,
+            routed_label: None,
             persona: Default::default(),
             handoff: None,
+            runtime_mode: None,
         })
     );
     fixture.finish().await;
@@ -3181,4 +3347,244 @@ async fn thread_send_switch_while_running_refuses_without_mutating() {
         )
     );
     fixture.finish().await;
+}
+
+#[tokio::test]
+async fn thread_resume_without_provider_pick_uses_persona_profile_provider() {
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "INSERT INTO persona_agents (id,user_id,data,updated_at) VALUES ('agent-1','owner',?1,'now')",
+                rusqlite::params![json!({
+                    "providerId": "other-configured-provider",
+                    "model": "other-configured-model"
+                })
+                .to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let response = fixture
+        .post("/api/threads/thread/resume")
+        .json(&json!({"message": "Continue please"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    wait_for_thread_completed(&fixture).await;
+    assert_eq!(
+        selected_thread_row(&fixture).await,
+        (
+            Some("other-configured-provider".into()),
+            Some("other-configured-model".into()),
+            None,
+            Some("supervised".into()),
+            Some("agent-1".into()),
+            None,
+            Some("completed".into()),
+        )
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn queued_thread_message_drains_into_next_thread_turn() {
+    use crate::services::json_state::SessionStateService;
+    let fixture = Fixture::new(false, 0, ChatLimits::default()).await;
+    seed_selected_thread(&fixture, "error").await;
+    fixture
+        .auth
+        .with_database(|db| {
+            db.execute(
+                "UPDATE agent_threads SET provider_session_id=NULL WHERE id='thread'",
+                [],
+            )?;
+            let mut state = serde_json::Map::new();
+            state.insert(
+                "queued_thread_messages".into(),
+                json!({
+                    "thread": [{
+                        "id": "queued-1",
+                        "content": "Queued follow-up",
+                        "fullContent": "Queued follow-up",
+                        "providerId": "configured-provider",
+                        "model": "configured-model",
+                        "reasoningEffort": "high",
+                        "queuedAt": 1
+                    }]
+                }),
+            );
+            SessionStateService::new(db).set("session", &state)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    fixture
+        .routes
+        .drain_queued_threads("owner", "session")
+        .await;
+    wait_for_thread_completed(&fixture).await;
+    let calls = fixture.factory.calls.load(Ordering::SeqCst);
+    assert!(calls >= 1, "drained queued message did not run a turn");
+    let cleared = fixture
+        .auth
+        .with_database(|db| {
+            let values = SessionStateService::new(db).get("session", None)?;
+            // TS parity: persisting the normalized null state deletes the
+            // session-state row (session-state.ts set()), so get() omits the
+            // key instead of returning it as null.
+            Ok(values
+                .get("queued_thread_messages")
+                .is_none_or(|value| value.is_null()))
+        })
+        .await
+        .unwrap();
+    assert!(cleared, "drained queued message was not cleared");
+    fixture.finish().await;
+}
+
+#[test]
+fn auto_chat_node_matches_type_script_project_and_personal_precedence() {
+    assert_eq!(
+        resolve_auto_chat_node(
+            Some("project"),
+            Some(" linux-a "),
+            Some(r#"{"chat":{"nodeId":"mac-a"}}"#)
+        ),
+        "linux-a"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(
+            Some("project"),
+            None,
+            Some(r#"{"chat":{"nodeId":"mac-a"}}"#)
+        ),
+        "gateway"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(Some("project"), Some("   "), None),
+        "gateway"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(
+            None,
+            Some("linux-a"),
+            Some(r#"{"chat":{"nodeId":" mac-a "}}"#)
+        ),
+        "mac-a"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(None, None, Some("not json")),
+        "gateway"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(None, None, Some(r#"{"chat":{"nodeId":"   "}}"#)),
+        "gateway"
+    );
+    assert_eq!(
+        resolve_auto_chat_node(None, None, Some(r#"{"chat":null}"#)),
+        "gateway"
+    );
+}
+
+#[test]
+fn select_remote_node_matches_type_script_rules() {
+    let nodes = vec![
+        json!({"id":"gateway","isGateway":true,"platform":"linux","providers":["claude-code"]}),
+        json!({"id":"linux-a","platform":"linux","providers":["codex"]}),
+        json!({"id":"win-a","platform":"windows","providers":["claude-code","codex"]}),
+        json!({"id":"mac-a","platform":"macos","providers":["claude-code:account"]}),
+    ];
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "claude-code", None).as_deref(),
+        Some("win-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, r"C:\work\project", "claude-code", None).as_deref(),
+        Some("win-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "codex", None).as_deref(),
+        Some("linux-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "claude-code:account", None)
+            .as_deref(),
+        Some("win-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "claude-code", Some("mac-a"))
+            .as_deref(),
+        Some("mac-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "codex", Some("mac-a")),
+        None
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, r"C:\work\project", "codex", Some("linux-a")),
+        None
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "auto", Some("mac-a"))
+            .as_deref(),
+        Some("mac-a")
+    );
+    assert_eq!(
+        select_remote_node_for_provider(&nodes, "/remote/project", "auto", None),
+        None
+    );
+}
+
+#[test]
+fn thread_repository_device_matches_only_owned_paired_repository_subdirectories() {
+    let db = db::open_database(std::path::Path::new(":memory:")).unwrap();
+    db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users (id, username, password_hash, created_at, updated_at)
+            VALUES ('owner', 'owner', 'fixture', 'old', 'old');
+         INSERT INTO automation_repositories
+            (id, user_id, device_id, name, default_branch, local_path, created_at, updated_at)
+            VALUES
+            ('parent', 'owner', 'node-parent', 'Project', 'main', '/remote/project', 'old', 'old'),
+            ('nested', 'owner', 'node-nested', 'Web', 'main', '/remote/project/apps/web', 'old', 'old'),
+            ('windows', 'owner', 'node-windows', 'Windows', 'main', 'C:\\Work\\Repo', 'old', 'old'),
+            ('local', 'owner', 'gateway', 'Local', 'main', '/local/project', 'old', 'old'),
+            ('other', 'other', 'node-other', 'Other', 'main', '/remote/project/other', 'old', 'old');",
+    )
+    .unwrap();
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/src")
+            .unwrap()
+            .as_deref(),
+        Some("node-parent")
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/apps/web/pages")
+            .unwrap()
+            .as_deref(),
+        Some("node-nested")
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project-other/src").unwrap(),
+        None
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/remote/project/other").unwrap(),
+        None
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", r"c:\WORK\repo\subdir")
+            .unwrap()
+            .as_deref(),
+        Some("node-windows")
+    );
+    assert_eq!(
+        thread_repository_device(&db, "owner", "/local/project/src").unwrap(),
+        None
+    );
 }

@@ -5,7 +5,6 @@ use crate::{
     execution::process_runner::ProcessCancellation, runtime::preview_mount::PreviewRuntime,
     security::consent_executor::ToolExecutionContext,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -29,22 +28,19 @@ const LOST: &str = "Browser control changed. Recording discarded.";
 const ENCODER: &str = "Could not encode the recording. Check that FFmpeg is installed.";
 const NONE: &str = "No recording for this chat.";
 
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
     Gif,
     Mp4,
 }
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Capture,
     Start,
     Status,
     Stop,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 struct Request {
     action: Action,
     format: Option<Format>,
@@ -52,15 +48,40 @@ struct Request {
 
 impl Request {
     fn parse(value: Value) -> Result<Self, &'static str> {
-        if value.get("format").is_some_and(Value::is_null) {
-            return Err("Choose gif or mp4.");
+        // TS `execute` order (`browser-tools.ts:692-705`): status/stop are
+        // dispatched before format is ever validated, so a stray format
+        // value cannot block stopping a recording. Unknown-field
+        // strictness (the Rust schema layer's `additionalProperties:
+        // false`) is kept for every action.
+        let action = match value.get("action").and_then(Value::as_str) {
+            Some("capture") => Action::Capture,
+            Some("start") => Action::Start,
+            Some("status") => Action::Status,
+            Some("stop") => Action::Stop,
+            _ => return Err("Action must be capture, start, stop, or status."),
+        };
+        let unknown = value
+            .as_object()
+            .is_none_or(|obj| obj.keys().any(|key| key != "action" && key != "format"));
+        if unknown {
+            return Err("Use capture, start, stop or status with a valid recording format.");
         }
-        let request: Self = serde_json::from_value(value)
-            .map_err(|_| "Use capture, start, stop or status with a valid recording format.")?;
-        if request.action == Action::Capture && request.format == Some(Format::Mp4) {
+        if matches!(action, Action::Status | Action::Stop) {
+            return Ok(Self {
+                action,
+                format: None,
+            });
+        }
+        let format = match value.get("format") {
+            None => None,
+            Some(Value::String(text)) if text == "gif" => Some(Format::Gif),
+            Some(Value::String(text)) if text == "mp4" => Some(Format::Mp4),
+            Some(_) => return Err("Format must be gif or mp4."),
+        };
+        if action == Action::Capture && format == Some(Format::Mp4) {
             return Err("Capture produces a GIF. Use start for MP4.");
         }
-        Ok(request)
+        Ok(Self { action, format })
     }
 }
 
@@ -80,6 +101,29 @@ fn failure(reason: &str) -> Value {
     json!({"ok":false,"message":reason})
 }
 
+fn record_precheck(ctx: &ToolExecutionContext) -> Option<Value> {
+    if ctx.session_id.is_empty() || ctx.project_root.as_os_str().is_empty() {
+        return Some(failure("A chat session and project are required."));
+    }
+    if ctx.cancellation.is_cancelled() {
+        return Some(failure("Cancelled"));
+    }
+    None
+}
+
+/// TS start acknowledgement (`browser-tools.ts:800`): GIF starts are
+/// announced as "Browser GIF started", MP4 starts as "Browser recording
+/// started", both with the auto-end duration in whole seconds.
+fn started_message(format: Format, seconds: u64) -> String {
+    format!(
+        "Browser {} started. Use browser.record stop to save it. Capture ends after {seconds} seconds.",
+        match format {
+            Format::Gif => "GIF",
+            Format::Mp4 => "recording",
+        }
+    )
+}
+
 impl Recordings {
     pub(super) async fn execute(
         &self,
@@ -89,6 +133,13 @@ impl Recordings {
         caller: &ToolExecutionContext,
         authority: Option<crate::security::consent_executor::EffectAuthority>,
     ) -> Value {
+        // TS execute() guards, in order, before any action handling
+        // (`browser-tools.ts:675-676`): a chat session and project are
+        // required, and an already-aborted caller is cancelled outright
+        // (even `status` must not answer on a cancelled context).
+        if let Some(rejection) = record_precheck(ctx) {
+            return rejection;
+        }
         let request = match Request::parse(input) {
             Ok(r) => r,
             Err(message) => return failure(message),
@@ -160,12 +211,12 @@ impl Recordings {
                     let _permit = SLOTS
                         .try_acquire()
                         .map_err(|_| "The browser recording limit has been reached.")?;
-                    if !tokio::fs::metadata(FFMPEG).await.is_ok_and(|m| m.is_file()) {
+                    if resolve_ffmpeg().is_none() {
                         return Err(ENCODER);
                     }
                     let first = tokio::select! {biased;
                         ()=startup.cancellation.wait_cancelled()=>return Err("Cancelled"),
-                        frame=frame(&runtime,&startup)=>frame.ok_or(LOST)?,
+                        frame=frame(&runtime,&startup,false)=>frame.ok_or(LOST)?,
                     };
                     if startup.cancellation.is_cancelled() {
                         return Err("Cancelled");
@@ -197,7 +248,7 @@ impl Recordings {
                 recording.result.send_replace(Some(outcome));
             });
             if started.await.is_ok() && !capture {
-                return json!({"ok":true,"message":format!("Recording started. Use browser.record stop to save it. Capture ends after {seconds} seconds.")});
+                return json!({"ok":true,"message":started_message(format, seconds)});
             }
         }
         let mut receiver = entry.result.subscribe();
@@ -217,6 +268,7 @@ impl Recordings {
 pub(super) async fn frame(
     runtime: &PreviewRuntime,
     ctx: &ToolExecutionContext,
+    full_page: bool,
 ) -> Option<RecordedFrame> {
     let target = OnceLock::new();
     runtime
@@ -224,7 +276,7 @@ pub(super) async fn frame(
             &ctx.user_id,
             &ctx.session_id,
             &json!({}),
-            PageAction::RecordFrame(ctx, &target),
+            PageAction::RecordFrame(ctx, &target, full_page),
         )
         .await?;
     target.into_inner()
@@ -285,8 +337,12 @@ async fn record(
             if !first.origin.is_current() {
                 return Err(LOST);
             }
-            next = Instant::now() + delay;
-            let current = frame(runtime, ctx).await.ok_or(LOST)?;
+            // Fixed-grid pacing like TS `sleep(max(0, frameInterval -
+            // (now - started)))`: the next frame is due one interval
+            // after the previous frame's scheduled time, not after its
+            // capture completes, so cadence does not drift by capture cost.
+            next += delay;
+            let current = frame(runtime, ctx, false).await.ok_or(LOST)?;
             if !first
                 .screenshot
                 .root
@@ -303,7 +359,7 @@ async fn record(
         let output = encode(frames, format, rate).await?;
         // Re-run the DB, origin, viewer, workspace and sharing checks after
         // encoding. Unshare followed by re-share invalidates the first grant.
-        let final_frame = frame(runtime, ctx).await.ok_or(LOST)?;
+        let final_frame = frame(runtime, ctx, false).await.ok_or(LOST)?;
         if !first
             .screenshot
             .root
@@ -346,10 +402,50 @@ async fn record(
     }
 }
 
-const FFMPEG: &str = "/usr/bin/ffmpeg";
+/// Drain an encoder's stdout to EOF while retaining at most `limit + 1`
+/// bytes (enough to detect an over-limit result afterwards). Bytes past
+/// the cap are discarded as they arrive: stopping the read at the cap
+/// would leave the encoder blocked on a full stdout pipe while the feed
+/// side blocks on stdin — a deadlock until the outer recording timeout.
+/// TS encodes fully and only then size-checks the GIF (`> 10 MiB`).
+async fn drain_capped<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    limit: usize,
+) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut chunk).await?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len() <= limit {
+            let room = limit + 1 - bytes.len();
+            bytes.extend_from_slice(&chunk[..read.min(room)]);
+        }
+    }
+    Ok(bytes)
+}
+
+/// Locate ffmpeg the way TS `runEncoder("ffmpeg", …)` does — via the
+/// parent process `PATH` (`execFile` lookup) — instead of assuming
+/// `/usr/bin/ffmpeg`. Only absolute PATH entries are searched (an empty
+/// or relative entry would mean the child's cwd); the encoder itself
+/// still runs with a cleared environment.
+fn resolve_ffmpeg() -> Option<PathBuf> {
+    resolve_ffmpeg_in(std::env::var_os("PATH").as_deref())
+}
+
+fn resolve_ffmpeg_in(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = path?;
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("ffmpeg"))
+        .find(|candidate| candidate.is_file())
+}
 async fn encode(frames: Frames, format: Format, rate: f64) -> Result<Vec<u8>, &'static str> {
     use std::io;
-    let mut command = Command::new(FFMPEG);
+    let mut command = Command::new(resolve_ffmpeg().ok_or(ENCODER)?);
     command
         .env_clear()
         .current_dir("/")
@@ -394,18 +490,14 @@ async fn encode(frames: Frames, format: Format, rate: f64) -> Result<Vec<u8>, &'
     };
     let mut child = command.arg("pipe:1").spawn().map_err(|_| ENCODER)?;
     let mut input = child.stdin.take().ok_or(ENCODER)?;
-    let mut output = child.stdout.take().ok_or(ENCODER)?.take(limit as u64 + 1);
+    let output = child.stdout.take().ok_or(ENCODER)?;
     let feed = async move {
         for frame in frames.data {
             input.write_all(&frame).await?;
         }
         input.shutdown().await
     };
-    let drain = async move {
-        let mut bytes = Vec::new();
-        output.read_to_end(&mut bytes).await?;
-        Ok::<_, io::Error>(bytes)
-    };
+    let drain = drain_capped(output, limit);
     let ((), bytes, status) = tokio::try_join!(feed, drain, child.wait()).map_err(|_| ENCODER)?;
     if bytes.len() > limit {
         return Err("Recording is too large. Capture a shorter clip.");
@@ -438,9 +530,25 @@ mod tests {
             json!({"action":"start","format":"gif"}),
             json!({"action":"stop"}),
             json!({"action":"status"}),
+            // TS dispatches status/stop before format validation, so a
+            // stray format value must not block stopping a recording.
+            json!({"action":"stop","format":"bogus"}),
+            json!({"action":"status","format":null}),
         ] {
             assert!(Request::parse(valid).is_ok())
         }
+        assert_eq!(
+            Request::parse(json!({"action":"start","format":"png"})).unwrap_err(),
+            "Format must be gif or mp4."
+        );
+        assert_eq!(
+            Request::parse(json!({"action":"start","format":null})).unwrap_err(),
+            "Format must be gif or mp4."
+        );
+        assert_eq!(
+            Request::parse(json!({})).unwrap_err(),
+            "Action must be capture, start, stop, or status."
+        );
         for invalid in [
             Value::Null,
             json!({}),
@@ -453,6 +561,104 @@ mod tests {
         ] {
             assert!(Request::parse(invalid).is_err())
         }
+    }
+
+    #[test]
+    fn started_message_matches_ts_wording_per_format() {
+        assert_eq!(
+            started_message(Format::Gif, 20),
+            "Browser GIF started. Use browser.record stop to save it. Capture ends after 20 seconds."
+        );
+        assert_eq!(
+            started_message(Format::Mp4, 60),
+            "Browser recording started. Use browser.record stop to save it. Capture ends after 60 seconds."
+        );
+    }
+
+    #[test]
+    fn record_precheck_mirrors_ts_guards() {
+        use crate::security::consent_executor::{ExecutionOrigin, RuntimeMode};
+        let ctx = |session_id: &str, project_root: &str, cancelled: bool| {
+            let cancellation = ProcessCancellation::default();
+            if cancelled {
+                cancellation.cancel();
+            }
+            ToolExecutionContext {
+                user_id: "owner".into(),
+                session_id: session_id.into(),
+                action_id: "call".into(),
+                project_root: project_root.into(),
+                origin: ExecutionOrigin::Agent,
+                runtime_mode: RuntimeMode::Guarded,
+                cancellation,
+                on_output: None,
+                on_nested_event: None,
+            }
+        };
+        // Healthy context passes.
+        assert!(record_precheck(&ctx("s1", "/project", false)).is_none());
+        // Missing session or project is rejected first (TS order).
+        assert_eq!(
+            record_precheck(&ctx("", "/project", false))
+                .unwrap()["message"],
+            "A chat session and project are required."
+        );
+        assert_eq!(
+            record_precheck(&ctx("s1", "", true)).unwrap()["message"],
+            "A chat session and project are required."
+        );
+        // An already-cancelled caller is rejected even for status.
+        assert_eq!(
+            record_precheck(&ctx("s1", "/project", true)).unwrap()["message"],
+            "Cancelled"
+        );
+    }
+
+    #[test]
+    fn ffmpeg_resolves_from_absolute_path_entries_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "jait-ffmpeg-resolve-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ffmpeg"), b"fake").unwrap();
+        let missing = dir.join("missing");
+        assert_eq!(resolve_ffmpeg_in(None), None);
+        assert_eq!(
+            resolve_ffmpeg_in(Some(std::ffi::OsStr::new("relative/bin"))),
+            None
+        );
+        assert_eq!(
+            resolve_ffmpeg_in(Some(missing.as_os_str())),
+            None
+        );
+        let joined = std::env::join_paths([&missing, &dir]).unwrap();
+        assert_eq!(
+            resolve_ffmpeg_in(Some(joined.as_os_str())),
+            Some(dir.join("ffmpeg"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn drain_capped_consumes_beyond_cap_without_buffering_it() {
+        // A 4-byte pipe buffer forces writer/reader interleaving: the
+        // drain must keep consuming past the cap (or this deadlocks,
+        // exactly like the encoder stdout/stdin cycle it prevents).
+        let (mut writer, reader) = tokio::io::duplex(4);
+        let feed = tokio::spawn(async move {
+            writer.write_all(&[7u8; 25]).await.unwrap();
+            writer.shutdown().await.unwrap();
+        });
+        let bytes = drain_capped(reader, 10).await.unwrap();
+        assert_eq!(bytes.len(), 11);
+        assert!(bytes.iter().all(|byte| *byte == 7));
+        feed.await.unwrap();
+
+        let (mut writer, reader) = tokio::io::duplex(64);
+        writer.write_all(b"abc").await.unwrap();
+        writer.shutdown().await.unwrap();
+        assert_eq!(drain_capped(reader, 10).await.unwrap(), b"abc");
     }
 
     #[test]
@@ -469,7 +675,7 @@ mod tests {
 
     #[tokio::test]
     async fn ffmpeg_pipe_produces_animated_gif_and_fragmented_mp4_when_available() {
-        if !std::path::Path::new(FFMPEG).is_file() {
+        if resolve_ffmpeg().is_none() {
             return;
         }
         for format in [Format::Gif, Format::Mp4] {

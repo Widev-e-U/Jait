@@ -242,9 +242,16 @@ async fn page(
     let token = bearer_token(&headers).unwrap_or_default();
     // Node never passes a model here, so the shim label stays "Jait".
     let model = VIEWER_MODEL;
+    let theme = theme_from_query(query.as_deref());
     match state
         .service
-        .page_html(std::path::Path::new(&root), VIEWER_API_BASE, &token, model)
+        .page_html(
+            std::path::Path::new(&root),
+            VIEWER_API_BASE,
+            &token,
+            model,
+            theme.as_deref(),
+        )
         .await
     {
         Some(html) => html_response(html, None),
@@ -803,6 +810,11 @@ fn parse_json(body: &Bytes) -> Result<Value, Response> {
     })
 }
 
+/// The viewer's embed theme (`?theme=dark|light` from Jait's web app); anything else is absent.
+fn theme_from_query(query: Option<&str>) -> Option<String> {
+    query_param(query, "theme").filter(|theme| theme == "dark" || theme == "light")
+}
+
 fn root_from_query(query: Option<&str>) -> Option<String> {
     query_param(query, "projectRoot")
         .map(|root| root.trim().to_string())
@@ -1041,6 +1053,15 @@ mod tests {
             Some("/tmp/p")
         );
         assert_eq!(root_from_query(Some("projectRoot=%20%20")), None);
+    }
+
+    #[test]
+    fn embed_theme_is_read_from_the_query() {
+        assert_eq!(theme_from_query(Some("theme=dark&x=1")).as_deref(), Some("dark"));
+        assert_eq!(theme_from_query(Some("theme=light")).as_deref(), Some("light"));
+        assert_eq!(theme_from_query(Some("theme=auto")), None);
+        assert_eq!(theme_from_query(Some("theme=")), None);
+        assert_eq!(theme_from_query(None), None);
     }
 
     #[test]

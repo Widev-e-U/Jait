@@ -53,6 +53,7 @@ interface AppHeaderProps {
   isMaximized: any
   isMobile: any
   onOpenMobileNav: any
+  onOpenThread?: (threadId: string) => void
   openScreenSharePanel: any
   remainingPrompts: any
   screenShare: any
@@ -89,6 +90,7 @@ export function AppHeader(props: AppHeaderProps) {
     isMaximized,
     isMobile,
     onOpenMobileNav,
+    onOpenThread,
     remainingPrompts,
     screenShare,
     setCurrentView,
@@ -170,8 +172,12 @@ export function AppHeader(props: AppHeaderProps) {
                 threadPrStates={automation.threadPrStates}
                 ghAvailable={automation.ghAvailable}
                 onOpenThread={(threadId) => {
-                  setCurrentView('threads')
-                  automation.setSelectedThreadId(threadId)
+                  if (onOpenThread) {
+                    onOpenThread(threadId)
+                  } else {
+                    setCurrentView('threads')
+                    automation.setSelectedThreadId(threadId)
+                  }
                   setShowProject(false)
                   setShowProjectEditor(false)
                 }}

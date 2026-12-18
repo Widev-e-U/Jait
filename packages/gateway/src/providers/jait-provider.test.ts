@@ -51,6 +51,27 @@ describe("JaitProvider reasoning effort", () => {
   });
 });
 
+describe("JaitProvider self-check output budget", () => {
+  it.each([true, false])("applies the OpenRouter output cap when selfCheck=%s", async (selfCheck) => {
+    runAgentLoopMock.mockResolvedValueOnce({ content: "ok", executedToolCalls: [] });
+    const handoffAuthority = vi.fn(() => selfCheck ? { selfCheck: true } : undefined);
+    const provider = new JaitProvider({
+      config: { openaiBaseUrl: "https://openrouter.ai/api/v1", openaiModel: "deepseek/test" } as any,
+      threadService: { getById: () => ({ userId: "user-1" }), handoffAuthority } as any,
+      userService: {
+        getSettings: () => ({ apiKeys: { OPENROUTER_API_KEY: "test-key" }, jaitBackend: "openrouter" }),
+      } as any,
+    });
+
+    const session = await provider.startSession({ threadId: "thread-1", workingDirectory: "/repo-worktree" });
+    await provider.sendTurn(session.id, "Check assigned work");
+
+    expect(handoffAuthority).toHaveBeenCalledWith("user-1", "thread-1");
+    expect(runAgentLoopMock).toHaveBeenCalledOnce();
+    expect(runAgentLoopMock.mock.calls[0]?.[0].maxOutputTokens).toBe(selfCheck ? 4_096 : undefined);
+  });
+});
+
 describe("JaitProvider context flow", () => {
   it("emits one bounded context snapshot after a long turn", async () => {
     const emitted: ProviderEvent[] = [];

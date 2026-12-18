@@ -418,13 +418,61 @@ pub fn next_reconnect_delay(current_ms: u64, max_ms: u64) -> u64 {
 // Payload builders
 // ---------------------------------------------------------------------------
 
+/// Mirrors TS `Boolean(updatePort && process.env.INVOCATION_ID && process.env.JAIT_ALLOW_REMOTE_UPDATE === "1")`.
+pub fn gateway_update_capable(update_port: Option<u16>) -> bool {
+    update_port.is_some_and(|port| port != 0)
+        && std::env::var("INVOCATION_ID")
+            .map(|value| !value.is_empty())
+            .unwrap_or(false)
+        && std::env::var("JAIT_ALLOW_REMOTE_UPDATE").as_deref() == Ok("1")
+}
+
+/// Shared TS-order update-request validation. The caller takes the
+/// single-flight lock only after this returns `Ok`.
+pub(crate) fn node_update_request_version(
+    allow_remote_update: bool,
+    update_port: Option<u16>,
+    has_invocation_id: bool,
+    version: Option<&Value>,
+) -> Result<String, &'static str> {
+    if !allow_remote_update {
+        return Err("Remote updates are not enabled on this node");
+    }
+    if !update_port.is_some_and(|port| port != 0) || !has_invocation_id {
+        return Err("Web updates require a systemd-managed gateway with an HTTP health endpoint");
+    }
+    let Some(version) = version
+        .and_then(Value::as_str)
+        .filter(|value| crate::routes::update::valid_release_version(value))
+    else {
+        return Err("Invalid version");
+    };
+    Ok(version.to_owned())
+}
+
 /// `node.hello` payload.
 pub fn hello_payload(
     node_id: &str,
     name: &str,
     platform: FsPlatform,
     providers: &[String],
+    paired: bool,
+    gateway_update: bool,
 ) -> Value {
+    let mut capabilities = json!({
+        "providers": providers,
+        "surfaces": ["filesystem", "terminal"],
+        "tools": NODE_TOOLS,
+        "screenShare": false,
+        "voice": false,
+        "preview": false,
+    });
+    if paired {
+        capabilities["interactiveTerminal"] = json!(true);
+    }
+    if gateway_update {
+        capabilities["gatewayUpdate"] = json!(true);
+    }
     json!({
         "id": node_id,
         "name": name,
@@ -432,14 +480,8 @@ pub fn hello_payload(
         "role": "remote",
         "pairCredential": true,
         "protocolVersion": NODE_PROTOCOL_VERSION,
-        "capabilities": {
-            "providers": providers,
-            "surfaces": ["filesystem", "terminal"],
-            "tools": NODE_TOOLS,
-            "screenShare": false,
-            "voice": false,
-            "preview": false,
-        },
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "capabilities": capabilities,
     })
 }
 
@@ -449,13 +491,18 @@ pub fn register_node_payload(
     name: &str,
     platform: FsPlatform,
     providers: &[String],
+    paired: bool,
 ) -> Value {
-    json!({
+    let mut payload = json!({
         "id": node_id,
         "name": name,
         "platform": platform,
         "providers": providers,
-    })
+    });
+    if paired {
+        payload["confirmRegistration"] = json!(true);
+    }
+    payload
 }
 
 // ---------------------------------------------------------------------------
@@ -469,6 +516,9 @@ pub enum ResponseKind {
     FsOp,
     ToolOp,
     TerminalOp,
+    NodeUpdate,
+    ProviderOp,
+    ProviderEvent,
 }
 
 impl ResponseKind {
@@ -479,6 +529,9 @@ impl ResponseKind {
             Self::FsOp => "fs.op-response",
             Self::ToolOp => "tool.op-response",
             Self::TerminalOp => "terminal.op-response",
+            Self::NodeUpdate => "node.update-response",
+            Self::ProviderOp => "provider.op-response",
+            Self::ProviderEvent => "provider.event",
         }
     }
 }
@@ -506,6 +559,15 @@ pub enum Inbound {
         background_id: Option<String>,
     },
     TerminalOpRequest {
+        request_id: Option<Value>,
+        op: String,
+        params: Map<String, Value>,
+    },
+    NodeUpdateRequest {
+        request_id: Option<Value>,
+        version: Option<Value>,
+    },
+    ProviderOpRequest {
         request_id: Option<Value>,
         op: String,
         params: Map<String, Value>,
@@ -586,6 +648,26 @@ pub fn parse_inbound(message: &Value) -> Inbound {
             op: js_string(payload.get("op")),
             params: payload.clone(),
         },
+        "node.update-request" => {
+            let request_id = request_id(payload);
+            if request_id
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                Inbound::Ignored
+            } else {
+                Inbound::NodeUpdateRequest {
+                    request_id,
+                    version: payload.get("version").cloned(),
+                }
+            }
+        }
+        "provider.op-request" => Inbound::ProviderOpRequest {
+            request_id: request_id(payload),
+            op: js_string(payload.get("op")),
+            params: payload.clone(),
+        },
         _ => Inbound::Ignored,
     }
 }
@@ -610,6 +692,26 @@ pub fn error_response(kind: ResponseKind, request_id: Option<Value>, error: &str
     with_request_id(&mut payload, request_id);
     payload.insert("error".to_string(), Value::String(error.to_string()));
     json!({ "type": kind.message_type(), "payload": payload })
+}
+
+/// `provider.event`: `{ event, ...fields }` streamed while a paired provider
+/// session is active. The event name and payload are preserved verbatim so
+/// TypeScript and Rust nodes emit the same frames.
+pub fn provider_event(event: Value, payload: Map<String, Value>) -> Value {
+    let mut body = payload;
+    body.insert("event".to_string(), event);
+    json!({
+        "type": ResponseKind::ProviderEvent.message_type(),
+        "payload": body
+    })
+}
+
+/// `provider.op-response`: `{ requestId, result | error }`.
+pub fn provider_op_response(request_id: Option<Value>, result: Result<Value, String>) -> Value {
+    match result {
+        Ok(result) => result_response(ResponseKind::ProviderOp, request_id, result),
+        Err(error) => error_response(ResponseKind::ProviderOp, request_id, &error),
+    }
 }
 
 /// `fs.browse-response`: `{ requestId, ...result }`.
@@ -982,6 +1084,12 @@ pub trait PrimaryLinkHost: Send + Sync {
     fn terminal_input(&self, terminal_id: &str, data: &str) -> Result<(), String>;
     fn resize_terminal(&self, terminal_id: &str, cols: u32, rows: u32) -> Result<(), String>;
     fn stop_terminal(&self, terminal_id: &str, reason: &str) -> Result<(), String>;
+
+    /// Stage and activate a paired node self-update. Headless/read-only links
+    /// leave this unimplemented and refuse update requests safely.
+    fn stage_update(&self, _version: &str) -> Result<String, String> {
+        Err("Remote updates are not enabled".into())
+    }
 }
 
 /// Construction options, mirroring `PrimaryLinkOptions`.
@@ -991,6 +1099,12 @@ pub struct PrimaryLinkOptions {
     pub primary_token: Option<String>,
     pub node_name: Option<String>,
     pub providers: Vec<String>,
+    /// Paired nodes confirm registration, advertise interactive terminals and may
+    /// host remote providers. Read-only primary links leave this false.
+    pub paired: bool,
+    /// Local gateway API port used to stage self-updates requested by the
+    /// primary gateway. `None` disables the `gatewayUpdate` capability.
+    pub update_port: Option<u16>,
 }
 
 impl PrimaryLinkOptions {
@@ -1000,6 +1114,8 @@ impl PrimaryLinkOptions {
             primary_token: None,
             node_name: None,
             providers: Vec::new(),
+            paired: false,
+            update_port: None,
         }
     }
 }
@@ -1012,6 +1128,7 @@ pub struct PrimaryLink {
     platform: FsPlatform,
     stopped: bool,
     connected: bool,
+    update_in_progress: bool,
     reconnect_delay_ms: u64,
     max_reconnect_delay_ms: u64,
     sessions: HashMap<String, TerminalSnapshot>,
@@ -1047,6 +1164,7 @@ impl PrimaryLink {
             platform,
             stopped: false,
             connected: false,
+            update_in_progress: false,
             reconnect_delay_ms: INITIAL_RECONNECT_DELAY_MS,
             max_reconnect_delay_ms: MAX_RECONNECT_DELAY_MS,
             sessions: HashMap::new(),
@@ -1153,10 +1271,23 @@ impl PrimaryLink {
         self.connected = true;
         tracing_log("[primary-link] connected — registering fs node");
         let name = node_name(self.opts.node_name.as_deref(), &self.host.hostname());
-        let hello = hello_payload(&self.node_id.id, &name, self.platform, &self.opts.providers);
+        let gateway_update = gateway_update_capable(self.opts.update_port);
+        let hello = hello_payload(
+            &self.node_id.id,
+            &name,
+            self.platform,
+            &self.opts.providers,
+            self.opts.paired,
+            gateway_update,
+        );
         self.send(&hello)?;
-        let register =
-            register_node_payload(&self.node_id.id, &name, self.platform, &self.opts.providers);
+        let register = register_node_payload(
+            &self.node_id.id,
+            &name,
+            self.platform,
+            &self.opts.providers,
+            self.opts.paired,
+        );
         self.send(&register)
     }
 
@@ -1226,6 +1357,43 @@ impl PrimaryLink {
                     .into_iter()
                     .collect(),
             },
+            Inbound::ProviderOpRequest { request_id, .. } => {
+                vec![provider_op_response(
+                    request_id,
+                    Err("Provider hosting is unavailable on this link".to_string()),
+                )]
+            }
+            Inbound::NodeUpdateRequest {
+                request_id,
+                version,
+            } => {
+                let allow_remote_update =
+                    std::env::var("JAIT_ALLOW_REMOTE_UPDATE").as_deref() == Ok("1");
+                let has_invocation_id = std::env::var("INVOCATION_ID")
+                    .map(|value| !value.is_empty())
+                    .unwrap_or(false);
+                let outcome = node_update_request_version(
+                    allow_remote_update,
+                    self.opts.update_port,
+                    has_invocation_id,
+                    version.as_ref(),
+                )
+                .map_err(str::to_owned)
+                .and_then(|version| {
+                    if self.update_in_progress {
+                        return Err("An update is already in progress".to_string());
+                    }
+                    self.host.stage_update(&version)
+                });
+                vec![match outcome {
+                    Ok(new_version) => result_response(
+                        ResponseKind::NodeUpdate,
+                        request_id,
+                        serde_json::json!({"ok": true, "newVersion": new_version}),
+                    ),
+                    Err(error) => error_response(ResponseKind::NodeUpdate, request_id, &error),
+                }]
+            }
         }
     }
 
@@ -2055,17 +2223,21 @@ mod tests {
 
     #[test]
     fn hello_payload_advertises_filesystem_and_terminal() {
+        let providers = vec!["codex".to_string(), "claude-code".to_string()];
         let payload = hello_payload(
             "node-a",
             "laptop",
             FsPlatform::Macos,
-            &["anthropic".to_string()],
+            &providers,
+            true,
+            true,
         );
         assert_eq!(payload["id"], json!("node-a"));
         assert_eq!(payload["platform"], json!("macos"));
         assert_eq!(payload["role"], json!("remote"));
         assert_eq!(payload["pairCredential"], json!(true));
         assert_eq!(payload["protocolVersion"], json!(NODE_PROTOCOL_VERSION));
+        assert_eq!(payload["appVersion"], json!(env!("CARGO_PKG_VERSION")));
         assert_eq!(
             payload["capabilities"]["surfaces"],
             json!(["filesystem", "terminal"])
@@ -2075,10 +2247,15 @@ mod tests {
             NODE_TOOLS.len()
         );
         assert_eq!(payload["capabilities"]["screenShare"], json!(false));
+        assert_eq!(payload["capabilities"]["providers"], json!(providers));
+        assert_eq!(payload["capabilities"]["interactiveTerminal"], json!(true));
+        assert_eq!(payload["capabilities"]["gatewayUpdate"], json!(true));
 
-        let register = register_node_payload("node-a", "laptop", FsPlatform::Linux, &[]);
+        let register =
+            register_node_payload("node-a", "laptop", FsPlatform::Linux, &providers, true);
         assert_eq!(register["platform"], json!("linux"));
-        assert_eq!(register["providers"], json!([]));
+        assert_eq!(register["providers"], json!(providers));
+        assert_eq!(register["confirmRegistration"], json!(true));
     }
 
     #[test]
@@ -2180,6 +2357,31 @@ mod tests {
                 params: Map::new(),
             }
         );
+        assert_eq!(
+            parse_inbound(&json!({
+                "type": "node.update-request",
+                "payload": { "requestId": "u1", "version": "0.4.0" }
+            })),
+            Inbound::NodeUpdateRequest {
+                request_id: Some(json!("u1")),
+                version: Some(json!("0.4.0")),
+            }
+        );
+        assert_eq!(
+            parse_inbound(&json!({
+                "type": "node.update-request",
+                "payload": { "version": "0.4.0" }
+            })),
+            Inbound::Ignored
+        );
+        assert_eq!(
+            parse_inbound(&json!({
+                "type": "node.update-request",
+                "payload": { "requestId": "", "version": "0.4.0" }
+            })),
+            Inbound::Ignored
+        );
+        assert_eq!(ResponseKind::NodeUpdate.message_type(), "node.update-response");
     }
 
     struct ScriptedSearch {

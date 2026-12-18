@@ -124,14 +124,26 @@ pub fn detect_framework(
         },
     })
 }
+/// JS truthiness for package.json field guards (`!pkg?.workspaces`,
+/// `scripts.preview`, …): null/false/0/"" do not count, arrays and
+/// objects always do.
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        Value::Array(_) | Value::Object(_) => true,
+        Value::Null => false,
+    }
+}
+
 pub fn resolve_preview_project(snapshot: &ProjectSnapshot) -> Result<&ProjectSnapshot, String> {
-    if snapshot
+    let has_workspaces = snapshot
         .package
         .as_ref()
         .and_then(|p| p.get("workspaces"))
-        .is_none()
-        || detect_framework(snapshot, None).is_some()
-    {
+        .is_some_and(js_truthy);
+    if !has_workspaces || detect_framework(snapshot, None).is_some() {
         return Ok(snapshot);
     }
     let candidates: Vec<_> = snapshot
@@ -141,7 +153,7 @@ pub fn resolve_preview_project(snapshot: &ProjectSnapshot) -> Result<&ProjectSna
             app.package
                 .as_ref()
                 .and_then(|p| p["scripts"].get("dev"))
-                .is_some_and(|v| !v.is_null() && v != false && v != "")
+                .is_some_and(js_truthy)
                 && detect_framework(app, None).is_some()
         })
         .collect();
@@ -164,7 +176,12 @@ pub fn detect_preview_command(
     port: u16,
     hint: Option<&str>,
 ) -> Result<String, String> {
-    if let Some(command) = requested.map(str::trim).filter(|v| !v.is_empty()) {
+    // TS `requestedCommand?.trim()` is JS trim (BOM trims, NEL does not);
+    // Rust `str::trim` inverts both edges.
+    if let Some(command) = requested
+        .map(crate::text::js_trim)
+        .filter(|v| !v.is_empty())
+    {
         return Ok(command.into());
     }
     let pm = detect_package_manager(snapshot);
@@ -184,25 +201,22 @@ pub fn detect_preview_command(
         .package
         .as_ref()
         .ok_or("No package.json found and no preview command was provided.")?;
-    if package["scripts"]
-        .get("preview")
-        .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-    {
+    // TS `if (scripts.preview)` / `if (scripts.dev)` are JS-truthiness
+    // checks, not string checks.
+    if package["scripts"].get("preview").is_some_and(js_truthy) {
         return Ok(format!(
             "{} run preview -- --host 0.0.0.0 --port {port}",
             pm.name()
         ));
     }
-    if package["scripts"]
-        .get("dev")
-        .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-    {
+    if package["scripts"].get("dev").is_some_and(js_truthy) {
         return Ok(format!("{} run dev", pm.name()));
     }
     Err("Unable to detect a preview command. Provide one explicitly.".into())
 }
 pub fn normalize_target_url(target: &str, port: u16) -> Result<Url, String> {
-    let target = target.trim();
+    // TS `target.trim()` is JS trim (BOM trims, NEL does not).
+    let target = crate::text::js_trim(target);
     let text = if target.is_empty() {
         format!("http://127.0.0.1:{port}")
     } else if target.bytes().all(|c| c.is_ascii_digit()) {
@@ -227,6 +241,7 @@ pub fn normalize_target_url(target: &str, port: u16) -> Result<Url, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     fn snapshot(package: Value) -> ProjectSnapshot {
         ProjectSnapshot {
             root: "/approved/app".into(),
@@ -261,6 +276,32 @@ mod tests {
         );
     }
     #[test]
+    fn workspace_resolution_uses_js_truthiness_like_ts() {
+        let app = |dev: Value| {
+            let mut app = snapshot(json!({"scripts": {"dev": dev}, "dependencies": {"vite": "1"}}));
+            app.root = "/approved/app/apps/web".into();
+            app
+        };
+        // Falsy workspaces values short-circuit to the root even with
+        // two frontend apps present (TS `!pkg?.workspaces`).
+        for workspaces in [Value::Null, Value::Bool(false), json!(0), json!("")] {
+            let mut s = snapshot(json!({"workspaces": workspaces}));
+            s.applications = vec![app(json!("vite")), app(json!("vite"))];
+            assert_eq!(resolve_preview_project(&s).unwrap().root, s.root, "{workspaces:?}");
+        }
+        // A numeric zero dev script is falsy in JS and does not make
+        // the app a frontend candidate; the other app is selected.
+        let mut s = snapshot(serde_json::json!({"workspaces": ["apps/*"]}));
+        let zero = app(json!(0));
+        let good = app(json!("vite"));
+        s.applications = vec![zero, good];
+        assert_eq!(
+            resolve_preview_project(&s).unwrap().root,
+            s.applications[1].root
+        );
+    }
+
+    #[test]
     fn workspace_selection_reports_ambiguity() {
         let mut s = snapshot(serde_json::json!({"workspaces":["apps/*"]}));
         s.applications = vec![snapshot(
@@ -285,5 +326,54 @@ mod tests {
         );
         assert!(normalize_target_url("file:///etc/passwd", 3000).is_err());
         assert!(normalize_target_url("https://user:secret@example.test", 3000).is_err());
+    }
+
+    #[test]
+    fn script_detection_uses_js_truthiness_like_ts() {
+        // TS `if (scripts.preview)` counts any truthy value, not only
+        // non-empty strings; falsy values fall through to `dev`.
+        let s = snapshot(json!({"scripts": {"preview": 5, "dev": "next dev"}}));
+        assert_eq!(
+            detect_preview_command(&s, None, 4000, None).unwrap(),
+            "npm run preview -- --host 0.0.0.0 --port 4000"
+        );
+        let s = snapshot(json!({"scripts": {"preview": 0, "dev": "next dev"}}));
+        assert_eq!(
+            detect_preview_command(&s, None, 4000, None).unwrap(),
+            "npm run dev"
+        );
+        let s = snapshot(json!({"scripts": {"preview": "", "dev": {}}}));
+        assert_eq!(
+            detect_preview_command(&s, None, 4000, None).unwrap(),
+            "npm run dev"
+        );
+    }
+
+    #[test]
+    fn target_and_command_trimming_use_js_semantics_like_ts() {
+        // JS trim: BOM padding trims (Rust `str::trim` keeps BOM and
+        // would misroute this away from the digit-port branch), while
+        // NEL does not trim (Rust `str::trim` would strip it).
+        assert_eq!(
+            normalize_target_url("\u{feff}5173\u{feff}", 3000)
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:5173/"
+        );
+        assert_eq!(
+            normalize_target_url("\u{feff}", 3000).unwrap().as_str(),
+            "http://127.0.0.1:3000/"
+        );
+        let s = snapshot(serde_json::json!({}));
+        assert_eq!(
+            detect_preview_command(
+                &s,
+                Some("\u{feff}npm run dev\u{feff}"),
+                4000,
+                None
+            )
+            .unwrap(),
+            "npm run dev"
+        );
     }
 }

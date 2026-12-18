@@ -385,4 +385,22 @@ mod tests {
         );
         assert!(injected.args.iter().any(|a| a == "--property=MemoryMax=6G"));
     }
+
+    #[test]
+    fn skips_systemd_isolation_on_non_linux_platforms() {
+        for platform in ["macos", "windows"] {
+            let spec = resolve_agent_spawn_spec_with(
+                "codex",
+                &["acp".to_string()],
+                "codex-nonlinux",
+                AgentIsolationKind::Agent,
+                platform,
+                true,
+                &env_lookup(&[("JAIT_UNIT", "jait-gateway"), ("JAIT_AGENT_ISOLATION", "1")]),
+            );
+            assert_eq!(spec.command, "codex", "{platform}");
+            assert_eq!(spec.args, vec!["acp"], "{platform}");
+            assert_eq!(spec.scope_unit, None, "{platform}");
+        }
+    }
 }

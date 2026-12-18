@@ -84,6 +84,7 @@ interface ThreadsPageProps {
   onSearchFiles: (query: string, limit: number, signal?: AbortSignal) => Promise<any[]>
   onSelectRepository: (repoId: string | null) => void
   onSelectThread: (threadId: string) => void
+  onClearSelectedThread?: () => void
   onSendManagerQueueItemToParallelThread: (itemId: string) => void
   onSetProjectEditorVisible: (visible: boolean) => void
   onSetProjectVisible: (visible: boolean) => void
@@ -142,6 +143,7 @@ export function ThreadsPage({
   onSearchFiles,
   onSelectRepository,
   onSelectThread,
+  onClearSelectedThread,
   onSendManagerQueueItemToParallelThread,
   onSetProjectEditorVisible,
   onSetProjectVisible,
@@ -427,6 +429,29 @@ export function ThreadsPage({
               </div>
             </div>
           </div>
+        </div>
+      ) : automation.selectedThreadId ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-12 text-center">
+          {automation.selectedThreadLoadError ? (
+            <>
+              <p role="status" className="text-sm text-muted-foreground">This thread is unavailable.</p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => automation.retryActivityLoad?.()}>Retry</Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (onClearSelectedThread) onClearSelectedThread()
+                    else automation.setSelectedThreadId?.(null)
+                  }}
+                >
+                  All threads
+                </Button>
+              </div>
+            </>
+          ) : (
+            <LoadingState label="Loading thread…" variant="page" className="flex-none" />
+          )}
         </div>
       ) : (
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-pt-12">

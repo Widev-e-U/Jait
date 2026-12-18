@@ -798,6 +798,38 @@ tools remain pending in the governed ledger.
 [Native map service](../packages/gateway-rust/src/services/floorplan.rs) ·
 [Graph lookup code](../packages/gateway/skills/floorplan/assets/graph-query.js).
 
+### Track 7 vendored skill files
+
+Keep the Floorplan and Dependency Review directories in full under
+`packages/gateway/skills` for source-backed gateway installs. The Rust skill
+registry discovers both directories and the gateway's Floorplan service
+invokes the shared Node scan and build scripts. Keep the helper modules,
+viewer assets, and stand-alone commands with the skills so their relative
+imports and generated files continue to work. Any standalone Rust package
+that offers these skills must ship those directories and a Node runtime.
+[Skill discovery](../packages/gateway-rust/src/runtime/skills_mount.rs) ·
+[Floorplan service](../packages/gateway-rust/src/services/floorplan.rs) ·
+[Floorplan skill](../packages/gateway/skills/floorplan/SKILL.md) ·
+[Dependency Review skill](../packages/gateway/skills/dependency-review/SKILL.md).
+
+The Rust query service embeds `graph-query.js` and `query-cli.mjs`. The Node
+builder also uses these files to generate a standalone query command, copies
+the viewer server and page policy helper, and embeds the UI and layout assets.
+Dependency Review continues to run its Node script when invoked by the skill.
+These dispositions award no native coverage credit.
+
+Offline verification checked the syntax of all 37 tracked Floorplan JavaScript
+files and the dependency scanner. A disposable Floorplan project produced the
+map, graph, query command, and viewer server. A disposable Git project with one
+declared dependency produced the expected JSON and Markdown inventory with
+registry signals and OSV lookup disabled. A copied Floorplan bundle produced
+identical output and exit status for six queries through the generated CLI
+and the stdin invocation used by Rust. An offline gateway package contained
+both complete skill directories. Its extracted Floorplan build generated a
+runnable query command, and Dependency Review generated both local reports.
+The ledger records the live fingerprints and package check. A standalone Rust
+distribution still needs its own packaging verification.
+
 ## Preview tools
 
 The TypeScript registry exposes `browser.close`, `browser.restart`, and

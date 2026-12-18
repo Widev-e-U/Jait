@@ -87,6 +87,53 @@ pub fn persona_agent_id_for_context(
     }
 }
 
+/// SQLite-backed [`PersonaThreadLookup`] over the shared gateway database.
+///
+/// Mirrors `threadService.getById` (`agent_threads`) and
+/// `threadService.getPersonaAgent` (`persona_agents`, scoped to the owner). Wired into
+/// the GitHub App host so production tool calls resolve the acting persona from the
+/// calling thread instead of relying on an injected test double.
+pub struct SqlPersonaThreads<'a> {
+    db: &'a rusqlite::Connection,
+}
+
+impl<'a> SqlPersonaThreads<'a> {
+    pub fn new(db: &'a rusqlite::Connection) -> Self {
+        Self { db }
+    }
+}
+
+impl PersonaThreadLookup for SqlPersonaThreads<'_> {
+    fn thread_for(&self, thread_id: &str) -> Option<ThreadOwner> {
+        use rusqlite::{params, OptionalExtension};
+        self.db
+            .query_row(
+                "SELECT user_id, persona_agent_id FROM agent_threads WHERE id = ?1",
+                params![thread_id],
+                |row| {
+                    Ok(ThreadOwner {
+                        user_id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                        persona_agent_id: row.get::<_, Option<String>>(1)?,
+                    })
+                },
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    fn has_persona_agent(&self, persona_agent_id: &str, user_id: &str) -> bool {
+        use rusqlite::params;
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM persona_agents WHERE id = ?1 AND user_id = ?2)",
+                params![persona_agent_id, user_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +274,46 @@ mod tests {
         assert_eq!(
             persona_agent_id_for_context(Some(&threads), Some("user-1"), Some("thread-1")),
             Some("persona-1".to_string())
+        );
+    }
+
+    #[test]
+    fn sql_lookup_matches_the_thread_guard() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE agent_threads (id TEXT PRIMARY KEY, user_id TEXT, persona_agent_id TEXT);\n\
+             CREATE TABLE persona_agents (id TEXT PRIMARY KEY, user_id TEXT);\n\
+             INSERT INTO agent_threads VALUES ('thread-1', 'user-1', 'persona-1');\n\
+             INSERT INTO agent_threads VALUES ('thread-2', 'user-1', NULL);\n\
+             INSERT INTO persona_agents VALUES ('persona-1', 'user-1');",
+        )
+        .unwrap();
+        let threads = SqlPersonaThreads::new(&db);
+
+        assert_eq!(
+            persona_agent_id_for_context(Some(&threads), Some("user-1"), Some("thread-1")),
+            Some("persona-1".to_string())
+        );
+        // Another user cannot borrow the thread's persona identity.
+        assert_eq!(
+            persona_agent_id_for_context(Some(&threads), Some("user-2"), Some("thread-1")),
+            None
+        );
+        // Threads without a persona and unknown threads resolve to nothing.
+        assert_eq!(
+            persona_agent_id_for_context(Some(&threads), Some("user-1"), Some("thread-2")),
+            None
+        );
+        assert_eq!(
+            persona_agent_id_for_context(Some(&threads), Some("user-1"), Some("missing")),
+            None
+        );
+        // A deleted persona row is no longer borrowable even while the thread points at it.
+        db.execute("DELETE FROM persona_agents WHERE id = 'persona-1'", [])
+            .unwrap();
+        assert_eq!(
+            persona_agent_id_for_context(Some(&threads), Some("user-1"), Some("thread-1")),
+            None
         );
     }
 }

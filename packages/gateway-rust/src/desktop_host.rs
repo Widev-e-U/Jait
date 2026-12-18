@@ -1,4 +1,4 @@
-//! Linux desktop sidecar entrypoint. The shell owns the parent pipe and process tree.
+//! Desktop sidecar entrypoint (Unix and Windows). The shell owns the parent pipe and process tree.
 use super::{
     Application, ApplicationConfig, ApplicationError, GatewayConfig, mount_gateway_services,
 };
@@ -13,10 +13,20 @@ use std::{
     ffi::OsString,
     future::Future,
     io::{self, Write},
-    os::fd::AsFd,
     path::PathBuf,
 };
-use tokio::{net::unix::pipe::Receiver, sync::oneshot};
+use tokio::sync::oneshot;
+
+#[cfg(unix)]
+fn parent_stdin() -> io::Result<tokio::net::unix::pipe::Receiver> {
+    use std::os::fd::AsFd;
+    tokio::net::unix::pipe::Receiver::from_owned_fd(io::stdin().as_fd().try_clone_to_owned()?)
+}
+
+#[cfg(windows)]
+fn parent_stdin() -> io::Result<tokio::io::Stdin> {
+    Ok(tokio::io::stdin())
+}
 
 pub(super) async fn run(
     args: impl Iterator<Item = OsString>,
@@ -34,7 +44,7 @@ pub(super) async fn run(
     if !web.is_absolute() || !web.join("index.html").is_file() {
         return Err("The desktop gateway needs an absolute directory of built web assets".into());
     }
-    let stdin = Receiver::from_owned_fd(io::stdin().as_fd().try_clone_to_owned()?)?;
+    let stdin = parent_stdin()?;
     let compile_cache = CompileCacheExport::resolve(None, Some(state), &host.state_dir);
     let session =
         DesktopHostSession::acquire(&host, &compile_cache, std::process::id(), pid_alive)?;
@@ -104,6 +114,7 @@ pub(super) async fn run(
     Ok(result?)
 }
 
+#[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
@@ -112,4 +123,26 @@ fn pid_alive(pid: u32) -> bool {
     // checks liveness and does not send an actual signal.
     let status = unsafe { libc::kill(pid, 0) };
     status == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
+        Storage::FileSystem::SYNCHRONIZE,
+        System::Threading::{OpenProcess, WaitForSingleObject},
+    };
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: opens only a waitable handle and does not signal the process.
+    let process = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        return io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32);
+    }
+    // SAFETY: OpenProcess returned a live handle owned by this process.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    // SAFETY: zero timeout checks exit without blocking.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_OBJECT_0 }
 }

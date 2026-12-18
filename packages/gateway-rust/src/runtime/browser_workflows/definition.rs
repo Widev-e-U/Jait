@@ -1,5 +1,6 @@
 //! The shared browser-workflows.ts contract. Both the template and its fully
 //! resolved arguments must pass the same closed set of step shapes.
+use crate::text::js_trim;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
@@ -65,14 +66,19 @@ pub(super) fn valid_step(step: &Value) -> bool {
     match step["action"].as_str() {
         Some("open" | "navigate") => only(&["url"]) && text("url"),
         Some("click") => {
+            // TS superRefine: exactly one of selector/target must be
+            // non-empty after trim (`Boolean(x?.trim())` must differ). A
+            // whitespace-only selector paired with a real target is valid;
+            // present fields must still satisfy their length bounds.
+            let non_blank = |key: &str| {
+                step.get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !js_trim(value).is_empty())
+            };
             only(&["selector", "target"])
-                && match (step.get("selector"), step.get("target")) {
-                    (Some(s), None) => selector && s.as_str().is_some_and(|s| !s.trim().is_empty()),
-                    (None, Some(t)) => {
-                        string(t, 1, 500) && t.as_str().is_some_and(|t| !t.trim().is_empty())
-                    }
-                    _ => false,
-                }
+                && step.get("selector").is_none_or(|_| selector)
+                && step.get("target").is_none_or(|t| string(t, 1, 500))
+                && (non_blank("selector") != non_blank("target"))
         }
         Some("type") => only(&["selector", "text"]) && selector && text("text"),
         Some("select") => only(&["selector", "value"]) && selector && text("value"),
@@ -81,7 +87,9 @@ pub(super) fn valid_step(step: &Value) -> bool {
                 && selector
                 && step
                     .get("timeoutMs")
-                    .is_none_or(|v| v.as_u64().is_some_and(|ms| (1..=30000).contains(&ms)))
+                    .is_none_or(|v| {
+                        crate::text::js_unsigned_integer(v).is_some_and(|ms| (1..=30000).contains(&ms))
+                    })
         }
         Some("snapshot") => only(&[]),
         Some("extract") => {
@@ -125,7 +133,7 @@ pub(super) fn parse(mut def: Value) -> Checked<Value> {
     {
         return Err(INVALID);
     }
-    def["name"] = Value::String(def["name"].as_str().ok_or(INVALID)?.trim().to_owned());
+    def["name"] = Value::String(js_trim(def["name"].as_str().ok_or(INVALID)?).to_owned());
     if def.get("description").is_none() {
         def["description"] = json!("");
     }
@@ -251,6 +259,50 @@ mod tests {
             assert!(parse(def).is_err());
         }
     }
+    #[test]
+    fn wait_step_timeout_accepts_integral_floats_like_zod_int() {
+        // TS `z.number().int().min(1).max(30000)` accepts integral floats;
+        // `as_u64` rejected every float lexeme in workflow definitions.
+        let mut def = template();
+        def["steps"][1] = json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.0});
+        assert!(parse(def).is_ok());
+        let mut def = template();
+        def["steps"][1] = json!({"action":"wait","label":"Wait","selector":"#x","timeoutMs":15000.5});
+        assert!(parse(def).is_err());
+    }
+    #[test]
+    fn click_step_requires_exactly_one_non_blank_selector_or_target() {
+        let mut def = template();
+        def["steps"][1] = json!({"action":"click","label":"Click","selector":" ","target":"Go"});
+        assert!(parse(def).is_ok());
+        let mut def = template();
+        def["steps"][1] = json!({"action":"click","label":"Click","selector":"#go","target":" "});
+        assert!(parse(def).is_ok());
+        for step in [
+            json!({"action":"click","label":"Click","selector":" "}),
+            json!({"action":"click","label":"Click","selector":"#go","target":"Go"}),
+            json!({"action":"click","label":"Click"}),
+            json!({"action":"click","label":"Click","selector":""}),
+        ] {
+            let mut def = template();
+            def["steps"][1] = step;
+            assert!(parse(def).is_err());
+        }
+    }
+
+    #[test]
+    fn name_and_click_blank_checks_use_js_trim_like_zod() {
+        // U+0085 NEXT LINE is whitespace to Rust `trim` but not to JS
+        // `String.prototype.trim` (zod `.trim()`), so it must survive both
+        // the stored workflow name and the click non-blank test.
+        let mut def = template();
+        def["name"] = json!("\u{85}Test\u{85}");
+        assert_eq!(parse(def).unwrap()["name"], "\u{85}Test\u{85}");
+        let mut def = template();
+        def["steps"][1] = json!({"action":"click","label":"Click","selector":"\u{85}"});
+        assert!(parse(def).is_ok());
+    }
+
     #[test]
     fn rejects_credentials_invalid_urls_and_oversized_substitutions_before_effects() {
         let mut def = template();

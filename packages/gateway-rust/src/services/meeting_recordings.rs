@@ -404,6 +404,12 @@ fn endpoint(value: &str) -> Option<Url> {
     Some(url)
 }
 
+pub(crate) fn same_endpoint(left: &str, right: &str) -> bool {
+    let normalize =
+        |value: &str| endpoint(value).map(|url| url.as_str().trim_end_matches('/').to_owned());
+    matches!((normalize(left), normalize(right)), (Some(left), Some(right)) if left == right)
+}
+
 fn local_ipv4(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_loopback() || matches!(ip.octets(), [100, 64..=127, _, _])
 }
@@ -456,9 +462,12 @@ pub async fn connection_checks(
     let parakeet = async {
         let url = service_url(&configuration.settings.parakeet_url, "/health")?;
         let response = successful(client.get(url), 10).await?;
-        Some(crate::services::calendar::truthy(
-            &bounded_json(response).await?["ready"],
-        ))
+        let health = bounded_json(response).await?;
+        Some(
+            crate::services::calendar::truthy(&health["ready"])
+                && (configuration.voice_profile.is_none()
+                    || crate::services::calendar::truthy(&health["speakerModel"])),
+        )
     };
     let nemotron = async {
         Some(
@@ -685,15 +694,33 @@ async fn speech(
     }
     let response = successful(request, timeout).await?;
     let data = bounded_json(response).await?;
+    let segments = recognized_segments(&data, preview, matched_label)?;
+    let embedding = enroll
+        .then(|| VoiceEmbedding::parse(&data["embedding"]))
+        .flatten();
+    Some(SpeechRecognition {
+        segments,
+        embedding,
+    })
+}
+
+fn recognized_segments(
+    data: &Value,
+    preview: bool,
+    matched_label: Option<&str>,
+) -> Option<Vec<Value>> {
     let segments = data["segments"].as_array()?;
-    if segments.len() > if preview { 80 } else { 4000 } {
+    if segments.len() > if preview { 80 } else { 6000 } {
         return None;
     }
     let mut output = Vec::new();
     for segment in segments {
         let start = segment["start"].as_f64()?;
         let text = segment["text"].as_str()?;
-        if start < 0.0 || (preview && (start > 20.0 || text.encode_utf16().count() > 4000)) {
+        if !start.is_finite()
+            || start < 0.0
+            || (preview && (start > 20.0 || text.encode_utf16().count() > 4000))
+        {
             return None;
         }
         let line = text
@@ -711,13 +738,7 @@ async fn speech(
             output.push(recognized);
         }
     }
-    let embedding = enroll
-        .then(|| VoiceEmbedding::parse(&data["embedding"]))
-        .flatten();
-    Some(SpeechRecognition {
-        segments: output,
-        embedding,
-    })
+    Some(output)
 }
 
 pub(super) async fn speaker_candidates(
@@ -853,4 +874,129 @@ pub async fn ask(
         return None;
     }
     Some(content.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn segments_data(segments: Vec<Value>) -> Value {
+        serde_json::json!({"segments": segments})
+    }
+
+    fn many_segments(count: usize, start: usize) -> Value {
+        segments_data(
+            (0..count)
+                .map(|_| serde_json::json!({"start": start, "text": "word"}))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn meeting_speech_segment_limits_match_reference() {
+        assert_eq!(
+            recognized_segments(&many_segments(6000, 0), false, None)
+                .expect("6000 recording segments accepted")
+                .len(),
+            6000
+        );
+        assert!(recognized_segments(&many_segments(6001, 0), false, None).is_none());
+        assert_eq!(
+            recognized_segments(&many_segments(80, 0), true, None)
+                .expect("80 preview segments accepted")
+                .len(),
+            80
+        );
+        assert!(recognized_segments(&many_segments(81, 0), true, None).is_none());
+    }
+
+    #[test]
+    fn meeting_speech_segment_validation_matches_reference() {
+        // Preview starts are capped at 20s and segment text at 4000 UTF-16 units.
+        assert!(
+            recognized_segments(
+                &segments_data(vec![serde_json::json!({"start": 20, "text": "ok"})]),
+                true,
+                None
+            )
+            .is_some()
+        );
+        assert!(
+            recognized_segments(
+                &segments_data(vec![serde_json::json!({"start": 20.5, "text": "late"})]),
+                true,
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            recognized_segments(
+                &segments_data(vec![
+                    serde_json::json!({"start": 0, "text": "\u{1f600}".repeat(2000)})
+                ]),
+                true,
+                None
+            )
+            .is_some()
+        );
+        assert!(
+            recognized_segments(
+                &segments_data(vec![
+                    serde_json::json!({"start": 0, "text": "\u{1f600}".repeat(2001)})
+                ]),
+                true,
+                None
+            )
+            .is_none()
+        );
+        // Negative, non-numeric and overflowing starts are rejected.
+        assert!(
+            recognized_segments(
+                &segments_data(vec![serde_json::json!({"start": -1, "text": "x"})]),
+                false,
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            recognized_segments(
+                &segments_data(vec![serde_json::json!({"start": "1", "text": "x"})]),
+                false,
+                None
+            )
+            .is_none()
+        );
+        // An overflowing start (1e400) is rejected at JSON parse time in
+        // builds without arbitrary_precision; where it parses, segment
+        // validation rejects it.
+        if let Ok(overflowing) =
+            serde_json::from_str::<Value>("{\"segments\":[{\"start\":1e400,\"text\":\"x\"}]}")
+        {
+            assert!(recognized_segments(&overflowing, false, None).is_none());
+        }
+        // Whitespace-only segments drop out; owner matches gain the speaker label.
+        let labeled = recognized_segments(
+            &segments_data(vec![
+                serde_json::json!({"start": 1.5, "text": "  some\t speech  ", "ownerMatch": true}),
+                serde_json::json!({"start": 2, "text": "   "}),
+            ]),
+            false,
+            Some("Owner"),
+        )
+        .unwrap();
+        assert_eq!(
+            labeled,
+            vec![serde_json::json!({"start": 1.5, "text": "some speech", "speaker": "Owner"})]
+        );
+        assert!(
+            recognized_segments(
+                &segments_data(vec![
+                    serde_json::json!({"start": 1.5, "text": "x", "ownerMatch": true})
+                ]),
+                false,
+                None
+            )
+            .is_some_and(|segments| segments[0].get("speaker").is_none())
+        );
+    }
 }

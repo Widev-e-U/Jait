@@ -85,6 +85,7 @@ pub struct ToolSettingsInfo {
 #[derive(Clone)]
 pub struct AuthState {
     db: DatabaseWorker,
+    pub(crate) provider_usage: crate::services::provider_usage::ProviderUsageService,
     passwords: BlockingLane,
     secret: Arc<String>,
     pub cors_origin: String,
@@ -93,6 +94,10 @@ pub struct AuthState {
     sign_in_attempts: sign_in::Attempts,
     pub env_set: BTreeMap<String, bool>,
     pub tools: Option<Vec<ToolSettingsInfo>>,
+    auto_warm: Option<(
+        Arc<crate::providers::registry_runtime::RegistryRuntime>,
+        tokio::runtime::Handle,
+    )>,
 }
 impl AuthState {
     /// Takes explicit storage and secret. No default paths or credential discovery.
@@ -122,6 +127,7 @@ impl AuthState {
 
     fn from_validated_worker(db: DatabaseWorker, secret: String) -> Self {
         Self {
+            provider_usage: crate::services::provider_usage::ProviderUsageService::new(db.clone(), None),
             db,
             passwords: BlockingLane::new(NonZeroU16::new(2).expect("fixed CPU capacity")),
             secret: Arc::new(secret),
@@ -131,11 +137,27 @@ impl AuthState {
             sign_in_attempts: sign_in::Attempts::default(),
             env_set: BTreeMap::new(),
             tools: None,
+            auto_warm: None,
         }
     }
     pub(crate) fn configure_oidc(&mut self, settings: Option<OidcSettings>) {
         if self.auth_origin.is_some() {
             self.oidc = settings.map(|settings| Arc::new(oidc::Provider::new(settings)));
+        }
+    }
+
+    pub(crate) fn configure_auto_warm(
+        &mut self,
+        runtime: Arc<crate::providers::registry_runtime::RegistryRuntime>,
+    ) {
+        self.auto_warm = Some((runtime, tokio::runtime::Handle::current()));
+    }
+
+    fn warm_auto(&self, user_id: &str, settings: &UserSettings) {
+        if let Some((runtime, handle)) = &self.auto_warm
+            && settings.chat_provider == "auto"
+        {
+            crate::runtime::auto_provider::warm_auto_routing(runtime, user_id, &settings.api_keys, handle);
         }
     }
 
@@ -870,19 +892,26 @@ fn dispatch(
             ),
         },
         ("GET", "/api/auth/settings") => {
-            response(200, settings_response(users.get_settings(&user.id)?))
+            let settings = users.get_settings(&user.id)?;
+            state.warm_auto(&user.id, &settings);
+            response(200, settings_response(settings))
         }
-        ("PATCH", "/api/auth/settings") => response(
-            200,
-            settings_response(users.update_settings(&user.id, settings_patch(&body))?),
-        ),
+        ("PATCH", "/api/auth/settings") => {
+            let patch = settings_patch(&body);
+            let should_warm = patch.chat_provider.is_some() || patch.api_keys.is_some();
+            let settings = users.update_settings(&user.id, patch)?;
+            if should_warm {
+                state.warm_auto(&user.id, &settings);
+            }
+            response(200, settings_response(settings))
+        }
         ("DELETE", "/api/auth/settings/archive") => response(
             200,
             json!({"ok":true,"removed":users.clear_archived_sessions(&user.id)?}),
         ),
         ("GET", "/api/auth/settings/env-status") => response(
             200,
-            json!({"env_set":ENV_KEYS.iter().map(|k|(k.to_string(),*state.env_set.get(*k).unwrap_or(&false))).collect::<BTreeMap<_,_>>()}),
+            json!({"env_set":ENV_KEYS.iter().map(|k|(k.to_string(), std::env::var(k).map(|v| !v.is_empty()).unwrap_or(false))).collect::<BTreeMap<_,_>>()}),
         ),
         ("GET", "/api/auth/settings/tools") => {
             let Some(tools) = &state.tools else {

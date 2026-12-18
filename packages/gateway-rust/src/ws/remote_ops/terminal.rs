@@ -114,7 +114,7 @@ impl Binding {
                 &self.socket.user_id,
                 &self.socket.node_id,
                 RemoteOpKind::Terminal,
-                NodeCapability::Terminal,
+                Some(NodeCapability::Terminal),
                 "",
                 args,
                 timeout,
@@ -245,7 +245,7 @@ impl WsHub {
                     || (client.terminal_grant.receiver_count() == 0
                         && !inner.remote_ops.values().any(|op| {
                             op.socket.client_id == client.id
-                                && op.capability == NodeCapability::Terminal
+                                && op.capability == Some(NodeCapability::Terminal)
                         })
                         && !inner
                             .remote_background

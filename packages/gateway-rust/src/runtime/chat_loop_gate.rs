@@ -41,6 +41,13 @@ use std::{
 
 const CANCELLED: &str = "The chat turn ended during loop verification.";
 const UNAUTHORIZED: &str = "Gateway check workspace is no longer authorized";
+const CHECK_DID_NOT_FINISH: &str = "The check did not finish before its deadline.";
+
+fn check_did_not_finish(result: &ToolResult) -> bool {
+    result.data.as_ref().is_some_and(|data| {
+        data["yielded"].as_bool() == Some(true) || data["isBackground"].as_bool() == Some(true)
+    })
+}
 
 pub(crate) struct LoopGateRunner {
     database: DatabaseWorker,
@@ -245,6 +252,7 @@ impl LoopGateRunner {
                 runtime_mode,
                 cancellation: cancellation.clone(),
                 on_output: None,
+                on_nested_event: None,
             };
             let outcome = executor
                 .execute_with_delegate(
@@ -258,6 +266,18 @@ impl LoopGateRunner {
             let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             let (passed, exit_code, detail) = match outcome {
                 Ok(result) => {
+                    if check_did_not_finish(&result) {
+                        results.push(LoopGateCheckRun {
+                            id: check.id.clone(),
+                            criterion: check.criterion,
+                            hidden: check.hidden,
+                            passed: false,
+                            exit_code: None,
+                            duration_ms,
+                            detail: CHECK_DID_NOT_FINISH.to_string(),
+                        });
+                        continue;
+                    }
                     let exit_code = result
                         .data
                         .as_ref()
@@ -448,6 +468,30 @@ mod tests {
         },
     };
     use std::path::PathBuf;
+
+    #[test]
+    fn backgrounded_or_yielded_check_results_do_not_count_as_finished() {
+        let finished = ToolResult {
+            ok: true,
+            message: "Command completed (exit code 0)".into(),
+            data: Some(json!({"exitCode": 0, "output": "ok"})),
+        };
+        assert!(!check_did_not_finish(&finished));
+
+        let yielded = ToolResult {
+            ok: true,
+            message: "Command started".into(),
+            data: Some(json!({"exitCode": 0, "yielded": true})),
+        };
+        assert!(check_did_not_finish(&yielded));
+
+        let background = ToolResult {
+            ok: true,
+            message: "Command started".into(),
+            data: Some(json!({"exitCode": 0, "isBackground": true})),
+        };
+        assert!(check_did_not_finish(&background));
+    }
 
     #[tokio::test]
     async fn gate_runs_checks_in_pinned_workspace_and_verifies_guard() {

@@ -894,6 +894,8 @@ async fn session_creation_persists_runtime_preference_atomically() {
                 assert_eq!(state["chat.providerRuntimeMode"], expected, "{path}");
             }
             if expected == "full-access" {
+                // A full-access turn is no longer refused at the route; with no provider
+                // configured it fails later, never with the retired posture refusal.
                 let send = client
                     .post(url("/api/chat"))
                     .bearer_auth(owner)
@@ -903,12 +905,25 @@ async fn session_creation_persists_runtime_preference_atomically() {
                     .send()
                     .await
                     .unwrap();
-                assert_eq!(send.status(), 400, "{path}");
-                let error: Value = send.json().await.unwrap();
-                assert_eq!(
-                    error,
-                    json!({"error":"RUNTIME_MODE_UNSUPPORTED","runtimeMode":"full-access"})
+                let status = send.status();
+                let body = send.text().await.unwrap();
+                assert!(
+                    !(status == 400 && body.contains("RUNTIME_MODE_UNSUPPORTED")),
+                    "{path}: {status} {body}"
                 );
+                // An invalid posture is still refused before any work starts.
+                let invalid = client
+                    .post(url("/api/chat"))
+                    .bearer_auth(owner)
+                    .json(&json!({
+                        "sessionId": id,
+                        "content": "should not run",
+                        "runtimeMode": "unknown"
+                    }))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(invalid.status(), 400, "{path}");
             }
         }
     }

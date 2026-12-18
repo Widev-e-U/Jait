@@ -108,6 +108,7 @@ impl OllamaAuthTransport for FakeHttp {
             Ok(OllamaAuthResponse {
                 status: reply["status"].as_u64().unwrap_or(200) as u16,
                 body: Ok(reply["body"].clone()),
+                retry_after: None,
             })
         })
     }

@@ -6,6 +6,40 @@ pub(crate) fn js_trim(value: &str) -> &str {
     value.trim_matches(js_whitespace)
 }
 
+/// JS RegExp `i`-flag Canonicalize (non-Unicode mode): fold each char by
+/// its single-char Unicode uppercase; chars whose uppercase is not one
+/// char (e.g. `ß`, ligatures) stay unfolded, exactly like the spec. This
+/// folds `ſ`→`S` like JS, where ASCII-only lowering leaves it unfolded.
+pub(crate) fn js_i_fold(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            let mut upper = c.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
+/// Zod `.int()`-style unsigned integer param: JSON integers pass directly,
+/// integral floats (`10.0` lexemes from LLM-produced args) pass like TS
+/// `Number.isInteger`, and non-integral, negative, or non-number values
+/// are rejected — where `Value::as_u64` alone rejects every float lexeme.
+/// Callers apply their own min/max bounds.
+pub(crate) fn js_unsigned_integer(value: &serde_json::Value) -> Option<u64> {
+    if let Some(n) = value.as_u64() {
+        return Some(n);
+    }
+    let n = value.as_f64()?;
+    if n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
+        Some(n as u64)
+    } else {
+        None
+    }
+}
+
 /// `Number(string)` (`StringNumericLiteral`): empty/whitespace is `0`, `Infinity` and
 /// base prefixes are accepted, and a base prefix may not carry a sign — `Number("+0x800")`
 /// and `Number("-0b1")` are `NaN` because the sign is consumed by the decimal grammar

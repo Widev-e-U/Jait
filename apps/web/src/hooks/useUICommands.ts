@@ -13,6 +13,7 @@ import {
   SessionStreamingSnapshotData,
   TerminalExecutionPayload,
   NODE_PROTOCOL_VERSION,
+  chatNotificationLink,
   isAllowedDeviceName,
   normalizeDeviceName,
   type DeviceRegistrationResult,
@@ -361,7 +362,8 @@ export function useUICommands(opts: UseUICommandsOptions) {
     await triggerSystemNotification({
       ...notif,
       independentOfAttention: true,
-      includeToast: notif.includeToast ?? notif.kind !== 'completion',
+      // Older gateways explicitly disabled toasts for ordinary replies.
+      includeToast: notif.kind === 'completion' || (notif.includeToast ?? true),
     })
     if (notif.sessionId) notificationSyncRef.current?.afterShow(notif.id, notif.sessionId)
   }, [])
@@ -508,12 +510,24 @@ export function useUICommands(opts: UseUICommandsOptions) {
         // The gateway decides which surface owns the OS notification for this
         // machine. When Desktop is connected it takes the toast and this tab
         // shows the in-app prompt only, so one request never pops twice.
-        const attention = msg.payload as { native?: boolean }
+        const attention = msg.payload as {
+          native?: boolean; kind?: string; key?: string; title?: string; body?: string; link?: string
+        }
         setNativeNotificationsEnabled(attention.native !== false)
+        if (attention.kind === 'consent' && attention.key && attention.title) {
+          // Older gateways use ?session= for the originating chat of a plan approval.
+          const legacySession = attention.link?.startsWith('/?session=')
+            ? new URLSearchParams(attention.link.slice(1)).get('session') : null
+          void triggerSystemNotification({
+            id: attention.key, synchronized: true, level: 'warning',
+            title: attention.title, body: attention.body ?? '',
+            link: legacySession ? chatNotificationLink(legacySession) : attention.link,
+          })
+        }
       } else if (msg.type === 'attention.cleared') {
         // Answered elsewhere — pull down whatever this client already showed.
         const cleared = msg.payload as { key?: string }
-        if (cleared.key) void revokeSystemNotification(cleared.key)
+        if (cleared.key) void revokeSystemNotification(cleared.key, cleared.key)
       } else if (
         msg.type.startsWith('thread.') ||
         msg.type.startsWith('repo.') ||

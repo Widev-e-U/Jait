@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bumpThreadProgressTime, reconcileActivityPage } from './useAutomation'
+import { bumpThreadProgressTime, mergeThreadSnapshot, reconcileActivityPage } from './useAutomation'
 import type { ThreadActivity } from '@/lib/agents-api'
 
 const threads = [
@@ -42,5 +42,31 @@ describe('reconcileActivityPage', () => {
     const baseline = [activity(1), activity(2), activity(3)]
     const page = { activities: [activity(10), activity(11)], olderCursor: 'latest-cursor' }
     expect(reconcileActivityPage(page, baseline, baseline, 'old-cursor')).toEqual(page)
+  })
+})
+
+describe('mergeThreadSnapshot', () => {
+  it('preserves an older selected thread when a bounded snapshot replaces the recent list', () => {
+    const older = { id: 'older-linked', updatedAt: '2026-12-01T08:00:00.000Z' }
+    const snapshot = [
+      { id: 'recent-1', updatedAt: '2026-12-16T09:00:00.000Z' },
+      { id: 'recent-2', updatedAt: '2026-12-16T08:00:00.000Z' },
+    ]
+    const merged = mergeThreadSnapshot([older, snapshot[0]], snapshot, 'older-linked')
+    expect(merged.map((t) => t.id)).toEqual(['recent-1', 'recent-2', 'older-linked'])
+  })
+
+  it('does not duplicate a selected thread that is already in the snapshot', () => {
+    const snapshot = [
+      { id: 'recent-1', updatedAt: '2026-12-16T09:00:00.000Z' },
+      { id: 'recent-2', updatedAt: '2026-12-16T08:00:00.000Z' },
+    ]
+    const merged = mergeThreadSnapshot(snapshot, snapshot, 'recent-1')
+    expect(merged).toBe(snapshot)
+  })
+
+  it('returns the snapshot directly when no thread is selected', () => {
+    const snapshot = [{ id: 'recent-1', updatedAt: '2026-12-16T09:00:00.000Z' }]
+    expect(mergeThreadSnapshot(threads, snapshot, null)).toBe(snapshot)
   })
 })

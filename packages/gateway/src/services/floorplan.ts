@@ -273,7 +273,7 @@ export class FloorplanService {
   /** The built page, plus a shim that points its /api calls at our routes. */
   async pageHtml(
     projectRoot: string,
-    options: { apiBase: string; token?: string; model?: string },
+    options: { apiBase: string; token?: string; model?: string; theme?: "dark" | "light" },
   ): Promise<string | null> {
     const { indexFile } = this.paths(projectRoot);
     let html: string;
@@ -286,13 +286,28 @@ export class FloorplanService {
     const base = options.apiBase.replace(/\/$/, "");
     const token = options.token ?? "";
     const model = options.model ?? "Jait";
+    const embedCss = await this.jaitEmbedCss();
+    const embedStyle = embedCss
+      ? `<style id="jait-floorplan-embed">\n${embedCss.replace(/<\/style/gi, "")}\n</style>`
+      : "";
     const shim = `<script>(function(){
+  // Inside Jait's Architecture tab the viewer wears Jait's theme (see
+  // assets/jait-embed.css); standalone it keeps its own.
+  var embedTheme = ${JSON.stringify(options.theme ?? "")};
+  document.documentElement.classList.add("jait-embed");
+  document.documentElement.setAttribute(
+    "data-jait-theme",
+    embedTheme === "light" || embedTheme === "dark"
+      ? embedTheme
+      : window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
+  );
   var base = ${JSON.stringify(base)};
   var auth = ${JSON.stringify(token ? `Bearer ${token}` : "")};
   // The viewer keys its "ask" bar off FLOORPLAN_SERVER.cli: setting cli makes
   // it stream questions to our /api/ask instead of looking for the Claude app.
   window.FLOORPLAN_SERVER = Object.assign({}, window.FLOORPLAN_SERVER || {}, {
     apiBase: base,
+    engine: "jait",
     cli: true,
     change: false,
     model: ${JSON.stringify(model)},
@@ -345,9 +360,18 @@ export class FloorplanService {
 })();</script>`;
 
     if (/<head[^>]*>/i.test(html)) {
-      return html.replace(/<head[^>]*>/i, (match) => `${match}\n${shim}`);
+      return html.replace(/<head[^>]*>/i, (match) => `${match}\n${embedStyle}\n${shim}`);
     }
-    return `${shim}\n${html}`;
+    return `${embedStyle}\n${shim}\n${html}`;
+  }
+
+  /** Jait's embed stylesheet for the viewer, from the skill bundle. Empty when missing. */
+  private async jaitEmbedCss(): Promise<string> {
+    try {
+      return await readFile(join(this.skillDir, "assets", "jait-embed.css"), "utf8");
+    } catch {
+      return "";
+    }
   }
 
   /**

@@ -194,3 +194,100 @@ test('Refresh starts every supported profile and updates each as it finishes', a
   await page.setViewportSize({ width: 320, height: 720 })
   await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
+
+test('Usage modal Chat usage tab shows daily and monthly token history, filters, and refreshes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  let chatUsageRequests = 0
+  await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
+    generatedAt: new Date().toISOString(),
+    profiles: [],
+  } }))
+  await page.route('**/api/chat/usage*', route => {
+    chatUsageRequests += 1
+    const url = new URL(route.request().url())
+    const period = url.searchParams.get('period')
+    const monthly = period === 'year'
+    const until = new Date(url.searchParams.get('end') || new Date().toISOString())
+    const length = monthly ? 12 : period === 'week' ? 7 : period === 'quarter' ? 90 : 30
+    return route.fulfill({ json: {
+      buckets: Array.from({ length }, (_, index) => ({
+        date: new Date(
+          monthly
+            ? Date.UTC(until.getUTCFullYear(), until.getUTCMonth() - 11 + index, 1)
+            : until.getTime() - (length - 1 - index) * 86_400_000,
+        ).toISOString().slice(0, 10),
+        reportedTokens: monthly && index < 3 ? 0 : (1 + index % 5) * (monthly ? 720_000 : 116_000),
+        estimatedTokens: monthly && index < 3 ? 0 : (index * 7 % 13) * (monthly ? 180_000 : 27_000),
+      })),
+      providers: ['OpenAI', 'Anthropic'],
+      models: url.searchParams.get('provider') === 'OpenAI' ? ['GPT-5'] : ['GPT-5', 'Claude'],
+      refreshedAt: new Date().toISOString(),
+      trackedReplies: monthly ? 1881 : 380,
+      costs: monthly ? [{ currency: 'USD', amount: 27.1, replies: 65 }] : [],
+    } })
+  })
+
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/usage-prefetch.tsx'))
+  await page.getByRole('button', { name: 'Show usage' }).click()
+
+  const dialog = page.getByRole('dialog')
+  const providersTab = dialog.getByRole('tab', { name: 'Provider limits' })
+  const chatTab = dialog.getByRole('tab', { name: 'Chat usage' })
+  await expect(providersTab).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByText('No provider profiles are configured.')).toBeVisible()
+  expect(chatUsageRequests).toBe(0)
+
+  await chatTab.click()
+  await expect(chatTab).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByText('No cost estimates recorded for this period.')).toBeVisible()
+
+  const month = dialog.getByRole('button', { name: '30 days' })
+  const year = dialog.getByRole('button', { name: '12 months' })
+  await expect(month).toHaveAttribute('aria-pressed', 'true')
+  await year.focus()
+  await page.keyboard.press('Enter')
+  await expect(year).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByText('estimated cost', { exact: false })).toBeVisible()
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-modal-chat-usage-desktop.png'), animations: 'disabled' })
+
+  await dialog.getByText('Show token counts').click()
+  await expect(dialog.getByRole('row')).toHaveCount(13)
+  await dialog.getByText('Show token counts').click()
+
+  await month.click()
+  await expect(dialog.getByText('No cost estimates recorded for this period.')).toBeVisible()
+  await dialog.getByRole('button', { name: '7 days' }).click()
+  await dialog.getByText('Show token counts').click()
+  await expect(dialog.getByRole('row')).toHaveCount(8)
+  await dialog.getByRole('combobox', { name: 'Provider' }).click()
+  await page.getByRole('option', { name: 'OpenAI' }).click()
+  await dialog.getByRole('combobox', { name: 'Model' }).click()
+  await expect(page.getByRole('option', { name: 'Claude' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'GPT-5' }).click()
+  const request = page.waitForRequest(req => req.url().includes('/api/chat/usage?') && req.url().includes('end='))
+  await dialog.getByLabel('Through (UTC)').fill('2025-11-30')
+  expect(Object.fromEntries(new URL((await request).url()).searchParams)).toEqual({
+    period: 'week', provider: 'OpenAI', model: 'GPT-5', end: '2025-11-30',
+  })
+
+  await dialog.getByRole('button', { name: '90 days' }).click()
+  await dialog.getByText('Show token counts').click()
+  await expect(dialog.getByRole('row')).toHaveCount(91)
+  await dialog.getByRole('button', { name: 'Reset filters' }).click()
+  await expect(month).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByText('All providers').first()).toBeVisible()
+  await expect(dialog.getByText('All models').first()).toBeVisible()
+
+  const beforeRefresh = chatUsageRequests
+  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect.poll(() => chatUsageRequests).toBe(beforeRefresh + 1)
+
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect.poll(() => dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await dialog.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/usage-modal-chat-usage-mobile.png'), animations: 'disabled' })
+})

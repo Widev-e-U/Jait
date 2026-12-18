@@ -306,6 +306,13 @@ async fn upgrade_live_view(
         return response(StatusCode::FORBIDDEN, "LIVE_VIEW_NOT_REGISTERED");
     };
     let req_path = request.uri().path().to_owned();
+    // TS forwards the original query string to non-private loopback
+    // upstreams (`websockify${token ? ... : requestUrl.search}`).
+    let search = request
+        .uri()
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
     upgrade_with(
         transport,
         request,
@@ -313,7 +320,7 @@ async fn upgrade_live_view(
         move |io, _, stop| async move {
             match target {
                 LiveViewTarget::Loopback(port) => {
-                    let upstream = format!("ws://127.0.0.1:{port}/websockify");
+                    let upstream = format!("ws://127.0.0.1:{port}/websockify{search}");
                     relay_opaque_ws(io, upstream, 16 << 20, stop, Some(move || {
                         matches!(live_ports.live_target(&owner, &port_param), Some(LiveViewTarget::Loopback(_)))
                     })).await;
@@ -420,14 +427,18 @@ async fn upgrade_devtools_socket(
             "DevTools access expired or browser control changed.",
         );
     };
-    let ws_base = if let Some(rest) = endpoint.strip_prefix("https://") {
-        format!("wss://{}", rest.trim_end_matches('/'))
-    } else if let Some(rest) = endpoint.strip_prefix("http://") {
-        format!("ws://{}", rest.trim_end_matches('/'))
+    // TS: endpoint.protocol swapped to ws/wss and pathname replaced with
+    // /devtools/page/{targetId} (any endpoint path/query dropped).
+    let ws_scheme = if endpoint.starts_with("https://") {
+        "wss"
+    } else if endpoint.starts_with("http://") {
+        "ws"
     } else {
         return response(StatusCode::BAD_GATEWAY, "Invalid browser endpoint.");
     };
-    let upstream = format!("{ws_base}/devtools/page/{target_id}");
+    let origin = crate::routes::browser_devtools::endpoint_origin(&endpoint);
+    let authority = origin.split("://").nth(1).unwrap_or(origin);
+    let upstream = format!("{ws_scheme}://{authority}/devtools/page/{target_id}");
     let req_path = request.uri().path().to_owned();
     upgrade_with(
         transport,

@@ -75,7 +75,7 @@ async fn plan_tools_draft_requires_owner_approval_before_dispatch_and_scopes_his
     broken["tasks"][0]["dependsOn"] = json!(["absent"]);
     let bad = h.denied(CREATE, broken).await;
     assert_eq!(
-        bad["data"]["issues"][0]["code"], "unknown_dependency",
+        bad["data"]["issues"][0]["code"], "missing_dependency",
         "{bad}"
     );
     let (review, job) = h.reviewed(CREATE, check_draft()).await;

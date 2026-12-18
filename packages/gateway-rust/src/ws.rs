@@ -1141,6 +1141,21 @@ pub struct NodeRegistrationAuthority {
 }
 
 pub(crate) type ProviderDispatchCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+pub(crate) type ProviderEventCallback = Arc<dyn Fn(&str, &Value) + Send + Sync>;
+
+pub(crate) struct ProviderEventListenerGuard {
+    hub: std::sync::Weak<WsHub>,
+    key: (String, String, uuid::Uuid),
+}
+
+impl Drop for ProviderEventListenerGuard {
+    fn drop(&mut self) {
+        if let Some(hub) = self.hub.upgrade() {
+            let mut inner = hub.inner.lock().unwrap_or_else(|error| error.into_inner());
+            inner.provider_event_listeners.remove(&self.key);
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct RemoteProviderEventResult {
@@ -1187,6 +1202,13 @@ pub trait WsNodeControl: Send + Sync {
         _user_id: String,
         _node_id: String,
         _capability: NodeCapability,
+    ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
+        Box::pin(async { Err(FilesystemRequestError::Unavailable) })
+    }
+    fn node_target(
+        &self,
+        _user_id: String,
+        _node_id: String,
     ) -> BoxFuture<'_, Result<String, FilesystemRequestError>> {
         Box::pin(async { Err(FilesystemRequestError::Unavailable) })
     }
@@ -1333,6 +1355,17 @@ impl Drop for NodeUpdateGuard<'_> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingPairedSteer {
+    pub owner: String,
+    pub node: String,
+    pub thread_id: String,
+    pub provider_session: String,
+    pub message: String,
+    pub summary: String,
+    pub payload: serde_json::Value,
+}
+
 #[derive(Default)]
 struct HubInner {
     clients: HashMap<String, ClientEntry>,
@@ -1341,6 +1374,8 @@ struct HubInner {
     remote_ops: HashMap<uuid::Uuid, PendingRemoteOp>,
     remote_background: HashMap<uuid::Uuid, remote_ops::WatchedCommand>,
     architecture_renders: HashMap<String, (String, oneshot::Sender<Result<(), String>>)>,
+    pending_paired_steers: HashMap<String, Vec<PendingPairedSteer>>,
+    provider_event_listeners: HashMap<(String, String, uuid::Uuid), ProviderEventCallback>,
     stopped: bool,
 }
 
@@ -1371,6 +1406,85 @@ impl std::fmt::Debug for WsHub {
 }
 
 impl WsHub {
+    /// Queue one intervention message for an active paired provider turn. The
+    /// paired turn drains one message after each completed turn on the same
+    /// session, matching the intervention registry's per-thread FIFO queue.
+    pub(crate) fn queue_paired_steer(&self, steer: PendingPairedSteer) -> usize {
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let queue = inner
+            .pending_paired_steers
+            .entry(steer.thread_id.clone())
+            .or_default();
+        queue.push(steer);
+        queue.len()
+    }
+
+    pub(crate) fn take_paired_steer(
+        &self,
+        owner: &str,
+        node: &str,
+        thread_id: &str,
+        provider_session: &str,
+    ) -> Option<PendingPairedSteer> {
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let queue = inner.pending_paired_steers.get_mut(thread_id)?;
+        let index = queue.iter().position(|steer| {
+            steer.owner == owner
+                && steer.node == node
+                && steer.provider_session == provider_session
+        })?;
+        let steer = queue.remove(index);
+        if queue.is_empty() {
+            inner.pending_paired_steers.remove(thread_id);
+        }
+        Some(steer)
+    }
+
+    pub(crate) fn clear_paired_steers(&self, thread_id: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        inner.pending_paired_steers.remove(thread_id);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_paired_steer_count(&self, thread_id: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        inner
+            .pending_paired_steers
+            .get(thread_id)
+            .map(Vec::len)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn register_provider_event_listener(
+        self: &Arc<Self>,
+        owner: &str,
+        node: &str,
+        callback: ProviderEventCallback,
+    ) -> ProviderEventListenerGuard {
+        let key = (owner.to_owned(), node.to_owned(), uuid::Uuid::new_v4());
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .provider_event_listeners
+            .insert(key.clone(), callback);
+        ProviderEventListenerGuard { hub: Arc::downgrade(self), key }
+    }
+
+    pub(crate) fn deliver_provider_event(&self, owner: &str, node: &str, session_id: &str, event: &Value) {
+        let callbacks: Vec<ProviderEventCallback> = {
+            let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+            inner
+                .provider_event_listeners
+                .iter()
+                .filter(|((tap_owner, tap_node, _), _)| tap_owner == owner && tap_node == node)
+                .map(|(_, callback)| callback.clone())
+                .collect()
+        };
+        for callback in callbacks {
+            callback(session_id, event);
+        }
+    }
+
     pub fn new(config: WsHubConfig) -> Self {
         let (shutdown, _) = broadcast::channel(16);
         Self {
@@ -4193,14 +4307,18 @@ async fn update_ui_state(hub: &WsHub, client_id: &str, payload: Value) {
                 json!({"key": key, "value": value}),
                 Some(client_id),
             );
-            if key == "queued_messages"
+            if matches!(key, "queued_messages" | "queued_thread_messages")
                 && let Some(chat) = hub
                     .config
                     .queued_chat
                     .as_ref()
                     .and_then(std::sync::Weak::upgrade)
             {
-                chat.drain_queued_soon(&owner, &session_id);
+                if key == "queued_messages" {
+                    chat.drain_queued_soon(&owner, &session_id);
+                } else {
+                    chat.drain_queued_threads_soon(&owner, &session_id);
+                }
             }
         }
         Ok(false) => {}
@@ -5399,7 +5517,8 @@ async fn handle_node_message(
                                     }
                                     for (_, pending) in inner.remote_ops.extract_if(|_, pending| {
                                         pending.socket.node_id == node_id
-                                            && pending.capability == NodeCapability::Filesystem
+                                            && pending.capability
+                                                == Some(NodeCapability::Filesystem)
                                     }) {
                                         let _ = pending
                                             .reply
@@ -5409,7 +5528,7 @@ async fn handle_node_message(
                                 other => {
                                     for (_, pending) in inner.remote_ops.extract_if(|_, pending| {
                                         pending.socket.node_id == node_id
-                                            && pending.capability == other
+                                            && pending.capability == Some(other)
                                     }) {
                                         let _ = pending
                                             .reply
@@ -5515,6 +5634,52 @@ impl WsControlPlane for WsHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pending_paired_steer(message: &str) -> PendingPairedSteer {
+        PendingPairedSteer {
+            owner: "owner".into(),
+            node: "paired".into(),
+            thread_id: "thread".into(),
+            provider_session: "provider-session".into(),
+            message: message.into(),
+            summary: message.into(),
+            payload: json!({"text": message}),
+        }
+    }
+
+    #[test]
+    fn paired_steer_queue_drains_fifo_only_for_the_bound_session() {
+        let hub = WsHub::new(WsHubConfig::default());
+        assert_eq!(hub.queue_paired_steer(pending_paired_steer("first")), 1);
+        assert_eq!(hub.queue_paired_steer(pending_paired_steer("second")), 2);
+        assert_eq!(hub.pending_paired_steer_count("thread"), 2);
+
+        assert!(hub
+            .take_paired_steer("other-owner", "paired", "thread", "provider-session")
+            .is_none());
+        assert!(hub
+            .take_paired_steer("owner", "other-node", "thread", "provider-session")
+            .is_none());
+        assert!(hub
+            .take_paired_steer("owner", "paired", "thread", "other-session")
+            .is_none());
+        assert_eq!(hub.pending_paired_steer_count("thread"), 2);
+
+        let first = hub
+            .take_paired_steer("owner", "paired", "thread", "provider-session")
+            .expect("first queued steer");
+        assert_eq!(first.message, "first");
+        assert_eq!(hub.pending_paired_steer_count("thread"), 1);
+        let second = hub
+            .take_paired_steer("owner", "paired", "thread", "provider-session")
+            .expect("second queued steer");
+        assert_eq!(second.message, "second");
+        assert_eq!(hub.pending_paired_steer_count("thread"), 0);
+
+        hub.queue_paired_steer(pending_paired_steer("discard"));
+        hub.clear_paired_steers("thread");
+        assert_eq!(hub.pending_paired_steer_count("thread"), 0);
+    }
 
     #[tokio::test]
     async fn paired_node_control_is_denied_and_revocation_is_rechecked() {

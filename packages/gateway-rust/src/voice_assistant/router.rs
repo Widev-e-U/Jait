@@ -517,27 +517,19 @@ fn js_slice_head(text: &str, take: usize) -> &str {
     text
 }
 
-/// Fast and deep shortlists interleaved into one menu for the decision model:
-/// up to four cheap models, then the single strongest one, deduplicated by model
-/// name and capped at six entries (the reference's `mergedShortlist`).
+/// Union of both tier shortlists, deduplicated by model name and capped at six
+/// entries (the reference's `mergedShortlist`).
 fn merged_shortlist(catalogue: Option<&VoiceModelCatalogue>) -> Vec<&VoiceModelCandidate> {
     let Some(catalogue) = catalogue else {
         return Vec::new();
     };
     let mut merged: Vec<&VoiceModelCandidate> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
-    for candidate in catalogue
-        .fast
-        .iter()
-        .take(4)
-        .chain(catalogue.deep.iter().take(1))
-    {
+    for candidate in catalogue.fast.iter().chain(catalogue.deep.iter()) {
         if seen.insert(candidate.model.as_str()) {
             merged.push(candidate);
         }
     }
-    // `merged.slice(0, 6)` — the cap is unreachable with a 5-item merge, but it
-    // is part of the contract and cheap to keep.
     merged.truncate(6);
     merged
 }
@@ -1406,6 +1398,82 @@ mod tests {
 
     fn js_utf16_len(text: &str) -> usize {
         text.encode_utf16().count()
+    }
+
+    #[test]
+    fn merged_shortlist_unions_fast_and_deep_up_to_six_unique_models() {
+        let cat = VoiceModelCatalogue {
+            source: VoiceCatalogueSource::Backends,
+            fast: vec![
+                candidate(
+                    "jait",
+                    "fast-1",
+                    &[],
+                    VoiceStrengthClass::Small,
+                    VoiceCostClass::Cheap,
+                ),
+                candidate(
+                    "jait",
+                    "fast-2",
+                    &[],
+                    VoiceStrengthClass::Small,
+                    VoiceCostClass::Cheap,
+                ),
+            ],
+            deep: vec![
+                candidate(
+                    "jait",
+                    "fast-2",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Standard,
+                ),
+                candidate(
+                    "jait",
+                    "deep-1",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Premium,
+                ),
+                candidate(
+                    "jait",
+                    "deep-2",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Premium,
+                ),
+                candidate(
+                    "jait",
+                    "deep-3",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Premium,
+                ),
+                candidate(
+                    "jait",
+                    "deep-4",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Premium,
+                ),
+                candidate(
+                    "jait",
+                    "deep-5",
+                    &["high"],
+                    VoiceStrengthClass::Strong,
+                    VoiceCostClass::Premium,
+                ),
+            ],
+            built_at: 0,
+        };
+        let names: Vec<&str> = merged_shortlist(Some(&cat))
+            .into_iter()
+            .map(|c| c.model.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["fast-1", "fast-2", "deep-1", "deep-2", "deep-3", "deep-4"]
+        );
     }
 
     #[test]

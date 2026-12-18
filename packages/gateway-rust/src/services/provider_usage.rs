@@ -3,6 +3,7 @@
 use super::provider_reset_windows::{
     ResetSnapshot, ResetWindowInput, derive_ollama_reset_window, parse_ollama_reset_source,
 };
+use super::{backend_usage::BackendUsageResult, usage_refresh_cache::UsageRefreshCache};
 use crate::db::worker::{DatabaseWorker, OperationError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -18,6 +19,7 @@ pub struct ProviderUsageService {
     db: DatabaseWorker,
     warned: Arc<Mutex<HashSet<(String, String)>>>,
     warning: Option<UsageWarning>,
+    pub(super) backend_refreshes: Arc<UsageRefreshCache<BackendUsageResult>>,
 }
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -102,6 +104,7 @@ impl ProviderUsageService {
             db,
             warned: Default::default(),
             warning,
+            backend_refreshes: Arc::new(UsageRefreshCache::default()),
         }
     }
     pub async fn record_claude_rate_limit(
@@ -307,7 +310,10 @@ impl ProviderUsageService {
         account_ids: Vec<String>,
     ) -> Result<Vec<Value>, String> {
         self.db.run(move|db|{
- let mut stmt=db.prepare("SELECT u.account_id,u.rate_limit_type,u.provider_type,u.status,u.utilization,u.resets_at,u.is_using_overage,u.raw_json,u.updated_at FROM provider_usage u JOIN provider_accounts a ON a.id=u.account_id WHERE a.user_id=?1")?;
+ let mut stmt=db.prepare("SELECT u.account_id,u.rate_limit_type,u.provider_type,u.status,u.utilization,u.resets_at,u.is_using_overage,u.raw_json,u.updated_at FROM provider_usage u LEFT JOIN provider_accounts a ON a.id=u.account_id
+     WHERE a.user_id=?1 OR (a.id IS NULL AND u.provider_type IN ('ollama','opencode-go')
+       AND instr(?1, ':')=0
+       AND substr(u.account_id,1,length('jait-backend:' || ?1 || ':'))=('jait-backend:' || ?1 || ':'))")?;
  let rows=stmt.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<f64>>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,bool>(6)?,r.get::<_,String>(7)?,r.get::<_,String>(8)?)))?.collect::<Result<Vec<_>,_>>()?;
  let rows=rows.into_iter().filter(|r|account_ids.contains(&r.0)).collect::<Vec<_>>();
  let activity=rows.iter().filter(|r|r.2=="ollama"&&r.1=="request_activity").map(|r|r.0.clone()).collect::<HashSet<_>>();
@@ -324,6 +330,36 @@ impl ProviderUsageService {
 #[cfg(test)]
 mod orchestration_tests {
     use super::*;
+    #[tokio::test]
+    async fn synthetic_backend_quotas_require_the_owner_and_selected_id() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE provider_accounts (id TEXT, user_id TEXT);
+            CREATE TABLE provider_usage (account_id TEXT, rate_limit_type TEXT, provider_type TEXT,
+                status TEXT, utilization REAL, resets_at TEXT, is_using_overage INTEGER,
+                raw_json TEXT, updated_at TEXT);
+            INSERT INTO provider_accounts VALUES ('jait-backend:owner:foreign', 'other');
+            INSERT INTO provider_usage VALUES
+                ('jait-backend:owner:go', 'weekly', 'opencode-go', 'allowed', 0.1, NULL, 0, '{}', 'now'),
+                ('jait-backend:owner:uncataloged', 'weekly', 'ollama', 'allowed', 0.1, NULL, 0, '{}', 'now'),
+                ('jait-backend:owner:foreign', 'weekly', 'ollama', 'allowed', 0.1, NULL, 0, '{}', 'now'),
+                ('jait-backend:owner-other:go', 'weekly', 'opencode-go', 'allowed', 0.1, NULL, 0, '{}', 'now');").unwrap();
+        let worker = DatabaseWorker::new(db, std::num::NonZeroU16::new(4).unwrap()).unwrap();
+        let usage = ProviderUsageService::new(worker, None);
+        let rows = usage
+            .list_for_user(
+                "owner".into(),
+                vec![
+                    "jait-backend:owner:go".into(),
+                    "jait-backend:owner:foreign".into(),
+                    "jait-backend:owner-other:go".into(),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["accountId"], "jait-backend:owner:go");
+    }
+
     #[tokio::test]
     async fn provider_orchestration_partial_quota_update_rolls_back() {
         use std::num::NonZeroU16;

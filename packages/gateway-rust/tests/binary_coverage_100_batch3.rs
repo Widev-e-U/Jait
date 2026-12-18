@@ -268,7 +268,12 @@ async fn spawn_mock_page_server() -> (u16, tokio::task::JoinHandle<()>) {
 #[tokio::test]
 async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_binary() {
     let (page_port, page_task) = spawn_mock_page_server().await;
-    let gateway = Gateway::spawn("batch3-preview-browser", &[]).await;
+    // A configured viewer port alone carries no grant for this session.
+    let gateway = Gateway::spawn(
+        "batch3-preview-browser",
+        &[("JAIT_LIVE_VIEW_PORT", reserve_port().to_string())],
+    )
+    .await;
     let client = reqwest::Client::new();
     let (owner, other) = register_two_users(&client, &gateway.base).await;
     let session_id = create_session(&client, &gateway.base, &owner).await;
@@ -334,10 +339,12 @@ async fn preview_browser_lifecycle_inspect_screenshot_and_ws_events_through_the_
         .unwrap();
     assert_eq!(reopened["session"]["url"], page1);
     assert_eq!(reopened["session"]["title"], "First Page");
+    assert!(reopened["session"]["remoteBrowser"].is_null());
 
     let ws_session = wait_ws_event(&mut owner_ws, "browser.session").await;
     assert_eq!(ws_session["payload"]["session"]["url"], page1);
     assert_eq!(ws_session["payload"]["session"]["title"], "First Page");
+    assert!(ws_session["payload"]["session"]["remoteBrowser"].is_null());
 
     // Navigate to page2 -> 200 + history grows
     let nav2: Value = client

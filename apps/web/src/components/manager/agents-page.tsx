@@ -82,7 +82,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   const [pendingChatProvider, setPendingChatProvider] = useState<{ agentId: string; providerId: string } | null>(null)
   const [chatActivities, setChatActivities] = useState<ThreadActivity[]>([])
   const [chatStatus, setChatStatus] = useState<string | null>(null)
-  const saveQueue = useRef<Promise<void>>(Promise.resolve())
+  const saveQueue = useRef<Promise<void | { draft: PersonaAgentDraft; saved: PersonaAgentDraft }>>(Promise.resolve())
   const selected = agents.find((agent) => agent.id === selectedId) ?? null
   const current = creating ?? selected
   const skillIdsFor = (agent: PersonaAgentDraft) => agentSkillIds(agent, availableSkills)
@@ -231,11 +231,13 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
   }
   const save = (agent: PersonaAgentDraft) => {
     setAgents((existing) => existing.map((item) => item.id === agent.id ? agent : item))
-    saveQueue.current = saveQueue.current.catch(() => {}).then(async () => { await agentsApi.savePersonaAgent(agent) })
+    saveQueue.current = saveQueue.current.catch(() => {}).then(async () => ({ draft: agent, saved: await agentsApi.savePersonaAgent(agent) }))
       .catch((error) => { toast.error(error instanceof Error ? error.message : 'Could not save agent') })
   }
-  const syncSchedules = (agent: PersonaAgentDraft) => {
-    saveQueue.current = saveQueue.current.catch(() => {}).then(async () => {
+  const syncSchedules = (draft: PersonaAgentDraft) => {
+    saveQueue.current = saveQueue.current.catch(() => {}).then(async result => {
+      // A schedule may have been deleted while this draft was open.
+      const agent = result?.draft === draft ? result.saved : draft
       for (const task of agent.tasks ?? []) {
         if (!task.jobId) continue
         await jobsApi.updateJob(task.jobId, {
@@ -490,7 +492,7 @@ export function AgentsPage({ token, repositories, availableSkills, threads, onOp
           onChangeAgent={change}
           onSyncSchedules={syncSchedules}
           onSaveAgent={save}
-          waitForSaves={() => saveQueue.current}
+          waitForSaves={async () => { await saveQueue.current }}
           onDeleteAgent={remove}
           onOpenThread={onOpenThread}
           onRefreshThreads={onRefreshThreads}

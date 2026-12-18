@@ -148,6 +148,7 @@ fn tool(
                 ok: result["ok"].clone(),
                 message: Utf16Text::from(result["message"].as_str().unwrap()),
                 data: result.get("data").cloned(),
+                change_fields: None,
             })
         })
     });

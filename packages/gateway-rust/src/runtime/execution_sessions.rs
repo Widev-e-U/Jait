@@ -25,7 +25,7 @@ pub(crate) async fn prepare(auth: &AuthState, owner: Arc<dyn Send + Sync>) -> Re
         let next = auth.with_database(move |db| {
             let _owner = owner;
             let tx = db.unchecked_transaction()?;
-            let candidates = thread_recovery::list_local_restart_candidates(&tx, after.as_deref())?;
+            let candidates = thread_recovery::list_restart_candidates(&tx, after.as_deref())?;
             for candidate in &candidates {
                 let owned: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active')",

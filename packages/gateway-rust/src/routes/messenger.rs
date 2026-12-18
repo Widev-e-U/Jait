@@ -8,6 +8,7 @@ mod room_state;
 mod teams_host;
 mod teams_invites;
 pub(crate) mod teams_login;
+mod teams_token;
 mod typing;
 
 use room_state::RoomArtworkState;
@@ -18,6 +19,11 @@ use super::auth::{self, AuthState};
 use crate::{
     contracts::{bounded_json::Utf16Text, lenient_base64::decode_lenient_base64},
     execution::process_runner::ProcessCancellation,
+    services::messenger_history::{MatrixBackupHttpClient, MessengerHistory, NoCancellation},
+    services::messenger_matrix_runtime::{
+        CryptoBackend, NativeBackupCrypto, NativeHistoryMachines, NativeMatrixCryptoStore,
+        decrypt_messenger_event, encrypt_media, verified_claimed_curve_key,
+    },
     services::messenger_service::{
         MessageAttachment, PresenceEntry, encode_uri_component, matrix_display_presence,
         matrix_presence_entries, matrix_relation_hidden, matrix_reply_target,
@@ -97,6 +103,8 @@ struct LoadedEvent {
     notification_image: Option<NotificationImage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment: Option<Value>,
+    #[serde(skip)]
+    pending_encrypted: Option<Value>,
 }
 
 impl LoadedEvent {
@@ -763,6 +771,13 @@ struct BridgeCache {
     fetched_at: Instant,
 }
 
+struct RoomMemberDevice {
+    user_id: String,
+    device_id: String,
+    curve_key: String,
+    signed_keys: Value,
+}
+
 pub struct NativeMessengerService {
     state_dir: PathBuf,
     sessions: Mutex<HashMap<String, PersistedSession>>,
@@ -828,6 +843,314 @@ impl NativeMessengerService {
             })
             .collect();
         self.sessions_dir().join(format!("{safe}.json"))
+    }
+
+    fn crypto_store_dir(&self, owner_id: &str) -> PathBuf {
+        let safe: String = owner_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.state_dir.join("messenger-crypto").join(safe)
+    }
+
+    fn open_crypto_store(
+        &self,
+        owner_id: &str,
+        device_id: &str,
+    ) -> Result<NativeMatrixCryptoStore, String> {
+        NativeMatrixCryptoStore::open(self.crypto_store_dir(owner_id), Some(device_id))
+            .map_err(|_| "Matrix crypto store unavailable".to_string())
+    }
+
+    /// Devices returned for joined members, excluding our own device.
+    async fn room_member_devices(
+        &self,
+        homeserver: &str,
+        token: &str,
+        room_id: &str,
+        own_user_id: &str,
+        device_id: &str,
+    ) -> Result<Vec<RoomMemberDevice>, ()> {
+        let members_url = format!(
+            "{homeserver}/_matrix/client/v3/rooms/{}/joined_members",
+            encode_uri_component(room_id)
+        );
+        let response = self
+            .http
+            .get(&members_url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let body: Value = response.json().await.map_err(|_| ())?;
+        let joined = body.get("joined").and_then(Value::as_object).ok_or(())?;
+        let mut query_devices = serde_json::Map::new();
+        for member in joined.keys() {
+            query_devices.insert(member.clone(), json!([]));
+        }
+        let response = self
+            .http
+            .post(format!("{homeserver}/_matrix/client/v3/keys/query"))
+            .bearer_auth(token)
+            .json(&json!({"device_keys": query_devices}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let body: Value = response.json().await.map_err(|_| ())?;
+        if body
+            .get("failures")
+            .and_then(Value::as_object)
+            .is_some_and(|failures| !failures.is_empty())
+        {
+            return Err(());
+        }
+        let device_keys = body
+            .get("device_keys")
+            .and_then(Value::as_object)
+            .ok_or(())?;
+        let mut devices = Vec::new();
+        for (user_id, user_devices) in device_keys {
+            if !joined.contains_key(user_id) {
+                continue;
+            }
+            let Some(user_devices) = user_devices.as_object() else {
+                continue;
+            };
+            for (device, device_key) in user_devices {
+                if user_id == own_user_id && device == device_id {
+                    continue;
+                }
+                let curve_key = format!("curve25519:{device}");
+                let Some(curve) = device_key["keys"][curve_key.as_str()].as_str() else {
+                    continue;
+                };
+                devices.push(RoomMemberDevice {
+                    user_id: user_id.clone(),
+                    device_id: device.clone(),
+                    curve_key: curve.to_owned(),
+                    signed_keys: device_key.clone(),
+                });
+            }
+        }
+        devices.sort_by(|left, right| {
+            (&left.user_id, &left.device_id).cmp(&(&right.user_id, &right.device_id))
+        });
+        Ok(devices)
+    }
+
+    async fn device_curve_key(
+        &self,
+        homeserver: &str,
+        token: &str,
+        user_id: &str,
+        device_id: &str,
+    ) -> Result<String, ()> {
+        let response = self
+            .http
+            .post(format!("{homeserver}/_matrix/client/v3/keys/query"))
+            .bearer_auth(token)
+            .json(&json!({"device_keys": {user_id: [device_id]}}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let body: Value = response.json().await.map_err(|_| ())?;
+        let curve_key = format!("curve25519:{device_id}");
+        body.get("device_keys")
+            .and_then(|devices| devices.get(user_id))
+            .and_then(|devices| devices.get(device_id))
+            .and_then(|device| device.get("keys"))
+            .and_then(|keys| keys.get(curve_key.as_str()))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or(())
+    }
+
+    /// Shares the room's current outbound Megolm session key with every
+    /// joined member device (except this device) over Olm-encrypted
+    /// `m.room_key` to-device messages, mirroring the TypeScript SDK crypto
+    /// machine's share-before-send step. No-ops when the session was already
+    /// shared with the same device set. Any homeserver failure aborts the
+    /// encrypted send rather than publishing a key nobody else can decrypt.
+    async fn share_room_key_with_members(
+        &self,
+        homeserver: &str,
+        token: &str,
+        room_id: &str,
+        session_owner: &str,
+        device_id: &str,
+        own_user_id: &str,
+    ) -> Result<(), ()> {
+        let devices = self
+            .room_member_devices(homeserver, token, room_id, own_user_id, device_id)
+            .await?;
+        let fingerprint: Vec<String> = devices
+            .iter()
+            .map(|device| {
+                let ed_key_id = format!("ed25519:{}", device.device_id);
+                json!([
+                    device.user_id,
+                    device.device_id,
+                    device.curve_key,
+                    device.signed_keys["keys"][ed_key_id.as_str()],
+                ])
+                .to_string()
+            })
+            .collect();
+        let mut store = self
+            .open_crypto_store(session_owner, device_id)
+            .map_err(|_| ())?;
+        if !store
+            .room_key_share_pending(room_id, &fingerprint)
+            .map_err(|_| ())?
+        {
+            return Ok(());
+        }
+        if devices.is_empty() {
+            store
+                .mark_room_key_shared(room_id, &fingerprint)
+                .map_err(|_| ())?;
+            return Ok(());
+        }
+        let mut claim_keys = serde_json::Map::new();
+        for device in &devices {
+            let user_keys = claim_keys
+                .entry(device.user_id.clone())
+                .or_insert_with(|| json!({}));
+            user_keys[device.device_id.as_str()] = json!("signed_curve25519");
+        }
+        let response = self
+            .http
+            .post(format!("{homeserver}/_matrix/client/v3/keys/claim"))
+            .bearer_auth(token)
+            .json(&json!({"one_time_keys": claim_keys}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        let body: Value = response.json().await.map_err(|_| ())?;
+        if body
+            .get("failures")
+            .and_then(Value::as_object)
+            .is_some_and(|failures| !failures.is_empty())
+        {
+            return Err(());
+        }
+        let content = store.room_key_to_device_content(room_id).map_err(|_| ())?;
+        let sender_key = content["sender_key"].as_str().ok_or(())?.to_owned();
+        let plaintext = serde_json::to_string(&content).map_err(|_| ())?;
+        let mut messages = serde_json::Map::new();
+        for device in &devices {
+            let user_id = &device.user_id;
+            let peer_key = verified_claimed_curve_key(
+                &body,
+                user_id,
+                &device.device_id,
+                &device.signed_keys,
+            )
+            .ok_or(())?;
+            let ciphertext = store
+                .encrypt_olm_for_device(peer_key, &plaintext)
+                .map_err(|_| ())?;
+            if !messages.contains_key(user_id) {
+                messages.insert(user_id.clone(), json!({}));
+            }
+            if let Some(object) = messages.get_mut(user_id).and_then(Value::as_object_mut) {
+                object.insert(
+                    device.device_id.clone(),
+                    json!({
+                        "type": "m.room_key",
+                        "content": {"ciphertext": ciphertext, "sender_key": sender_key},
+                    }),
+                );
+            }
+        }
+        let response = self
+            .http
+            .put(format!(
+                "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key/{}",
+                uuid::Uuid::new_v4()
+            ))
+            .bearer_auth(token)
+            .json(&json!({"messages": messages}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() {
+            return Err(());
+        }
+        store
+            .mark_room_key_shared(room_id, &fingerprint)
+            .map_err(|_| ())?;
+        Ok(())
+    }
+
+    /// Answers one decrypted `m.room_key_request` when we hold the session:
+    /// encrypts the room key to the requesting device and sends it over.
+    /// Every failure is a silent skip (best-effort forwarding, like the SDK).
+    async fn answer_room_key_request(
+        &self,
+        homeserver: &str,
+        token: &str,
+        sender_user: &str,
+        request: &Value,
+        store: &mut NativeMatrixCryptoStore,
+    ) -> Result<(), ()> {
+        if request["action"] != "request"
+            || request["requested_algorithm"] != "m.megolm.v1.aes-sha2"
+        {
+            return Err(());
+        }
+        let room_id = request["room_id"].as_str().ok_or(())?;
+        let session_id = request["session_id"].as_str().ok_or(())?;
+        let device_id = request["requesting_device_id"].as_str().ok_or(())?;
+        let content = store
+            .room_key_response_content(room_id, session_id)
+            .map_err(|_| ())?
+            .ok_or(())?;
+        let peer_key = self
+            .device_curve_key(homeserver, token, sender_user, device_id)
+            .await?;
+        let plaintext = serde_json::to_string(&content).map_err(|_| ())?;
+        let ciphertext = store
+            .encrypt_olm_for_device(&peer_key, &plaintext)
+            .map_err(|_| ())?;
+        let sender_key = content["sender_key"].as_str().ok_or(())?;
+        let response = self
+            .http
+            .put(format!(
+                "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key/{}",
+                uuid::Uuid::new_v4()
+            ))
+            .bearer_auth(token)
+            .json(&json!({"messages": {sender_user: {device_id: {
+                "type": "m.room_key",
+                "content": {"ciphertext": ciphertext, "sender_key": sender_key},
+            }}}}))
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(())
+        }
     }
 
     fn session_updated(&self, session: &PersistedSession) {
@@ -1006,6 +1329,7 @@ impl NativeMessengerService {
                         s.homeserver.clone(),
                         s.access_token.clone(),
                         s.user_id.clone(),
+                        s.device_id.clone(),
                         // Older snapshots need full state to recover invites and encryption.
                         s.next_batch.clone().filter(|_| {
                             s.invite_state_synced
@@ -1017,11 +1341,26 @@ impl NativeMessengerService {
                 })
                 .collect()
         };
-        for (owner_id, generation, membership_revision, homeserver, access_token, user_id, since) in
-            snapshot
+        for (
+            owner_id,
+            generation,
+            membership_revision,
+            homeserver,
+            access_token,
+            user_id,
+            device_id,
+            since,
+        ) in snapshot
         {
+            let mut crypto = self.open_crypto_store(&owner_id, &device_id).ok();
             let update = self
-                .fetch_sync(&homeserver, &access_token, &user_id, since.as_deref())
+                .fetch_sync(
+                    &homeserver,
+                    &access_token,
+                    &user_id,
+                    crypto.as_mut(),
+                    since.as_deref(),
+                )
                 .await;
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let Some(session) = guard.get_mut(&owner_id).filter(|session| {
@@ -1272,6 +1611,7 @@ impl NativeMessengerService {
         homeserver: &str,
         access_token: &str,
         user_id: &str,
+        mut crypto: Option<&mut NativeMatrixCryptoStore>,
         since: Option<&str>,
     ) -> Result<SyncUpdate, String> {
         let mut url = format!("{homeserver}/_matrix/client/v3/sync?timeout=0");
@@ -1297,9 +1637,83 @@ impl NativeMessengerService {
             .get("next_batch")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        // Publish device and one-time keys once per pool refill so peers can
+        // claim a one-time key instead of falling back to our identity key.
+        // Upload failure never fails sync; the next sync retries.
+        if let Some(store) = crypto.as_deref_mut()
+            && store.one_time_keys_need_upload()
+            && let Ok(upload_body) = store.device_keys_upload_body(user_id)
+        {
+            let uploaded = self
+                .http
+                .post(format!("{homeserver}/_matrix/client/v3/keys/upload"))
+                .bearer_auth(access_token)
+                .json(&upload_body)
+                .send()
+                .await
+                .map(|response| response.status().is_success())
+                .unwrap_or(false);
+            if uploaded {
+                let _ = store.mark_one_time_keys_uploaded();
+            }
+        }
+        // Room keys shared by peers arrive as Olm-encrypted to-device events
+        // in the same sync; import them before decrypting the timeline so
+        // their events clear immediately. A bad message never fails sync.
+        let mut key_request_jobs: Vec<(String, Value)> = Vec::new();
+        if let Some(store) = crypto.as_deref_mut()
+            && let Some(events) = body.pointer("/to_device/events").and_then(Value::as_array)
+        {
+            for event in events {
+                match event["type"].as_str() {
+                    Some("m.room_key") => {
+                        let (Some(sender_key), Some(ciphertext)) = (
+                            event.pointer("/content/sender_key").and_then(Value::as_str),
+                            event.pointer("/content/ciphertext").and_then(Value::as_str),
+                        ) else {
+                            continue;
+                        };
+                        let _ = store.decrypt_room_key_to_device(sender_key, ciphertext);
+                    }
+                    Some("m.room_key_request") => {
+                        let (Some(sender_key), Some(ciphertext), Some(sender)) = (
+                            event.pointer("/content/sender_key").and_then(Value::as_str),
+                            event.pointer("/content/ciphertext").and_then(Value::as_str),
+                            event.get("sender").and_then(Value::as_str),
+                        ) else {
+                            continue;
+                        };
+                        if let Ok(content) = store.decrypt_to_device_content(sender_key, ciphertext)
+                        {
+                            // A request body claiming a different sender
+                            // than the authenticated Olm envelope sender is
+                            // ignored, matching the SDK crypto machine; the
+                            // answer is encrypted to the queried device key
+                            // for the envelope sender in any case.
+                            let claimed_matches = content
+                                .get("sender_key")
+                                .and_then(Value::as_str)
+                                .is_none_or(|claimed| claimed == sender_key);
+                            if claimed_matches {
+                                key_request_jobs.push((sender.to_owned(), content));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (sender_user, request) in &key_request_jobs {
+            if let Some(store) = crypto.as_deref_mut() {
+                let _ = self
+                    .answer_room_key_request(homeserver, access_token, sender_user, request, store)
+                    .await;
+            }
+        }
         let invites = body.pointer("/rooms/invite").and_then(Value::as_object);
         let departed = body.pointer("/rooms/leave").and_then(Value::as_object);
         let mut rooms = Vec::new();
+        let mut unknown_sessions: Vec<(String, String)> = Vec::new();
         let mut typing = HashMap::new();
         let mut teams_invites = TeamsInvites::default();
         for (joined, room_path, state_path) in [
@@ -1336,11 +1750,26 @@ impl NativeMessengerService {
                             .and_then(Value::as_array)
                     })
                     .flatten();
-                let (mut events, redacted_event_ids) = parse_timeline_events(
-                    joined_timeline.into_iter().flatten(),
-                    room_avatar.as_deref(),
+                let decrypted_timeline = decrypt_room_events(
+                    crypto.as_deref(),
+                    room_id,
+                    joined_timeline.into_iter().flatten().cloned(),
                 );
+                let (mut events, redacted_event_ids) =
+                    parse_timeline_events(decrypted_timeline.iter(), room_avatar.as_deref());
                 events.retain(|event| !redacted_event_ids.contains(&event.id));
+                if joined {
+                    for event in &events {
+                        if let Some(session_id) = event
+                            .pending_encrypted
+                            .as_ref()
+                            .and_then(|raw| raw.pointer("/content/session_id"))
+                            .and_then(Value::as_str)
+                        {
+                            unknown_sessions.push((room_id.clone(), session_id.to_owned()));
+                        }
+                    }
+                }
                 if events.len() > MAX_TIMELINE_EVENTS {
                     events.drain(..events.len() - MAX_TIMELINE_EVENTS);
                 }
@@ -1393,6 +1822,97 @@ impl NativeMessengerService {
             .into_iter()
             .flat_map(|rooms| rooms.keys().cloned())
             .collect();
+        // Ask room members for keys of sessions we still cannot decrypt,
+        // once per session. Best effort: failures leave the events pending
+        // for a later retry (history restore or a future share).
+        let mut missing_by_room: HashMap<String, Vec<String>> = HashMap::new();
+        for (room_id, session_id) in unknown_sessions {
+            let sessions = missing_by_room.entry(room_id).or_default();
+            if !sessions.contains(&session_id) {
+                sessions.push(session_id);
+            }
+        }
+        for (room_id, session_ids) in &missing_by_room {
+            let Some(store) = crypto.as_deref_mut() else {
+                break;
+            };
+            let pending = store.pending_key_requests(room_id, session_ids);
+            if pending.is_empty() {
+                continue;
+            }
+            let Some(own_device) = store.device_id() else {
+                continue;
+            };
+            let Ok(devices) = self
+                .room_member_devices(homeserver, access_token, room_id, user_id, &own_device)
+                .await
+            else {
+                continue;
+            };
+            if devices.is_empty() {
+                continue;
+            }
+            let Ok(sender_key) = store.device_curve25519_key() else {
+                continue;
+            };
+            for session_id in &pending {
+                let request = json!({
+                    "action": "request",
+                    "requesting_device_id": own_device,
+                    "requested_algorithm": "m.megolm.v1.aes-sha2",
+                    "room_id": room_id,
+                    "session_id": session_id,
+                });
+                let plaintext = serde_json::to_string(&request).unwrap_or_default();
+                let mut messages = serde_json::Map::new();
+                let mut build_failed = false;
+                for RoomMemberDevice {
+                    user_id: device_user,
+                    device_id: device,
+                    curve_key,
+                    ..
+                } in &devices
+                {
+                    match store.encrypt_olm_for_device(curve_key, &plaintext) {
+                        Ok(ciphertext) => {
+                            if !messages.contains_key(device_user) {
+                                messages.insert(device_user.clone(), json!({}));
+                            }
+                            if let Some(object) =
+                                messages.get_mut(device_user).and_then(Value::as_object_mut)
+                            {
+                                object.insert(
+                                    device.clone(),
+                                    json!({
+                                        "type": "m.room_key_request",
+                                        "content": {"ciphertext": ciphertext, "sender_key": sender_key},
+                                    }),
+                                );
+                            }
+                        }
+                        Err(_) => build_failed = true,
+                    }
+                }
+                if build_failed || messages.is_empty() {
+                    continue;
+                }
+                let sent = self
+                    .http
+                    .put(format!(
+                        "{homeserver}/_matrix/client/v3/sendToDevice/m.room_key_request/{}",
+                        uuid::Uuid::new_v4()
+                    ))
+                    .bearer_auth(access_token)
+                    .json(&json!({"messages": messages}))
+                    .send()
+                    .await
+                    .map(|response| response.status().is_success())
+                    .unwrap_or(false);
+                if sent {
+                    let _ = store.mark_key_requested(room_id, session_id);
+                }
+            }
+        }
         Ok(SyncUpdate {
             next_batch,
             rooms,
@@ -1598,24 +2118,44 @@ impl NativeMessengerService {
             .unwrap_or(filename);
         let size = bytes.len();
         let (generation, _command) = self.lock_command(owner).await?;
-        let (homeserver, token) = {
+        let (homeserver, token, session_owner, device_id, own_user_id, encrypted) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = sessions.get(owner).ok_or(())?;
-            plaintext_room(session, generation, room_id).ok_or(())?;
-            (session.homeserver.clone(), session.access_token.clone())
+            let (_, encrypted) = writable_room(session, generation, room_id).ok_or(())?;
+            (
+                session.homeserver.clone(),
+                session.access_token.clone(),
+                session.owner_id.clone(),
+                session.device_id.clone(),
+                session.user_id.clone(),
+                encrypted,
+            )
+        };
+        let (upload_bytes, encrypted_file) = if encrypted {
+            let media = encrypt_media(&bytes).map_err(|_| ())?;
+            (media.ciphertext, Some(media.file))
+        } else {
+            (bytes, None)
+        };
+        let upload_mime = if encrypted {
+            "application/octet-stream"
+        } else {
+            mime
         };
         let mut upload_url =
             url::Url::parse(&format!("{homeserver}/_matrix/media/v3/upload")).map_err(|_| ())?;
-        upload_url
-            .query_pairs_mut()
-            .append_pair("filename", filename);
+        if !encrypted {
+            upload_url
+                .query_pairs_mut()
+                .append_pair("filename", filename);
+        }
         let response = self
             .http
             .post(upload_url)
-            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_TYPE, upload_mime)
             .bearer_auth(&token)
             .timeout(Duration::from_secs(60))
-            .body(bytes)
+            .body(upload_bytes)
             .send()
             .await
             .map_err(|_| ())?;
@@ -1629,7 +2169,12 @@ impl NativeMessengerService {
             .ok_or(())?;
         {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            plaintext_room(sessions.get(owner).ok_or(())?, generation, room_id).ok_or(())?;
+            let (_, current_encryption) =
+                writable_room(sessions.get(owner).ok_or(())?, generation, room_id).ok_or(())?;
+            // The uploaded bytes and room event must use the same encryption state.
+            if current_encryption != encrypted {
+                return Err(());
+            }
         }
         let msgtype = if matrix_image_mime(mime) {
             "m.image"
@@ -1640,18 +2185,46 @@ impl NativeMessengerService {
             "msgtype": msgtype, "body": caption, "filename": filename, "url": media,
             "info": {"mimetype": mime, "size": size},
         });
+        if let Some(mut file) = encrypted_file {
+            file["url"] = json!(media);
+            content["file"] = file;
+            if let Some(object) = content.as_object_mut() {
+                object.remove("url");
+            }
+        }
         if input["viewOnce"] == true {
             content["com.beeper.view_once"] = json!(true);
         }
+        if encrypted {
+            self.share_room_key_with_members(
+                &homeserver,
+                &token,
+                room_id,
+                &session_owner,
+                &device_id,
+                &own_user_id,
+            )
+            .await?;
+        }
+        let (send_type, send_content) = if encrypted {
+            let mut store = self
+                .open_crypto_store(&session_owner, &device_id)
+                .map_err(|_| ())?;
+            encrypt_room_send(&mut store, room_id, "m.room.message", &content, &device_id)
+                .map_err(|_| ())?
+        } else {
+            ("m.room.message".to_string(), content.clone())
+        };
         let response = self
             .http
             .put(format!(
-                "{homeserver}/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+                "{homeserver}/_matrix/client/v3/rooms/{}/send/{}/{}",
                 encode_uri_component(room_id),
+                encode_uri_component(&send_type),
                 uuid::Uuid::new_v4()
             ))
             .bearer_auth(&token)
-            .json(&content)
+            .json(&send_content)
             .send()
             .await
             .map_err(|_| ())?;
@@ -1665,15 +2238,18 @@ impl NativeMessengerService {
             .ok_or(())?;
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let session = sessions.get_mut(owner).ok_or(())?;
-        let index = plaintext_room(session, generation, room_id).ok_or(())?;
+        let index = writable_room(session, generation, room_id).ok_or(())?.0;
         let room = &mut session.rooms[index];
         if !room.redacted_event_ids.contains(event_id)
             && !room.events.iter().any(|event| event.id == event_id)
         {
-            let event = json!({
+            let mut event = json!({
                 "type": "m.room.message", "event_id": event_id, "sender": session.user_id,
                 "origin_server_ts": chrono::Utc::now().timestamp_millis(), "content": content,
             });
+            if encrypted {
+                event["unsigned"] = json!({"jaitEncrypted": true});
+            }
             room.events
                 .extend(parse_timeline_events([&event], room.avatar_mxc.as_deref()).0);
             self.session_updated(session);
@@ -1850,7 +2426,7 @@ impl NativeMessengerService {
         room_id: &str,
         authorized: impl Fn(&PersistedSession) -> bool,
     ) -> Result<(), ()> {
-        let (generation, membership_revision, endpoint, access_token, count) = {
+        let (generation, membership_revision, endpoint, access_token, count, device_id) = {
             let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let session = guard
                 .get(owner)
@@ -1873,8 +2449,10 @@ impl NativeMessengerService {
                 ),
                 session.access_token.clone(),
                 room.timeline_message_count(),
+                session.device_id.clone(),
             )
         };
+        let crypto = self.open_crypto_store(owner, &device_id).ok();
         let mut expected_cursor: Option<String> = None;
         for _ in 0..5 {
             let (cursor, limit) = {
@@ -1954,10 +2532,13 @@ impl NativeMessengerService {
             if limit == 0 {
                 return Ok(());
             }
-            let (mut older, redactions) = parse_timeline_events(
-                chunk[..limit.min(chunk.len())].iter().rev(),
-                room.avatar_mxc.as_deref(),
+            let decrypted = decrypt_room_events(
+                crypto.as_ref(),
+                room_id,
+                chunk[..limit.min(chunk.len())].iter().rev().cloned(),
             );
+            let (mut older, redactions) =
+                parse_timeline_events(decrypted.iter(), room.avatar_mxc.as_deref());
             room.redacted_event_ids.extend(redactions);
             room.events
                 .retain(|event| !room.redacted_event_ids.contains(&event.id));
@@ -2374,6 +2955,7 @@ fn parse_timeline_events<'a>(
             avatar_mxc,
             notification_image,
             attachment: message_attachment(ev),
+            pending_encrypted: (ev["type"] == "m.room.encrypted").then(|| ev.clone()),
         });
     }
     (events, redacted_event_ids)
@@ -2483,6 +3065,10 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
                         current.encrypted_relation = ev.encrypted_relation;
                         changed = true;
                     }
+                    if current.pending_encrypted != ev.pending_encrypted {
+                        current.pending_encrypted = ev.pending_encrypted;
+                        changed = true;
+                    }
                     if current.hidden_relation != ev.hidden_relation {
                         current.hidden_relation = ev.hidden_relation;
                         changed = true;
@@ -2534,6 +3120,455 @@ fn merge_rooms(existing: &mut Vec<LoadedRoom>, incoming: Vec<LoadedRoom>, baseli
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_decrypts_room_key_to_device_and_timeline_event() {
+        let sender_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut sender = NativeMatrixCryptoStore::open(&sender_dir, Some("SENDERDEV")).unwrap();
+        let encrypted = sender
+            .encrypt_room_event(
+                "!room:local",
+                "m.room.message",
+                &json!({"msgtype": "m.text", "body": "secret hello"}),
+                "SENDERDEV",
+            )
+            .unwrap();
+        let session_key = sender.outbound_session_key("!room:local").unwrap();
+        let sender_pub = sender.device_curve25519_key().unwrap();
+
+        let state_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let service = NativeMessengerService::new(state_dir.clone(), Weak::new());
+        let mut recipient = service.open_crypto_store("owner", "TEST").unwrap();
+        let recipient_pub = recipient.device_curve25519_key().unwrap();
+        let room_key_content = json!({
+            "room_id": "!room:local",
+            "session_id": encrypted["session_id"].clone(),
+            "session_key": session_key,
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "sender_key": sender_pub,
+            "sender_claimed_keys": {},
+            "forwarding_curve25519_key_chain": [],
+        });
+        let ciphertext = sender
+            .encrypt_olm_for_device(&recipient_pub, &room_key_content.to_string())
+            .unwrap();
+        let sync_body = json!({
+            "next_batch": "t1",
+            "to_device": {"events": [{
+                "type": "m.room_key",
+                "sender": "@bob:example.org",
+                "content": {"ciphertext": ciphertext, "sender_key": sender_pub},
+            }]},
+            "rooms": {"join": {"!room:local": {
+                "timeline": {
+                    "events": [{
+                        "type": "m.room.encrypted",
+                        "event_id": "$secret",
+                        "sender": "@bob:example.org",
+                        "origin_server_ts": 7,
+                        "content": encrypted,
+                    }],
+                    "prev_batch": "b1",
+                },
+                "state": {"events": []},
+            }}},
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let update = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let router = axum::Router::new().route(
+                "/_matrix/client/v3/sync",
+                axum::routing::get(move || {
+                    let body = sync_body.clone();
+                    async move { axum::Json(body) }
+                }),
+            );
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let update = service
+                .fetch_sync(
+                    &homeserver,
+                    "fixture",
+                    "@me:local",
+                    Some(&mut recipient),
+                    None,
+                )
+                .await;
+            server.abort();
+            update
+        });
+        std::fs::remove_dir_all(&sender_dir).unwrap();
+        std::fs::remove_dir_all(&state_dir).unwrap();
+
+        let update = update.unwrap();
+        assert_eq!(update.rooms.len(), 1);
+        assert_eq!(update.rooms[0].events.len(), 1);
+        assert_eq!(update.rooms[0].events[0].body, "secret hello");
+    }
+
+    #[test]
+    fn sync_uploads_signed_one_time_keys_once() {
+        let uploads = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let upload_slot = uploads.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (state_dir, bodies) = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let router = axum::Router::new()
+                .route(
+                    "/_matrix/client/v3/sync",
+                    axum::routing::get(|| async {
+                        axum::Json(json!({"next_batch": "t", "rooms": {"join": {}}}))
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/keys/upload",
+                    axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                        let slot = upload_slot.clone();
+                        async move {
+                            slot.lock().unwrap().push(body);
+                            axum::Json(json!({"one_time_key_counts": {"curve25519": 50}}))
+                        }
+                    }),
+                );
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let state_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let service = NativeMessengerService::new(state_dir.clone(), Weak::new());
+            let mut store = service.open_crypto_store("owner", "TEST").unwrap();
+            for _ in 0..2 {
+                service
+                    .fetch_sync(&homeserver, "fixture", "@me:local", Some(&mut store), None)
+                    .await
+                    .unwrap();
+            }
+            server.abort();
+            (state_dir, uploads.lock().unwrap().clone())
+        });
+        std::fs::remove_dir_all(&state_dir).unwrap();
+
+        assert_eq!(bodies.len(), 1);
+        let body = &bodies[0];
+        assert_eq!(body["device_keys"]["user_id"], "@me:local");
+        assert_eq!(body["device_keys"]["device_id"], "TEST");
+        assert!(body["device_keys"]["signatures"]["@me:local"]["ed25519:TEST"].is_string());
+        let one_time_keys = body["one_time_keys"].as_object().unwrap();
+        assert_eq!(one_time_keys.len(), 50);
+        let first = one_time_keys.values().next().unwrap();
+        assert!(first["key"].as_str().is_some_and(|k| !k.is_empty()));
+        assert!(first["signatures"]["@me:local"]["ed25519:TEST"].is_string());
+    }
+
+    #[test]
+    fn sync_requests_missing_room_key_once() {
+        use aws_lc_rs::agreement;
+        fn x25519_pub(seed: &[u8; 32]) -> String {
+            let private =
+                agreement::PrivateKey::from_private_key(&agreement::X25519, seed).unwrap();
+            base64::engine::general_purpose::STANDARD_NO_PAD
+                .encode(private.compute_public_key().unwrap().as_ref())
+        }
+        let bob_seed = [5u8; 32];
+        let bob_pub = x25519_pub(&bob_seed);
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let request_slot = requests.clone();
+        let bob_pub_for_query = bob_pub.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (state_dir, captured) = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let router = axum::Router::new()
+                .route(
+                    "/_matrix/client/v3/sync",
+                    axum::routing::get(|| async {
+                        axum::Json(json!({
+                            "next_batch": "t",
+                            "rooms": {"join": {"!room:local": {
+                                "timeline": {"events": [{
+                                    "type": "m.room.encrypted",
+                                    "event_id": "$unknown",
+                                    "sender": "@bob:example.org",
+                                    "origin_server_ts": 7,
+                                    "content": {
+                                        "algorithm": "m.megolm.v1.aes-sha2",
+                                        "ciphertext": "AAAA",
+                                        "session_id": "unknown-session",
+                                        "sender_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                                    },
+                                }], "prev_batch": "b1"},
+                                "state": {"events": []},
+                            }}},
+                        }))
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/keys/upload",
+                    axum::routing::post(|| async { axum::Json(json!({})) }),
+                )
+                .route(
+                    "/_matrix/client/v3/rooms/{room}/joined_members",
+                    axum::routing::get(|| async {
+                        axum::Json(json!({"joined": {"@me:local": {}, "@bob:example.org": {}}}))
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/keys/query",
+                    axum::routing::post(move || {
+                        let bob_curve = bob_pub_for_query.clone();
+                        async move {
+                            axum::Json(json!({
+                                "device_keys": {
+                                    "@me:local": {"TEST": {"keys": {
+                                        "curve25519:TEST": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                                    }}},
+                                    "@bob:example.org": {"BOBDEV": {"keys": {
+                                        "curve25519:BOBDEV": bob_curve,
+                                        "ed25519:BOBDEV": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                                    }}}
+                                },
+                                "failures": {}
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/sendToDevice/m.room_key_request/{txn}",
+                    axum::routing::put(move |axum::Json(body): axum::Json<Value>| {
+                        let slot = request_slot.clone();
+                        async move {
+                            slot.lock().unwrap().push(body);
+                            axum::Json(json!({}))
+                        }
+                    }),
+                );
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let state_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let service = NativeMessengerService::new(state_dir.clone(), Weak::new());
+            let mut store = service.open_crypto_store("owner", "TEST").unwrap();
+            for _ in 0..2 {
+                service
+                    .fetch_sync(&homeserver, "fixture", "@me:local", Some(&mut store), None)
+                    .await
+                    .unwrap();
+            }
+            server.abort();
+            (state_dir, requests.lock().unwrap().clone())
+        });
+        std::fs::remove_dir_all(&state_dir).unwrap();
+
+        assert_eq!(captured.len(), 1);
+        let message = &captured[0]["messages"]["@bob:example.org"]["BOBDEV"];
+        assert_eq!(message["type"], "m.room_key_request");
+        let content = &message["content"];
+        let plaintext = crate::services::messenger_matrix_runtime::olm_decrypt_message(
+            &bob_seed,
+            &bob_seed,
+            content["sender_key"].as_str().unwrap(),
+            content["ciphertext"].as_str().unwrap(),
+        )
+        .unwrap();
+        let request: Value = serde_json::from_slice(&plaintext).unwrap();
+        assert_eq!(request["action"], "request");
+        assert_eq!(request["requesting_device_id"], "TEST");
+        assert_eq!(request["requested_algorithm"], "m.megolm.v1.aes-sha2");
+        assert_eq!(request["room_id"], "!room:local");
+        assert_eq!(request["session_id"], "unknown-session");
+    }
+
+    #[test]
+    fn sync_answers_room_key_request_with_known_session() {
+        // Bob (sender store) prompts: recipient already holds Bob's session
+        // via history import, so sync must answer the request with that key.
+        let sender_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut sender = NativeMatrixCryptoStore::open(&sender_dir, Some("BOBDEV")).unwrap();
+        let encrypted = sender
+            .encrypt_room_event(
+                "!room:local",
+                "m.room.message",
+                &json!({"msgtype": "m.text", "body": "hi"}),
+                "BOBDEV",
+            )
+            .unwrap();
+        let session_key = sender.outbound_session_key("!room:local").unwrap();
+        let session_id = encrypted["session_id"].as_str().unwrap().to_owned();
+        let sender_pub = sender.device_curve25519_key().unwrap();
+        // Recover Bob's identity seed indirectly: encrypt_olm_for_device on
+        // the sender store uses it, and the test decrypts with the peer
+        // (recipient) seeds instead. Bob's curve pub is all the mock needs.
+        let state_dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let service = NativeMessengerService::new(state_dir.clone(), Weak::new());
+        let mut recipient = service.open_crypto_store("owner", "TEST").unwrap();
+        recipient
+            .import_inbound_session("!room:local", &session_key)
+            .unwrap();
+        let recipient_pub = recipient.device_curve25519_key().unwrap();
+        let request_content = json!({
+            "action": "request",
+            "requesting_device_id": "BOBDEV",
+            "requested_algorithm": "m.megolm.v1.aes-sha2",
+            "room_id": "!room:local",
+            "session_id": session_id,
+        });
+        let request_ciphertext = sender
+            .encrypt_olm_for_device(&recipient_pub, &request_content.to_string())
+            .unwrap();
+        // A second request whose body claims a different sender than the
+        // authenticated Olm envelope must be ignored (no answer sent).
+        let forged_request = json!({
+            "action": "request",
+            "requesting_device_id": "BOBDEV",
+            "requested_algorithm": "m.megolm.v1.aes-sha2",
+            "room_id": "!room:local",
+            "session_id": session_id,
+            "sender_key": recipient_pub,
+        });
+        let forged_ciphertext = sender
+            .encrypt_olm_for_device(&recipient_pub, &forged_request.to_string())
+            .unwrap();
+        let sender_pub_for_query = sender_pub.clone();
+        let answers = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let answer_slot = answers.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let captured = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let homeserver = format!("http://{}", listener.local_addr().unwrap());
+            let router = axum::Router::new()
+                .route(
+                    "/_matrix/client/v3/sync",
+                    axum::routing::get(move || {
+                        let ciphertext = request_ciphertext.clone();
+                        let forged = forged_ciphertext.clone();
+                        let sender_key = sender_pub.clone();
+                        async move {
+                            axum::Json(json!({
+                                "next_batch": "t",
+                                "to_device": {"events": [
+                                {
+                                    "type": "m.room_key_request",
+                                    "sender": "@bob:example.org",
+                                    "content": {"ciphertext": ciphertext, "sender_key": sender_key.clone()},
+                                },
+                                {
+                                    "type": "m.room_key_request",
+                                    "sender": "@bob:example.org",
+                                    "content": {"ciphertext": forged, "sender_key": sender_key},
+                                }]},
+                                "rooms": {"join": {}},
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/keys/upload",
+                    axum::routing::post(|| async { axum::Json(json!({})) }),
+                )
+                .route(
+                    "/_matrix/client/v3/keys/query",
+                    axum::routing::post(move || {
+                        let bob_curve = sender_pub_for_query.clone();
+                        async move {
+                            axum::Json(json!({
+                                "device_keys": {"@bob:example.org": {"BOBDEV": {"keys": {
+                                    "curve25519:BOBDEV": bob_curve,
+                                    "ed25519:BOBDEV": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                                }}}},
+                                "failures": {}
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/_matrix/client/v3/sendToDevice/m.room_key/{txn}",
+                    axum::routing::put(move |axum::Json(body): axum::Json<Value>| {
+                        let slot = answer_slot.clone();
+                        async move {
+                            slot.lock().unwrap().push(body);
+                            axum::Json(json!({}))
+                        }
+                    }),
+                );
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let update = service
+                .fetch_sync(&homeserver, "fixture", "@me:local", Some(&mut recipient), None)
+                .await;
+            server.abort();
+            update.unwrap();
+            answers.lock().unwrap().clone()
+        });
+        std::fs::remove_dir_all(&sender_dir).unwrap();
+        std::fs::remove_dir_all(&state_dir).unwrap();
+
+        // Exactly one answer: the forged-sender request was ignored.
+        assert_eq!(captured.len(), 1);
+        let message = &captured[0]["messages"]["@bob:example.org"]["BOBDEV"];
+        assert_eq!(message["type"], "m.room_key");
+        let content = &message["content"];
+        let plaintext = sender
+            .decrypt_to_device_content(
+                content["sender_key"].as_str().unwrap(),
+                content["ciphertext"].as_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(plaintext["room_id"], "!room:local");
+        assert_eq!(plaintext["session_id"], session_id);
+        assert_eq!(plaintext["session_key"], session_key);
+    }
+
+    #[test]
+    fn pending_encrypted_events_retry_after_restore() {
+        let encrypted = json!({
+            "type": "m.room.encrypted",
+            "event_id": "$pending",
+            "sender": "@peer:localhost",
+            "origin_server_ts": 42,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "ciphertext",
+                "session_id": "session",
+                "sender_key": "sender-key",
+            },
+        });
+        let (mut events, _) = parse_timeline_events([&encrypted], None);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type.as_deref(), Some("m.room.encrypted"));
+        assert!(events[0].pending_encrypted.is_some());
+
+        let failing = |_: &str, _: &Value| None;
+        assert!(!retry_pending_decrypts(
+            "!room:localhost",
+            &mut events,
+            &failing
+        ));
+        assert!(events[0].pending_encrypted.is_some());
+
+        let clear = json!({
+            "type": "m.room.message",
+            "event_id": "$pending",
+            "sender": "@peer:localhost",
+            "origin_server_ts": 42,
+            "content": {"msgtype": "m.text", "body": "restored hello"},
+        });
+        let decrypt = |_: &str, _: &Value| Some(clear.clone());
+        assert!(retry_pending_decrypts(
+            "!room:localhost",
+            &mut events,
+            &decrypt
+        ));
+        assert_eq!(events[0].event_type.as_deref(), Some("m.room.message"));
+        assert_eq!(events[0].body, "restored hello");
+        assert!(events[0].pending_encrypted.is_none());
+    }
 
     #[tokio::test]
     async fn history_discards_an_in_flight_page_after_membership_changes() {
@@ -2916,9 +3951,10 @@ async fn connect(State(state): State<MessengerRoutes>, headers: HeaderMap, body:
         (tok, uid, did)
     };
 
+    let mut crypto = state.service.open_crypto_store(&user.id, &device_id).ok();
     let update = state
         .service
-        .fetch_sync(&homeserver, &token, &matrix_user_id, None)
+        .fetch_sync(&homeserver, &token, &matrix_user_id, crypto.as_mut(), None)
         .await;
     let sync_ticks = u64::from(update.is_ok());
     let mut update = update.unwrap_or_default();
@@ -3513,30 +4549,56 @@ async fn restore_keys(
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        guard
-            .get(&user.id)
-            .map(|s| (s.generation, s.homeserver.clone(), s.access_token.clone()))
+        guard.get(&user.id).map(|s| {
+            (
+                s.generation,
+                s.homeserver.clone(),
+                s.access_token.clone(),
+                s.device_id.clone(),
+            )
+        })
     };
-    let Some((generation, homeserver, access_token)) = target else {
+    let Some((generation, homeserver, access_token, device_id)) = target else {
         return no_store_json(
             400,
             json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
         );
     };
-    let url = format!("{homeserver}/_matrix/client/v3/room_keys/version");
-    let ok = state
-        .service
-        .http
-        .get(&url)
-        .bearer_auth(&access_token)
-        .send()
+    let failure = || {
+        no_store_json(
+            400,
+            json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
+        )
+    };
+    let Ok(client) = MatrixBackupHttpClient::new(
+        &homeserver,
+        &access_token,
+        5 * 1024 * 1024,
+        std::time::Duration::from_secs(10),
+    ) else {
+        return failure();
+    };
+    let Ok(store) = state.service.open_crypto_store(&user.id, &device_id) else {
+        return failure();
+    };
+    let machines = NativeHistoryMachines::new(store);
+    let Ok(mut history) = MessengerHistory::create(&machines, &user.id, &device_id, None).await
+    else {
+        return failure();
+    };
+    let Ok(exported) = history
+        .restore(
+            &client,
+            &NativeBackupCrypto,
+            obj["recoveryKey"].as_str().unwrap_or_default(),
+            &NoCancellation,
+        )
         .await
-        .is_ok_and(|r| r.status().is_success());
-    if !ok {
-        return no_store_json(
-            400,
-            json!({"error": "Could not restore encrypted history. Check the recovery key and server backup."}),
-        );
+    else {
+        return failure();
+    };
+    if machines.import_from_json(&exported).is_err() {
+        return failure();
     }
     {
         let mut guard = state
@@ -3548,6 +4610,10 @@ async fn restore_keys(
             .get_mut(&user.id)
             .filter(|s| s.generation == generation)
         {
+            let decrypt = |room_id: &str, raw: &Value| machines.decrypt_event(room_id, raw).ok();
+            for room in &mut session.rooms {
+                retry_pending_decrypts(&room.id, &mut room.events, &decrypt);
+            }
             session.keys_restored = true;
             state.service.session_updated(session);
         }
@@ -3576,18 +4642,73 @@ fn redaction_target(event: &Value) -> Option<&str> {
     event.get("event_id")?.as_str()
 }
 
-fn plaintext_room(
+/// Joined rooms that can accept an outbound event, together with whether the
+/// room is end-to-end encrypted.
+fn writable_room(
     session: &PersistedSession,
     generation: uuid::Uuid,
     room_id: &str,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     if session.generation != generation {
         return None;
     }
     session
         .rooms
         .iter()
-        .position(|room| room.id == room_id && room.joined && room.encrypted == Some(false))
+        .position(|room| room.id == room_id && room.joined && room.encrypted.is_some())
+        .map(|index| (index, session.rooms[index].encrypted == Some(true)))
+}
+
+fn encrypt_room_send(
+    store: &mut NativeMatrixCryptoStore,
+    room_id: &str,
+    event_type: &str,
+    content: &Value,
+    device_id: &str,
+) -> Result<(String, Value), String> {
+    store
+        .encrypt_room_event(room_id, event_type, content, device_id)
+        .map(|encrypted| ("m.room.encrypted".to_string(), encrypted))
+}
+
+/// Retries events that stayed encrypted when first loaded. TypeScript keeps
+/// the raw encrypted event and re-decrypts it after a history restore; the
+/// retained `pending_encrypted` payload plays that role here.
+fn retry_pending_decrypts(
+    room_id: &str,
+    events: &mut [LoadedEvent],
+    decrypt: &dyn Fn(&str, &Value) -> Option<Value>,
+) -> bool {
+    let mut changed = false;
+    for event in events.iter_mut() {
+        let Some(raw) = event.pending_encrypted.clone() else {
+            continue;
+        };
+        let Some(clear) = decrypt(room_id, &raw) else {
+            continue;
+        };
+        if clear["type"] == "m.room.encrypted" {
+            continue;
+        }
+        let (mut parsed, _) = parse_timeline_events(std::slice::from_ref(&clear), None);
+        if let Some(parsed) = parsed.pop() {
+            *event = parsed;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn decrypt_room_events(
+    backend: Option<&NativeMatrixCryptoStore>,
+    room_id: &str,
+    events: impl IntoIterator<Item = Value>,
+) -> Vec<Value> {
+    let backend = backend.map(|store| store as &dyn CryptoBackend);
+    events
+        .into_iter()
+        .map(|event| decrypt_messenger_event(backend, None, room_id, event))
+        .collect()
 }
 
 fn mxc_location(url: &str) -> Option<(&str, &str)> {
@@ -4120,9 +5241,8 @@ async fn run_command(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 guard.get(&user.id).and_then(|session| {
-                    // This sender supports plaintext only. Require joined, unencrypted state.
                     let room = session.rooms.iter().find(|room| {
-                        room.id == room_id && room.joined && room.encrypted == Some(false)
+                        room.id == room_id && room.joined && room.encrypted.is_some()
                     })?;
                     let message_type = if let Some(original_id) = replaces {
                         let original = room.events.iter().find(|event| {
@@ -4144,10 +5264,22 @@ async fn run_command(
                         session.access_token.clone(),
                         session.user_id.clone(),
                         message_type.to_owned(),
+                        room.encrypted == Some(true),
+                        session.owner_id.clone(),
+                        session.device_id.clone(),
                     ))
                 })
             };
-            let Some((generation, homeserver, access_token, matrix_user, message_type)) = target
+            let Some((
+                generation,
+                homeserver,
+                access_token,
+                matrix_user,
+                message_type,
+                encrypted,
+                session_owner,
+                device_id,
+            )) = target
             else {
                 return no_store_json(
                     400,
@@ -4155,11 +5287,6 @@ async fn run_command(
                 );
             };
             let txn = uuid::Uuid::new_v4().to_string();
-            let url = format!(
-                "{homeserver}/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
-                encode_uri_component(room_id),
-                encode_uri_component(&txn)
-            );
             let content = if let Some(original_id) = replaces {
                 json!({
                     "msgtype": message_type,
@@ -4170,12 +5297,56 @@ async fn run_command(
             } else {
                 json!({"msgtype": message_type, "body": text})
             };
+            let (send_type, send_content) = if encrypted {
+                if state
+                    .service
+                    .share_room_key_with_members(
+                        &homeserver,
+                        &access_token,
+                        room_id,
+                        &session_owner,
+                        &device_id,
+                        &matrix_user,
+                    )
+                    .await
+                    .is_err()
+                {
+                    return no_store_json(
+                        400,
+                        json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                    );
+                }
+                let Ok(mut store) = state.service.open_crypto_store(&session_owner, &device_id)
+                else {
+                    return no_store_json(
+                        400,
+                        json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                    );
+                };
+                let Ok(sent) =
+                    encrypt_room_send(&mut store, room_id, "m.room.message", &content, &device_id)
+                else {
+                    return no_store_json(
+                        400,
+                        json!({"error": "Matrix request failed. Check the connection and conversation before retrying."}),
+                    );
+                };
+                sent
+            } else {
+                ("m.room.message".to_string(), content.clone())
+            };
+            let url = format!(
+                "{homeserver}/_matrix/client/v3/rooms/{}/send/{}/{}",
+                encode_uri_component(room_id),
+                encode_uri_component(&send_type),
+                encode_uri_component(&txn)
+            );
             let resp = state
                 .service
                 .http
                 .put(&url)
                 .bearer_auth(&access_token)
-                .json(&content)
+                .json(&send_content)
                 .send()
                 .await;
             let Ok(res) = resp else {
@@ -4229,6 +5400,7 @@ async fn run_command(
                             avatar_mxc: room.avatar_mxc.clone(),
                             notification_image: None,
                             attachment: None,
+                            pending_encrypted: None,
                         });
                     }
                     state.service.session_updated(session);

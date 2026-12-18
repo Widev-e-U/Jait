@@ -220,7 +220,6 @@ static TOOLS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             json!({"ruleId":id}),
             &["ruleId"],
         ),
-        #[cfg(target_os = "linux")]
         spec(
             "email_attachment_save",
             "Save an Outlook attachment up to 25 MiB to a new file under the local project. Use a relative path.",
@@ -229,7 +228,6 @@ static TOOLS: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             json!({"id":id,"attachmentId":id,"path":id}),
             &["id", "attachmentId", "path"],
         ),
-        #[cfg(target_os = "linux")]
         spec(
             "email_draft_attachment_add",
             "Upload a local project file up to 25 MiB to an unsent Outlook draft.",

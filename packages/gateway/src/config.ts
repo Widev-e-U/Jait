@@ -33,7 +33,15 @@ export interface AppConfig {
   nodeEnv: string;
   jwtSecret: string;
   authOrigin?: string;
-  authOidc?: { issuer: string; clientId: string; clientSecret: string; label?: string; endpointHosts: string[] };
+  authOidc?: {
+    issuer: string;
+    clientId: string;
+    clientSecret: string;
+    label?: string;
+    endpointHosts: string[];
+    allowedGroup?: string;
+    autoProvision?: boolean;
+  };
   // LLM provider selection
   llmProvider: LlmProvider;
   // Ollama
@@ -187,8 +195,12 @@ export function loadConfig(): AppConfig {
   const issuer = process.env["JAIT_OIDC_ISSUER"]?.trim();
   const clientId = process.env["JAIT_OIDC_CLIENT_ID"]?.trim();
   const clientSecret = process.env["JAIT_OIDC_CLIENT_SECRET"]?.trim();
+  const allowedGroup = process.env["JAIT_OIDC_ALLOWED_GROUP"]?.trim() || undefined;
+  const autoProvision = process.env["JAIT_OIDC_AUTO_PROVISION"]?.trim() === "true";
+  const oidcConfigured = Boolean(issuer && clientId && clientSecret && process.env["JAIT_AUTH_ORIGIN"]?.trim());
+  if (autoProvision && oidcConfigured && !allowedGroup) throw new Error("JAIT_OIDC_AUTO_PROVISION requires JAIT_OIDC_ALLOWED_GROUP");
   const authOidc = issuer && clientId && clientSecret ? {
-    issuer, clientId, clientSecret,
+    issuer, clientId, clientSecret, allowedGroup, autoProvision,
     label: process.env["JAIT_OIDC_LABEL"]?.trim() || undefined,
     endpointHosts: (process.env["JAIT_OIDC_ENDPOINT_HOSTS"] ?? "").split(",").map(host => host.trim()).filter(Boolean),
   } : undefined;

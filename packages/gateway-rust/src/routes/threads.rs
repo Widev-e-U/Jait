@@ -53,7 +53,7 @@ const THREAD_COLUMNS: &str = "id, user_id, session_id, persona_agent_id, title, 
 reasoning_effort, kind, skill_ids, working_directory, branch, status, \
 provider_session_id, error, pr_url, pr_number, pr_title, pr_base_branch, pr_state, \
 execution_node_id, execution_node_name, routing_plan, change_files, change_insertions, \
-change_deletions, created_at, updated_at, completed_at";
+change_deletions, created_at, updated_at, completed_at, runtime_mode";
 
 const ACTIVITY_COLUMNS: &str = "id, thread_id, kind, summary, payload, created_at";
 const TRANSCRIPT_PAGE_SIZE: usize = 60;
@@ -415,16 +415,8 @@ fn string_list(value: &Value) -> Option<SqlValue> {
 fn normalize_reasoning_effort(value: &Value) -> Option<SqlValue> {
     match value {
         Value::Null => Some(SqlValue::Null),
-        Value::String(raw) => {
-            let normalized = raw.trim().to_ascii_lowercase();
-            const ALLOWED: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
-            if ALLOWED.contains(&normalized.as_str()) {
-                Some(SqlValue::Text(normalized))
-            } else {
-                None
-            }
-        }
-        _ => None,
+        _ => crate::services::thread_defaults::normalize_reasoning_effort(value)
+            .map(SqlValue::Text),
     }
 }
 
@@ -463,6 +455,7 @@ fn thread_json(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "createdAt": row.get::<_, Option<ThreadText>>(26)?.map(|text| text.0),
         "updatedAt": row.get::<_, Option<ThreadText>>(27)?.map(|text| text.0),
         "completedAt": row.get::<_, Option<ThreadText>>(28)?.map(|text| text.0),
+        "runtimeMode": row.get::<_, Option<ThreadText>>(29)?.map(|text| text.0).unwrap_or_else(|| "supervised".to_string()),
     }))
 }
 
@@ -951,6 +944,14 @@ async fn save_persona_agent(
         if stored_owner.is_some_and(|owner| owner != user_id) {
             return Ok(PersonaSave::NotFound);
         }
+        profile = crate::services::persona_task_schedules::reconcile_task_schedules(
+            &tx, &user_id, &profile,
+        )?;
+        for runtime_field in ["activeTasks", "liveState"] {
+            if let Some(fields) = profile.as_object_mut() {
+                fields.remove(runtime_field);
+            }
+        }
         if !valid_reporting_line(&tx, &user_id, &id, profile["reportsToId"].as_str())? {
             return Ok(PersonaSave::InvalidReportingLine);
         }
@@ -1256,13 +1257,20 @@ async fn create_thread(State(state): State<ThreadRoutes>, request: Request) -> R
     let Some(provider_id) = requested.or(defaults.provider_id.clone()) else {
         return error_response(400, "No selected provider is configured for this user.");
     };
-    if let Some(check) = state.provider_check.as_ref()
+    if provider_id != "auto"
+        && let Some(check) = state.provider_check.as_ref()
         && !check(&user_id, &provider_id)
     {
-        return error_response(
-            400,
-            &format!("Provider '{provider_id}' is not available for this user"),
-        );
+        let available_on_node = match &state.persona_node_provider_check {
+            Some(check) => check(user_id.clone(), provider_id.clone()).await,
+            None => false,
+        };
+        if !available_on_node {
+            return error_response(
+                400,
+                &format!("Provider '{provider_id}' is not available for this user"),
+            );
+        }
     }
 
     let reasoning = match body.get("reasoningEffort") {
@@ -1536,6 +1544,7 @@ async fn halt_paired_thread(
     {
         return Err(error);
     }
+    hub.clear_paired_steers(&target.id);
 
     // The worker can exit or the thread can be rebound while the acknowledgement is in flight.
     let lookup = owner.to_owned();
@@ -1666,6 +1675,7 @@ async fn stop_thread(
         if let Some(details) = failure {
             return json_response(502, json!({"error":"STOP_FAILED","details":details}));
         }
+        hub.clear_paired_steers(&id);
     }
     // Fence the commit against session and recovery changes while the node was answering.
     // The local turn observes interrupted status before its cancellation is signalled.
@@ -1936,13 +1946,20 @@ async fn patch_thread(
         let Some(provider_id) = requested else {
             return error_response(400, "No provider available");
         };
-        if let Some(check) = state.provider_check.as_ref()
+        if provider_id != "auto"
+            && let Some(check) = state.provider_check.as_ref()
             && !check(&user_id, &provider_id)
         {
-            return error_response(
-                400,
-                &format!("Provider '{}' is not available for this user", provider_id),
-            );
+            let available_on_node = match &state.persona_node_provider_check {
+                Some(check) => check(user_id.clone(), provider_id.clone()).await,
+                None => false,
+            };
+            if !available_on_node {
+                return error_response(
+                    400,
+                    &format!("Provider '{}' is not available for this user", provider_id),
+                );
+            }
         }
         assignments.push(("provider_id", SqlValue::Text(provider_id)));
     }
@@ -2027,10 +2044,12 @@ async fn patch_thread(
         }
     }
 
-    let external_provider = assignments.iter().any(|(column, value)| {
-        *column == "provider_id" && matches!(value, SqlValue::Text(provider) if provider != "jait")
+    // TS PATCH ignores runtimeMode (it is not an updatable thread field);
+    // the stored mode only changes through turn selection on start/send.
+    let provider_switch = assignments.iter().any(|(column, value)| {
+        *column == "provider_id"
+            && matches!(value, SqlValue::Text(provider) if provider.as_str() != "jait")
     });
-    let full_access = body.get("runtimeMode").and_then(Value::as_str) == Some("full-access");
     let lifecycle = state.lifecycle.clone();
     let updated = run(&state, move |conn| {
         let tx =
@@ -2038,12 +2057,11 @@ async fn patch_thread(
         if select_owned_thread(&tx, &id, &user_id)?.is_none() {
             return Ok(Ok(None));
         }
-        if (external_provider || full_access)
-            && let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)?
-            && ((external_provider && handoff.allowed_tools.is_some())
-                || (full_access && handoff.requires_supervision()))
-        {
-            return Ok(Err("This thread is limited by the team handoff that started it. Start new work to use broader permissions."));
+        if let Some(handoff) = team_handoff_authority::for_thread(&tx, &user_id, &id)? {
+            if provider_switch && handoff.allowed_tools.is_some() {
+                return Ok(Err("This thread is limited by the team handoff that started it. Start new work to use broader permissions."));
+            }
+
         }
         let updated = update_thread(&tx, &id, &assignments)?;
         if let Some(pr_state) = pr_state_change {

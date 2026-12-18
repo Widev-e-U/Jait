@@ -54,7 +54,7 @@ use crate::{
         team_handoff_authority,
         thread_defaults::{
             SessionTurnSelection, StoredTurnSelection, effective_model, effective_provider_id,
-            effective_reasoning_effort, parse_session_turn_selection,
+            effective_reasoning_effort, parse_session_turn_selection, resolve_chat_selection,
             session_turn_selection_differs, turn_provider_changed, turn_provider_key,
         },
         thread_recovery,
@@ -119,6 +119,11 @@ pub struct TurnSelection {
     /// request JSON. Persist the backend so recovery cannot reroute the turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) routed_backend: Option<crate::services::jait_models::JaitBackend>,
+    /// Display label resolved by Auto alongside `routed_backend`
+    /// (`autoProviderLabel` in the reference). Persisted so a resumed turn
+    /// shows the same label the routing decision produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) routed_label: Option<String>,
     #[serde(default, skip_serializing_if = "persona::Choice::omitted")]
     pub(crate) persona: persona::Choice,
     /// Stored team-handoff authority for a native thread turn, resolved from the
@@ -126,6 +131,11 @@ pub struct TurnSelection {
     /// from a request body, so an inherited handoff cannot widen its own tools.
     #[serde(skip)]
     pub(crate) handoff: Option<crate::services::team_handoff_authority::ThreadHandoff>,
+    /// Effective provider posture for this turn (`supervised` or `full-access`), resolved by
+    /// the route from the request, the session's saved preference and any handoff authority.
+    /// Server-owned only; never taken from request JSON.
+    #[serde(skip)]
+    pub(crate) runtime_mode: Option<crate::providers::contracts::RuntimeMode>,
 }
 /// Why a turn cannot start. `Refused` is a choice the server will not honor, and its status and
 /// code go back to the client unchanged. `Unavailable` is the generic configuration failure.
@@ -159,6 +169,17 @@ pub trait ChatFactory: Send + Sync {
         session: SessionRecord,
         selection: TurnSelection,
     ) -> BoxFuture<'_, Result<PreparedChat, PrepareError>>;
+
+    /// Refresh the human-message idle lease for an ACP CLI session. The default keeps test
+    /// factories unchanged; production refreshes only on direct sends.
+    fn record_user_message(&self, _session_id: &str) {}
+
+    /// Gracefully stop every pooled ACP session at gateway shutdown,
+    /// mirroring `AcpProvider.dispose` in TypeScript. The default keeps test
+    /// factories unchanged.
+    fn shutdown_sessions(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 #[derive(Clone, Debug)]
 pub struct ChatLimits {
@@ -298,7 +319,11 @@ pub struct ChatRoutes {
     pub(crate) upload_slots: Option<Arc<tokio::sync::Semaphore>>,
     pub(crate) turn_skills: Option<crate::runtime::skills_mount::TurnSkills>,
     pub(crate) auto_provider: Option<Arc<crate::providers::registry_runtime::RegistryRuntime>>,
+    pub(crate) provider_directory: Option<Arc<dyn super::providers::ProviderDirectory>>,
     active: Arc<ActiveState>,
+    /// Sessions with a queued-thread-message drain currently running
+    /// (`drainingQueuedThreadSessions` in `routes/threads.ts`).
+    draining_thread_sessions: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) events: Arc<EventBus>,
     /// Per-user WS fan-out for `chat.updated`; absent when no hub is mounted.
     pub(crate) user_events: Option<super::repositories::RepositoryEventSink>,
@@ -318,6 +343,7 @@ pub struct ChatRoutes {
     pub(crate) consent: Option<crate::security::consent_manager::ConsentManager>,
     pub(crate) consent_claim: Option<super::consent::ConsentClaim>,
     pub(crate) ws_hub: Option<Arc<std::sync::Mutex<Option<Arc<crate::ws::WsHub>>>>>,
+    pub(crate) filesystem_nodes: Option<Arc<dyn super::filesystem::FilesystemNodes>>,
     pub(crate) paired_mcp: Option<crate::providers::paired_mcp::Grants>,
 }
 impl ChatRoutes {
@@ -448,7 +474,9 @@ impl ChatRoutes {
             upload_slots: None,
             turn_skills: None,
             auto_provider: None,
+            provider_directory: None,
             active: Arc::new(ActiveState::default()),
+            draining_thread_sessions: Arc::default(),
             events: EventBus::new(),
             user_events: None,
             thread_events: None,
@@ -462,8 +490,16 @@ impl ChatRoutes {
             consent: None,
             consent_claim: None,
             ws_hub: None,
+            filesystem_nodes: None,
             paired_mcp: None,
         })
+    }
+    pub(crate) fn with_filesystem_nodes(
+        mut self,
+        nodes: Arc<dyn super::filesystem::FilesystemNodes>,
+    ) -> Self {
+        self.filesystem_nodes = Some(nodes);
+        self
     }
     pub(crate) fn with_ws_hub(
         mut self,
@@ -627,7 +663,7 @@ impl ChatRoutes {
                 })
                 .collect::<Vec<_>>()
         };
-        tokio::time::timeout(
+        let drained = tokio::time::timeout(
             Duration::from_secs(8),
             join_all(waiting.into_iter().map(|mut done| async move {
                 while !*done.borrow_and_update() {
@@ -637,8 +673,12 @@ impl ChatRoutes {
                 }
             })),
         )
-        .await
-        .map_err(|_| "Chat shutdown exceeded cleanup deadline".to_owned())?;
+        .await;
+        // Parked ACP sessions outlive individual turns; stop them gracefully
+        // (session/close, then SIGTERM-to-SIGKILL process-group escalation)
+        // even when a turn drain already missed its deadline.
+        self.factory.shutdown_sessions().await;
+        drained.map_err(|_| "Chat shutdown exceeded cleanup deadline".to_owned())?;
         Ok(())
     }
     pub(crate) fn cancel_owner_threads(&self, owner: &str) {
@@ -1059,18 +1099,18 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             )));
         }
     };
-    match take("runtimeMode") {
-        None => {}
-        // The native turn always runs the guarded posture, which the wire calls `supervised`.
-        Some(Value::String(mode)) if mode == "supervised" => {}
+    // The wire postures. `supervised` is the default; the effective posture also honors the
+    // session's saved preference and any handoff authority, resolved in `start_scoped_turn`.
+    let runtime_mode = match take("runtimeMode") {
+        None => None,
+        Some(Value::String(mode)) if mode == "supervised" => {
+            Some(crate::providers::contracts::RuntimeMode::Supervised)
+        }
         Some(Value::String(mode)) if mode == "full-access" => {
-            return Err(Box::new(response(
-                400,
-                json!({"error":"RUNTIME_MODE_UNSUPPORTED","runtimeMode":"full-access"}),
-            )));
+            Some(crate::providers::contracts::RuntimeMode::FullAccess)
         }
         Some(_) => return Err(invalid_chat_request()),
-    }
+    };
     let provider = option_text(take("provider"))?;
     if provider
         .as_deref()
@@ -1131,8 +1171,10 @@ fn chat_selection(value: &mut Value) -> Result<WebChoices, Box<Response>> {
             ask_mode,
             operator_acp: false,
             routed_backend: None,
+            routed_label: None,
             persona,
             handoff: None,
+            runtime_mode,
         },
         display_segments,
         queued_message_id,
@@ -1351,6 +1393,66 @@ impl ChatRoutes {
     }
 }
 
+/// Resolve the execution node that governs a chat's Auto candidates. A project
+/// chat always uses the project's recorded node (never personal metadata);
+/// a personal chat uses `metadata.chat.nodeId`. Missing, blank, or malformed
+/// values fall back to the gateway exactly like `resolveChatNodeId`.
+fn resolve_auto_chat_node(
+    project_id: Option<&str>,
+    project_node: Option<&str>,
+    metadata: Option<&str>,
+) -> String {
+    let nonempty = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|node| !node.is_empty())
+            .map(str::to_owned)
+    };
+    if project_id.is_some_and(|id| !id.is_empty()) {
+        return nonempty(project_node).unwrap_or_else(|| "gateway".to_owned());
+    }
+    let personal = metadata
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|meta| {
+            meta.pointer("/chat/nodeId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    nonempty(personal.as_deref()).unwrap_or_else(|| "gateway".to_owned())
+}
+
+/// Read the owning project's node through the same access check used by the
+/// authenticated routes, then apply the shared Auto node rule.
+async fn auto_chat_node(
+    state: &ChatRoutes,
+    owner: &str,
+    session: &SessionRecord,
+) -> Result<String, Box<Response>> {
+    if session.project_id.is_none() {
+        return Ok(resolve_auto_chat_node(
+            None,
+            None,
+            session.metadata.as_deref(),
+        ));
+    }
+    let project_id = session.project_id.clone().unwrap_or_default();
+    let owner = owner.to_owned();
+    let project = state
+        .auth
+        .with_database(move |db| {
+            Ok(crate::services::projects::ProjectService::new(db)
+                .get_accessible(&project_id, &owner)?)
+        })
+        .await
+        .map_err(|_| Box::new(auth::internal_error()))?;
+    let project_node = project.and_then(|project| project.node_id);
+    Ok(resolve_auto_chat_node(
+        session.project_id.as_deref(),
+        project_node.as_deref(),
+        session.metadata.as_deref(),
+    ))
+}
+
 /// Route only an explicit Auto request, after admission and local session
 /// checks. An interrupted or failed decision starts no provider and records
 /// no message. The ordinary factory still enforces the chosen account's
@@ -1362,6 +1464,9 @@ async fn route_auto(
     task: &str,
     selection: &mut TurnSelection,
     thread: bool,
+    remote_node: Option<&str>,
+    paired: Option<crate::runtime::auto_provider::Paired<'_>>,
+    allow_reuse: bool,
 ) -> Result<(), Box<Response>> {
     use crate::{runtime::auto_provider, services::jait_models::JaitBackend};
     let Some(runtime) = &state.auto_provider else {
@@ -1381,6 +1486,7 @@ async fn route_auto(
         .map_err(|_| Box::new(auth::internal_error()))?;
     let native_only = selection.handoff.is_some()
         || selection.ask_mode
+        || (remote_node.is_some() && paired.is_none())
         || meta["branch"]["kind"] == "question"
         || meta.get("todoDelivery").is_some()
         || meta.get("teamDelivery").is_some();
@@ -1389,11 +1495,28 @@ async fn route_auto(
         keys: &keys,
         task,
         native_only,
+        paired,
         thread_backend: if thread {
             JaitBackend::parse(&settings.jait_backend)
         } else {
             None
         },
+        conversation: Some(auto_provider::Conversation {
+            id: session.id.clone(),
+            // TS scope: [chatMode, requestRuntimeMode, personaProfile?.id].
+            mode: serde_json::to_string(&json!([
+                meta.get("chatMode"),
+                selection.runtime_mode.map(|mode| match mode {
+                    crate::providers::contracts::RuntimeMode::FullAccess => "full-access",
+                    crate::providers::contracts::RuntimeMode::Supervised => "supervised",
+                }),
+                selection.persona.id(),
+            ]))
+            .unwrap_or_default(),
+            allow_reuse: allow_reuse && meta["branch"]["kind"] != "question",
+        }),
+        signal: None,
+        usage: Some(state.auth.provider_usage.clone()),
     };
     let choice = tokio::time::timeout(
         Duration::from_secs(90),
@@ -1430,6 +1553,7 @@ async fn route_auto(
             json!({"error":"AUTO_SELECTION_FAILED","details":"Provider settings changed during selection."}),
         )));
     }
+    selection.routed_label = Some(choice.provider_label.clone());
     selection.provider = Some(choice.provider);
     selection.model = Some(choice.model);
     selection.routed_backend = choice.backend;
@@ -1499,6 +1623,74 @@ async fn start_scoped_turn(
             return response(409, json!({"error":"CHAT_DESTINATION_CHANGED"}));
         }
     }
+    // Human sends extend the ACP CLI idle lease. Synthetic notifications, queued drains and
+    // recovery must not, matching the TypeScript route's guard.
+    if admission == Admission::Direct {
+        state.factory.record_user_message(&input.session_id);
+    }
+    // Resolve the turn's provider posture. A stored team handoff owns its thread's posture;
+    // otherwise an explicit request choice wins over the session's saved preference, and the
+    // reference default is `supervised`.
+    let explicit_runtime_mode = input.selection.runtime_mode;
+    let saved_runtime_mode = if input.selection.handoff.is_some() {
+        None
+    } else {
+        let session_id = session.id.clone();
+        let saved = state
+            .auth
+            .with_database(move |db| {
+                Ok(
+                    resolve_chat_selection(Some(&session_id), Some(&SessionStateService::new(db)))?
+                        .runtime_mode,
+                )
+            })
+            .await;
+        match saved {
+            Ok(mode) => mode,
+            Err(_) => return auth::internal_error(),
+        }
+    };
+    let resolved_runtime_mode = match &input.selection.handoff {
+        Some(grant) if grant.requires_supervision() => {
+            crate::providers::contracts::RuntimeMode::Supervised
+        }
+        Some(_) => crate::providers::contracts::RuntimeMode::FullAccess,
+        None => explicit_runtime_mode
+            .or(match saved_runtime_mode.as_deref() {
+                Some("full-access") => Some(crate::providers::contracts::RuntimeMode::FullAccess),
+                Some("supervised") => Some(crate::providers::contracts::RuntimeMode::Supervised),
+                _ => None,
+            })
+            .unwrap_or(crate::providers::contracts::RuntimeMode::Supervised),
+    };
+    // Persist an explicit choice, as the reference does, except for synthetic notifications,
+    // queued messages and team-profile turns, whose posture comes from their own authority.
+    if let (Some(mode), None, None, None) = (
+        explicit_runtime_mode,
+        &input.selection.handoff,
+        &input.system_notification,
+        &input.queued_message_id,
+    ) {
+        let wire = match mode {
+            crate::providers::contracts::RuntimeMode::FullAccess => "full-access",
+            crate::providers::contracts::RuntimeMode::Supervised => "supervised",
+        };
+        let session_id = session.id.clone();
+        let saved = state
+            .auth
+            .with_database(move |db| {
+                let entries = serde_json::Map::from_iter([(
+                    "chat.providerRuntimeMode".to_owned(),
+                    Value::String(wire.to_owned()),
+                )]);
+                Ok(SessionStateService::new(db).set(&session_id, &entries)?)
+            })
+            .await;
+        if saved.is_err() {
+            return auth::internal_error();
+        }
+    }
+    input.selection.runtime_mode = Some(resolved_runtime_mode);
     let loop_at_start = crate::services::chat_loops::read_chat_loop(session.metadata.as_deref());
     if input.require_no_loop && loop_at_start.is_some() {
         return response(202, json!({"ok": true, "skipped": "loop-changed"}));
@@ -1519,13 +1711,35 @@ async fn start_scoped_turn(
             .system_notification
             .as_deref()
             .unwrap_or(&input.content);
+        let node = match auto_chat_node(state, &user.id, &session).await {
+            Ok(node) => node,
+            Err(error) => return *error,
+        };
+        let remote_node = (node != "gateway").then_some(node.as_str());
+        let hub = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.clone());
+        let accounts = state.provider_directory.as_ref();
+        let paired = match (remote_node, hub.as_deref(), accounts) {
+            (Some(node), Some(hub), Some(accounts)) => {
+                Some(crate::runtime::auto_provider::Paired {
+                    node,
+                    hub,
+                    accounts,
+                })
+            }
+            _ => None,
+        };
         let routed = tokio::select! {biased;
             _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
-            routed=route_auto(state,&user.id,&session,task,&mut input.selection,false)=>routed,
+            routed=route_auto(state,&user.id,&session,task,&mut input.selection,false,remote_node,paired,input.system_notification.is_none() && input.uploads.is_empty())=>routed,
         };
         if let Err(error) = routed {
             return *error;
         }
+    } else {
+        crate::runtime::auto_provider::forget_auto_conversation(&user.id, &session.id);
     }
     let mut prepared = tokio::select! {biased;
         _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
@@ -1582,10 +1796,11 @@ async fn start_scoped_turn(
         runtime_mode: if let Some(grant) = &input.selection.handoff {
             grant.executor_runtime_mode()
         } else {
-            RuntimeMode::Guarded
+            resolved_runtime_mode.into()
         },
         cancellation: cancellation.clone(),
         on_output: None,
+        on_nested_event: None,
     };
     let mut admitted = match state
         .manager
@@ -1600,27 +1815,10 @@ async fn start_scoped_turn(
         Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
     };
     if !input.uploads.is_empty() {
-        let files = input.uploads.clone();
-        let text = input.content.clone();
-        let slot = if let Some(slots) = &state.upload_slots
-            && files.large()
-        {
-            let Ok(permit) = slots.clone().try_acquire_owned() else {
-                return response(503, json!({"error":"CHAT_UPLOAD_CAPACITY_UNAVAILABLE"}));
-            };
-            Some(permit)
-        } else {
-            None
-        };
-        let event = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            files.user_event(&text)
-        })
-        .await;
-        let Ok(event) = event else {
-            return auth::internal_error();
-        };
-        admitted.upload_event = Some(event);
+        match upload_event(&state, input.uploads.clone(), input.content.clone()).await {
+            Ok(event) => admitted.upload_event = Some(event),
+            Err(refusal) => return refusal,
+        }
     }
     let turn_content = input
         .system_notification
@@ -2184,6 +2382,8 @@ impl ChatRoutes {
                 let mut selected = queue.remove(position);
                 if let Some(fields) = selected.as_object_mut() {
                     fields.insert("held".to_owned(), Value::Bool(false));
+                    fields.remove("pendingSteer");
+                    fields.remove("steerQueuedMessageId");
                 }
                 queue.insert(0, selected);
                 chat_queue::store(db, &session_db, &queue, &consumed)?;
@@ -2248,12 +2448,16 @@ impl ChatRoutes {
                 let (stored, mut consumed) = chat_queue::read(db, &session_db)?;
                 let stored_len = stored.len();
                 let mut queue = chat_queue::without_consumed(stored, &consumed);
-                let Some(head) = queue.first().cloned() else {
-                    if stored_len > 0 {
+                let Some(next_index) = queue
+                    .iter()
+                    .position(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                else {
+                    if stored_len > 0 && queue.is_empty() {
                         chat_queue::store(db, &session_db, &queue, &consumed)?;
                     }
                     return Ok(None);
                 };
+                let head = queue[next_index].clone();
                 // A held entry, or one whose options this binary cannot honor, stays queued rather
                 // than being dropped or run as something else.
                 if head.get("held") == Some(&Value::Bool(true)) {
@@ -2262,7 +2466,7 @@ impl ChatRoutes {
                 let Some(input) = queued_request(&session_db, &head) else {
                     return Ok(None);
                 };
-                queue.remove(0);
+                queue.remove(next_index);
                 if let Some(id) = chat_queue::id_of(&head) {
                     chat_queue::remember(&mut consumed, id);
                 }
@@ -2296,6 +2500,225 @@ impl ChatRoutes {
         }
     }
 
+    /// Drain queued thread messages after a thread turn finishes (matching the TS
+    /// `drainQueuedThreadMessages` decoration).
+    pub(crate) fn drain_queued_threads_soon(&self, owner: &str, session: &str) {
+        let routes = self.clone();
+        let (owner, session) = (owner.to_owned(), session.to_owned());
+        tokio::spawn(async move {
+            routes.drain_queued_thread_session(&owner, &session).await;
+        });
+    }
+
+    /// TS `drainQueuedThreadMessages()` with no session id: walk every session
+    /// holding queued thread messages, one after another.
+    pub(crate) fn drain_all_queued_threads_soon(&self) {
+        let routes = self.clone();
+        tokio::spawn(async move { routes.drain_all_queued_threads().await });
+    }
+
+    async fn drain_all_queued_threads(&self) {
+        use crate::services::queued_thread_messages::QUEUED_THREAD_MESSAGES_KEY;
+        let sessions = self
+            .auth
+            .with_database(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT ss.session_id, s.user_id FROM session_state ss \
+                     JOIN sessions s ON s.id = ss.session_id \
+                     WHERE ss.key = ?1 AND s.user_id IS NOT NULL",
+                )?;
+                let rows = statement
+                    .query_map(rusqlite::params![QUEUED_THREAD_MESSAGES_KEY], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await;
+        let Ok(sessions) = sessions else {
+            return;
+        };
+        for (session, owner) in sessions {
+            self.drain_queued_thread_session(&owner, &session).await;
+        }
+    }
+
+    async fn drain_queued_thread_session(&self, owner: &str, session: &str) {
+        struct DrainGuard {
+            sessions: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+            session: String,
+        }
+        impl Drop for DrainGuard {
+            fn drop(&mut self) {
+                let mut sessions = self
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                sessions.remove(&self.session);
+            }
+        }
+        {
+            let mut draining = self
+                .draining_thread_sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !draining.insert(session.to_owned()) {
+                return;
+            }
+        }
+        let _guard = DrainGuard {
+            sessions: self.draining_thread_sessions.clone(),
+            session: session.to_owned(),
+        };
+        self.drain_queued_threads(owner, session).await;
+    }
+
+    async fn drain_queued_threads(&self, owner: &str, session: &str) {
+        use crate::services::json_state::SessionStateService;
+        use crate::services::queued_thread_messages::{
+            QUEUED_THREAD_MESSAGES_KEY, QueuedThreadMessage, parse_queued_thread_messages_state,
+        };
+        loop {
+            let (owner_db, session_db) = (owner.to_owned(), session.to_owned());
+            let next = self
+                .auth
+                .with_database(move |db| {
+                    use rusqlite::OptionalExtension;
+                    let service = SessionStateService::new(db);
+                    let map = service.get(&session_db, None)?;
+                    let raw = map
+                        .get(QUEUED_THREAD_MESSAGES_KEY)
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let mut state = parse_queued_thread_messages_state(&raw);
+                    if state.is_empty() {
+                        return Ok(None);
+                    }
+                    let username: Option<String> = db
+                        .query_row(
+                            "SELECT username FROM users WHERE id = ?1",
+                            [&owner_db],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    let Some(username) = username else {
+                        return Ok(None);
+                    };
+                    // Only threads owned by this session's owner are eligible;
+                    // deleted or unowned threads are dropped from the queue.
+                    let mut meta: HashMap<String, (String, bool)> = HashMap::new();
+                    for (thread_id, _) in &state.entries {
+                        let found = db
+                            .query_row(
+                                "SELECT provider_session_id, status FROM agent_threads \
+                                 WHERE id = ?1 AND user_id = ?2",
+                                rusqlite::params![thread_id, &owner_db],
+                                |row| {
+                                    Ok((
+                                        row.get::<_, Option<String>>(0)?,
+                                        row.get::<_, Option<String>>(1)?,
+                                    ))
+                                },
+                            )
+                            .optional()?;
+                        if let Some((provider_session, status)) = found {
+                            meta.insert(
+                                thread_id.clone(),
+                                (
+                                    provider_session.unwrap_or_default(),
+                                    status.as_deref() == Some("running"),
+                                ),
+                            );
+                        }
+                    }
+                    state.entries.retain(|(id, _)| meta.contains_key(id));
+                    let Some(selected) = state.take_next(|thread_id| {
+                        meta.get(thread_id).is_some_and(|(_, running)| !running)
+                    }) else {
+                        // Persist removal of deleted threads if any changed.
+                        let mut updated = map.clone();
+                        updated.insert(QUEUED_THREAD_MESSAGES_KEY.into(), state.to_value());
+                        service.set(&session_db, &updated)?;
+                        return Ok(None);
+                    };
+                    let provider_session = meta
+                        .get(&selected.thread_id)
+                        .map(|(provider, _)| provider.clone())
+                        .unwrap_or_default();
+                    let mut updated = map;
+                    updated.insert(QUEUED_THREAD_MESSAGES_KEY.into(), state.to_value());
+                    service.set(&session_db, &updated)?;
+                    Ok(Some((
+                        AuthUser {
+                            id: owner_db.clone(),
+                            username,
+                        },
+                        selected.thread_id,
+                        if provider_session.is_empty() {
+                            None
+                        } else {
+                            Some(provider_session)
+                        },
+                        selected.message,
+                    )))
+                })
+                .await;
+            let next = match next {
+                Ok(next) => next,
+                Err(error) => {
+                    eprintln!(
+                        "Queued thread message drain failed; messages remain queued: {error}"
+                    );
+                    return;
+                }
+            };
+            let Some((user, thread_id, provider_session, message)) = next else {
+                return;
+            };
+            let payload = message.dispatch_payload();
+            let action = if QueuedThreadMessage::uses_send_route(provider_session.as_deref()) {
+                ThreadAction::Send
+            } else {
+                ThreadAction::Start
+            };
+            let admitted = admit_thread_turn(
+                self.clone(),
+                user,
+                thread_id.clone(),
+                action,
+                payload,
+                None,
+                None,
+            )
+            .await;
+            if admitted.status().as_u16() >= 400 {
+                let (owner_db, session_db, thread_id_db, message) = (
+                    owner.to_owned(),
+                    session.to_owned(),
+                    thread_id.clone(),
+                    message.clone(),
+                );
+                let _ = self
+                    .auth
+                    .with_database(move |db| {
+                        let service = SessionStateService::new(db);
+                        let mut map = service.get(&session_db, None)?;
+                        let raw = map
+                            .get(QUEUED_THREAD_MESSAGES_KEY)
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        let mut state = parse_queued_thread_messages_state(&raw);
+                        state.requeue_front(&thread_id_db, message);
+                        map.insert(QUEUED_THREAD_MESSAGES_KEY.into(), state.to_value());
+                        service.set(&session_db, &map)?;
+                        let _ = owner_db;
+                        Ok(())
+                    })
+                    .await;
+                return;
+            }
+        }
+    }
+
     /// Drops the entries that already ran, then reports whether the head could start now: its owner
     /// exists and nothing holds it. It takes no lease, so an idle session is never held for this check.
     async fn head_startable(&self, owner: &str, session: &str) -> bool {
@@ -2311,10 +2734,13 @@ impl ChatRoutes {
                 if queue.len() != stored_len {
                     chat_queue::store(db, &session_db, &queue, &consumed)?;
                 }
-                Ok(queue.first().is_some_and(|head| {
-                    head.get("held") != Some(&Value::Bool(true))
-                        && queued_request(&session_db, head).is_some()
-                }))
+                Ok(queue
+                    .iter()
+                    .find(|entry| entry.get("pendingSteer") != Some(&Value::Bool(true)))
+                    .is_some_and(|head| {
+                        head.get("held") != Some(&Value::Bool(true))
+                            && queued_request(&session_db, head).is_some()
+                    }))
             })
             .await
             .unwrap_or(false)
@@ -2530,6 +2956,8 @@ async fn thread_approve(
         Err(error) => return *error,
     };
     let (owner, lookup) = (user.id.clone(), id);
+    let query_lookup = lookup.clone();
+    let query_owner = owner.clone();
     let row = state
         .auth
         .with_database(move |db| {
@@ -2537,7 +2965,7 @@ async fn thread_approve(
             Ok::<_, DbError>(
                 db.query_row(
                     "SELECT session_id FROM agent_threads WHERE id = ?1 AND user_id = ?2",
-                    rusqlite::params![lookup, owner],
+                    rusqlite::params![query_lookup, query_owner],
                     |row| row.get::<_, Option<String>>(0),
                 )
                 .optional()?,
@@ -2655,7 +3083,7 @@ async fn write_thread_status(
             if stopped() {
                 return Ok::<_, DbError>(None);
             }
-            let Some(entry) = thread_recovery::pending_owned_local_recovery(&transaction, &id, &owner, session_id)? else {
+            let Some(entry) = thread_recovery::pending_owned_recovery(&transaction, &id, &owner, session_id)? else {
                 return Ok(None);
             };
             if status == "running" {
@@ -2663,8 +3091,16 @@ async fn write_thread_status(
                 let Some(session) = session.filter(|session| session.status.as_deref() == Some("active")) else {
                     return Ok(None);
                 };
+                let pinned = thread_recovery::pending_recovery_node(&transaction, &id, &owner)?;
+                let node_matches = match session.execution_node_id() {
+                    Some(node) if !node.is_empty() && node != "gateway" => {
+                        pinned.as_deref() == Some(node.as_str())
+                    }
+                    _ => pinned.is_none()
+                        && session.allows_local_execution(&transaction, &owner)?,
+                };
                 if entry.attempts >= MAX_RESTART_ATTEMPTS
-                    || !session.allows_local_execution(&transaction, &owner)?
+                    || !node_matches
                     || crate::services::agent_control::AgentControlService::new(&transaction, &String::new)
                         .get_state(&owner)?.halted
                     || stopped()
@@ -2879,7 +3315,7 @@ impl ChatRoutes {
             let batch = self
                 .auth
                 .with_database(move |db| {
-                    Ok(thread_recovery::list_local_restart_candidates(
+                    Ok(thread_recovery::list_restart_candidates(
                         db,
                         after.as_deref(),
                     )?)
@@ -3032,6 +3468,32 @@ fn thread_display_segment(entry: &Value) -> Option<Value> {
     })
 }
 
+async fn upload_event(
+    state: &ChatRoutes,
+    uploads: crate::runtime::chat_attachments::Uploads,
+    text: String,
+) -> Result<crate::runtime::chat_turn::TurnEvent, Response> {
+    let slot = if let Some(slots) = &state.upload_slots
+        && uploads.large()
+    {
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            return Err(response(
+                503,
+                json!({"error":"CHAT_UPLOAD_CAPACITY_UNAVAILABLE"}),
+            ));
+        };
+        Some(permit)
+    } else {
+        None
+    };
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        uploads.user_event(&text)
+    })
+    .await
+    .map_err(|_| auth::internal_error())
+}
+
 fn thread_message_activity(body: &Value, message: &str) -> (&'static str, String, Value) {
     let shown = body["displayContent"].as_str().unwrap_or(message);
     let mut payload = json!({"role":"user","content":shown,"fullContent":message});
@@ -3058,13 +3520,66 @@ fn thread_message_activity(body: &Value, message: &str) -> (&'static str, String
 
 // A repository assignment is a routing hint. A provider operation still needs a
 // current paired-node credential and the owner's agent grant at dispatch.
+fn provider_type_from_id(provider_id: &str) -> &str {
+    provider_id.split(':').next().unwrap_or(provider_id)
+}
+
+/// Mirrors `findRemoteNodeForPath` plus the repository-device branch in
+/// `routes/threads.ts`: a device-pinned project only accepts that device; a
+/// non-local path accepts a connected node with the requested provider and a
+/// matching Windows platform when the path looks like a Windows path.
+fn select_remote_node_for_provider(
+    nodes: &[Value],
+    working_directory: &str,
+    provider_id: &str,
+    repository_device: Option<&str>,
+) -> Option<String> {
+    let provider_type = provider_type_from_id(provider_id);
+    let is_auto =
+        provider_type.eq_ignore_ascii_case("auto") || provider_id.eq_ignore_ascii_case("auto");
+    let has_provider = |node: &Value| {
+        node.get("providers")
+            .and_then(Value::as_array)
+            .is_some_and(|providers| {
+                providers.iter().any(|provider| {
+                    provider.as_str() == Some(provider_id)
+                        || provider.as_str() == Some(provider_type)
+                })
+            })
+    };
+    if let Some(device) = repository_device {
+        return nodes.iter().find_map(|node| {
+            let id = node.get("id").and_then(Value::as_str)?;
+            (id == device && (is_auto || has_provider(node))).then(|| id.to_owned())
+        });
+    }
+    let bytes = working_directory.as_bytes();
+    let is_windows_path = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    nodes.iter().find_map(|node| {
+        if node.get("isGateway").and_then(Value::as_bool) == Some(true)
+            || node.get("id").and_then(Value::as_str) == Some("gateway")
+        {
+            return None;
+        }
+        if is_windows_path && node.get("platform").and_then(Value::as_str) != Some("windows") {
+            return None;
+        }
+        if !has_provider(node) {
+            return None;
+        }
+        node.get("id").and_then(Value::as_str).map(str::to_owned)
+    })
+}
+
 fn thread_repository_device(
     db: &rusqlite::Connection,
     owner: &str,
     working_directory: &str,
 ) -> rusqlite::Result<Option<String>> {
     let directory = normalize_root(working_directory);
-    let directory = std::path::Path::new(&directory);
     Ok(RepositoryService::new(db)
         .list(Some(owner))?
         .into_iter()
@@ -3075,14 +3590,21 @@ fn thread_repository_device(
             } else {
                 &root
             };
-            (!root.is_empty() && directory.starts_with(root))
-                .then_some((root.len(), repo.device_id))
+            let normalized_dir = directory.as_str();
+            let contained = !root.is_empty()
+                && (root == "/"
+                    || normalized_dir == root
+                    || normalized_dir
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.starts_with('/')));
+            contained.then_some((root.len(), repo.device_id))
         })
         .max_by_key(|(length, _)| *length)
         .and_then(|(_, device)| device)
         .filter(|device| !device.is_empty() && device != "gateway"))
 }
 
+#[derive(Clone)]
 struct RemoteThreadBinding {
     owner: String,
     thread_id: String,
@@ -3161,6 +3683,8 @@ async fn complete_acknowledged_remote_turn(
     binding: Arc<RemoteThreadBinding>,
     started_at: String,
     activity_id: String,
+    team_delivery: Option<String>,
+    answer: Option<String>,
 ) -> Result<(), DbError> {
     use crate::services::{
         node_credentials::NodeCredentialsService,
@@ -3168,6 +3692,8 @@ async fn complete_acknowledged_remote_turn(
         paired_assistant::PairedAssistant,
         thread_provider_events::ThreadProviderEvents,
     };
+    let team_delivery = team_delivery;
+    let answer = answer;
     let lookup = binding.clone();
     let completion = state
         .auth
@@ -3197,6 +3723,17 @@ async fn complete_acknowledged_remote_turn(
                 &lookup.thread_id,
                 &event,
             )?;
+            if let Some(delivery) = team_delivery.as_deref() {
+                team_execution::settle(
+                    &tx,
+                    delivery,
+                    &lookup.owner,
+                    &lookup.thread_id,
+                    "completed",
+                    None,
+                    answer.as_deref(),
+                )?;
+            }
             let now = crate::security::protocols::now_iso8601();
             thread_recovery::mark_completed(&tx, &lookup.thread_id, &now)?;
             if let Some(activity) = activity {
@@ -3227,10 +3764,17 @@ struct RemoteStart {
     previous_status: String,
     previous_session: Option<String>,
     provider: String,
+    routed: Option<(String, String)>,
     grants: crate::providers::paired_mcp::Grants,
 }
 
 impl RemoteStart {
+    fn selected_provider(&self) -> &str {
+        self.routed
+            .as_ref()
+            .map_or(self.provider.as_str(), |(provider, _)| provider.as_str())
+    }
+
     fn prepare(
         &self,
         db: &rusqlite::Connection,
@@ -3240,39 +3784,56 @@ impl RemoteStart {
         let Some(chat) = binding.chat_session.as_deref() else {
             return Ok(None);
         };
-        let Some(scope) = crate::runtime::tools_mount::paired_mcp_scope(
+        let routed_provider = self.routed.as_ref().map(|(provider, _)| provider.as_str());
+        let Some(scope) = crate::runtime::tools_mount::paired_mcp_scope_for_provider(
             db,
             &binding.owner,
             &binding.thread_id,
             chat,
             &binding.node,
             &binding.provider_session,
+            routed_provider,
         )?
         else {
             return Ok(None);
         };
         // Read execution options from the owned row in the admission transaction.
-        let Some(kind) = crate::providers::paired_mcp::provider_type(&self.provider) else {
+        let provider = self.selected_provider();
+        let Some(kind) = crate::providers::paired_mcp::provider_type(provider) else {
             return Ok(None);
         };
         let params = db.query_row(
             "SELECT model, reasoning_effort, runtime_mode FROM agent_threads
              WHERE id=?1 AND user_id=?2 AND session_id=?3 AND execution_node_id=?4
                AND provider_session_id IS ?5 AND status=?6 AND provider_id=?7 AND working_directory=?8",
-            rusqlite::params![binding.thread_id,binding.owner,chat,binding.node,self.previous_session,self.previous_status,self.provider,scope.project_root],
+            rusqlite::params![binding.thread_id,binding.owner,chat,binding.node,self.previous_session,self.previous_status,self.provider,scope.working_directory],
             |row| {
-                let mut params=json!({"providerId":self.provider,"providerType":kind,"workingDirectory":scope.project_root,
+                let mut params=json!({"providerId":provider,"providerType":kind,"workingDirectory":scope.working_directory,
                     "mode":if row.get::<_,Option<String>>(2)?.as_deref()==Some("full-access") {"full-access"} else {"supervised"}});
                 for (i,key) in ["model","reasoningEffort"].iter().enumerate() {
                     if let Some(value) = row.get::<_,Option<String>>(i)? {params[*key]=json!(value);}
                 }
                 Ok(params)
             }).optional()?;
-        Ok(params.map(|mut params| {
-            let lease = self.grants.issue(scope);
-            params["mcpServers"] = json!(lease.servers());
-            (lease, params)
-        }))
+        let Some(mut params) = params else {
+            return Ok(None);
+        };
+        if let Some((provider, model)) = &self.routed {
+            // Commit the concrete selection in the same admission transaction as
+            // the new provider session. Subsequent turns use the admitted account.
+            db.execute(
+                "UPDATE agent_threads SET provider_id=?1, model=?2, reasoning_effort=NULL
+                 WHERE id=?3 AND user_id=?4",
+                rusqlite::params![provider, model, binding.thread_id, binding.owner],
+            )?;
+            params["model"] = json!(model);
+            if let Some(fields) = params.as_object_mut() {
+                fields.remove("reasoningEffort");
+            }
+        }
+        let lease = self.grants.issue(scope);
+        params["mcpServers"] = json!(lease.servers());
+        Ok(Some((lease, params)))
     }
 }
 
@@ -3281,7 +3842,10 @@ async fn send_bound_remote_thread(
     hub: Arc<crate::ws::WsHub>,
     binding: RemoteThreadBinding,
     startup: Option<RemoteStart>,
+    steer: bool,
+    restart: Option<(String, ProcessCancellation)>,
     params: Value,
+    team_admission: Option<Box<team_execution::Admission>>,
     (kind, summary, payload): (&'static str, String, Value),
 ) -> Response {
     use crate::{
@@ -3296,50 +3860,164 @@ async fn send_bound_remote_thread(
     if !hub.has_connected_paired_node(&binding.node) {
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
+    if let Some((restart_session, stopped)) = &restart
+        && (binding.chat_session.as_deref() != Some(restart_session.as_str())
+            || stopped.is_cancelled())
+    {
+        return response(409, json!({"error":"THREAD_RECOVERY_CANCELLED"}));
+    }
     let binding = Arc::new(binding);
+    let expected_handoff = team_admission
+        .as_ref()
+        .and_then(|admission| admission.handoff.clone());
+    let team_admission_for_db = team_admission;
     let lookup = binding.clone();
-    let admission = state.auth.with_database(move |db| {
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-        let control = agent_control::AgentControlService::new(&tx, &String::new).get_state(&lookup.owner)?;
-        if control.halted {
-            return Ok::<_, DbError>(Err(response(409, json!(agent_control::agent_halted_body(&control, Some("send-message"))))));
-        }
-        let prepared = if let Some(start) = startup {
-            let Some(prepared) = start.prepare(&tx, &lookup)? else {
-                return Ok(Err(response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}))));
-            };
-            Some(prepared)
-        } else {
-            match lookup.current_status(&tx)?.as_deref() {
-                Some("running") => return Ok(Err(response(409, json!({"error":"A turn is already in progress"})))),
-                None => return Ok(Err(response(409, json!({"error":"Thread session changed before sending"})))),
-                _ => {}
+    let restart_for_db = restart.clone();
+    let admission = state
+        .auth
+        .with_database(move |db| {
+            let tx =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+            let control = agent_control::AgentControlService::new(&tx, &String::new)
+                .get_state(&lookup.owner)?;
+            if control.halted {
+                return Ok::<_, DbError>(Err(response(
+                    409,
+                    json!(agent_control::agent_halted_body(
+                        &control,
+                        Some("send-message")
+                    )),
+                )));
             }
-            None
+            if let Some((restart_session, stopped)) = &restart_for_db {
+                let session = SessionService::new(&tx).get(restart_session, Some(&lookup.owner))?;
+                let Some(session) =
+                    session.filter(|session| session.status.as_deref() == Some("active"))
+                else {
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
+                };
+                let Some(entry) = thread_recovery::pending_owned_recovery(
+                    &tx,
+                    &lookup.thread_id,
+                    &lookup.owner,
+                    restart_session,
+                )?
+                else {
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
+                };
+                let pinned =
+                    thread_recovery::pending_recovery_node(&tx, &lookup.thread_id, &lookup.owner)?;
+                let node_matches = pinned.as_deref() == Some(lookup.node.as_str())
+                    && session.execution_node_id().as_deref() == Some(lookup.node.as_str());
+                if stopped.is_cancelled()
+                    || entry.attempts >= MAX_RESTART_ATTEMPTS
+                    || lookup.chat_session.as_deref() != Some(restart_session.as_str())
+                    || !node_matches
+                    || !thread_recovery::claim_recovery(&tx, &lookup.thread_id)?
+                {
+                    return Ok(Err(response(
+                        409,
+                        json!({"error":"THREAD_RECOVERY_CANCELLED"}),
+                    )));
+                }
+            }
+            let stale_provider_session: Option<String> = if restart_for_db.is_some() {
+                tx.query_row(
+                    "SELECT provider_session_id FROM agent_threads WHERE id = ?1 AND user_id = ?2",
+                    rusqlite::params![lookup.thread_id, lookup.owner],
+                    |row| row.get(0),
+                )?
+            } else {
+                None
+            };
+            let prepared = if let Some(start) = startup {
+                let Some(prepared) = start.prepare(&tx, &lookup)? else {
+                    return Ok(Err(response(
+                        503,
+                        json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
+                    )));
+                };
+                Some(prepared)
+            } else {
+                match lookup.current_status(&tx)?.as_deref() {
+                    Some("running") if steer => {}
+                    Some("running") => {
+                        return Ok(Err(response(
+                            409,
+                            json!({"error":"A turn is already in progress"}),
+                        )));
+                    }
+                    None => {
+                        return Ok(Err(response(
+                            409,
+                            json!({"error":"Thread session changed before sending"}),
+                        )));
+                    }
+                    _ => {}
+                }
+                None
+            };
+
+            if NodeCredentialsService::new(Some(&tx))
+                .owner(&lookup.node)?
+                .as_deref()
+                != Some(lookup.owner.as_str())
+            {
+                return Ok(Err(response(
+                    503,
+                    json!({"error":"REMOTE_NODE_UNAVAILABLE"}),
+                )));
+            }
+            if !NodePermissionsService::new(Some(&tx))
+                .is_granted(&lookup.node, NodeCapability::Agent)
+            {
+                return Ok(Err(response(403, json!({"error":"PERMISSION_DENIED"}))));
+            }
+            if let Some(team) = &team_admission_for_db
+                && !team.may_admit(&tx, &lookup.thread_id, &lookup.owner)?
+            {
+                return Ok(Err(response(409, json!({"error":"TEAM_HANDOFF_CHANGED"}))));
+            }
+            let summary: String = summary.chars().take(500).collect();
+            let activity = thread_activity::append_committed_activity(
+                &tx,
+                &lookup.thread_id,
+                kind,
+                &summary,
+                &payload,
+            )?;
+            let started_at = crate::security::protocols::now_iso8601();
+            thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
+            thread_recovery::mark_running(
+                &tx,
+                &lookup.thread_id,
+                &lookup.provider_session,
+                &started_at,
+            )?;
+            let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
+            tx.commit()?;
+            Ok(Ok((
+                started_at,
+                activity,
+                status,
+                prepared,
+                stale_provider_session,
+                team_admission_for_db,
+            )))
+        })
+        .await;
+    let (started_at, activity, status, prepared, stale_provider_session, team_admission) =
+        match admission {
+            Ok(Ok(admission)) => admission,
+            Ok(Err(response)) => return response,
+            Err(_) => return auth::internal_error(),
         };
-        if team_handoff_authority::for_thread(&tx, &lookup.owner, &lookup.thread_id)?.is_some() {
-            return Ok(Err(response(403, json!({"error":"The active thread cannot enforce this team handoff's permissions."}))));
-        }
-        if NodeCredentialsService::new(Some(&tx)).owner(&lookup.node)?.as_deref() != Some(lookup.owner.as_str()) {
-            return Ok(Err(response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}))));
-        }
-        if !NodePermissionsService::new(Some(&tx)).is_granted(&lookup.node, NodeCapability::Agent) {
-            return Ok(Err(response(403, json!({"error":"PERMISSION_DENIED"}))));
-        }
-        let summary: String = summary.chars().take(500).collect();
-        let activity = thread_activity::append_committed_activity(&tx, &lookup.thread_id, kind, &summary, &payload)?;
-        let started_at = crate::security::protocols::now_iso8601();
-        thread_recovery::clear_recovery(&tx, &lookup.thread_id)?;
-        thread_recovery::mark_running(&tx, &lookup.thread_id, &lookup.provider_session, &started_at)?;
-        let status = thread_status_event(&tx, &lookup.thread_id, "running", None)?;
-        tx.commit()?;
-        Ok(Ok((started_at, activity, status, prepared)))
-    }).await;
-    let (started_at, activity, status, prepared) = match admission {
-        Ok(Ok(admission)) => admission,
-        Ok(Err(response)) => return response,
-        Err(_) => return auth::internal_error(),
-    };
     let activity_id = activity["id"].as_str().unwrap_or_default().to_owned();
     if let Some(events) = &state.user_events {
         events(
@@ -3350,18 +4028,20 @@ async fn send_bound_remote_thread(
         events(&binding.owner, "thread.status", status);
     }
     let dispatch_check = {
-        let (auth, binding, started_at, activity_id) = (
+        let (auth, binding, started_at, activity_id, expected_handoff) = (
             state.auth.clone(),
             binding.clone(),
             started_at.clone(),
             activity_id.clone(),
+            expected_handoff,
         );
         Arc::new(move || -> BoxFuture<'static, bool> {
-            let (auth, binding, started_at, activity_id) = (
+            let (auth, binding, started_at, activity_id, expected_handoff) = (
                 auth.clone(),
                 binding.clone(),
                 started_at.clone(),
                 activity_id.clone(),
+                expected_handoff.clone(),
             );
             Box::pin(async move {
                 auth.with_database(move |db| {
@@ -3377,8 +4057,7 @@ async fn send_bound_remote_thread(
                                 &tx,
                                 &binding.owner,
                                 &binding.thread_id,
-                            )?
-                            .is_none(),
+                            )? == expected_handoff,
                     )
                 })
                 .await
@@ -3386,8 +4065,31 @@ async fn send_bound_remote_thread(
             })
         })
     };
+    if prepared.is_some()
+        || restart.is_some()
+        || stale_provider_session
+            .as_deref()
+            .is_some_and(|stale| !stale.is_empty() && stale != binding.provider_session)
+    {
+        hub.clear_paired_steers(&binding.thread_id);
+    }
     let mut dispatch_check: crate::ws::ProviderDispatchCheck = dispatch_check;
     let run_turn = async {
+        if let Some(stale) = stale_provider_session.as_deref()
+            && !stale.is_empty()
+            && stale != binding.provider_session
+            && hub
+                .request_bound_provider_stop(
+                    &binding.owner,
+                    &binding.node,
+                    stale,
+                    dispatch_check.clone(),
+                )
+                .await
+                .is_err()
+        {
+            eprintln!("Could not stop stale paired provider session during recovery");
+        }
         let mut lease = None;
         if let Some((pending, options)) = prepared {
             let grant = pending.grant().ok_or(FilesystemRequestError::Unavailable)?;
@@ -3481,12 +4183,47 @@ async fn send_bound_remote_thread(
     };
     let failure = match run_turn.await {
         Ok(result) => {
+            if result["completed"] == true {
+                if let Some(pending) = hub.take_paired_steer(
+                    &binding.owner,
+                    &binding.node,
+                    &binding.thread_id,
+                    &binding.provider_session,
+                ) {
+                    let params = json!({
+                        "threadId": binding.thread_id,
+                        "sessionId": binding.provider_session,
+                        "providerThreadId": binding.provider_session,
+                        "message": pending.message,
+                    });
+                    return Box::pin(send_bound_remote_thread(
+                        state,
+                        hub,
+                        binding.as_ref().clone(),
+                        None,
+                        true,
+                        None,
+                        params,
+                        team_admission,
+                        ("message", pending.summary, pending.payload),
+                    ))
+                    .await;
+                }
+            }
+            let answer = ["text", "answer", "content"]
+                .iter()
+                .find_map(|key| result.get(*key).and_then(Value::as_str))
+                .map(str::to_owned);
             if result["completed"] == true
                 && complete_acknowledged_remote_turn(
                     &state,
                     binding.clone(),
                     started_at,
                     activity_id,
+                    team_admission
+                        .as_ref()
+                        .map(|admission| admission.id.clone()),
+                    answer,
                 )
                 .await
                 .is_err()
@@ -3500,6 +4237,7 @@ async fn send_bound_remote_thread(
         }
         Err(error) => error,
     };
+    hub.clear_paired_steers(&binding.thread_id);
     let (code, error, provider_refused) = match failure {
         FilesystemRequestError::Remote(error) => (502, error, true),
         FilesystemRequestError::Permission => (403, "PERMISSION_DENIED".to_owned(), false),
@@ -3507,6 +4245,9 @@ async fn send_bound_remote_thread(
     };
     let lookup = binding.clone();
     let reason = error.clone();
+    let team_delivery = team_admission
+        .as_ref()
+        .map(|admission| admission.id.clone());
     let status = state.auth.with_database(move |db| {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
         if !lookup.turn_is_current(&tx, &started_at, &activity_id)? {
@@ -3530,6 +4271,17 @@ async fn send_bound_remote_thread(
                 rusqlite::params![lookup.thread_id, reason, now])?;
             "error".to_owned()
         };
+        if let Some(delivery) = team_delivery.as_deref() {
+            team_execution::settle(
+                &tx,
+                delivery,
+                &lookup.owner,
+                &lookup.thread_id,
+                &status,
+                Some(&reason),
+                None,
+            )?;
+        }
         events.push(("thread.status", thread_status_event(&tx, &lookup.thread_id, &status, Some(&reason))?));
         tx.commit()?;
         Ok(Some(events))
@@ -3582,7 +4334,9 @@ async fn admit_thread_turn(
         parse_session_turn_selection(&body)
     };
     let closure_selection = requested_selection.clone();
+    let resuming = action == ThreadAction::Resume;
     let (owner, lookup) = (user.id.clone(), id.clone());
+    let (query_owner, query_lookup) = (owner.clone(), lookup.clone());
     let row = state
         .auth
         .with_database(move |db| {
@@ -3590,8 +4344,9 @@ async fn admit_thread_turn(
             let row = db
                 .query_row(
                     "SELECT session_id, status, pr_state, provider_id, model, reasoning_effort, \
-                     execution_node_id, provider_session_id, working_directory FROM agent_threads WHERE id = ?1 AND user_id = ?2",
-                    rusqlite::params![&lookup, &owner],
+                     execution_node_id, provider_session_id, working_directory, persona_agent_id \
+                     FROM agent_threads WHERE id = ?1 AND user_id = ?2",
+                    rusqlite::params![&query_lookup, &query_owner],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
@@ -3603,6 +4358,7 @@ async fn admit_thread_turn(
                             row.get::<_, Option<String>>(6)?,
                             row.get::<_, Option<String>>(7)?,
                             row.get::<_, Option<String>>(8)?,
+                            row.get::<_, Option<String>>(9)?,
                         ))
                     },
                 )
@@ -3617,26 +4373,82 @@ async fn admit_thread_turn(
                 node,
                 provider_session,
                 directory,
+                persona_agent_id,
             )) = row
             else {
                 return Ok::<_, DbError>(None);
+            };
+            let persona_agent = match persona_agent_id.as_deref() {
+                Some(agent_id) if resuming => {
+                    crate::routes::threads::select_persona_agent(db, agent_id, &query_owner)?
+                }
+                _ => None,
             };
             let stored = StoredTurnSelection {
                 provider_id: stored_provider.as_deref(),
                 model: stored_model.as_deref(),
                 reasoning_effort: stored_effort.as_deref(),
             };
-            let selection_changed = session_turn_selection_differs(&stored, &closure_selection);
-            let provider_changed = turn_provider_changed(stored.provider_id, &closure_selection);
-            let effective_provider = effective_provider_id(stored.provider_id, &closure_selection);
-            let effective_model_value =
-                effective_model(stored.model, provider_changed, &closure_selection);
-            let effective_effort = effective_reasoning_effort(
-                stored.reasoning_effort,
-                provider_changed,
-                &closure_selection,
-            );
-            let handoff = team_handoff_authority::for_thread(db, &owner, &lookup)?;
+            // Resume without an explicit pick falls back to the linked persona
+            // profile's provider/model, else the thread's stored selection.
+            // An explicit pick (e.g. after a quota failure) wins over the profile.
+            let (_provider_changed, effective_provider, effective_model_value, effective_effort) =
+                if resuming {
+                    let agent_provider = persona_agent
+                        .as_ref()
+                        .and_then(|agent| agent["providerId"].as_str());
+                    let agent_model = persona_agent
+                        .as_ref()
+                        .and_then(|agent| agent["model"].as_str())
+                        .map(str::to_owned);
+                    let provider = closure_selection
+                        .provider_id
+                        .clone()
+                        .or_else(|| agent_provider.map(str::to_owned))
+                        .or_else(|| stored_provider.clone());
+                    let provider_changed = provider.as_deref() != stored_provider.as_deref();
+                    let model = match &closure_selection.model {
+                        Some(model) => model.clone(),
+                        None if closure_selection.provider_id.is_some() => {
+                            if agent_provider.is_some() && provider.as_deref() == agent_provider {
+                                agent_model
+                            } else {
+                                None
+                            }
+                        }
+                        None => {
+                            if persona_agent.is_some() {
+                                agent_model
+                            } else {
+                                stored_model.clone()
+                            }
+                        }
+                    };
+                    let effort = match &closure_selection.reasoning_effort {
+                        Some(effort) => effort.clone(),
+                        None if provider_changed => None,
+                        None => stored_effort.clone(),
+                    };
+                    (provider_changed, provider, model, effort)
+                } else {
+                    let provider_changed =
+                        turn_provider_changed(stored.provider_id, &closure_selection);
+                    (
+                        provider_changed,
+                        effective_provider_id(stored.provider_id, &closure_selection),
+                        effective_model(stored.model, provider_changed, &closure_selection),
+                        effective_reasoning_effort(
+                            stored.reasoning_effort,
+                            provider_changed,
+                            &closure_selection,
+                        ),
+                    )
+                };
+            let selection_changed = session_turn_selection_differs(&stored, &closure_selection)
+                || effective_provider.as_deref() != stored.provider_id
+                || effective_model_value.as_deref() != stored.model
+                || effective_effort.as_deref() != stored.reasoning_effort;
+            let handoff = team_handoff_authority::for_thread(db, &query_owner, &query_lookup)?;
             let selection = TurnSelection {
                 provider: turn_provider_key(effective_provider.as_deref()).map(str::to_owned),
                 model: effective_model_value.clone(),
@@ -3645,11 +4457,15 @@ async fn admit_thread_turn(
                 ask_mode: false,
                 operator_acp: false,
                 routed_backend: None,
+                routed_label: None,
                 persona: Default::default(),
                 handoff: handoff.clone(),
+                runtime_mode: Some(crate::providers::contracts::RuntimeMode::FullAccess),
             };
             let repository_device = match (selection.provider.as_ref(), directory.as_deref()) {
-                (Some(_), Some(directory)) => thread_repository_device(db, &owner, directory)?,
+                (Some(_), Some(directory)) => {
+                    thread_repository_device(db, &query_owner, directory)?
+                }
                 _ => None,
             };
             let binding = (
@@ -3663,6 +4479,7 @@ async fn admit_thread_turn(
                 node,
                 provider_session,
                 selection_changed,
+                directory,
             );
             Ok(Some((binding, handoff, repository_device)))
         })
@@ -3676,9 +4493,10 @@ async fn admit_thread_turn(
             effective_provider,
             effective_model_value,
             effective_effort,
-            execution_node,
+            mut execution_node,
             provider_session_id,
             selection_changed,
+            working_directory,
         ),
         handoff,
         repository_device,
@@ -3687,46 +4505,118 @@ async fn admit_thread_turn(
         Ok(None) => return response(404, json!({"error":"Thread not found"})),
         Err(_) => return auth::internal_error(),
     };
+    // TS team-handoff fences (threads.ts start/send/steer): a supervised
+    // legacy handoff is refused first; a tool-limited handoff may only run
+    // on the `jait` provider, which enforces the limit locally.
+    if let Some(grant) = &handoff {
+        if grant.requires_supervision() {
+            return response(
+                403,
+                json!({"error": "Start a new assignment to authorize this legacy chat handoff."}),
+            );
+        }
+        let limited = grant.allowed_tools.is_some()
+            && effective_provider.as_deref() != Some("jait");
+        const START_MESSAGE: &str =
+            "The provider cannot enforce this team handoff's tool limits.";
+        const ACTIVE_MESSAGE: &str =
+            "The active thread cannot enforce this team handoff's permissions.";
+        match action {
+            ThreadAction::Start if limited => {
+                return response(403, json!({"error": START_MESSAGE}));
+            }
+            ThreadAction::Send | ThreadAction::Steer if limited => {
+                return response(403, json!({"error": ACTIVE_MESSAGE}));
+            }
+            _ => {}
+        }
+        if grant.self_check && provider_session_id.is_some() {
+            // Provenance available here is the gateway session bound to the
+            // recorded provider session at start. A recorded session with no
+            // valid bound gateway session was not started for this thread by
+            // this gateway. Steer has no stale exemption in TS; Send keeps it
+            // for native sessions (restart path below recreates them) but not
+            // for paired-node sessions, which are not provably stale here.
+            let bound = session_id.as_deref().is_some_and(valid_session);
+            let paired = execution_node
+                .as_deref()
+                .is_some_and(|node| !node.is_empty() && node != "gateway");
+            if !bound
+                && (action == ThreadAction::Steer
+                    || (action == ThreadAction::Send && paired))
+            {
+                return response(403, json!({"error": ACTIVE_MESSAGE}));
+            }
+        }
+    }
+    let has_remote_node = execution_node
+        .as_deref()
+        .is_some_and(|node| !node.is_empty() && node != "gateway");
+    if !has_remote_node
+        && action != ThreadAction::Steer
+        && !matches!(selection.provider.as_deref(), Some("jait"))
+    {
+        if let (Some(directory), Some(provider_id), Some(nodes_handle)) = (
+            working_directory.as_deref(),
+            selection.provider.as_deref(),
+            state.filesystem_nodes.as_ref(),
+        ) {
+            let requires_remote =
+                repository_device.is_some() || !std::path::Path::new(directory).exists();
+            if requires_remote {
+                let snapshot = nodes_handle.nodes(&owner).await;
+                if let Some(node) = snapshot.as_array().and_then(|nodes| {
+                    select_remote_node_for_provider(
+                        nodes,
+                        directory,
+                        provider_id,
+                        repository_device.as_deref(),
+                    )
+                }) {
+                    let (update_owner, update_id, update_node) =
+                        (owner.clone(), lookup.clone(), node.clone());
+                    let _ = state
+                        .auth
+                        .with_database(move |db| {
+                            db.execute(
+                                "UPDATE agent_threads SET execution_node_id = ?1 \
+                                 WHERE id = ?2 AND user_id = ?3",
+                                rusqlite::params![update_node, update_id, update_owner],
+                            )?;
+                            Ok::<_, DbError>(())
+                        })
+                        .await;
+                    execution_node = Some(node);
+                }
+            }
+        }
+    }
     let remote_node = execution_node
         .as_deref()
         .filter(|node| !node.is_empty() && *node != "gateway");
     let delivery_id = if let Some(ThreadStatusGuard::TeamStart(admission)) = &start_guard {
-        if remote_node.is_some() || repository_device.is_some() || admission.handoff != handoff {
+        if admission.handoff != handoff {
             return response(403, json!({"error":"TEAM_DELIVERY_SCOPE_CHANGED"}));
         }
         Some(admission.id.clone())
     } else {
         None
     };
-    if let Some(handoff) = &handoff {
-        // The native path enforces the stored scope in turn preparation (mode +
-        // exact tool list + origin-session consent). Remote nodes, repository
-        // devices, and resumed external-provider sessions cannot enforce it;
-        // non-start/resume actions keep the refusal too.
-        let native_provider = selection
-            .provider
-            .as_deref()
-            .is_none_or(|provider| provider == "jait");
-        let native_start = matches!(action, ThreadAction::Start | ThreadAction::Resume)
-            && native_provider
-            && remote_node.is_none()
-            && repository_device.is_none();
-        let error = if matches!(action, ThreadAction::Send | ThreadAction::Steer) {
-            "The active thread cannot enforce this team handoff's permissions."
-        } else if handoff.allowed_tools.is_some() {
-            "The provider cannot enforce this team handoff's tool limits."
-        } else if handoff.requires_supervision() {
-            "The provider does not support the runtime mode required by this team handoff."
-        } else {
-            "The active thread cannot enforce this team handoff's permissions."
-        };
-        if !native_start {
-            return response(403, json!({"error": error}));
+
+    if let Some(node) = remote_node {
+        let connected = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.clone())
+            .is_some_and(|hub| hub.has_connected_paired_node(node));
+        if !connected {
+            return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
         }
     }
+
     let status = status.unwrap_or_default();
     if action == ThreadAction::Resume {
-        if !matches!(status.as_str(), "error" | "interrupted")
+        if !matches!(status.as_str(), "error" | "interrupted" | "blocked")
             || matches!(pr_state.as_deref(), Some("merged" | "closed"))
         {
             return response(
@@ -3747,12 +4637,8 @@ async fn admit_thread_turn(
     if let Err(error) = check_thread_halt(&state, &user.id, action).await {
         return *error;
     }
-    if selection_changed && remote_node.is_some() {
-        // Startup currently accepts the stored selection only. Refuse a switch
-        // before retiring any existing provider session.
-        return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
-    }
-    let needs_remote_start = matches!(action, ThreadAction::Start | ThreadAction::Resume)
+    let needs_remote_start = (selection_changed && remote_node.is_some())
+        || matches!(action, ThreadAction::Start | ThreadAction::Resume)
         || (action == ThreadAction::Send
             && status == "completed"
             && provider_session_id
@@ -3764,13 +4650,12 @@ async fn admit_thread_turn(
         return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
     }
     if let Some(node) = remote_node {
-        if action == ThreadAction::Steer {
-            // Paired steering needs a live resume handler that queues between turns.
-            return response(
-                409,
-                json!({"error":"CONFLICT","details":"No running thread session to steer"}),
-            );
-        }
+        let team_admission = match start_guard {
+            Some(ThreadStatusGuard::TeamStart(admission)) => Some(admission),
+            Some(_) => return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"})),
+            None => None,
+        };
+        let steer = action == ThreadAction::Steer;
         let mut startup = None;
         let fresh;
         let remote_session = if needs_remote_start {
@@ -3779,19 +4664,63 @@ async fn admit_thread_turn(
             else {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
             };
-            if restart.is_some()
-                || start_guard.is_some()
-                || repository_device
-                    .as_deref()
-                    .is_some_and(|device| device != node)
+            if restart.as_ref().is_some_and(|restart| {
+                session_id.as_deref() != Some(restart.session_id) || restart.stopped.is_cancelled()
+            }) || repository_device
+                .as_deref()
+                .is_some_and(|device| device != node)
                 || !session_id.as_deref().is_some_and(valid_session)
             {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
             }
+            let routed = if provider == "auto" {
+                let hub = state
+                    .ws_hub
+                    .as_ref()
+                    .and_then(|slot| slot.lock().ok()?.clone());
+                let (Some(hub), Some(accounts), Some(session_id)) = (
+                    hub,
+                    state.provider_directory.as_ref(),
+                    session_id.as_deref(),
+                ) else {
+                    return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
+                };
+                let session = match owned_session(&state, &user.id, session_id).await {
+                    Ok(session) => session,
+                    Err(error) => return *error,
+                };
+                let paired = crate::runtime::auto_provider::Paired {
+                    node,
+                    hub: &hub,
+                    accounts,
+                };
+                if let Err(error) = route_auto(
+                    &state,
+                    &user.id,
+                    &session,
+                    &message,
+                    &mut selection,
+                    true,
+                    Some(node),
+                    Some(paired),
+                    false,
+                )
+                .await
+                {
+                    return *error;
+                }
+                match (selection.provider.take(), selection.model.take()) {
+                    (Some(provider), Some(model)) => Some((provider, model)),
+                    _ => return auth::internal_error(),
+                }
+            } else {
+                None
+            };
             startup = Some(RemoteStart {
                 previous_status: status.clone(),
                 previous_session: provider_session_id.clone(),
                 provider: provider.to_owned(),
+                routed,
                 grants,
             });
             fresh = crate::db::identifiers::uuidv7().to_string();
@@ -3813,8 +4742,21 @@ async fn admit_thread_turn(
             .as_ref()
             .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
         {
+            if steer {
+                let (_, summary, payload) = thread_message_activity(&body, &message);
+                hub.queue_paired_steer(crate::ws::PendingPairedSteer {
+                    owner: user.id.clone(),
+                    node: node.to_owned(),
+                    thread_id: id.clone(),
+                    provider_session: remote_session.to_owned(),
+                    message: message.clone(),
+                    summary,
+                    payload,
+                });
+                return response(200, json!({"ok":true,"steered":true,"status":"queued"}));
+            }
             if let Some(start) = &startup
-                && !crate::providers::paired_mcp::provider_type(&start.provider)
+                && !crate::providers::paired_mcp::provider_type(start.selected_provider())
                     .is_some_and(|kind| hub.has_paired_provider(node, kind))
             {
                 return response(503, json!({"error":"REMOTE_NODE_UNAVAILABLE"}));
@@ -3839,9 +4781,19 @@ async fn admit_thread_turn(
                 provider_session: remote_session.to_owned(),
             };
             let activity = thread_message_activity(&body, &message);
+            let recovery =
+                restart.map(|restart| (restart.session_id.to_owned(), restart.stopped.clone()));
             // The caller can disconnect while the paired provider is still processing the turn.
             return tokio::spawn(send_bound_remote_thread(
-                state, hub, binding, startup, params, activity,
+                state,
+                hub,
+                binding,
+                startup,
+                steer,
+                recovery,
+                params,
+                team_admission,
+                activity,
             ))
             .await
             .unwrap_or_else(|_| auth::internal_error());
@@ -3913,6 +4865,14 @@ async fn admit_thread_turn(
     if !project_root.is_absolute() {
         return response(409, json!({"error":"SESSION_PROJECT_ROOT_INVALID"}));
     }
+    // Human thread messages (start/send/resume/steer and queued drains of
+    // human messages) refresh the ACP idle lease, mirroring
+    // `cliSessionIdle.recordUserMessage` in the TypeScript thread routes.
+    // Gateway recovery (`restart`) and automatic team/todo starts
+    // (`start_guard`) must not extend the lease.
+    if restart.is_none() && start_guard.is_none() {
+        state.factory.record_user_message(&session_id);
+    }
     let cancellation = lease.cancellation.clone();
     let restart_stopped = || async {
         match &restart {
@@ -3921,10 +4881,33 @@ async fn admit_thread_turn(
         }
     };
     if selection.provider.as_deref() == Some("auto") {
+        // Paired remote accounts route thread turns exactly like chat turns:
+        // resolve the chat node, then offer the paired catalog when a hub and
+        // account directory are live (TS `routeAuto` remote scope).
+        let node = match auto_chat_node(&state, &user.id, &session).await {
+            Ok(node) => node,
+            Err(error) => return *error,
+        };
+        let remote_node = (node != "gateway").then_some(node.as_str());
+        let hub = state
+            .ws_hub
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.clone());
+        let accounts = state.provider_directory.as_ref();
+        let paired = match (remote_node, hub.as_deref(), accounts) {
+            (Some(node), Some(hub), Some(accounts)) => {
+                Some(crate::runtime::auto_provider::Paired {
+                    node,
+                    hub,
+                    accounts,
+                })
+            }
+            _ => None,
+        };
         let routed = tokio::select! {biased;
             _=restart_stopped()=>return response(409,json!({"error":"THREAD_RECOVERY_CANCELLED"})),
             _=cancellation.wait_cancelled()=>return response(409,json!({"error":"CHAT_CANCELLED"})),
-            routed=route_auto(&state,&user.id,&session,&message,&mut selection,true)=>routed,
+            routed=route_auto(&state,&user.id,&session,&message,&mut selection,true,remote_node,paired,false)=>routed,
         };
         if let Err(error) = routed {
             return *error;
@@ -3939,12 +4922,43 @@ async fn admit_thread_turn(
             _=>return response(503,json!({"error":"CHAT_CONFIGURATION_UNAVAILABLE"})),
         },
     };
+    let context = ToolExecutionContext {
+        user_id: user.id.clone(),
+        session_id: session_id.clone(),
+        action_id: uuid::Uuid::new_v4().to_string(),
+        project_root,
+        origin: ExecutionOrigin::Agent,
+        runtime_mode: RuntimeMode::Guarded,
+        cancellation: cancellation.clone(),
+        on_output: None,
+        on_nested_event: None,
+    };
+    let uploads = if matches!(&start_guard, Some(ThreadStatusGuard::TeamStart(_))) {
+        let Some(uploads) = crate::runtime::chat_attachments::Uploads::parse(&body) else {
+            return response(400, json!({"error":"INVALID_ATTACHMENTS"}));
+        };
+        uploads
+    } else {
+        Default::default()
+    };
+    let mut body = body;
+    let display_segments = if uploads.is_empty() {
+        None
+    } else {
+        let shown = body["displayContent"].as_str().unwrap_or(&message);
+        let Some(display) = uploads.add_display_segments(shown, None) else {
+            return response(400, json!({"error":"INVALID_ATTACHMENTS"}));
+        };
+        body["displaySegments"] = serde_json::from_str(&display).expect("encoded display segments");
+        Some(display)
+    };
     let store = match SqliteTurnStore::new(state.auth.clone(), user.id.clone(), session_id.clone())
         .map(|store| {
             store
                 .with_events(state.events.clone())
                 .with_database_owner(state.active.database_owner.clone())
                 .with_thread_turn(id.clone(), cancellation.clone(), state.user_events.clone())
+                .with_display_segments(display_segments)
         }) {
         Ok(store) => store,
         Err(_) => return auth::internal_error(),
@@ -3952,6 +4966,35 @@ async fn admit_thread_turn(
     if store.check_stream_capacity().await.is_err() {
         return response(503, json!({"error":"CHAT_STREAM_CAPACITY_UNAVAILABLE"}));
     }
+    let admitted_upload = if uploads.is_empty() {
+        None
+    } else {
+        let mut admitted = match state
+            .manager
+            .prepare(&prepared.config, &store, &context)
+            .await
+        {
+            Ok(admitted) => admitted,
+            Err(SessionTurnError::SessionBusy) => {
+                return response(409, json!({"error":"CHAT_BUSY"}));
+            }
+            Err(SessionTurnError::Turn(TurnError::Cancelled)) => {
+                return response(409, json!({"error":"CHAT_CANCELLED"}));
+            }
+            Err(_) => return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"})),
+        };
+        match upload_event(&state, uploads, message.clone()).await {
+            Ok(event) => admitted.upload_event = Some(event),
+            Err(refusal) => return refusal,
+        }
+        if admitted
+            .validate_user_content(&message, prepared.config.max_history_bytes)
+            .is_err()
+        {
+            return response(503, json!({"error":"CHAT_ADMISSION_UNAVAILABLE"}));
+        }
+        Some(admitted)
+    };
     let activity = thread_message_activity(&body, &message);
     // The new selection reached this point only after 'prepare' accepted it,
     // so applying it here -- in the transaction that marks the thread running
@@ -4009,16 +5052,6 @@ async fn admit_thread_turn(
         emit_status();
         emit_activity();
     }
-    let context = ToolExecutionContext {
-        user_id: user.id.clone(),
-        session_id: session_id.clone(),
-        action_id: uuid::Uuid::new_v4().to_string(),
-        project_root,
-        origin: ExecutionOrigin::Agent,
-        runtime_mode: RuntimeMode::Guarded,
-        cancellation: cancellation.clone(),
-        on_output: None,
-    };
     let (sender, mut receiver) = mpsc::channel(state.limits.channel_capacity);
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
     let serial = Arc::new(tokio::sync::Mutex::new(()));
@@ -4043,20 +5076,23 @@ async fn admit_thread_turn(
     let user_events = state.user_events.clone();
     let thread_id = id.clone();
     let active = state.active.clone();
+    let drain_routes = state.clone();
     tokio::spawn(async move {
         let _lease = lease;
-        let result = manager
-            .run(SessionTurn {
-                config: prepared.config,
-                provider: &*prepared.provider,
-                tools: &*prepared.tools,
-                store: &store,
-                context: &context,
-                user_content: message,
-                synthetic: None,
-                sink,
-            })
-            .await;
+        let turn = SessionTurn {
+            config: prepared.config,
+            provider: &*prepared.provider,
+            tools: &*prepared.tools,
+            store: &store,
+            context: &context,
+            user_content: message,
+            synthetic: None,
+            sink,
+        };
+        let result = match admitted_upload {
+            Some(admitted) => manager.run_prepared(turn, admitted, None).await,
+            None => manager.run(turn).await,
+        };
         let _serial = serial.lock().await;
         flags.closed.store(true, Ordering::Release);
         if matches!(&result, Err(SessionTurnError::Turn(TurnError::Cancelled)))
@@ -4147,6 +5183,7 @@ async fn admit_thread_turn(
             if let (Some(deliver), Some(notification)) = (thread_completion, update.notification) {
                 deliver(&context.user_id, notification);
             }
+            drain_routes.drain_all_queued_threads_soon();
         }
         team_wake.notify_one();
         drop(sender);
@@ -4522,6 +5559,9 @@ fn steer_owned(state: &ChatRoutes, owner: &str, session: String, value: Value) -
             return steering_conflict("Active turn does not match expectedTurnId");
         }
     }
+    // A steering message is a human message: it refreshes the ACP idle lease,
+    // matching `cliSessionIdle.recordUserMessage` in the TypeScript steer route.
+    state.factory.record_user_message(&session);
     let id = value["queuedMessageId"]
         .as_str()
         .map(crate::text::js_trim)
@@ -5179,24 +6219,26 @@ async fn session_loop_control(
     let owner = user.id.clone();
     let runtime = state.loop_runtime();
     // Ownership is answered before validation, as in Node.
+    let resume_requested = action.as_deref() == Some("resume");
+    let session_for_db = session.clone();
     let controlled = state
         .auth
         .with_database(move |db| {
             if SessionService::new(db)
-                .get(&session, Some(&owner))?
+                .get(&session_for_db, Some(&owner))?
                 .is_none()
             {
                 return Ok(None);
             }
             Ok(Some(action.map(|action| {
                 crate::services::chat_loops::ChatLoopService::new(db, runtime).control_saved(
-                    &session,
+                    &session_for_db,
                     &action,
                     Some(&owner),
                     loop_id.as_deref(),
                 )?;
                 SessionService::new(db)
-                    .get(&session, Some(&owner))
+                    .get(&session_for_db, Some(&owner))
                     .map_err(|error| error.to_string())?
                     .map(|session| crate::services::chat_loops::owner_loop_view(&session))
                     .ok_or_else(|| "Active chat not found".to_owned())
@@ -5206,7 +6248,12 @@ async fn session_loop_control(
     match controlled {
         Ok(None) => response(404, json!({"error":"NOT_FOUND"})),
         Ok(Some(None)) => response(400, json!({"error":"VALIDATION_ERROR"})),
-        Ok(Some(Some(Ok(current)))) => response(200, json!({"loop": current})),
+        Ok(Some(Some(Ok(current)))) => {
+            if resume_requested {
+                state.wake_loop(&session);
+            }
+            response(200, json!({"loop": current}))
+        }
         Ok(Some(Some(Err(details)))) => {
             response(409, json!({"error":"LOOP_CONFLICT","details":details}))
         }

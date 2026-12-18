@@ -233,6 +233,132 @@ describe("server-side queued chat processing", () => {
     expect(sessionState.get(session.id, ["queued_messages"]).queued_messages).toEqual([remaining]);
   });
 
+  it("stops the active turn and sends a pending steering message as the next turn", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const config = {
+      ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const,
+      nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl,
+      jwtSecret: "test-jwt-secret",
+    };
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("stop-pending-steer-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Stop and send steering" });
+    recordSelection(sessionState, session.id);
+    app = await createServer(config, { db, sqlite, sessionService, sessionState, userService });
+    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    const started = new Promise<void>(resolve => { slowOllamaStarted = resolve; });
+    const active = app.inject({
+      method: "POST", url: "/api/chat", headers,
+      payload: { sessionId: session.id, content: "slow first" },
+    });
+    await started;
+
+    const steerId = "steer-pending-1";
+    const steerRes = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${session.id}/steer`,
+      headers,
+      payload: { message: "remember not headscale though", queuedMessageId: steerId },
+    });
+    expect(steerRes.statusCode).toBe(200);
+
+    const pendingRow = {
+      id: `steer-${steerId}`,
+      steerQueuedMessageId: steerId,
+      content: "remember not headscale though",
+      pendingSteer: true,
+    };
+    const laterRow = { id: "q-later", content: "wait behind it", held: true, model: null };
+    sessionState.set(session.id, { queued_messages: [laterRow, pendingRow] });
+
+    const result = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${session.id}/cancel`,
+      headers,
+      payload: { queuedMessageId: pendingRow.id },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({ cancelled: true });
+    await active;
+
+    await vi.waitFor(async () => {
+      const response = await app!.inject({
+        method: "GET",
+        url: `/api/sessions/${session.id}/messages?limit=100`,
+        headers,
+      });
+      const users = response.json().messages.filter((entry: { role: string }) => entry.role === "user");
+      expect(users.map((entry: { content: string }) => entry.content)).toEqual([
+        "slow first",
+        "remember not headscale though",
+      ]);
+    });
+    await vi.waitFor(() => expect(sessionState.get(session.id, ["queued_messages"]).queued_messages).toEqual([laterRow]));
+  });
+
+  it("never auto-drains a pending steering entry as a new user turn", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+
+    const config = {
+      ...loadConfig(),
+      port: 0,
+      wsPort: 0,
+      logLevel: "silent" as const,
+      nodeEnv: "test",
+      llmProvider: "ollama" as const,
+      ollamaUrl,
+      jwtSecret: "test-jwt-secret",
+    };
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("skip-pending-steer-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Pending steer is not drained" });
+    recordSelection(sessionState, session.id);
+
+    sessionState.set(session.id, {
+      queued_messages: [
+        {
+          id: "steer-123",
+          steerQueuedMessageId: "123",
+          content: "already steered mid-turn",
+          pendingSteer: true,
+        },
+        {
+          id: "q-normal-after-steer",
+          content: "actual queued follow-up",
+          queuedAt: Date.now(),
+        },
+      ],
+    });
+
+    app = await createServer(config, { db, sqlite, sessionService, sessionState, userService });
+    const serverWithQueueDrain = app as unknown as {
+      drainQueuedChatMessages: (id: string) => Promise<void>;
+    };
+    await serverWithQueueDrain.drainQueuedChatMessages(session.id);
+
+    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/sessions/${session.id}/messages?limit=100`,
+      headers,
+    });
+    const users = response.json().messages.filter((entry: { role: string }) => entry.role === "user");
+    expect(users.map((entry: { content: string }) => entry.content)).toEqual(["actual queued follow-up"]);
+
+    // The pending steer entry was skipped, not sent as a turn.
+    expect(sessionState.get(session.id, ["queued_messages"]).queued_messages).toEqual([
+      expect.objectContaining({ id: "steer-123", pendingSteer: true, steerQueuedMessageId: "123" }),
+    ]);
+  });
+
   it("does not re-send a queued message re-introduced by a stale client push after it was already drained", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

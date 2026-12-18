@@ -13,7 +13,218 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::{io::Read, num::NonZeroU16, path::Path, sync::Arc, time::Duration};
+use std::{
+    io::Read,
+    num::NonZeroU16,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Bounded wait for one remote generation turn (TS imposes no turn deadline;
+/// the HTTP cancellation token remains the caller-side bound).
+const GENERATION_TURN_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// TS `findRemoteNodeForCwd` (plans.ts): a repository path that does not exist
+/// on the gateway belongs to a paired node. Windows drive paths additionally
+/// pin the node platform; the gateway node itself never matches.
+fn find_remote_node_for_cwd(nodes: &[Value], cwd: &str, provider_type: &str) -> Option<String> {
+    if Path::new(cwd).exists() {
+        return None;
+    }
+    let bytes = cwd.as_bytes();
+    let is_windows_path = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    nodes.iter().find_map(|node| {
+        if node.get("isGateway").and_then(Value::as_bool) == Some(true)
+            || node.get("id").and_then(Value::as_str) == Some("gateway")
+        {
+            return None;
+        }
+        if is_windows_path && node.get("platform").and_then(Value::as_str) != Some("windows") {
+            return None;
+        }
+        let has_provider = node
+            .get("providers")
+            .and_then(Value::as_array)
+            .is_some_and(|providers| {
+                providers
+                    .iter()
+                    .any(|provider| provider.as_str() == Some(provider_type))
+            });
+        if !has_provider {
+            return None;
+        }
+        node.get("id").and_then(Value::as_str).map(str::to_owned)
+    })
+}
+
+/// One remote prompt turn on a paired node, mirroring TS
+/// `runPromptWithCliProvider`: full-access session, streamed text collected
+/// until completion, session always stopped.
+async fn run_remote_prompt(
+    provider: &crate::providers::remote_cli::RemoteCliProvider,
+    cwd: &str,
+    prompt: &str,
+    model: Option<String>,
+) -> Result<String, String> {
+    let session = provider
+        .start_session(crate::providers::remote_cli::StartSessionOptions {
+            thread_id: format!("plan-generate-{}", uuid::Uuid::new_v4()),
+            working_directory: cwd.to_string(),
+            mode: "full-access".into(),
+            model,
+            reasoning_effort: None,
+            env: None,
+            mcp_servers: None,
+        })
+        .await?;
+    let session_id = session.id.clone();
+    let output = Arc::new(Mutex::new(String::new()));
+    let captured = output.clone();
+    let sid = session_id.clone();
+    let unsubscribe = provider.on_event(Arc::new(move |event| {
+        if event.get("sessionId").and_then(Value::as_str) != Some(sid.as_str()) {
+            return;
+        }
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(
+            kind,
+            "text.delta" | "content.delta" | "message.delta" | "turn.delta" | "text"
+        ) {
+            let delta = event
+                .get("delta")
+                .or_else(|| event.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !delta.is_empty() {
+                captured.lock().unwrap().push_str(delta);
+            }
+        } else if matches!(kind, "turn.completed" | "session.completed")
+            && let Some(text) = event
+                .get("content")
+                .or_else(|| event.get("text"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+        {
+            let mut captured = captured.lock().unwrap();
+            if captured.is_empty() {
+                captured.push_str(text);
+            }
+        }
+    }));
+    let turn = tokio::time::timeout(
+        GENERATION_TURN_TIMEOUT,
+        provider.send_turn(&session_id, prompt, None),
+    )
+    .await;
+    unsubscribe();
+    let stopped = provider.stop_session(&session_id).await;
+    turn.map_err(|_| "Generation turn timed out".to_string())??;
+    if let Err(error) = stopped {
+        return Err(format!("Failed to stop generation session: {error}"));
+    }
+    let text = output.lock().unwrap().clone();
+    if text.trim().is_empty() {
+        return Err("Generation turn produced no text".into());
+    }
+    Ok(text)
+}
+
+/// TS plans/repo-proposals provider resolution: prefer a paired node for a
+/// non-local repository (honoring the registered provider's node pin), then
+/// the registered provider itself.
+#[allow(clippy::too_many_arguments)]
+async fn run_generation_provider(
+    hub_slot: &Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    directory: &Arc<dyn crate::routes::providers::ProviderDirectory>,
+    registry: &crate::providers::registry::ProviderRegistry,
+    nodes: &Arc<dyn crate::routes::filesystem::FilesystemNodes>,
+    owner: &str,
+    provider_id: &str,
+    cwd: &str,
+    prompt: &str,
+    model: Option<String>,
+) -> Result<String, GenerationError> {
+    let adapter = registry.get_for_user(provider_id, owner);
+    let provider_type = adapter
+        .as_ref()
+        .and_then(|adapter| {
+            adapter
+                .info()
+                .get("providerType")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            crate::providers::paired_mcp::provider_type(provider_id).map(str::to_owned)
+        })
+        .unwrap_or_else(|| provider_id.to_owned());
+    let snapshot = nodes.nodes(owner).await;
+    let node_list = snapshot.as_array().cloned().unwrap_or_default();
+    let remote_node = find_remote_node_for_cwd(&node_list, cwd, &provider_type);
+    let pinned_elsewhere = adapter.as_ref().is_some_and(|adapter| {
+        adapter
+            .execution_node_id()
+            .filter(|node| !node.is_empty() && *node != "gateway")
+            .is_some_and(|pinned| remote_node.as_deref() != Some(pinned))
+    });
+    if let Some(node) = remote_node.filter(|_| !pinned_elsewhere) {
+        let hub = hub_slot.lock().ok().and_then(|slot| slot.clone());
+        if let Some(hub) = hub
+            && hub.has_paired_provider(&node, &provider_type)
+            && let Some(account) = directory.get_account(provider_id, owner).await
+            && account.get("id").and_then(Value::as_str) == Some(provider_id)
+            && account.get("userId").and_then(Value::as_str) == Some(owner)
+            && account.get("nodeId").and_then(Value::as_str) == Some(node.as_str())
+            && account.get("providerType").and_then(Value::as_str)
+                == Some(provider_type.as_str())
+        {
+            let transport = crate::providers::remote_cli::HubRemoteProviderTransport::new(
+                hub,
+                Arc::clone(directory),
+                owner.to_owned(),
+                node.clone(),
+                provider_id.to_owned(),
+                account,
+            );
+            let provider = crate::providers::remote_cli::RemoteCliProvider::new(
+                Arc::new(transport),
+                node,
+                provider_id.to_owned(),
+                Some(provider_type),
+            );
+            if !provider.check_availability() {
+                return Err(GenerationError::Configuration(
+                    provider.info()["unavailableReason"]
+                        .as_str()
+                        .unwrap_or("unknown reason")
+                        .to_owned(),
+                ));
+            }
+            return run_remote_prompt(&provider, cwd, prompt, model)
+                .await
+                .map_err(|error| GenerationError::Inference(error));
+        }
+    }
+    let Some(adapter) = adapter else {
+        return Err(GenerationError::Configuration(format!(
+            "Unknown provider: {provider_id}"
+        )));
+    };
+    if let Err(reason) = adapter.check_availability().await {
+        return Err(GenerationError::Configuration(reason));
+    }
+    let Some(turn) = adapter.title_turn(prompt.to_owned(), cwd.to_owned(), model) else {
+        return Err(GenerationError::Configuration(format!(
+            "Provider {provider_id} does not support generation turns"
+        )));
+    };
+    turn.await
+        .map_err(|error| GenerationError::Inference(error))
+}
 
 const CONTEXT_FILES: &[&str] = &[
     "package.json",
@@ -35,7 +246,13 @@ const STRATEGY_PROMPT: &str = "You are a senior developer writing a strategy doc
 const PLAN_TASKS_PROMPT: &str = "You are a senior engineering manager planning work for an AI coding agent.\nGiven a repository's context, generate a list of concrete, actionable tasks\nthat can each be executed as an independent agent thread.\nEach task should be small enough to complete in one session (a few files at most).\nTasks can run in parallel unless they have explicit dependencies.\n\nRespond with a JSON array of task objects. Each object must have:\n  { \"title\": \"short title\", \"description\": \"detailed instruction for the agent\" }\n\nOutput ONLY the JSON array, no markdown fences, no explanation.";
 const TODOS_PROMPT: &str = "You are a senior software engineer reviewing a project for useful future todo items.\nGenerate concrete, actionable follow-up tasks that an AI coding agent could later run.\nPrefer high-signal items: tests, bugs, cleanup, missing docs, UX polish, reliability, and developer workflow improvements.\nDo not include vague tasks, duplicates, or work that is already represented by existing todos.\n\nRespond with a JSON array of objects. Each object must have:\n  { \"message\": \"clear agent prompt\", \"priority\": \"low|normal|high\", \"tags\": [\"short-tag\"], \"dueDate\": null }\n\nGenerate 3 to 8 items. dueDate should almost always be null unless a real deadline is obvious.\nOutput ONLY the JSON array, no markdown fences, no explanation.";
 
-pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
+pub(super) fn strategy_generator(
+    auth: &AuthState,
+    hub: Arc<Mutex<Option<Arc<crate::ws::WsHub>>>>,
+    directory: Arc<dyn crate::routes::providers::ProviderDirectory>,
+    registry: crate::providers::registry::ProviderRegistry,
+    nodes: Arc<dyn crate::routes::filesystem::FilesystemNodes>,
+) -> Generator {
     let auth = auth.clone();
     let lane = BlockingLane::new(NonZeroU16::new(4).unwrap());
     let defaults = JaitLlmConfig::from_environment();
@@ -56,6 +273,10 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
         let auth = auth.clone();
         let lane = lane.clone();
         let config = config.clone();
+        let hub = hub.clone();
+        let directory = directory.clone();
+        let registry = registry.clone();
+        let nodes = nodes.clone();
         Box::pin(async move {
             let purpose = request.purpose;
             let purpose_label = match purpose {
@@ -63,18 +284,15 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
                 GenerationPurpose::PlanTasks => "Plan generation",
                 GenerationPurpose::Todos => "Todo generation",
             };
-            if !matches!(purpose, GenerationPurpose::Strategy)
-                && !request.provider.is_empty()
-                && request.provider != "jait"
-            {
-                return Err(GenerationError::Configuration(format!(
-                    "Unsupported generation provider: {}",
-                    request.provider
-                )));
-            }
+            // Non-jait plan/todo generation resolves a paired node or the
+            // registered provider below (TS plans.ts/repo-proposals.ts),
+            // after the prompt is built. Strategy generation keeps the
+            // gateway-local inference path.
             let repository = request.repository;
             let owner = request.owner;
             let path = repository.local_path;
+            let generation_owner = owner.clone();
+            let generation_cwd = path.clone();
             let local = matches!(
                 repository.device_id.as_deref(),
                 None | Some(GATEWAY_NODE_ID)
@@ -105,7 +323,12 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
                     .unwrap_or(default)
             };
             let key = setting("OPENAI_API_KEY", &config.openai_api_key);
-            if openai_selected && key.is_empty() {
+            if openai_selected
+                && key.is_empty()
+                && (matches!(purpose, GenerationPurpose::Strategy)
+                    || request.provider.is_empty()
+                    || request.provider == "jait")
+            {
                 return Err(GenerationError::Configuration(
                     "No API key configured. Set an OpenAI API key in settings.".into(),
                 ));
@@ -202,6 +425,29 @@ pub(super) fn strategy_generator(auth: &AuthState) -> Generator {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            if !matches!(purpose, GenerationPurpose::Strategy)
+                && !request.provider.is_empty()
+                && request.provider != "jait"
+            {
+                let full_prompt = format!("{system_prompt}\n\n{prompt}");
+                let provider_id = request.provider.clone();
+                let remote = run_generation_provider(
+                    &hub,
+                    &directory,
+                    &registry,
+                    &nodes,
+                    &generation_owner,
+                    &provider_id,
+                    &generation_cwd,
+                    &full_prompt,
+                    requested_model.map(str::to_owned),
+                );
+                return tokio::select! {
+                    biased;
+                    _ = cancel.wait_cancelled() => Err(GenerationError::Inference(format!("{purpose_label} cancelled"))),
+                    result = remote => result,
+                };
+            }
             let openai = openai_selected || !key.is_empty();
             let inference = async {
                 let client = completion_client()?;
@@ -288,4 +534,50 @@ fn repository_context(
         }
     }
     sections.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_remote_node_for_cwd;
+    use serde_json::json;
+
+    fn nodes() -> Vec<serde_json::Value> {
+        vec![
+            json!({"id":"gateway","isGateway":true,"platform":"linux","providers":["codex"]}),
+            json!({"id":"linux-node","platform":"linux","providers":["codex"]}),
+            json!({"id":"win-node","platform":"windows","providers":["codex","claude"]}),
+            json!({"id":"other-node","platform":"linux","providers":["claude"]}),
+        ]
+    }
+
+    #[test]
+    fn remote_node_skips_gateway_and_requires_the_provider() {
+        assert_eq!(
+            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "codex").as_deref(),
+            Some("linux-node")
+        );
+        assert_eq!(
+            find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "claude").as_deref(),
+            Some("win-node")
+        );
+        assert_eq!(find_remote_node_for_cwd(&nodes(), "/nonexistent/repo", "gemini"), None);
+    }
+
+    #[test]
+    fn windows_drive_paths_pin_the_windows_platform() {
+        assert_eq!(
+            find_remote_node_for_cwd(&nodes(), r"C:\work\repo", "codex").as_deref(),
+            Some("win-node")
+        );
+        assert_eq!(
+            find_remote_node_for_cwd(&nodes(), "D:/work/repo", "claude").as_deref(),
+            Some("win-node")
+        );
+    }
+
+    #[test]
+    fn existing_local_paths_never_select_a_remote_node() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(find_remote_node_for_cwd(&nodes(), &cwd, "codex"), None);
+    }
 }

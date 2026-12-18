@@ -1,5 +1,4 @@
 //! Microsoft Graph mailbox implementation.
-#[cfg(target_os = "linux")]
 pub(crate) mod attachments;
 mod operations;
 use super::{

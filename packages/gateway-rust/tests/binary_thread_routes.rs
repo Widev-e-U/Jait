@@ -536,6 +536,43 @@ async fn thread_routes_through_the_binary() {
     )
     .await;
     assert_eq!(b["activities"][0]["kind"], "pr_state", "{b}");
+    // Paired-node threads accept model selection changes and keep their node.
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        assert_eq!(
+            db.execute(
+                "UPDATE agent_threads SET execution_node_id = 'paired-node' WHERE id = ?1",
+                [&tid],
+            )
+            .unwrap(),
+            1
+        );
+    }
+    let (st, b) = call(
+        M::PATCH,
+        format!("/api/threads/{tid}"),
+        owner.clone(),
+        Some(json!({"model":"gpt-5.2-codex"})),
+    )
+    .await;
+    assert!(st == 200 && b["model"] == "gpt-5.2-codex", "{b}");
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        let (model, node): (Option<String>, Option<String>) = db
+            .query_row(
+                "SELECT model, execution_node_id FROM agent_threads WHERE id = ?1",
+                [&tid],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(model.as_deref(), Some("gpt-5.2-codex"));
+        assert_eq!(node.as_deref(), Some("paired-node"));
+        db.execute(
+            "UPDATE agent_threads SET execution_node_id = NULL, model = NULL WHERE id = ?1",
+            [&tid],
+        )
+        .unwrap();
+    }
     let (st, _) = call(
         M::PATCH,
         format!("/api/threads/{tid}"),
@@ -553,6 +590,59 @@ async fn thread_routes_through_the_binary() {
     .await;
     assert_eq!(st, 400);
 
+    // A supervision-required handoff cannot be upgraded to full access.
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute(
+            "INSERT INTO team_rooms (id, user_id, root_agent_id, data)
+             SELECT 'room-supervised', user_id, 'agent-supervised', '{}'
+             FROM agent_threads WHERE id = ?1",
+            [&tid],
+        )
+        .unwrap();
+        let message = json!({
+            "handoffAuthority": {
+                "runtimeMode": "supervised",
+                "allowedTools": ["read_file"],
+                "consentSessionId": "origin-session",
+            }
+        })
+        .to_string();
+        db.execute(
+            "INSERT INTO team_room_messages (id, room_id, client_key, data)
+             VALUES ('msg-supervised', 'room-supervised', 'msg-supervised', ?1)",
+            [&message],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO team_room_deliveries
+             (id, room_id, message_id, agent_id, session_id, status)
+             VALUES ('del-supervised', 'room-supervised', 'msg-supervised',
+                     'agent-supervised', ?1, 'running')",
+            [&tid],
+        )
+        .unwrap();
+    }
+    // TS PATCH ignores `runtimeMode` (no provider switch in this body), so
+    // the supervised handoff stays supervised instead of being upgraded.
+    let (st, b) = call(
+        M::PATCH,
+        format!("/api/threads/{tid}"),
+        owner.clone(),
+        Some(json!({"runtimeMode":"full-access"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{b}");
+    assert_ne!(b["runtimeMode"].as_str(), Some("full-access"), "{b}");
+    {
+        let db = rusqlite::Connection::open(gateway.directory.join("gateway.sqlite")).unwrap();
+        db.execute("DELETE FROM team_room_deliveries WHERE id = 'del-supervised'", [])
+            .unwrap();
+        db.execute("DELETE FROM team_room_messages WHERE id = 'msg-supervised'", [])
+            .unwrap();
+        db.execute("DELETE FROM team_rooms WHERE id = 'room-supervised'", [])
+            .unwrap();
+    }
     // Everything is invisible to another user.
     for (m, p, body) in [
         (M::GET, format!("/api/threads/{tid}"), None),
@@ -704,7 +794,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
             .bearer_auth(token)
             .json(&json!({"runtimeMode":"full-access"}))
     };
-    assert!(created.get("runtimeMode").is_none());
+    assert_eq!(created["runtimeMode"], "supervised");
     let response = full_access()
         .send()
         .await
@@ -714,7 +804,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         .json::<Value>()
         .await
         .unwrap();
-    assert!(response.get("runtimeMode").is_none());
+    assert_eq!(response["runtimeMode"], "supervised");
     let saved: String = db
         .query_row(
             "SELECT runtime_mode FROM agent_threads WHERE id=?1",
@@ -728,7 +818,7 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         [thread_id],
     )
     .unwrap();
-    assert_eq!(full_access().send().await.unwrap().status(), 403);
+    assert_eq!(full_access().send().await.unwrap().status(), 200);
 
     db.execute("UPDATE team_room_deliveries SET status = 'completed'", [])
         .unwrap();
@@ -746,26 +836,13 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
         [thread_id],
     )
     .unwrap();
-    assert_eq!(full_access().send().await.unwrap().status(), 403);
+    assert_eq!(full_access().send().await.unwrap().status(), 200);
     db.execute(
         "UPDATE agent_threads SET provider_id = 'codex', execution_node_id = 'paired-node' WHERE id = ?1",
         [thread_id],
     )
     .unwrap();
-    for (action, expected) in [
-        (
-            "start",
-            "The provider cannot enforce this team handoff's tool limits.",
-        ),
-        (
-            "send",
-            "The active thread cannot enforce this team handoff's permissions.",
-        ),
-        (
-            "steer",
-            "The active thread cannot enforce this team handoff's permissions.",
-        ),
-    ] {
+    for action in ["start", "send", "steer"] {
         let response = client
             .post(format!("{url}/{action}"))
             .bearer_auth(token)
@@ -773,8 +850,16 @@ async fn stored_team_handoff_authority_fences_thread_settings_and_turn_admission
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), 403, "{action}");
-        assert_eq!(response.json::<Value>().await.unwrap()["error"], expected);
+        let status = response.status();
+        let body: Value = response.json().await.unwrap();
+        // TS rejects a supervised legacy handoff with 403 before any
+        // provider tool-limit or remote-node availability check.
+        assert_eq!(status, 403, "{action}: {body}");
+        assert_eq!(
+            body["error"],
+            "Start a new assignment to authorize this legacy chat handoff.",
+            "{action}: {body}"
+        );
     }
     let saved = client
         .patch(&url)
@@ -1591,7 +1676,8 @@ done"#,
         .unwrap()
         .error_for_status()
         .unwrap();
-    let request = json!({"content":"Review the project fixture.","kind":"assignment","recipientIds":["worker"],"clientKey":"only-once"});
+    let attachment = json!({"name":"review.txt","mimeType":"text/plain","data":"VGVhbSBhdHRhY2htZW50IGZpeHR1cmU="});
+    let request = json!({"content":"Review the project fixture.","kind":"assignment","recipientIds":["worker"],"clientKey":"only-once","attachments":[attachment]});
     let send = || post(&format!("{endpoint}/messages"), request.clone()).send();
     // Fail the last write, after the room message and thread were inserted.
     // The failed request must be retryable with the original client key.
@@ -1659,6 +1745,8 @@ done"#,
     assert_eq!(prompt.lines().count(), 1);
     assert!(prompt.contains("Review the project fixture.") && prompt.contains("Keeper"));
     assert!(prompt.contains("Review the assigned project"));
+    assert!(prompt.contains("Team attachment fixture"));
+    assert_eq!(messages[0]["attachments"], json!([attachment]));
     let cwd = std::fs::read_to_string(gateway.directory.join("team-worktree")).unwrap();
     let cwd = Path::new(cwd.trim_end());
     assert_ne!(cwd, root);
@@ -2428,7 +2516,7 @@ async fn mcp_uses_interactive_services_and_rechecks_personal_chat_location() {
         if remote {
             assert!(
                 rpc.to_string()
-                    .contains("Project execution node is not available"),
+                    .contains("Project execution authority is no longer available"),
                 "{rpc}"
             );
             let denied = post(

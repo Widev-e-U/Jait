@@ -76,7 +76,7 @@ pub(crate) fn new(
                     let text = |key| {
                         input[key]
                             .as_str()
-                            .map(str::trim)
+                            .map(crate::text::js_trim)
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned)
                     };
@@ -155,12 +155,14 @@ fn panel_update(name: &str, args: &[Value], result: &Value) -> Option<(Value, bo
             let target = open.then(|| {
                 result["target"]
                     .as_str()
-                    .or_else(|| options["target"].as_str().map(str::trim))
+                    .or_else(|| options["target"].as_str().map(crate::text::js_trim))
                     .unwrap_or_default()
             });
-            let root = result["projectRoot"]
+            // TS panel state uses the locally resolved root
+            // (`projectRoot || null` from input/context) and never the
+            // service result's own projectRoot (`preview-tools.ts:102,126`).
+            let root = options["projectRoot"]
                 .as_str()
-                .or_else(|| options["projectRoot"].as_str())
                 .filter(|root| !root.is_empty());
             (open, target, root, open)
         }
@@ -220,25 +222,46 @@ fn preview_logs(session: Value, since_id: f64) -> Value {
     if session.is_null() {
         return Value::Null;
     }
+    // Port-boundary shaping only: sinceId filtering and the sharing gate.
+    // Stream filtering, collection caps, counts, and lastLogId are applied
+    // by `tools::preview_tools::logs` exactly as the TS tool does — capping
+    // here as well would double-apply and skew its message counts.
     let logs: Vec<_> = session["logs"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| entry["id"].as_f64().is_some_and(|id| id > since_id))
         .collect();
-    let events = session["browserEvents"].as_array().into_iter().flatten();
+    let shared = session["sharedWithAgent"].as_bool().unwrap_or(false);
+    let events: Vec<&Value> = if shared {
+        session["browserEvents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let console: Vec<_> = events
-        .clone()
+        .iter()
+        .copied()
         .filter(|event| event["type"] == "console")
         .collect();
     let errors: Vec<_> = events
+        .into_iter()
         .filter(|event| match event["type"].as_str() {
             Some("pageerror" | "requestfailed") => true,
-            Some("response") => event["status"].as_u64().unwrap_or_default() >= 400,
+            // TS: `(e.status ?? 0) >= 400` — numeric comparison, so a
+            // fractional status like 500.5 still counts as an error.
+            Some("response") => event["status"].as_f64().unwrap_or_default() >= 400.0,
             _ => false,
         })
         .collect();
-    json!({"logs": logs, "console": console, "errors": errors, "metrics": session["metrics"]})
+    // TS `preview.logs` returns `session.metrics` unconditionally
+    // (`preview-tools.ts:360`); only `preview.status` gates metrics on
+    // sharing. The sharing gate above still withholds console/errors.
+    let metrics = session["metrics"].clone();
+    json!({"logs": logs, "console": console, "errors": errors, "metrics": metrics})
 }
 
 pub(crate) async fn execute(
@@ -266,5 +289,83 @@ pub(crate) async fn execute(
         "preview.logs" => tools.logs(input, &context, &host).await,
         "preview.inspect" => tools.inspect(input, &context, &host).await,
         _ => json!({"ok":false,"message":"Unknown preview tool"}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_logs_filters_since_id_and_enforces_sharing_gate() {
+        let session = json!({
+            "sharedWithAgent": true,
+            "logs": [
+                {"id": 1, "stream": "stdout", "text": "old"},
+                {"id": 2, "stream": "stderr", "text": "new"}
+            ],
+            "browserEvents": [
+                {"type": "console", "level": "info", "text": "hello"},
+                {"type": "pageerror", "text": "boom"},
+                {"type": "response", "status": 200, "url": "http://127.0.0.1/ok"},
+                {"type": "response", "status": 500, "url": "http://127.0.0.1/fail"},
+                {"type": "response", "status": 500.5, "url": "http://127.0.0.1/fail-fractional"}
+            ],
+            "metrics": {"domNodes": 42}
+        });
+        let shared_out = preview_logs(session.clone(), 1.0);
+        assert_eq!(shared_out["logs"].as_array().unwrap().len(), 1);
+        assert_eq!(shared_out["logs"][0]["id"], 2);
+        assert_eq!(shared_out["console"].as_array().unwrap().len(), 1);
+        // pageerror + response 500 + fractional response 500.5 (TS numeric >= 400).
+        assert_eq!(shared_out["errors"].as_array().unwrap().len(), 3);
+        assert_eq!(shared_out["metrics"]["domNodes"], 42);
+
+        let mut private_session = session;
+        private_session["sharedWithAgent"] = json!(false);
+        let private_out = preview_logs(private_session, 0.0);
+        assert_eq!(private_out["logs"].as_array().unwrap().len(), 2);
+        assert!(private_out["console"].as_array().unwrap().is_empty());
+        assert!(private_out["errors"].as_array().unwrap().is_empty());
+        // TS `preview.logs` returns metrics unconditionally (only
+        // `preview.status` gates them on sharing).
+        assert_eq!(private_out["metrics"]["domNodes"], 42);
+    }
+
+    #[test]
+    fn panel_state_uses_locally_resolved_root_like_ts() {
+        // TS: panel projectRoot is the input/context-resolved local root
+        // (`projectRoot || null`), never the service result's projectRoot.
+        let (panel, command) = panel_update(
+            "preview.start",
+            &[json!({"target": "3000", "projectRoot": "/project/app"})],
+            &json!({"status": "ready", "target": "3000", "projectRoot": "/resolved/other"}),
+        )
+        .unwrap();
+        assert!(command);
+        assert_eq!(panel["projectRoot"], "/project/app");
+        assert_eq!(panel["target"], "3000");
+        assert_eq!(panel["displayState"], "connected");
+
+        // Failure branch: hidden panel, no UI command, same local root.
+        let (panel, command) = panel_update(
+            "preview.start",
+            &[json!({"target": "3000", "projectRoot": "/project/app"})],
+            &json!({"status": "failed", "projectRoot": "/resolved/other"}),
+        )
+        .unwrap();
+        assert!(!command);
+        assert_eq!(panel["open"], false);
+        assert_eq!(panel["projectRoot"], "/project/app");
+        assert!(panel["target"].is_null());
+
+        // No local root: null even when the result carries one.
+        let (panel, _) = panel_update(
+            "preview.start",
+            &[json!({"target": "3000"})],
+            &json!({"status": "ready", "target": "3000", "projectRoot": "/resolved/other"}),
+        )
+        .unwrap();
+        assert!(panel["projectRoot"].is_null());
     }
 }

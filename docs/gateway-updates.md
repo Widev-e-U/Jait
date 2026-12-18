@@ -37,6 +37,12 @@ Rollback restores software files. It does not undo database migrations or extern
 changes made by package installation scripts. Back up persistent data before
 upgrading across releases that change database compatibility.
 
+Migration status: the native gateway host does not activate updates. Its
+`CliOutcome::Update` path fails closed when no trusted sandbox supervisor is
+available instead of launching an unsafe fallback or bypassing staging and
+validation. The safe-update module and focused activation/rollback tests are not
+proof that native update activation is available; that remains a cutover gate.
+
 Rust regressions run with `node tests/contract/run.mjs test --test gateway_updates`.
 They invoke the real updater and Node ESM loader against isolated installed-package
 fixtures: a missing shared export must fail before service shutdown or file changes,

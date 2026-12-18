@@ -238,7 +238,7 @@ export type AgentLoopEvent =
   // was — retrying a rejected key on another model, say — without matching on
   // wording that exists to be read by humans and translated.
   | { type: "provider_retry"; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: ProviderRetryReason; message: string; detail?: string }
-  | { type: "error"; message: string; status?: number };
+  | { type: "error"; message: string; status?: number; providerFailure?: boolean };
 
 /** Format an LLM HTTP error into a user-friendly message, similar to VS Code Copilot. */
 export function formatLLMError(status: number, responseText: string): string {
@@ -491,6 +491,8 @@ export interface AgentLoopOptions {
   auth?: { userId?: string; apiKeys?: Record<string, string>; providerId?: string; model?: string; jaitBackend?: string; runtimeMode?: string; reasoningEffort?: string | null };
   /** Abort controller — abort to cancel the loop */
   abort: AbortController;
+  /** Maximum output tokens for each OpenAI-compatible generation request. */
+  maxOutputTokens?: number;
   /**
    * Round budget for bounded runs, or checkpoint interval for continuous runs.
    * Omitted and `0` use the default 64-round checkpoint interval.
@@ -678,6 +680,13 @@ export class SteeringController {
     if (index < 0) return false;
     this.queue.splice(index, 1);
     return true;
+  }
+
+  /** Cancel a pending steer before it is injected (e.g. promoted to stop-and-send). */
+  removeByQueuedMessageId(queuedMessageId: string): SteeringMessage | undefined {
+    const index = this.queue.findIndex(item => item.queuedMessageId === queuedMessageId);
+    if (index < 0) return undefined;
+    return this.queue.splice(index, 1)[0];
   }
 
   /** Drain all pending steering messages (called by the loop) */
@@ -3429,6 +3438,7 @@ export async function runAgentLoop(
     toolSessionId = sessionId,
     auth,
     abort,
+    maxOutputTokens,
     maxRounds,
     continuous = !maxRounds || maxRounds <= 0,
     maxRetries = DEFAULT_MAX_RETRIES,
@@ -3878,6 +3888,7 @@ export async function runAgentLoop(
           messages: serializeMessages(requestHistory, /deepseek/i.test(llm.openaiModel)),
           stream: true,
           stream_options: { include_usage: true },
+          ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
         };
     applyProviderPromptCaching(reqBody, llm);
     // Re-sending a discarded generation's request unchanged only helps when the
@@ -4041,7 +4052,7 @@ export async function runAgentLoop(
       retryInputBudget = Infinity;
       const reader = response.body?.getReader();
       if (!reader) {
-        onEvent?.({ type: "error", message: "No response body from LLM" });
+        onEvent?.({ type: "error", message: "No response body from LLM", providerFailure: true });
         return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
       }
 
@@ -4171,13 +4182,13 @@ export async function runAgentLoop(
       if (streamRetryClassification && rateLimitRetries >= MAX_RATE_LIMIT_RETRIES) {
         const message = `The provider kept failing after ${rateLimitRetries} retries. ${streamRetryClassification.detail}`.trim();
         log.error(`LLM stream retry exhausted: ${message}`);
-        onEvent?.({ type: "error", message });
+        onEvent?.({ type: "error", message, providerFailure: true });
         return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
       }
 const connectionMessage = formatConnectionError(fetchErr, llm);
       if (connectionMessage) {
         log.error(`LLM transport failure: ${connectionMessage}`);
-        onEvent?.({ type: "error", message: connectionMessage });
+        onEvent?.({ type: "error", message: connectionMessage, providerFailure: true });
         return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
       }
       throw fetchErr;
@@ -4214,7 +4225,7 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
       }
       const message = "The model stream closed before sending a completion signal. This turn is incomplete.";
       log.warn(message + " Session " + sessionId + ", round " + (round + 1));
-      onEvent?.({ type: "error", message });
+      onEvent?.({ type: "error", message, providerFailure: true });
       return { content: fullContent, executedToolCalls, segments, rounds: round + 1, aborted: false, hitMaxRounds: false, persisted };
     }
 

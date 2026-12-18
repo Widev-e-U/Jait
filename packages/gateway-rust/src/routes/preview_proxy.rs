@@ -128,7 +128,7 @@ impl PreviewPortRegistry {
     }
 
     pub(crate) fn live_target(&self, owner: &str, value: &str) -> Option<LiveViewTarget> {
-        if let Some(port) = parse_port(value) {
+        if let Some(port) = strict_decimal_port(value) {
             // A private setup always takes precedence over stale preview grants.
             if let Some((registered_owner, token)) = self
                 .0
@@ -225,9 +225,7 @@ async fn focus_token(
     focus(&s, Some(token), port, headers).await
 }
 
-/// `GET .../live/{port}/focus` (server.ts focusHandler). The remote page is only evaluated for a port
-/// registered to the caller. The native browser surface has no script evaluation yet, so a registered
-/// port reports `editing: false`, which is what Node answers when the surface cannot evaluate.
+/// Resolve the authenticated viewer to its current browser before and after reading focus.
 async fn focus(
     s: &PreviewProxyRoutes,
     token: Option<String>,
@@ -259,6 +257,19 @@ async fn focus(
         }
     };
     let mut response = match s.live_ports.live_target(&user_id, &port_param) {
+        #[cfg(unix)]
+        Some(LiveViewTarget::Managed(access)) => {
+            let editing =
+                tokio::time::timeout(Duration::from_millis(1500), access.editable_focus())
+                    .await
+                    .unwrap_or(false);
+            match s.live_ports.live_target(&user_id, &port_param) {
+                Some(LiveViewTarget::Managed(current)) if access.same_browser(&current) => {
+                    auth::response(200, json!({"editing": editing}))
+                }
+                _ => auth::response(403, json!({"error":"LIVE_VIEW_NOT_REGISTERED"})),
+            }
+        }
         Some(_) => auth::response(200, json!({"editing": false})),
         _ => auth::response(403, json!({"error":"LIVE_VIEW_NOT_REGISTERED"})),
     };
@@ -272,12 +283,41 @@ fn err(status: u16, code: &str, message: &str) -> Response {
     auth::response(status, json!({"error": code, "message": message}))
 }
 
+/// Whole-string decimal port, mirroring TS `Number(port)` + `isInteger` in
+/// the focus handler (and digit-only handle regexes in the access exchange):
+/// surrounding whitespace and a leading `+` are accepted, trailing junk,
+/// fractions, hex, and exponents are not. Used for live-target lookup so the
+/// `parseInt` leniency of `parse_port` cannot smuggle `3000abc` past focus.
+fn strict_decimal_port(value: &str) -> Option<u16> {
+    let trimmed = value.trim();
+    let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    parse_port(digits)
+}
+
 fn parse_port(value: &str) -> Option<u16> {
-    value
-        .parse::<u32>()
-        .ok()
-        .filter(|p| (1..=65535).contains(p))
-        .map(|p| p as u16)
+    // TS `normalizeProxyPort` uses `Number.parseInt(value, 10)`: leading
+    // whitespace/sign, then the digit prefix wins ("3000abc" → 3000).
+    let trimmed = value.trim_start();
+    let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
+    let mut port: u32 = 0;
+    let mut seen_digit = false;
+    for byte in digits.bytes() {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        seen_digit = true;
+        port = port.saturating_mul(10).saturating_add(u32::from(byte - b'0'));
+        if port > 65535 {
+            return None;
+        }
+    }
+    if !seen_digit || port == 0 {
+        return None;
+    }
+    Some(port as u16)
 }
 
 fn client() -> &'static reqwest::Client {
@@ -737,6 +777,21 @@ mod tests {
         assert_eq!(parse_port("0"), None);
         assert_eq!(parse_port("65536"), None);
         assert_eq!(parse_port("abc"), None);
+        // parseInt prefix semantics (TS normalizeProxyPort).
+        assert_eq!(parse_port("3000abc"), Some(3000));
+        assert_eq!(parse_port(" 3000"), Some(3000));
+        assert_eq!(parse_port("+3000"), Some(3000));
+        assert_eq!(parse_port("-3000"), None);
+        assert_eq!(parse_port("3000.9"), Some(3000));
+        // Live-target lookup uses whole-string Number() semantics instead.
+        assert_eq!(strict_decimal_port("3000"), Some(3000));
+        assert_eq!(strict_decimal_port(" 3000 "), Some(3000));
+        assert_eq!(strict_decimal_port("+3000"), Some(3000));
+        assert_eq!(strict_decimal_port("03000"), Some(3000));
+        assert_eq!(strict_decimal_port("3000abc"), None);
+        assert_eq!(strict_decimal_port("3000.9"), None);
+        assert_eq!(strict_decimal_port(""), None);
+        assert_eq!(strict_decimal_port("65536"), None);
     }
 
     #[test]

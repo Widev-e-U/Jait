@@ -24,6 +24,7 @@ pub const MCP_EXPOSED_CORE_TOOL_NAMES: &[&str] = &[
     "user.ask",
     "tools.list",
     "tools.search",
+    "tools.execute",
     "jait.catalog",
     "jait.link",
 ];
@@ -337,6 +338,7 @@ fn fail(message: impl Into<String>) -> RegistryResult {
         ok: json!(false),
         message: Utf16Text::from(message.into()),
         data: None,
+        change_fields: None,
     }
 }
 pub struct ToolRegistry<C> {
@@ -640,10 +642,15 @@ impl<C: Clone> ToolRegistry<C> {
             .filter(|t| {
                 let d = &t.definition;
                 let name = field(d, "name", "");
+                let source = match &d["source"] {
+                    Value::String(s) => s.as_str(),
+                    _ => "builtin",
+                };
                 !is_tool_disabled(name, disabled)
-                    && (field(d, "source", "").starts_with("plugin:")
+                    && (source == "mcp"
+                        || source.starts_with("plugin:")
                         || MCP_EXPOSED_CORE_TOOL_NAMES.contains(&name)
-                        || (d["source"] == "builtin" && d["tier"] != "core"))
+                        || (source == "builtin" && d["tier"] != "core"))
             })
             .cloned()
             .collect()
@@ -794,6 +801,7 @@ impl<C: Clone> ToolRegistry<C> {
                 ok: json!(false),
                 message: Utf16Text(message),
                 data: None,
+                change_fields: None,
             });
         }
         self.audit(
@@ -820,7 +828,15 @@ impl<C: Clone> ToolRegistry<C> {
                 }
             }
             if audit.is_some() {
-                let output = result.data.as_ref().map(Value::to_string);
+                // TS audit outputs: result data on success, {message, data} on failure.
+                let output = if truthy(&result.ok) {
+                    result.data.as_ref().map(Value::to_string)
+                } else {
+                    Some(
+                        json!({"message": String::from_utf16_lossy(&result.message.0), "data": result.data.clone().unwrap_or(Value::Null)})
+                            .to_string(),
+                    )
+                };
                 self.audit(
                     audit,
                     base(

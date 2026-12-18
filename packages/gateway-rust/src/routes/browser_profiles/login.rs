@@ -30,9 +30,20 @@ impl MicrosoftPage {
             || url.fragment().is_some()
             || raw.contains(['"', '\\'])
             || raw.chars().any(char::is_control)
-            || !url
-                .query_pairs()
-                .any(|(k, v)| k == "state" && v.starts_with("teams-calendar."))
+            // Generated states are `teams-calendar.` + base64url of 24
+            // random bytes (32 chars) on both sides (TS
+            // `calendar/service.ts:58`, Rust `services/calendar`):
+            // anything else is not a page this gateway generated.
+            || !url.query_pairs().any(|(k, v)| {
+                k == "state"
+                    && v.strip_prefix("teams-calendar.")
+                        .is_some_and(|suffix| {
+                            suffix.len() == 32
+                                && suffix
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        })
+            })
         {
             return Err(ERROR);
         }
@@ -121,8 +132,11 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_generated_microsoft_page_can_open_for_calendar() {
-        let good = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example";
-        assert!(MicrosoftPage::calendar(good).is_ok());
+        let good = format!(
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}",
+            "A".repeat(32)
+        );
+        assert!(MicrosoftPage::calendar(&good).is_ok());
         for bad in [
             good.replace("https:", "http:"),
             good.replace(".com/", ".com.example/"),
@@ -130,6 +144,12 @@ mod tests {
             format!("{good}#fragment"),
             format!("{good}\""),
             format!("{good}\n"),
+            // Only the generated shape admits: 32 base64url chars.
+            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.example"),
+            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar."),
+            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}", "A".repeat(31)),
+            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}", "A".repeat(33)),
+            format!("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=teams-calendar.{}%2E", "A".repeat(31)),
         ] {
             assert!(MicrosoftPage::calendar(&bad).is_err())
         }

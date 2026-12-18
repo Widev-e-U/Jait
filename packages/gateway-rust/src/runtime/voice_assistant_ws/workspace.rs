@@ -7,6 +7,7 @@ use crate::{
     tools::catalog::source_data,
     voice::VoiceFuture,
     voice_assistant::{
+        builtins::{self, ConnectionTools as BuiltinTools},
         relay::{RelayTools, ToolCall, ToolOutput},
         tools::ToolSchema,
     },
@@ -14,8 +15,10 @@ use crate::{
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-pub(super) fn tool_schemas() -> Vec<ToolSchema> {
-    [
+use super::delegation_host::LiveVoiceHost;
+
+pub(super) fn tool_schemas(host: &LiveVoiceHost) -> Vec<ToolSchema> {
+    let mut schemas: Vec<ToolSchema> = [
         (
             "stop_voice",
             "Stop/end the voice assistant session. Use when the user says goodbye, asks you to stop, or says they're done talking.",
@@ -39,7 +42,15 @@ pub(super) fn tool_schemas() -> Vec<ToolSchema> {
         description: description.into(),
         parameters,
     })
-    .collect()
+    .collect();
+    let local_names: Vec<String> = schemas.iter().map(|schema| schema.name.clone()).collect();
+    schemas.extend(
+        builtins::builtin_schemas()
+            .into_iter()
+            .chain(host.tool_schemas())
+            .filter(|schema| !local_names.contains(&schema.name)),
+    );
+    schemas
 }
 
 fn page_title(page: &str) -> Option<&'static str> {
@@ -67,15 +78,19 @@ struct WorkspaceContext {
 pub(super) struct ConnectionTools<'a> {
     auth: &'a AuthState,
     owner: &'a str,
+    host: LiveVoiceHost,
     workspace: Mutex<Option<WorkspaceContext>>,
+    builtins: Mutex<Option<BuiltinTools>>,
 }
 
 impl<'a> ConnectionTools<'a> {
-    pub(super) fn new(auth: &'a AuthState, owner: &'a str) -> Self {
+    pub(super) fn new(auth: &'a AuthState, owner: &'a str, host: LiveVoiceHost) -> Self {
         Self {
             auth,
             owner,
+            host,
             workspace: Mutex::new(None),
+            builtins: Mutex::new(Some(BuiltinTools::new(8))),
         }
     }
 
@@ -172,7 +187,12 @@ impl RelayTools for ConnectionTools<'_> {
     }
 
     fn announcements(&self) -> Vec<String> {
-        vec![]
+        self.builtins
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(BuiltinTools::announcements)
+            .unwrap_or_default()
     }
 
     fn cancel_all(&self) {}
@@ -180,6 +200,13 @@ impl RelayTools for ConnectionTools<'_> {
     fn execute(&self, call: ToolCall) -> VoiceFuture<'_, ToolOutput> {
         Box::pin(async move {
             let mut output = ToolOutput::default();
+            if !tool_schemas(&self.host)
+                .iter()
+                .any(|schema| schema.name == call.name)
+            {
+                output.text = format!("Unknown tool: {}", call.name);
+                return Ok(output);
+            }
             output.text = match call.name.as_str() {
                 "stop_voice" => "__STOP_VOICE__".into(),
                 "get_workspace_context" => self.get_workspace_context().await?,
@@ -195,7 +222,20 @@ impl RelayTools for ConnectionTools<'_> {
                         "This page cannot be opened in the calling client.".into()
                     }
                 }
-                name => format!("Unknown tool: {name}"),
+                name => {
+                    let mut builtins = self
+                        .builtins
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap_or_else(|| BuiltinTools::new(8));
+                    let context = self.host.tool_context().clone();
+                    let result = builtins
+                        .execute(name, &call.arguments, &self.host, &self.host, context)
+                        .await;
+                    *self.builtins.lock().unwrap() = Some(builtins);
+                    result
+                }
             };
             Ok(output)
         })

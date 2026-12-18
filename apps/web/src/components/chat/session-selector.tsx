@@ -1,6 +1,6 @@
 import { useUrlSearchState } from '@/hooks/useUrlSearchState'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, SquarePen, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing, MessagesSquare } from 'lucide-react'
+import { CircleQuestionMark, ShieldQuestion, Folder, FolderOpen, FolderInput, FolderX, Monitor, Smartphone, Globe, Archive, WifiOff, Loader2, GitBranch, Search, SquarePen, MoreVertical, ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, FolderPlus, Settings2, CornerUpLeft, Code, GripVertical, ListFilter, CircleDot, Play, BellRing, MessagesSquare, CheckCheck } from 'lucide-react'
 import { buildProjectTree, flattenProjectTree, readChatLoop, resolveProjectColor, validateProjectMove } from '@jait/shared'
 import { ProjectColorDot } from '@/components/project/project-color-picker'
 import { getSessionContextMenuHeight, SessionContextMenu } from '@/components/chat/session-context-menu'
@@ -82,6 +82,8 @@ interface SessionSelectorProps {
   onSearch?: (query: string) => void
   onLoadProject?: (projectId: string) => Promise<ProjectRecord | null>
   onNewChatInProject?: (projectId: string) => void
+  onMarkSessionRead?: (sessionId: string, lastActiveAt: string) => void
+  onMarkProjectRead?: (projectId: string) => void
   onRenameSession?: (sessionId: string, name: string) => void | Promise<unknown>
   onSelectProjectSession?: (projectId: string, sessionId: string) => void
   onSelectPersonalSession?: (sessionId: string) => void
@@ -273,6 +275,8 @@ export function SessionSelector({
   onLoadProject,
   onNewChatInProject,
   onRenameSession,
+  onMarkSessionRead,
+  onMarkProjectRead,
   onSelectProjectSession,
   onSelectPersonalSession,
   onArchiveSession,
@@ -673,13 +677,17 @@ export function SessionSelector({
     </button>
   )
 
-  const hasSessionContextMenu = Boolean(onArchiveSession || onMoveSession || onOpenSessionInPanel || onRenameSession)
+  const hasSessionContextMenu = Boolean(onArchiveSession || onMoveSession || onOpenSessionInPanel || onRenameSession || onMarkSessionRead)
+  const findSession = (sessionId: string) => personalSessions.find(session => session.id === sessionId)
+    ?? projects.flatMap(project => project.sessions).find(session => session.id === sessionId)
+    ?? displayedPersonalSessions.find(session => session.id === sessionId)
+    ?? displayedProjects.flatMap(project => project.sessions).find(session => session.id === sessionId)
+  const contextMenuSession = sessionContextMenu && findSession(sessionContextMenu.sessionId)
 
   const [renameTarget, setRenameTarget] = useState<{ sessionId: string; name: string } | null>(null)
   const [renameSaving, setRenameSaving] = useState(false)
   const startRename = (sessionId: string) => {
-    const session = projects.flatMap((project) => project.sessions).find((item) => item.id === sessionId)
-      ?? personalSessions.find((item) => item.id === sessionId)
+    const session = findSession(sessionId)
     setRenameTarget({ sessionId, name: session?.name ?? '' })
   }
   const submitRename = async () => {
@@ -696,11 +704,11 @@ export function SessionSelector({
 
   const openSessionContextMenu = (x: number, y: number, sessionId: string, projectId: string | null) => {
     if (!hasSessionContextMenu) return
-    const session = projects.flatMap((project) => project.sessions).find((item) => item.id === sessionId)
-      ?? personalSessions.find((item) => item.id === sessionId)
+    const session = findSession(sessionId)
     if (isReadOnlyChatSession(session)) return
     const menuHeight = getSessionContextMenuHeight({
       showRename: Boolean(onRenameSession),
+      showMarkRead: Boolean(onMarkSessionRead && session),
       showMoveToTop: true,
       showOpenInPanel: Boolean(onOpenSessionInPanel),
       showMoveSection: Boolean(onMoveSession),
@@ -1485,6 +1493,12 @@ export function SessionSelector({
                                 <span>New chat</span>
                               </DropdownMenuItem>
                             )}
+                            {onMarkProjectRead && (
+                              <DropdownMenuItem className="gap-2" onSelect={() => onMarkProjectRead(project.id)}>
+                                <CheckCheck aria-hidden="true" className="size-icon-md" />
+                                <span>Mark all as read</span>
+                              </DropdownMenuItem>
+                            )}
                             {onEditProject && (
                               <DropdownMenuItem
                                 className="gap-2"
@@ -1841,6 +1855,10 @@ export function SessionSelector({
               onArchiveSession={onArchiveSession}
               onOpenInPanel={onOpenSessionInPanel}
               onRename={onRenameSession ? startRename : undefined}
+              onMarkRead={onMarkSessionRead && contextMenuSession
+                ? () => onMarkSessionRead(contextMenuSession.id, contextMenuSession.lastActiveAt)
+                : undefined}
+              canMarkRead={Boolean(contextMenuSession && isSessionUnread(contextMenuSession))}
               onMoveToTop={(id) => moveSessionToTop(id, sessionContextMenu.projectId)}
               canMoveToTop={canMoveSessionToTop(sessionContextMenu.sessionId, sessionContextMenu.projectId)}
               onSearchProjects={onSearchProjects}

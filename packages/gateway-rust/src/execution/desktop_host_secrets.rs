@@ -107,7 +107,64 @@ pub fn load_or_create(directory: &std::fs::File) -> io::Result<HostSecrets> {
     decode(&bytes)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn load_or_create(directory: &std::fs::File) -> io::Result<HostSecrets> {
+    use crate::security::windows_file::{
+        ChildCreation, ChildKind, open_child, require_persistent_acl, user_descriptor,
+    };
+    use std::{
+        ffi::OsStr,
+        io::{Read, Write},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+
+    const SECRETS_NAME: &str = "host-secrets.json";
+    let mut file = match open_child(
+        directory,
+        OsStr::new(SECRETS_NAME),
+        FILE_GENERIC_READ,
+        ChildKind::File,
+        ChildCreation::Existing,
+    ) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            require_persistent_acl(directory)?;
+            let descriptor = user_descriptor()?;
+            let mut random = [0u8; 64];
+            getrandom::fill(&mut random)
+                .map_err(|_| io::Error::other("Desktop secret generation failed"))?;
+            let secrets = HostSecrets {
+                jwt: hex::encode(&random[..32]),
+                hook: hex::encode(&random[32..]),
+            };
+            // Handle-scoped exclusive creation with owner-only protected DACL.
+            let mut new_file = open_child(
+                directory,
+                OsStr::new(SECRETS_NAME),
+                FILE_GENERIC_WRITE,
+                ChildKind::File,
+                ChildCreation::New(Some(&descriptor)),
+            )?;
+            let bytes =
+                serde_json::to_vec(&serde_json::json!({"jwt": secrets.jwt, "hook": secrets.hook}))
+                    .map_err(|_| io::Error::other("Desktop secret serialization failed"))?;
+            new_file.write_all(&bytes)?;
+            return Ok(secrets);
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file).take(4097).read_to_end(&mut bytes)?;
+    if bytes.len() > 4096 {
+        return Err(invalid());
+    }
+    decode(&bytes)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn load_or_create(_directory: &std::fs::File) -> io::Result<HostSecrets> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

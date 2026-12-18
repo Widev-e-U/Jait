@@ -45,10 +45,10 @@ pub const MSG_UNABLE: &str = "The user is not able to complete the browser step.
 pub const MSG_BROWSER_CHANGED: &str = "The user finished, but the browser changed or stopped. Control was not transferred. Open the current browser before continuing.";
 pub const MSG_DONE: &str = "The user clicked Done and returned browser control to the agent. Verify the page before continuing.";
 
-/// JS `String.prototype.trim`: Unicode whitespace plus `\u{FEFF}`, which Rust's
-/// `str::trim` does not strip (the repo already needs this in `routes/user_questions.rs`).
+/// JS `String.prototype.trim` via the shared helper: ECMAScript whitespace
+/// (BOM included, NEL excluded — unlike Rust `char::is_whitespace`).
 fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+    crate::text::js_trim(s)
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -1427,6 +1427,8 @@ mod tests {
         assert_eq!(js_trim("  a  "), "a");
         assert_eq!(js_trim("\u{feff}a\u{a0}"), "a");
         assert_eq!(js_trim("\u{2003}a\u{2028}"), "a");
+        // NEL is Unicode whitespace but not JS whitespace: it survives.
+        assert_eq!(js_trim("\u{85}a\u{85}"), "\u{85}a\u{85}");
         assert_eq!(utf16_len("a"), 1);
         assert_eq!(utf16_len("🙂"), 2);
         assert_eq!(utf16_len("a🙂"), 3);

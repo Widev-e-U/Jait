@@ -59,9 +59,9 @@ const ASSET_LIMIT_BYTES: usize = 12 * 1024 * 1024;
 /// Upstream asset requests time out after 15 s.
 const ASSET_TIMEOUT: Duration = Duration::from_secs(15);
 /// Extensions the CDP frontend actually ships.
-const ASSET_EXTENSIONS: [&str; 13] = [
+const ASSET_EXTENSIONS: [&str; 12] = [
     ".html", ".js", ".css", ".json", ".svg", ".png", ".jpg", ".woff", ".woff2", ".ttf", ".wasm",
-    ".map", ".ico",
+    ".map",
 ];
 
 /// A CDP target a panel may attach to, as reported by the preview service.
@@ -120,10 +120,27 @@ pub trait DevToolsAssetSource: Send + Sync {
     fn fetch(&self, endpoint: &str, asset: &str) -> AssetFetch<'_>;
 }
 
+/// `scheme://authority` of `endpoint` (path/query dropped), mirroring what
+/// `new URL("/devtools/...", endpoint)` and `endpoint.pathname = ...` keep.
+pub(crate) fn endpoint_origin(endpoint: &str) -> &str {
+    match endpoint.find("://") {
+        Some(scheme_end) => {
+            let authority_start = scheme_end + 3;
+            let authority_end = endpoint[authority_start..]
+                .find('/')
+                .map(|offset| authority_start + offset)
+                .unwrap_or(endpoint.len());
+            &endpoint[..authority_end]
+        }
+        None => endpoint.trim_end_matches('/'),
+    }
+}
+
 /// Absolute upstream URL for `asset`, mirroring
-/// `new URL("/devtools/" + asset, grant.endpoint)`.
+/// `new URL("/devtools/" + asset, grant.endpoint)`: an absolute path
+/// replaces any path on the endpoint, keeping only scheme + authority.
 pub fn asset_url(endpoint: &str, asset: &str) -> String {
-    format!("{}/devtools/{}", endpoint.trim_end_matches('/'), asset)
+    format!("{}/devtools/{}", endpoint_origin(endpoint), asset)
 }
 
 /// Streaming HTTP asset source: no redirects, 15 s timeout, 12 MiB cap.
@@ -292,10 +309,16 @@ pub fn validate_asset(asset: &str) -> Option<&str> {
             return None;
         }
     }
-    let lower = asset.to_ascii_lowercase();
+    // TS: /^[..._]+\.(?:html|js|...)$/ — case-sensitive extension with at
+    // least one charset character before the separating dot (so a bare
+    // ".html" does not qualify, but "..html" does).
+    let dot = asset.rfind('.')?;
+    if dot == 0 {
+        return None;
+    }
     if !ASSET_EXTENSIONS
         .iter()
-        .any(|extension| lower.ends_with(extension))
+        .any(|extension| asset.ends_with(extension))
     {
         return None;
     }
@@ -1153,5 +1176,21 @@ mod tests {
         assert!(validate_asset("panels/console/console.js").is_some());
         assert!(validate_asset("../escape.js").is_none());
         assert!(validate_asset("shell.bin").is_none());
+        // TS regex parity: case-sensitive extensions, no .ico, and at least
+        // one charset character before the separating dot.
+        assert!(validate_asset("devtools_app.HTML").is_none());
+        assert!(validate_asset("favicon.ico").is_none());
+        assert!(validate_asset(".html").is_none());
+        assert!(validate_asset("a/.html").is_some());
+        assert!(validate_asset("photo.jpeg").is_none());
+        // new URL("/devtools/" + asset, endpoint) drops any endpoint path.
+        assert_eq!(
+            asset_url("http://127.0.0.1:9222", "devtools_app.html"),
+            "http://127.0.0.1:9222/devtools/devtools_app.html"
+        );
+        assert_eq!(
+            asset_url("http://127.0.0.1:9222/sub/", "devtools_app.html"),
+            "http://127.0.0.1:9222/devtools/devtools_app.html"
+        );
     }
 }

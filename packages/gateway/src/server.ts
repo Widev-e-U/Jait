@@ -32,6 +32,7 @@ import { registerChatRoutes, publishInvitedReply, getPersonaChatRuntime, haltPer
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerMeetingRecordingRoutes } from "./routes/meeting-recordings.js";
+import { warmAutoRouting } from "./services/auto-provider.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerBrowserDevToolsRoutes } from "./routes/browser-devtools.js";
 import { signPreviewToken, verifyPreviewToken } from "./security/preview-token.js";
@@ -374,7 +375,11 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
     getSurfaceCount: () => deps.surfaceRegistry?.listSurfaces().length ?? 0,
   });
   if (deps.userService) {
-    registerAuthRoutes(app, config, deps.userService, deps.toolRegistry);
+    registerAuthRoutes(app, config, deps.userService, deps.toolRegistry, (userId, apiKeys) => {
+      if (!deps.providerRegistry) return;
+      warmAutoRouting({ config, registry: deps.providerRegistry, userId, apiKeys,
+        providerUsageService: deps.providerUsageService, providerAccountService: deps.providerAccountService });
+    });
   }
   if (deps.userService && deps.userSecretService && deps.sqlite) {
     registerMeetingRecordingRoutes(app, config.jwtSecret, deps.userService, deps.userSecretService, deps.sqlite);
@@ -558,6 +563,8 @@ export async function createServer(config: AppConfig, deps: ServerDeps = {}) {
 
   registerChatRoutes(app, config, {
     hasPendingConsent,
+    providerUsageService: deps.providerUsageService,
+    providerAccountService: deps.providerAccountService,
     previewService: deps.previewService,
     userQuestionService: deps.userQuestionService,
     chatLoops: deps.chatLoops,

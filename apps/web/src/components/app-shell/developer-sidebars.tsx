@@ -75,6 +75,8 @@ interface DeveloperSidebarsProps {
   onSelectPersonalSession: (sessionId: string) => void
   onLoadProject: (projectId: string) => Promise<ProjectRecord | null>
   onNewChatInProject?: (projectId: string) => void
+  onMarkSessionRead?: (sessionId: string, lastActiveAt: string) => void
+  onMarkProjectRead?: (projectId: string) => void
   onRenameSession?: (sessionId: string, name: string) => void | Promise<unknown>
   onSelectProjectSession: (projectId: string, sessionId: string) => void
   onShowFewer: () => void
@@ -141,6 +143,8 @@ export function DeveloperSidebars({
   onLoadProject,
   onNewChatInProject,
   onRenameSession,
+  onMarkSessionRead,
+  onMarkProjectRead,
   onSelectProjectSession,
   onShowFewer,
   onShowMore,
@@ -209,6 +213,8 @@ export function DeveloperSidebars({
               onLoadProject={onLoadProject}
               onNewChatInProject={onNewChatInProject}
               onRenameSession={onRenameSession}
+              onMarkSessionRead={onMarkSessionRead}
+              onMarkProjectRead={onMarkProjectRead}
               onSelectProjectSession={onSelectProjectSession}
               onSelectPersonalSession={onSelectPersonalSession}
               onArchiveSession={onArchiveSession}

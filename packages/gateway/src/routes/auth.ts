@@ -90,6 +90,7 @@ export function registerAuthRoutes(
   config: AppConfig,
   users: UserService,
   toolRegistry?: ToolRegistry,
+  warmAuto?: (userId: string, apiKeys: Record<string, string>) => void,
 ) {
   const secure = authOrigin(config)?.protocol === "https:";
   async function issueSession(reply: FastifyReply, { id, username }: AuthUser) {
@@ -185,6 +186,7 @@ export function registerAuthRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     const settings = users.getSettings(authUser.id);
+    if (settings.chatProvider === "auto") warmAuto?.(authUser.id, settings.apiKeys);
     return {
       theme: settings.theme,
       api_keys: settings.apiKeys,
@@ -310,6 +312,9 @@ export function registerAuthRoutes(
     }
 
     const updated = users.updateSettings(authUser.id, patch);
+    if (updated.chatProvider === "auto" && (patch.chatProvider !== undefined || patch.apiKeys !== undefined)) {
+      warmAuto?.(authUser.id, updated.apiKeys);
+    }
     return {
       theme: updated.theme,
       api_keys: updated.apiKeys,

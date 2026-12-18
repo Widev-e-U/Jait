@@ -183,7 +183,7 @@ async fn resume(
         Ok(Some(ResumeRun::Conflict(error))) => response(409, json!({"error":error})),
         Ok(Some(ResumeRun::Unsupported)) => response(
             501,
-            json!({"error":"Native resume supports runs created by the text-only worker"}),
+            json!({"error":"This run needs a worker, workspace or verification gate unavailable in the native queue"}),
         ),
         Ok(Some(ResumeRun::Full)) => response(503, json!({"error":"The plan run queue is full"})),
         Ok(None) => response(503, json!({"error":"Native plan worker is shutting down"})),

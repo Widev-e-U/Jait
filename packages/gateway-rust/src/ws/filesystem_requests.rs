@@ -15,6 +15,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_READS: usize = 128;
 const MAX_PENDING_READS_PER_NODE: usize = 8;
 
+#[derive(Debug)]
 pub enum FilesystemRequestError {
     Unavailable,
     Permission,

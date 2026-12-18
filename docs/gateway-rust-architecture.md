@@ -215,6 +215,13 @@ the local gateway first; multiple gateway owners need a separate ownership and
 recovery decision. These targets are proposed and unmeasured; raising constants
 alone earns neither performance nor migration credit.
 
+Implementation status: the live ACP path uses the guarded handles in
+`SessionProcessTable`, which require the unreaped leader through group escalation.
+The separate Unix `session_supervisor` draft is not mounted: it assumes exclusive
+child reaping and a `SIGCHLD` disposition that retains the leader, and mounting it
+without that ownership handoff would compete with the live process lifecycle.
+That remains a capacity and process-ownership gap, not implemented parity.
+
 ### Further Rust recommendations
 
 1. **Own every task and resource.** Use a cancellation hierarchy from runtime to

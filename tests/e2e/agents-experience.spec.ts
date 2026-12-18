@@ -37,6 +37,11 @@ async function includePiProvider(page: Page) {
   } }))
 }
 
+async function choosePiModel(page: Page) {
+  await page.getByRole('listbox', { name: 'Providers', exact: true }).getByRole('option').filter({ hasText: 'Pi' }).click()
+  await page.getByRole('listbox', { name: 'Models', exact: true }).getByRole('option').first().click()
+}
+
 async function createAgent(page: Page) {
   await page.getByRole('button', { name: 'New agent' }).click()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Researcher')
@@ -301,7 +306,7 @@ test('agent list edits persist and graph shows real runtime and reporting links'
   await expect(row.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await expect(row.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
   const saved = page.waitForResponse(response => response.url().includes('/api/persona-agents/') && response.request().method() === 'PUT' && response.ok())
-  await page.getByRole('listbox', { name: 'Providers', exact: true }).getByRole('option').filter({ hasText: 'Pi' }).click()
+  await choosePiModel(page)
   const profile = await (await saved).json()
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: 'List', exact: true }).click()
@@ -333,6 +338,39 @@ test('agent list edits persist and graph shows real runtime and reporting links'
   await expect(row.getByRole('button', { name: 'Open Researcher' })).toBeVisible()
 })
 
+test('deleting a schedule keeps the task and lets a provider change sync the remaining job', async ({ page, request }) => {
+  await includePiProvider(page)
+  const token = await openAgents(page, request)
+  const agent = await createAgent(page)
+  const headers = { Authorization: `Bearer ${token}` }
+  const createTask = async (name: string) => {
+    const cron = '30 8 * * *'
+    const response = await request.post(`${API_URL}/api/jobs`, { headers, data: {
+      name, cron_expression: cron, job_type: 'agent_task', prompt: name, provider: 'jait',
+      payload: { personaAgentId: agent.id }, enabled: false,
+    } })
+    expect(response.ok()).toBe(true)
+    return { id: name, name, prompt: name, cron, jobId: (await response.json()).id }
+  }
+  const first = await createTask('Morning')
+  const second = await createTask('Weekly')
+  const url = `${API_URL}/api/persona-agents/${agent.id}`
+  expect((await request.put(url, { headers, data: { ...agent, tasks: [first, second] } })).ok()).toBe(true)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'List', exact: true }).click()
+  const row = page.getByTestId('agent-row')
+  await row.getByRole('button', { name: 'Change provider and model for Researcher' }).click()
+  expect((await request.delete(`${API_URL}/api/jobs/${first.jobId}`, { headers })).status()).toBe(204)
+  const saved = page.waitForResponse(r => r.url().endsWith(`/api/persona-agents/${agent.id}`) && r.request().method() === 'PUT')
+  const synced = page.waitForResponse(r => r.url().includes('/api/jobs/') && r.request().method() === 'PATCH')
+  await choosePiModel(page)
+  expect((await (await saved).json()).tasks).toEqual([{ id: first.id, name: first.name, prompt: first.prompt, cron: '' }, second])
+  const updated = await synced
+  expect(updated.url()).toContain(`/api/jobs/${second.jobId}`)
+  expect(updated.ok()).toBe(true)
+  await expect(row.getByRole('alert')).toHaveCount(0)
+})
+
 test('agent list shows save failure without claiming a persisted model', async ({ page, request }) => {
   await includePiProvider(page)
   await openAgents(page, request)
@@ -342,7 +380,7 @@ test('agent list shows save failure without claiming a persisted model', async (
   await page.getByRole('button', { name: 'List', exact: true }).click()
   const row = page.getByTestId('agent-row')
   await row.getByRole('button', { name: 'Change provider and model for Researcher' }).click()
-  await page.getByRole('listbox', { name: 'Providers', exact: true }).getByRole('option').filter({ hasText: 'Pi' }).click()
+  await choosePiModel(page)
   await expect(row.getByRole('alert')).toBeVisible()
   await expect(row.getByRole('button', { name: 'Change provider and model for Researcher' })).toBeEnabled()
 })

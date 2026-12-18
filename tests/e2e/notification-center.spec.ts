@@ -45,3 +45,30 @@ for (const width of [390, 1280]) {
     }
   })
 }
+
+test.describe('mobile notification center', () => {
+  test.use({ viewport: { width: 384, height: 800 }, hasTouch: true, deviceScaleFactor: 2 })
+
+  test('agent updates without identity wrap and keep the read action clear of the time', async ({ page }) => {
+    await page.goto('/src/e2e-fixtures/notification-center.html')
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await page.getByRole('button', { name: 'Add agent updates' }).click()
+    await page.getByRole('button', { name: 'Notifications, 3 unread', exact: true }).click()
+    const inbox = page.locator('[data-notification-inbox]')
+    const rows = inbox.locator('.notification-row')
+    await expect(rows).toHaveCount(3)
+    await expect(rows.locator('button:first-child svg')).toHaveCount(0)
+    await inbox.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/notification-center-mobile.png'), animations: 'disabled' })
+    const row = rows.first()
+    const title = (await row.getByText(/^Queue still frozen/).boundingBox())!
+    const time = (await row.getByText('now').boundingBox())!
+    const check = (await row.getByRole('button', { name: /^Mark / }).boundingBox())!
+    expect(title.height).toBeGreaterThan(20)
+    expect(title.x + title.width).toBeLessThan(time.x)
+    expect(time.x + time.width).toBeLessThanOrEqual(check.x)
+    expect(check.width).toBeGreaterThanOrEqual(44)
+    expect(Math.abs(title.y + title.height / 2 - (check.y + check.height / 2))).toBeLessThan(1)
+    await inbox.getByRole('button', { name: 'Mark all read' }).click()
+    await expect(inbox.getByText('No unread notifications.')).toBeVisible()
+  })
+})

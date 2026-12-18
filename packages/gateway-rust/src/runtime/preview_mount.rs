@@ -83,7 +83,9 @@ pub fn preview_routes_with_host(
 
 #[cfg(unix)]
 pub(super) use unix_impl::{
-    ManagedPreviewConfig, PreviewRuntime, preview_routes_with_host as mount_preview,
+    ManagedPreviewConfig, PageSnapshot, PreviewRuntime, StandaloneBrowserLease, StandaloneBrowserRequest,
+    StandaloneBrowserSource, preview_routes_with_host as mount_preview,
+    preview_routes_with_standalone_host,
 };
 
 #[cfg(unix)]
@@ -96,6 +98,7 @@ mod unix_impl {
         preview_authority::{LocalPreviewScope, LocalPreviewSessionAuthority},
         preview_docker::LocalPreviewDockerHost,
         preview_managed::{ManagedPageChange, ManagedPreviewLease, ManagedPreviewMetrics},
+        preview_origin_relay::{PreviewOriginRelay, loopback_destinations},
     };
     use crate::tools::browser_handoff::{
         self as handoff, BrowserPreview, HandoffContext, PendingHandoff, ReturnedControl,
@@ -112,12 +115,13 @@ mod unix_impl {
                 HistoryDirection, PreviewCall, PreviewFailure, PreviewOperation, PreviewPort,
                 PreviewReply, PreviewRoutes,
             },
-            preview_proxy::PreviewPortRegistry,
+            preview_proxy::{ManagedLiveViewRegistration, PreviewPortRegistry},
         },
         security::{
             consent_manager::ConsentManager,
             sandbox_manager::{
-                PreviewBrowserLauncher, PreviewInteraction, PreviewPageMetrics, PreviewRfbAccess,
+                IsolatedPreviewBrowser, PreviewBrowserAuthority, PreviewBrowserLauncher,
+                PreviewDockerHost, PreviewInteraction, PreviewPageMetrics, PreviewRfbAccess,
             },
         },
         services::{
@@ -229,6 +233,308 @@ mod unix_impl {
     const VIEWER_START_ERROR: &str = "Unable to start the managed preview browser";
     const VIEWER_CLOSED: &str = "Managed preview browser closed";
 
+    pub(crate) struct StandaloneBrowserRequest {
+        pub(crate) owner: String,
+        pub(crate) session: String,
+        pub(crate) browser_id: String,
+        pub(crate) url: String,
+    }
+
+    struct StandaloneInspection {
+        selector: Option<String>,
+        reply: tokio::sync::oneshot::Sender<Option<Value>>,
+    }
+
+    /// A trusted launcher's single-use result. Dropping `stop` must close the
+    /// private transports and terminate this browser, including active viewers.
+    pub(crate) struct StandaloneBrowserLease {
+        pub(crate) request: StandaloneBrowserRequest,
+        pub(crate) viewer: Option<PreviewRfbAccess>,
+        pub(crate) lifetime: watch::Receiver<()>,
+        pub(crate) stop: tokio::sync::oneshot::Sender<()>,
+        inspections: Option<tokio::sync::mpsc::Sender<StandaloneInspection>>,
+    }
+
+    /// Navigate once through the supervised transport. The result contains the
+    /// bounded snapshot of that browser's authorized main document. The
+    /// producer enforces network policy on redirects and subresources and
+    /// owns cleanup if its future is cancelled during startup.
+    pub(crate) type StandaloneBrowserSource = Arc<
+        dyn Fn(
+                StandaloneBrowserRequest,
+            ) -> futures_util::future::BoxFuture<
+                'static,
+                Result<(StandaloneBrowserLease, PageSnapshot), PreviewFailure>,
+            > + Send
+            + Sync,
+    >;
+
+    struct StandaloneBinding {
+        started_at: String,
+        viewer: Option<(ManagedLiveViewRegistration, PreviewRfbAccess)>,
+        lifetime: watch::Receiver<()>,
+        _stop: tokio::sync::oneshot::Sender<()>,
+        inspections: Option<tokio::sync::mpsc::Sender<StandaloneInspection>>,
+    }
+
+    impl StandaloneBrowserLease {
+        fn bind(
+            self,
+            record: &BrowserSessionRecord,
+            requested_url: &str,
+            ports: &PreviewPortRegistry,
+        ) -> Option<StandaloneBinding> {
+            if self.request.owner != record.owner_id
+                || self.request.session != record.session_id
+                || self.request.browser_id != record.browser_id
+                || self.request.url != requested_url
+                || self.lifetime.has_changed().is_err()
+            {
+                return None;
+            }
+            let viewer = self.viewer.filter(PreviewRfbAccess::is_open).map(|access| {
+                (
+                    ports.register_managed(self.request.owner, access.clone()),
+                    access,
+                )
+            });
+            Some(StandaloneBinding {
+                started_at: record.updated_at.clone(),
+                viewer,
+                lifetime: self.lifetime,
+                _stop: self.stop,
+                inspections: self.inspections,
+            })
+        }
+    }
+
+    /// Per-launch authority for the production standalone producer. Every
+    /// start and capture rechecks that the admitted chat is still an active
+    /// owned local session.
+    struct StandaloneAuthority {
+        session: LocalPreviewSessionAuthority,
+    }
+
+    impl PreviewBrowserAuthority for StandaloneAuthority {
+        fn authorize_start(
+            &self,
+        ) -> futures_util::future::BoxFuture<'_, Result<(), crate::tools::core_io::HostError>>
+        {
+            self.session.authorize_start()
+        }
+
+        fn authorize_capture(
+            &self,
+        ) -> futures_util::future::BoxFuture<'_, Result<(), crate::tools::core_io::HostError>>
+        {
+            let session = &self.session;
+            Box::pin(async move {
+                if session.capture_allowed().await {
+                    Ok(())
+                } else {
+                    Err(crate::tools::core_io::HostError::Error(
+                        "Preview capture is unavailable".into(),
+                    ))
+                }
+            })
+        }
+    }
+
+    /// Bounded snapshot of the isolated browser's landed document. Text and
+    /// element bounds mirror the legacy fetch path; capture is refused when
+    /// the session authority no longer allows it.
+    async fn standalone_snapshot(
+        browser: &mut IsolatedPreviewBrowser,
+        url: &url::Url,
+        authority: &dyn PreviewBrowserAuthority,
+    ) -> Option<PageSnapshot> {
+        let metrics = match browser.take_initial_page() {
+            Some(metrics) => Some(metrics),
+            None => match browser.page_metrics().await.ok().flatten() {
+                Some(metrics) => Some(metrics),
+                None => browser.navigate_page(url).await.ok().flatten(),
+            },
+        }?;
+        let payload = if authority.authorize_capture().await.is_ok() {
+            browser.inspect(&url.origin(), None, None).await.ok().flatten()
+        } else {
+            None
+        };
+        // Inspection may outlive the session's permission to capture content.
+        let payload = if payload.is_some() && authority.authorize_capture().await.is_err() {
+            None
+        } else {
+            payload
+        };
+        let page = payload.as_ref().and_then(|value| value.get("page"));
+        let text = page
+            .and_then(|page| page.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(4000)
+            .collect::<String>();
+        let title = page
+            .and_then(|page| page.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or(&metrics.title)
+            .to_owned();
+        let elements: Vec<Value> = page
+            .and_then(|page| page.get("elements"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item.is_object())
+                    .take(64)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let intervention_reason = elements
+            .iter()
+            .any(|element| element.get("inputType").and_then(Value::as_str) == Some("password"))
+            .then(|| "user_handoff_required".to_owned());
+        Some(PageSnapshot {
+            url: metrics.url,
+            status_code: 200,
+            title,
+            text,
+            elements,
+            intervention_reason,
+        })
+    }
+
+    /// Production standalone browser source backed by the isolated preview
+    /// browser: a network-none container whose only egress is the origin
+    /// relay socket, bound to the admitted loopback destination. Only
+    /// loopback HTTP URLs are launched; any other destination fails closed
+    /// before a browser starts. The supervised task owns the relay, browser
+    /// and lease lifetime, so caller cancellation, stop-sender loss, viewer
+    /// exit or relay exit all terminate the browser and close the lease.
+    fn standalone_producer(
+        state_dir: PathBuf,
+        launcher: PreviewBrowserLauncher,
+        docker: Arc<LocalPreviewDockerHost>,
+        auth: AuthState,
+    ) -> StandaloneBrowserSource {
+        Arc::new(move |request: StandaloneBrowserRequest| {
+            let state_dir = state_dir.clone();
+            let launcher = launcher.clone();
+            let docker = docker.clone();
+            let auth = auth.clone();
+            Box::pin(async move {
+                let url = url::Url::parse(&request.url).map_err(|_| PreviewFailure::Failed)?;
+                if url.scheme() != "http"
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                {
+                    return Err(PreviewFailure::Failed);
+                }
+                let port = url
+                    .port_or_known_default()
+                    .filter(|port| *port != 0)
+                    .ok_or(PreviewFailure::Failed)?;
+                let destination = loopback_destinations(&url, port)
+                    .map_err(|_| PreviewFailure::Failed)?
+                    .into_iter()
+                    .next()
+                    .ok_or(PreviewFailure::Failed)?;
+                let authority: Arc<dyn PreviewBrowserAuthority> =
+                    Arc::new(StandaloneAuthority {
+                        session: LocalPreviewSessionAuthority::new(
+                            auth.worker(),
+                            request.owner.clone(),
+                            request.session.clone(),
+                        ),
+                    });
+                let (lifetime_tx, lifetime_rx) = watch::channel(());
+                let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+                let (inspections, mut requests) = tokio::sync::mpsc::channel::<StandaloneInspection>(1);
+                let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<
+                    Result<(StandaloneBrowserLease, PageSnapshot), PreviewFailure>,
+                >();
+                docker.supervise_preview(Box::pin(async move {
+                    let mut relay = match PreviewOriginRelay::start(
+                        &state_dir,
+                        &url,
+                        port,
+                        destination,
+                        authority.clone(),
+                    )
+                    .await
+                    {
+                        Ok(relay) => relay,
+                        Err(_) => {
+                            let _ = ready_tx.send(Err(PreviewFailure::Failed));
+                            drop(lifetime_tx);
+                            return Ok(());
+                        }
+                    };
+                    let mut browser =
+                        match launcher.start_isolated(authority.clone(), relay.socket_path(), &url).await {
+                            Ok(browser) => browser,
+                            Err(_) => {
+                                let _ = ready_tx.send(Err(PreviewFailure::Failed));
+                                relay.stop().await;
+                                drop(lifetime_tx);
+                                return Ok(());
+                            }
+                        };
+                    let viewer = browser.rfb_access();
+                    let Some(page) = standalone_snapshot(&mut browser, &url, authority.as_ref()).await
+                    else {
+                        let _ = ready_tx.send(Err(PreviewFailure::Failed));
+                        let _ = browser.stop().await;
+                        relay.stop().await;
+                        drop(lifetime_tx);
+                        return Ok(());
+                    };
+                    let lease = StandaloneBrowserLease {
+                        request,
+                        viewer: Some(viewer.clone()),
+                        lifetime: lifetime_rx,
+                        stop: stop_tx,
+                        inspections: Some(inspections),
+                    };
+                    if ready_tx.send(Ok((lease, page))).is_err() {
+                        // The caller was cancelled during startup: the
+                        // dropped receiver must not leave a live browser.
+                        let _ = browser.stop().await;
+                        relay.stop().await;
+                        drop(lifetime_tx);
+                        return Ok(());
+                    }
+                    let origin = url.origin();
+                    tokio::select! {
+                        biased;
+                        _ = stop_rx => {},
+                        _ = viewer.closed() => {},
+                        _ = relay.closed() => {},
+                        _ = async {
+                            while let Some(StandaloneInspection { selector, mut reply }) = requests.recv().await {
+                                tokio::select! {
+                                    biased;
+                                    _ = reply.closed() => {},
+                                    result = browser.inspect(&origin, selector.as_deref(), None) => {
+                                        let _ = reply.send(result.ok().flatten());
+                                    },
+                                }
+                            }
+                        } => {},
+                    }
+                    let _ = browser.stop().await;
+                    relay.stop().await;
+                    drop(lifetime_tx);
+                    Ok(())
+                }));
+                ready_rx
+                    .await
+                    .map_err(|_| PreviewFailure::Failed)?
+            })
+        })
+    }
+
     #[derive(Clone)]
     struct BrowserSessionRecord {
         owner_id: String,
@@ -244,15 +550,59 @@ mod unix_impl {
         text: String,
         elements: Vec<Value>,
         status_code: u16,
-        cdp_endpoint: Option<String>,
-        cdp_target_id: Option<String>,
-        live_view_port: Option<u16>,
+        // Cloned page snapshots cannot keep the backend alive after replacement.
+        backend: Option<Weak<StandaloneBinding>>,
+        configured_debugger: Option<(String, String)>,
         intervention: Option<Value>,
         created_at: String,
         updated_at: String,
     }
 
+    fn viewer_metadata(handle: u64, started_at: &str) -> Value {
+        json!({
+            "containerName": "live-view",
+            "novncUrl": format!("/noVNC/vnc_lite.html?path=api/live-view/{handle}/websockify"),
+            "novncPort": handle,
+            "vncPort": Value::Null,
+            "startedAt": started_at,
+        })
+    }
+
     impl BrowserSessionRecord {
+        fn binding(&self) -> Option<Arc<StandaloneBinding>> {
+            self.backend.as_ref()?
+                .upgrade()
+                .filter(|binding| {
+                    binding.lifetime.has_changed().is_ok()
+                        && binding.viewer.as_ref().is_none_or(|(_, access)| access.is_open())
+                })
+        }
+
+        fn backend_stopped(&self) -> bool {
+            self.backend.is_some() && self.binding().is_none()
+        }
+
+        fn debugger(&self) -> Option<(String, String)> {
+            // A launched browser needs a private transport to expose DevTools.
+            if self.backend.is_some() {
+                return None;
+            }
+            self.configured_debugger.clone()
+        }
+
+        fn remote_browser(&self) -> Option<Value> {
+            let binding = self.binding()?;
+            let (registration, access) = binding.viewer.as_ref()?;
+            if !access.is_open() {
+                return None;
+            }
+            let handle = registration.handle;
+            let mut remote = viewer_metadata(handle, &binding.started_at);
+            remote["liveViewUrl"] = json!(format!("/api/live-view/{handle}/websockify"));
+            remote["focusUrl"] = json!(format!("/api/live-view/{handle}/focus"));
+            Some(remote)
+        }
+
         fn current_url(&self) -> &str {
             self.history
                 .get(self.history_index)
@@ -269,47 +619,42 @@ mod unix_impl {
         }
 
         fn browser_json(&self) -> Value {
-            let remote = self.live_view_port.map(|port| {
-                json!({
-                    "novncPort": port,
-                    "liveViewUrl": format!("/api/live-view/{port}/websockify"),
-                    "focusUrl": format!("/api/live-view/{port}/focus"),
-                })
-            });
+            let stopped = self.backend_stopped();
+            let remote = self.remote_browser();
             json!({
                 "id": self.browser_id,
                 "sessionId": self.session_id,
                 "url": self.current_url(),
                 "title": self.title,
-                "status": "ready",
+                "status": if stopped { "stopped" } else { "ready" },
                 "statusCode": self.status_code,
                 "revision": self.revision_str(),
                 "canGoBack": self.history_index > 0,
                 "canGoForward": self.history_index + 1 < self.history.len(),
-                "devtoolsAvailable": self.cdp_endpoint.is_some() && self.cdp_target_id.is_some(),
+                "devtoolsAvailable": self.debugger().is_some(),
                 "remoteBrowser": remote,
                 "updatedAt": self.updated_at,
             })
         }
 
         fn standalone_preview_json(&self) -> Value {
-            let remote = self.live_view_port.map(|port| {
-                json!({
-                    "novncPort": port,
-                    "liveViewUrl": format!("/api/live-view/{port}/websockify"),
-                    "focusUrl": format!("/api/live-view/{port}/focus"),
-                })
-            });
+            let stopped = self.backend_stopped();
+            let remote = self.remote_browser();
+            let url = if self.backend.is_none() {
+                Some(self.current_url())
+            } else {
+                remote.as_ref().and_then(|viewer| viewer["novncUrl"].as_str())
+            };
             json!({
                 "id": self.session_id,
                 "sessionId": self.session_id,
                 "projectRoot": self.project_root,
                 "mode": "local",
-                "status": "ready",
+                "status": if stopped { "stopped" } else { "ready" },
                 "target": Value::Null,
                 "command": Value::Null,
                 "port": Value::Null,
-                "url": self.current_url(),
+                "url": url,
                 "title": self.title,
                 "browserId": self.browser_id,
                 "canGoBack": self.history_index > 0,
@@ -336,26 +681,158 @@ mod unix_impl {
         fn connection(&self, session_id: &str) -> Option<DevToolsConnection> {
             let guard = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
             let record = guard.get(session_id)?;
+            let (endpoint, target_id) = record.debugger()?;
             Some(DevToolsConnection {
                 browser_id: record.browser_id.clone(),
                 revision: record.devtools_revision(),
-                target_id: record.cdp_target_id.clone()?,
-                endpoint: record.cdp_endpoint.clone()?,
+                target_id,
+                endpoint,
             })
         }
 
         fn is_active(&self, query: &DevToolsActiveQuery<'_>) -> bool {
             let guard = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
             guard.get(query.session_id).is_some_and(|record| {
-                !record.shared_with_agent
+                record.debugger().is_some()
+                    && !record.shared_with_agent
                     && record.browser_id == query.browser_id
                     && record.devtools_revision() == query.revision
             })
         }
     }
 
+    #[cfg(test)]
+    #[test]
+    fn standalone_lease_cannot_use_configured_tcp_debugger() {
+        let mut record = BrowserSessionRecord {
+            owner_id: "owner".into(),
+            session_id: "session".into(),
+            browser_id: "browser".into(),
+            project_root: None,
+            revision: 1,
+            control_revision: 0,
+            shared_with_agent: false,
+            history: vec!["https://example.test/".into()],
+            history_index: 0,
+            title: String::new(),
+            text: String::new(),
+            elements: Vec::new(),
+            status_code: 200,
+            backend: None,
+            configured_debugger: Some(("http://127.0.0.1:49152".into(), "legacy-target".into())),
+            intervention: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        assert_eq!(record.standalone_preview_json()["status"], "ready");
+        assert_eq!(record.standalone_preview_json()["url"], record.current_url());
+        let (alive, lifetime) = watch::channel(());
+        let make_lease = |owner: &str, session: &str, browser_id: &str| {
+            let (stop, closed) = tokio::sync::oneshot::channel();
+            (
+                StandaloneBrowserLease {
+                    request: StandaloneBrowserRequest {
+                        owner: owner.into(),
+                        session: session.into(),
+                        browser_id: browser_id.into(),
+                        url: "https://example.test/".into(),
+                    },
+                    viewer: None,
+                    lifetime: lifetime.clone(),
+                    stop,
+                    inspections: None,
+                },
+                closed,
+            )
+        };
+        let ports = PreviewPortRegistry::default();
+        assert_eq!(record.browser_json()["devtoolsAvailable"], true);
+        for (owner, session, browser_id) in [
+            ("other", "session", "browser"),
+            ("owner", "other", "browser"),
+            ("owner", "session", "previous"),
+        ] {
+            let (lease, mut closed) = make_lease(owner, session, browser_id);
+            assert!(lease.bind(&record, record.current_url(), &ports).is_none());
+            assert_eq!(
+                closed.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            );
+        }
+        let (lease, mut closed) = make_lease("owner", "session", "browser");
+        let binding = Arc::new(lease.bind(&record, record.current_url(), &ports).unwrap());
+        record.backend = Some(Arc::downgrade(&binding));
+        assert_eq!(record.browser_json()["devtoolsAvailable"], false);
+        let host = PreviewBrowserHost {
+            browsers: Arc::new(Mutex::new(HashMap::from([(
+                "session".into(),
+                record.clone(),
+            )]))),
+        };
+        let revision = record.devtools_revision();
+        let query = DevToolsActiveQuery {
+            session_id: "session",
+            browser_id: &record.browser_id,
+            revision: &revision,
+        };
+        assert!(host.connection("session").is_none());
+        assert!(!host.is_active(&query));
+        assert_eq!(record.standalone_preview_json()["status"], "ready");
+        assert!(record.standalone_preview_json()["url"].is_null());
+        assert_eq!(record.browser_json()["url"], record.current_url());
+        drop(alive);
+        let stopped = record.standalone_preview_json();
+        assert_eq!(stopped["status"], "stopped");
+        assert!(stopped["url"].is_null());
+        assert!(stopped["remoteBrowser"].is_null());
+        assert_eq!(stopped["browserId"], "browser");
+        assert_eq!(record.browser_json()["status"], "stopped");
+        assert!(!host.is_active(&query));
+        assert!(host.connection("session").is_none());
+        assert_eq!(record.browser_json()["devtoolsAvailable"], false);
+        drop(binding);
+        assert_eq!(record.standalone_preview_json()["status"], "stopped");
+        assert_eq!(
+            closed.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
+
+    #[test]
+    fn validate_browser_url_blocks_link_local_literals_both_families() {
+        // Cloud-metadata / link-local literals stay blocked in both
+        // families; loopback preview targets remain allowed.
+        for blocked in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[fe80::1]/",
+            // IPv4-mapped form of the same cloud-metadata address.
+            "http://[::ffff:169.254.169.254]/",
+            "http://0.0.0.0/",
+            "http://[::]/",
+        ] {
+            assert!(validate_browser_url(blocked).is_err(), "{blocked}");
+        }
+        for allowed in [
+            "http://127.0.0.1:5173/",
+            "http://[::1]:5173/",
+            "http://[::ffff:127.0.0.1]:5173/",
+            "https://example.test/",
+            "about:blank",
+            // Private LAN targets stay allowed in both families (dev servers).
+            "http://192.168.1.10:3000/",
+            "http://[fd00::1]/",
+        ] {
+            assert!(validate_browser_url(allowed).is_ok(), "{allowed}");
+        }
+    }
+
     enum BrowserUpdate<'a> {
-        Reopen(&'a ProcessCancellation),
+        Reopen {
+            superseded: &'a ProcessCancellation,
+            cancel: &'a ProcessCancellation,
+            requested_url: &'a str,
+            lease: Option<Box<StandaloneBrowserLease>>,
+        },
         Revision(u64),
     }
 
@@ -379,6 +856,7 @@ mod unix_impl {
     }
 
     struct OwnerPreviews {
+        standalone: HashMap<String, Arc<StandaloneBinding>>,
         pending_restarts: HashMap<String, Weak<PendingRestart>>,
         pending_reopens: HashMap<String, Weak<ProcessCancellation>>,
         owner_id: String,
@@ -397,6 +875,7 @@ mod unix_impl {
                 owner_id: owner_id.clone(),
                 host: PreviewHost::new(owner_id, MAX_SESSIONS_PER_OWNER, runner)?,
                 meta: HashMap::new(),
+                standalone: HashMap::new(),
                 pending_restarts: HashMap::new(),
                 pending_reopens: HashMap::new(),
                 preview_ports,
@@ -541,16 +1020,9 @@ mod unix_impl {
                         started_at,
                         metrics,
                     } if lease.is_open() => {
-                        let url =
-                            format!("/noVNC/vnc_lite.html?path=api/live-view/{handle}/websockify");
-                        value["url"] = json!(url);
-                        value["remoteBrowser"] = json!({
-                            "containerName": "live-view",
-                            "novncUrl": url,
-                            "novncPort": handle,
-                            "vncPort": Value::Null,
-                            "startedAt": started_at,
-                        });
+                        let remote = viewer_metadata(*handle, started_at);
+                        value["url"] = remote["novncUrl"].clone();
+                        value["remoteBrowser"] = remote;
                         if let Some(metrics) = metrics {
                             value["metrics"] = json!({
                                 "url": metrics.page.url,
@@ -573,12 +1045,9 @@ mod unix_impl {
                 value["title"] = json!(browser.title);
                 value["canGoBack"] = json!(browser.history_index > 0);
                 value["canGoForward"] = json!(browser.history_index + 1 < browser.history.len());
-                if let Some(port) = browser.live_view_port {
-                    value["remoteBrowser"] = json!({
-                        "novncPort": port,
-                        "liveViewUrl": format!("/api/live-view/{port}/websockify"),
-                        "focusUrl": format!("/api/live-view/{port}/focus"),
-                    });
+                if let Some(remote) = browser.remote_browser() {
+                    value["url"] = remote["novncUrl"].clone();
+                    value["remoteBrowser"] = remote;
                 }
             }
             value
@@ -663,6 +1132,7 @@ mod unix_impl {
         managed: Option<ManagedPreviewConfig>,
         closed: ProcessCancellation,
         browser_admission: RwLock<()>,
+        standalone_source: Option<StandaloneBrowserSource>,
         browsers: Arc<Mutex<HashMap<String, BrowserSessionRecord>>>,
     }
 
@@ -690,24 +1160,25 @@ mod unix_impl {
         }
     }
 
-    impl Drop for PreviewRuntime {
-        fn drop(&mut self) {
-            if let Ok(mut guard) = self.browsers.lock() {
-                for (_, rec) in guard.drain() {
-                    if let Some(port) = rec.live_view_port {
-                        self.live_view_ports.unregister(&rec.owner_id, port);
-                    }
-                }
-            }
-        }
+    pub(crate) struct PageSnapshot {
+        pub(crate) url: String,
+        pub(crate) status_code: u16,
+        pub(crate) title: String,
+        pub(crate) text: String,
+        pub(crate) elements: Vec<Value>,
+        pub(crate) intervention_reason: Option<String>,
     }
 
-    struct PageSnapshot {
-        status_code: u16,
-        title: String,
-        text: String,
-        elements: Vec<Value>,
-        intervention_reason: Option<String>,
+    fn confirmed_document_url(requested: &str, landed: &str) -> Result<String, PreviewFailure> {
+        if landed.encode_utf16().count() > 4096 || landed.chars().any(char::is_control) {
+            return Err(PreviewFailure::InvalidDestination);
+        }
+        let url = validate_browser_url(landed).map_err(|_| PreviewFailure::InvalidDestination)?;
+        let parse = |s: &str| reqwest::Url::parse(s).map_err(|_| PreviewFailure::InvalidDestination);
+        if parse(&url)?.origin() != parse(requested)?.origin() {
+            return Err(PreviewFailure::InvalidDestination);
+        }
+        Ok(url)
     }
 
     fn http_client() -> &'static reqwest::Client {
@@ -724,7 +1195,7 @@ mod unix_impl {
     }
 
     fn validate_browser_url(raw: &str) -> Result<String, String> {
-        let trimmed = raw.trim();
+        let trimmed = crate::text::js_trim(raw);
         if trimmed == "about:blank" {
             return Ok(trimmed.to_owned());
         }
@@ -742,7 +1213,30 @@ mod unix_impl {
         if let Ok(ip) = normalized_host.parse::<IpAddr>() {
             let blocked = match ip {
                 IpAddr::V4(v4) => v4.is_unspecified() || v4.is_link_local(),
-                IpAddr::V6(v6) => v6.is_unspecified(),
+                // Mirror the v4 link-local block for fe80::/10 (incl. the
+                // IPv6 cloud-metadata address); loopback stays allowed for
+                // local preview targets.
+                IpAddr::V6(v6) => {
+                    v6.is_unspecified()
+                        || v6.is_unicast_link_local()
+                        // IPv4-mapped literals (::ffff:a.b.c.d) must obey
+                        // the v4 block: a mapped link-local/metadata
+                        // address is still that address once routed.
+                        || {
+                            let s = v6.segments();
+                            s[0..5] == [0, 0, 0, 0, 0]
+                                && s[5] == 0xffff
+                                && {
+                                    let v4 = std::net::Ipv4Addr::new(
+                                        (s[6] >> 8) as u8,
+                                        s[6] as u8,
+                                        (s[7] >> 8) as u8,
+                                        s[7] as u8,
+                                    );
+                                    v4.is_unspecified() || v4.is_link_local()
+                                }
+                        }
+                }
             };
             if blocked {
                 return Err("Blocked destination address.".into());
@@ -754,6 +1248,7 @@ mod unix_impl {
     async fn fetch_page(url: &str) -> Result<PageSnapshot, String> {
         if url == "about:blank" {
             return Ok(PageSnapshot {
+                url: url.to_owned(),
                 status_code: 200,
                 title: String::new(),
                 text: String::new(),
@@ -782,12 +1277,19 @@ mod unix_impl {
         let title = title_re
             .captures(&html)
             .and_then(|c| c.get(1))
-            .map(|m| m.as_str().split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|m| {
+                m.as_str()
+                    .split(crate::text::js_whitespace)
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .unwrap_or_default();
         let tag_re = Regex::new(r"(?is)<[^>]+>").expect("tag regex");
         let text = tag_re
             .replace_all(&html, " ")
-            .split_whitespace()
+            .split(crate::text::js_whitespace)
+            .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
             .chars()
@@ -818,7 +1320,8 @@ mod unix_impl {
                 .map(|m| {
                     tag_re
                         .replace_all(m.as_str(), " ")
-                        .split_whitespace()
+                        .split(crate::text::js_whitespace)
+                        .filter(|part| !part.is_empty())
                         .collect::<Vec<_>>()
                         .join(" ")
                 })
@@ -854,6 +1357,7 @@ mod unix_impl {
             None
         };
         Ok(PageSnapshot {
+            url: url.to_owned(),
             status_code,
             title,
             text,
@@ -862,18 +1366,22 @@ mod unix_impl {
         })
     }
 
+    fn is_loopback_cdp_endpoint(endpoint: &str) -> bool {
+        let Ok(parsed) = reqwest::Url::parse(endpoint) else {
+            return false;
+        };
+        // The url crate reports IPv6 hosts unbracketed ("::1"), never "[::1]".
+        matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
+    }
+
     async fn resolve_configured_cdp() -> Option<(String, String)> {
         let raw = std::env::var("JAIT_BROWSER_CDP_URL").ok()?;
-        let endpoint = raw.trim().trim_end_matches('/').to_owned();
-        if !valid_endpoint(&endpoint) {
-            return None;
-        }
-        let parsed = reqwest::Url::parse(&endpoint).ok()?;
-        if !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
+        let endpoint = crate::text::js_trim(&raw).trim_end_matches('/').to_owned();
+        if !valid_endpoint(&endpoint) || !is_loopback_cdp_endpoint(&endpoint) {
             return None;
         }
         if let Ok(explicit) = std::env::var("JAIT_BROWSER_CDP_TARGET_ID") {
-            let trimmed = explicit.trim();
+            let trimmed = crate::text::js_trim(&explicit);
             if valid_target_id(trimmed) {
                 return Some((endpoint, trimmed.to_owned()));
             }
@@ -893,13 +1401,6 @@ mod unix_impl {
             .filter(|id| valid_target_id(id))?
             .to_owned();
         Some((endpoint, target_id))
-    }
-
-    fn configured_live_view_port() -> Option<u16> {
-        std::env::var("JAIT_LIVE_VIEW_PORT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u16>().ok())
-            .filter(|&port| port >= 1)
     }
 
     impl PreviewRuntime {
@@ -970,6 +1471,20 @@ mod unix_impl {
                 .get(session_id)
                 .filter(|rec| rec.owner_id == owner_id)
                 .cloned()
+        }
+
+        fn browser_for_snapshot_navigation(
+            &self,
+            owner_id: &str,
+            session_id: &str,
+        ) -> Result<Option<BrowserSessionRecord>, PreviewFailure> {
+            match self.get_browser(owner_id, session_id) {
+                Some(record) if record.backend_stopped() => Ok(None),
+                // The live viewer lease does not grant page control. An HTML
+                // fetch would leave the browser at its previous document.
+                Some(record) if record.backend.is_some() => Err(PreviewFailure::Unavailable),
+                record => Ok(record),
+            }
         }
 
         /// One uninterrupted grant for all the observations and effects of a
@@ -1179,6 +1694,7 @@ mod unix_impl {
                     })
                     .map_err(|_| PreviewFailure::Failed)?;
                 guard.cancel_reopen(&session_id);
+                guard.standalone.remove(&session_id);
                 guard.meta.insert(
                     session_id.clone(),
                     SessionMeta {
@@ -1511,8 +2027,18 @@ mod unix_impl {
             &self,
             owner: &AsyncMutex<OwnerPreviews>,
             session_id: &str,
-            browser: Option<&BrowserSessionRecord>,
+            standalone_owner: Option<&str>,
         ) -> Value {
+            let snapshot = |guard: &OwnerPreviews| {
+                if guard.host.state(session_id).is_none()
+                    && let Some(owner_id) = standalone_owner
+                {
+                    let browsers = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
+                    let browser = browsers.get(session_id).filter(|record| record.owner_id == owner_id);
+                    return guard.session_json(session_id, browser);
+                }
+                guard.session_json(session_id, None)
+            };
             let guard = owner.lock().await;
             let sampler = guard.host.state(session_id).and_then(|state| {
                 let origin = guard.host.ready_origin(session_id, state.generation)?;
@@ -1524,12 +2050,12 @@ mod unix_impl {
                 }
             });
             let Some((origin, sampler)) = sampler else {
-                return guard.session_json(session_id, browser);
+                return snapshot(&guard);
             };
             drop(guard);
             let events = sampler.browser_events().await;
             let guard = owner.lock().await;
-            let mut session = guard.session_json(session_id, browser);
+            let mut session = snapshot(&guard);
             if origin.is_current()
                 && session["status"] == "ready"
                 && let Some(events) = events
@@ -1709,9 +2235,22 @@ mod unix_impl {
                     );
                 }
                 #[cfg(target_os = "linux")]
-                if let PageAction::Screenshot(ctx) | PageAction::RecordFrame(ctx, _) = action {
+                if let PageAction::Screenshot(ctx) = action {
                     break Sample::Screenshot(
-                        PendingScreenshot::capture(&self.scope, &browser, input, ctx).await?,
+                        PendingScreenshot::capture(&self.scope, &browser, input, ctx, true)
+                            .await?,
+                    );
+                }
+                if let PageAction::RecordFrame(ctx, _, full_page) = action {
+                    break Sample::Screenshot(
+                        PendingScreenshot::capture(
+                            &self.scope,
+                            &browser,
+                            input,
+                            ctx,
+                            full_page,
+                        )
+                        .await?,
                     );
                 }
                 let interaction = match action {
@@ -1784,7 +2323,7 @@ mod unix_impl {
                 #[cfg(target_os = "linux")]
                 Sample::Screenshot(capture) => {
                     drop(guard);
-                    if let PageAction::RecordFrame(_, target) = action {
+                    if let PageAction::RecordFrame(_, target, _) = action {
                         target
                             .set(RecordedFrame {
                                 screenshot: capture,
@@ -1818,7 +2357,7 @@ mod unix_impl {
                 pinned.set(revoked.clone()).ok()?;
                 return Some(json!({"browserId":browser_id,"review":page["clickReview"]}));
             }
-            let max = input["maxElements"].as_u64().unwrap_or(10) as usize;
+            let max = crate::text::js_unsigned_integer(&input["maxElements"]).unwrap_or(10) as usize;
             let elements = page["elements"].take();
             page["interactiveElements"] = elements;
             let mut payload = crate::tools::browser_tools::snapshot_payload(
@@ -1885,7 +2424,7 @@ mod unix_impl {
                 }
                 (origin, *handle, lease.metrics())
             };
-            let data = browser.screenshot().await?;
+            let data = browser.screenshot_full_page().await?;
             let owner = owner.lock().await;
             match owner.meta.get(session_id)?.managed_viewer.as_ref()? {
                 ManagedViewer::Ready {
@@ -1937,7 +2476,8 @@ mod unix_impl {
             } else {
                 None
             };
-            let selector = selector.filter(|value| !value.is_empty() && value.len() <= 4096);
+            let selector = selector
+                .filter(|value| !value.is_empty() && value.encode_utf16().count() <= 4096);
             let inspection = browser.inspect(selector, None).await;
             let events = browser.browser_events().await;
             let owner = owner.lock().await;
@@ -2060,12 +2600,15 @@ mod unix_impl {
         }
 
         pub(crate) async fn shutdown(&self) {
-            let Some(config) = &self.managed else { return };
             self.closed.cancel();
             let _closed = self.browser_admission.write().await;
             let owners: Vec<_> = self.owners.lock().await.values().cloned().collect();
             for owner in owners {
                 let mut owner = owner.lock().await;
+                owner.standalone.clear();
+                if self.managed.is_none() {
+                    continue;
+                }
                 let sessions: Vec<_> = owner.meta.keys().cloned().collect();
                 for session_id in sessions {
                     owner.unregister_port(&session_id);
@@ -2079,7 +2622,9 @@ mod unix_impl {
                     }
                 }
             }
-            config.docker.drain().await;
+            if let Some(config) = &self.managed {
+                config.docker.drain().await;
+            }
         }
 
         async fn apply_browser_navigation(
@@ -2095,19 +2640,23 @@ mod unix_impl {
                 let mut map = self.browsers.lock().unwrap_or_else(|e| e.into_inner());
                 let current = map.get(session_id);
                 // A fetched page belongs to the revision that requested it.
-                let superseded = match update {
-                    BrowserUpdate::Reopen(signal) => {
-                        signal.is_cancelled() || self.closed.is_cancelled()
+                let superseded = match &update {
+                    BrowserUpdate::Reopen {
+                        superseded, cancel, ..
+                    } => {
+                        superseded.is_cancelled()
+                            || cancel.is_cancelled()
+                            || self.closed.is_cancelled()
                     }
                     BrowserUpdate::Revision(revision) => current.is_none_or(|browser| {
-                        browser.browser_id != record.browser_id || browser.revision != revision
+                        browser.browser_id != record.browser_id || browser.revision != *revision
                     }),
                 };
                 if current.is_some_and(|browser| browser.owner_id != owner_id) || superseded {
                     return Ok(Value::Null);
                 }
                 guard.sync_session(session_id);
-                if matches!(update, BrowserUpdate::Reopen(_)) {
+                if let BrowserUpdate::Reopen { lease, requested_url, .. } = update {
                     // Another Reopen may have completed while this request fetched the page.
                     let session = guard.session_json(session_id, current);
                     if session["status"] == "ready" {
@@ -2116,14 +2665,20 @@ mod unix_impl {
                     if let Some(browser) = current {
                         record.revision = browser.revision + 1;
                         record.created_at.clone_from(&browser.created_at);
-                        if let Some(old_port) = browser.live_view_port
-                            && Some(old_port) != record.live_view_port
-                        {
-                            self.live_view_ports.unregister(owner_id, old_port);
-                        }
                     }
-                    if let Some(port) = record.live_view_port {
-                        self.live_view_ports.register(owner_id, port);
+                    if let Some(lease) = lease {
+                        let binding = Arc::new(
+                            lease
+                                .bind(&record, requested_url, &self.live_view_ports)
+                                .ok_or(PreviewFailure::Failed)?,
+                        );
+                        if binding.viewer.is_none() {
+                            return Err(PreviewFailure::Failed);
+                        }
+                        record.backend = Some(Arc::downgrade(&binding));
+                        guard.standalone.insert(session_id.to_owned(), binding);
+                    } else {
+                        guard.standalone.remove(session_id);
                     }
                 } else if let Some(browser) = current {
                     // A page fetch can outlive a control change. Keep the current grant boundary.
@@ -2160,10 +2715,9 @@ mod unix_impl {
                     let mut guard = owner_handle.lock().await;
                     let _ = guard.host.complete_start(&call.session_id).await;
                     guard.sync_session(&call.session_id);
-                    let browser = self.get_browser(&call.owner_id, &call.session_id);
                     drop(guard);
                     Ok(PreviewReply::Value(
-                        self.session_with_events(&owner_handle, &call.session_id, browser.as_ref())
+                        self.session_with_events(&owner_handle, &call.session_id, Some(&call.owner_id))
                             .await,
                     ))
                 }
@@ -2284,25 +2838,34 @@ mod unix_impl {
                         }
                         guard.begin_reopen(&call.session_id)
                     };
-                    let (snap, cdp) = tokio::select! {
+                    let browser_id = format!("browser-{}", uuid::Uuid::new_v4());
+                    let (snap, lease, configured_debugger) = tokio::select! {
                         biased;
                         _ = self.closed.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
                         _ = superseded.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
                         _ = cancel.wait_cancelled() => return Ok(PreviewReply::Value(Value::Null)),
                         result = async {
-                            let snap = fetch_page(&validated).await.map_err(|_| PreviewFailure::Failed)?;
-                            Ok::<_, PreviewFailure>((snap, resolve_configured_cdp().await))
+                            if let Some(launch) = &self.standalone_source {
+                                let (lease, mut page) = launch(StandaloneBrowserRequest {
+                                    owner: call.owner_id.clone(), session: call.session_id.clone(),
+                                    browser_id: browser_id.clone(), url: validated.clone(),
+                                }).await?;
+                                page.url = confirmed_document_url(&validated, &page.url)?;
+                                Ok::<_, PreviewFailure>((page, Some(lease), None))
+                            } else {
+                                let page = fetch_page(&validated).await.map_err(|_| PreviewFailure::Failed)?;
+                                Ok((page, None, resolve_configured_cdp().await))
+                            }
                         } => result?,
                     };
                     let now = now_iso();
-                    let browser_id = format!("browser-{}", uuid::Uuid::new_v4());
                     let intervention = snap.intervention_reason.map(|reason| {
                         json!({
                             "id": format!("intervention-{}", uuid::Uuid::new_v4()),
                             "sessionId": call.session_id,
                             "browserId": browser_id,
                             "reason": reason,
-                            "url": validated,
+                            "url": snap.url,
                             "status": "waiting",
                             "createdAt": now,
                         })
@@ -2315,15 +2878,14 @@ mod unix_impl {
                         revision: 1,
                         control_revision: 0,
                         shared_with_agent: false,
-                        history: vec![validated],
+                        history: vec![snap.url],
                         history_index: 0,
                         title: snap.title,
                         text: snap.text,
                         elements: snap.elements,
                         status_code: snap.status_code,
-                        cdp_endpoint: cdp.as_ref().map(|(e, _)| e.clone()),
-                        cdp_target_id: cdp.as_ref().map(|(_, t)| t.clone()),
-                        live_view_port: configured_live_view_port(),
+                        backend: None,
+                        configured_debugger,
                         intervention,
                         created_at: now.clone(),
                         updated_at: now,
@@ -2333,7 +2895,12 @@ mod unix_impl {
                             &call.owner_id,
                             &call.session_id,
                             record,
-                            BrowserUpdate::Reopen(&superseded),
+                            BrowserUpdate::Reopen {
+                                superseded: &superseded,
+                                cancel: &cancel,
+                                requested_url: &validated,
+                                lease: lease.map(Box::new),
+                            },
                         )
                         .await?;
                     Ok(PreviewReply::Value(session))
@@ -2350,7 +2917,7 @@ mod unix_impl {
                     {
                         return Ok(PreviewReply::Value(session));
                     }
-                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    let Some(mut record) = self.browser_for_snapshot_navigation(&call.owner_id, &call.session_id)?
                     else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
@@ -2403,7 +2970,7 @@ mod unix_impl {
                     {
                         return Ok(PreviewReply::Value(session));
                     }
-                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    let Some(mut record) = self.browser_for_snapshot_navigation(&call.owner_id, &call.session_id)?
                     else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
@@ -2426,6 +2993,12 @@ mod unix_impl {
                         }
                     };
                     let target_url = record.history[next_index].clone();
+                    // Re-validate before the server-side re-fetch: history
+                    // entries were validated when pushed, but a record
+                    // restored from persisted state must not be able to
+                    // smuggle a blocked literal past the SSRF guard.
+                    let target_url =
+                        validate_browser_url(&target_url).map_err(PreviewFailure::HistoryMessage)?;
                     let snap = fetch_page(&target_url)
                         .await
                         .map_err(PreviewFailure::HistoryMessage)?;
@@ -2471,11 +3044,14 @@ mod unix_impl {
                     {
                         return Ok(PreviewReply::Value(session));
                     }
-                    let Some(mut record) = self.get_browser(&call.owner_id, &call.session_id)
+                    let Some(mut record) = self.browser_for_snapshot_navigation(&call.owner_id, &call.session_id)?
                     else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
                     let target_url = record.current_url().to_owned();
+                    // Same re-validation as the history path (see above).
+                    let target_url =
+                        validate_browser_url(&target_url).map_err(PreviewFailure::ReloadMessage)?;
                     let snap = fetch_page(&target_url)
                         .await
                         .map_err(PreviewFailure::ReloadMessage)?;
@@ -2529,26 +3105,65 @@ mod unix_impl {
                     let Some(record) = self.get_browser(&call.owner_id, &call.session_id) else {
                         return Ok(PreviewReply::Value(Value::Null));
                     };
-                    let elements: Vec<Value> = match selector.as_deref() {
-                        Some(sel) if !sel.trim().is_empty() => {
-                            let needle = sel.trim().trim_start_matches('#').to_ascii_lowercase();
-                            record
-                                .elements
-                                .iter()
-                                .filter(|el| {
-                                    el["tag"]
-                                        .as_str()
-                                        .is_some_and(|t| t.eq_ignore_ascii_case(&needle))
-                                        || el["id"].as_str().is_some_and(|id| {
-                                            id.to_ascii_lowercase().contains(&needle)
-                                        })
-                                        || el["text"].as_str().is_some_and(|t| {
-                                            t.to_ascii_lowercase().contains(&needle)
-                                        })
-                                })
-                                .cloned()
-                                .collect()
+                    if record.backend_stopped() {
+                        return Ok(PreviewReply::Value(Value::Null));
+                    }
+                    // A request owns only a channel sender. The owner can still
+                    // drop the binding and stop the worker while we await the page.
+                    let inspections = record.binding().and_then(|binding| binding.inspections.clone());
+                    if let Some(inspections) = inspections {
+                        let selected = selector.as_ref().filter(|value| {
+                            !crate::text::js_trim(value).is_empty() && value.encode_utf16().count() <= 4096
+                        }).cloned();
+                        let (reply, result) = tokio::sync::oneshot::channel();
+                        let inspection = tokio::select! {
+                            biased;
+                            _ = cancel.wait_cancelled() => None,
+                            _ = self.closed.wait_cancelled() => None,
+                            inspection = async {
+                                inspections.send(StandaloneInspection { selector: selected, reply }).await.ok()?;
+                                result.await.ok().flatten()
+                            } => inspection,
+                        };
+                        let Some(inspection) = inspection else {
+                            return Ok(PreviewReply::Value(Value::Null));
+                        };
+                        let Some(owner) = self.owners.lock().await.get(&call.owner_id).cloned() else {
+                            return Ok(PreviewReply::Value(Value::Null));
+                        };
+                        let _owner = owner.lock().await;
+                        if !self.capture_allowed(&call.owner_id, &call.session_id).await {
+                            return Ok(PreviewReply::Suppressed);
                         }
+                        let current = self.get_browser(&call.owner_id, &call.session_id);
+                        if cancel.is_cancelled() || self.closed.is_cancelled() || !current.is_some_and(|current| {
+                            current.browser_id == record.browser_id
+                                && current.revision == record.revision
+                                && current.control_revision == record.control_revision
+                                && current.binding().is_some()
+                        }) {
+                            return Ok(PreviewReply::Value(Value::Null));
+                        }
+                        let title = inspection["page"]["title"].clone();
+                        let text: String = inspection["page"]["text"].as_str().unwrap_or_default().chars().take(4000).collect();
+                        let elements: Vec<Value> = inspection["page"]["elements"].as_array()
+                            .into_iter().flatten().filter(|item| item.is_object()).take(64).cloned().collect();
+                        let mut result = preview_inspection(record.standalone_preview_json(), Some(inspection), None);
+                        result["title"] = title;
+                        result["statusCode"] = json!(record.status_code);
+                        result["selector"] = json!(selector);
+                        result["text"] = json!(text);
+                        result["elements"] = json!(elements);
+                        result["capturedAt"] = json!(now_iso());
+                        return Ok(PreviewReply::Value(result));
+                    }
+                    let elements: Vec<Value> = match selector.as_deref() {
+                        Some(sel) if !crate::text::js_trim(sel).is_empty() => record
+                            .elements
+                            .iter()
+                            .filter(|el| snapshot_element_matches_selector(el, sel))
+                            .cloned()
+                            .collect(),
                         _ => record.elements.clone(),
                     };
                     let mut inspection =
@@ -2589,9 +3204,7 @@ mod unix_impl {
                         }
                     };
                     if let Some(rec) = &removed_browser {
-                        if let Some(port) = rec.live_view_port {
-                            self.live_view_ports.unregister(&call.owner_id, port);
-                        }
+                        guard.standalone.remove(&call.session_id);
                         self.broadcast_browser_session(
                             &call.owner_id,
                             &call.session_id,
@@ -2675,6 +3288,38 @@ mod unix_impl {
         ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
         managed: Option<ManagedPreviewConfig>,
     ) -> (PreviewRoutes, Arc<dyn DevToolsHost>, Arc<PreviewRuntime>) {
+        // With a managed Docker config, standalone reopen launches the
+        // isolated preview browser through the production producer. Without
+        // one there is no launch authority to bind, so the mount keeps the
+        // legacy snapshot-only path.
+        let standalone_source = managed.as_ref().map(|config| {
+            standalone_producer(
+                config.state_dir.clone(),
+                config.launcher.clone(),
+                config.docker.clone(),
+                auth.clone(),
+            )
+        });
+        preview_routes_with_standalone_host(
+            auth,
+            consent,
+            preview_ports,
+            live_view_ports,
+            ws_hub,
+            managed,
+            standalone_source,
+        )
+    }
+
+    pub(crate) fn preview_routes_with_standalone_host(
+        auth: AuthState,
+        consent: ConsentManager,
+        preview_ports: PreviewPortRegistry,
+        live_view_ports: PreviewPortRegistry,
+        ws_hub: Arc<Mutex<Option<Arc<WsHub>>>>,
+        managed: Option<ManagedPreviewConfig>,
+        standalone_source: Option<StandaloneBrowserSource>,
+    ) -> (PreviewRoutes, Arc<dyn DevToolsHost>, Arc<PreviewRuntime>) {
         let filesystem = BlockingLane::new(NonZeroU16::new(4).expect("nonzero"));
         let scope = LocalPreviewScope::new(auth.clone(), filesystem);
         let authority = scope.launch_authority(consent);
@@ -2697,6 +3342,7 @@ mod unix_impl {
             managed,
             closed: ProcessCancellation::default(),
             browser_admission: RwLock::new(()),
+            standalone_source,
             browsers,
         });
         let route_runtime = runtime.clone();
@@ -2715,6 +3361,315 @@ mod unix_impl {
         chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     }
 
+    #[cfg(test)]
+    mod standalone_recovery_tests {
+        use super::*;
+        use crate::{
+            security::http_auth::{AuthUser, sign_auth_token},
+            services::users::UserService,
+        };
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            http::Request,
+            routing::get,
+        };
+        use std::collections::VecDeque;
+        use tokio::sync::oneshot;
+        use tower::ServiceExt;
+
+        async fn call(routes: &Router, token: &str, url: Option<&str>, expected: u16) -> Value {
+            let req = match url {
+                Some(url) => Request::post("/api/preview/reopen")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"sessionId": "recovery", "url": url}).to_string(),
+                    )),
+                None => Request::get("/api/preview/session/recovery")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty()),
+            }
+            .unwrap();
+            let response = routes.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status().as_u16(), expected);
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+        }
+
+        async fn check_page_controls(router: &Router, token: &str, url: &str, expected: u16) {
+            for (action, body) in [
+                ("navigate", json!({"sessionId":"recovery", "url":url})),
+                ("reload", json!({"sessionId":"recovery"})),
+                ("history", json!({"sessionId":"recovery", "direction":"back"})),
+                ("history", json!({"sessionId":"recovery", "direction":"forward"})),
+            ] {
+                let request = Request::post(format!("/api/preview/{action}"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status().as_u16(), expected, "{action}");
+            }
+        }
+
+        #[test]
+        fn loopback_cdp_endpoint_accepts_ipv6_loopback() {
+            // The url crate reports IPv6 hosts unbracketed; comparing
+            // against "[::1]" rejected every IPv6-loopback CDP endpoint.
+            assert!(is_loopback_cdp_endpoint("http://[::1]:9222"));
+            assert!(is_loopback_cdp_endpoint("http://127.0.0.1:9222"));
+            assert!(is_loopback_cdp_endpoint("http://localhost:9222"));
+            assert!(!is_loopback_cdp_endpoint("http://192.168.1.20:9222"));
+            assert!(!is_loopback_cdp_endpoint("http://host.docker.internal:9222"));
+            assert!(!is_loopback_cdp_endpoint("not-a-url"));
+        }
+
+        #[test]
+        fn confirmed_page_stays_within_reopen_origin() {
+            let from = "https://example.test/a";
+            assert_eq!(confirmed_document_url(from, "https://example.test/b#c").unwrap(),
+                       "https://example.test/b#c");
+            for landed in ["https://other.test/", "http://example.test/", "https://example.test:444/",
+                           "https://user@example.test/b", "about:blank", "https://example.test/a\nb"] {
+                assert!(confirmed_document_url(from, landed).is_err());
+            }
+        }
+
+        #[tokio::test]
+        async fn standalone_reopen_preserves_stopped_instance_through_failed_retry() {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrate_database(&db).unwrap();
+            let owner = UserService::new(&db)
+                .create_user_with_hash("recovery-owner", "fixture")
+                .unwrap();
+            let other = UserService::new(&db)
+                .create_user_with_hash("recovery-other", "fixture")
+                .unwrap();
+            db.execute("INSERT INTO sessions (id, user_id, created_at, last_active_at, status) VALUES ('recovery', ?1, 'now', 'now', 'active')", [&owner.id]).unwrap();
+            let secret = "standalone-recovery-test-signing-secret";
+            let token = |user: &crate::services::users::UserRecord| {
+                sign_auth_token(
+                    &AuthUser {
+                        id: user.id.clone(),
+                        username: user.username.clone(),
+                    },
+                    secret,
+                )
+                .unwrap()
+            };
+            let owner_token = token(&owner);
+            let other_token = token(&other);
+            let ctx = crate::security::consent_executor::ToolExecutionContext {
+                user_id: owner.id.clone(),
+                session_id: "recovery".into(),
+                action_id: "first-open".into(),
+                project_root: ".".into(),
+                origin: crate::security::consent_executor::ExecutionOrigin::Agent,
+                runtime_mode: crate::security::consent_executor::RuntimeMode::Guarded,
+                cancellation: Default::default(),
+                on_output: None,
+                on_nested_event: None,
+            };
+            let auth = AuthState::new(db, secret.into()).unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let hits = requests.clone();
+            let page = tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    Router::new().fallback(get(move || {
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        async { "independent HTTP response" }
+                    })),
+                )
+                .await
+                .unwrap();
+            });
+
+            let (first_backend, first_lifetime) = watch::channel(());
+            let (_replacement_backend, replacement_lifetime) = watch::channel(());
+            let (first_stop, mut first_stopped) = oneshot::channel();
+            let (replacement_stop, mut replacement_stopped) = oneshot::channel();
+            use crate::security::sandbox_manager::IsolatedPreviewBrowser;
+            let first_viewer = IsolatedPreviewBrowser::for_viewer_test().await;
+            let replacement_viewer = IsolatedPreviewBrowser::for_viewer_test().await;
+            let (_missing_backend, missing_lifetime) = watch::channel(());
+            let (missing_stop, mut missing_stopped) = oneshot::channel();
+            let launches = Mutex::new(VecDeque::from([
+                Some((first_lifetime, first_stop, Some(first_viewer.rfb_access()))),
+                None,
+                Some((missing_lifetime, missing_stop, None)),
+                Some((replacement_lifetime, replacement_stop, Some(replacement_viewer.rfb_access()))),
+            ]));
+            let (entered, entered_rx) = oneshot::channel();
+            let (release, release_rx) = oneshot::channel();
+            let first_launch_gate = Mutex::new(Some((entered, release_rx)));
+            let expected_url = url.clone();
+            let expected_owner = owner.id.clone();
+            let launch: StandaloneBrowserSource = Arc::new(move |request| {
+                assert_eq!(request.owner, expected_owner);
+                assert_eq!(request.session, "recovery");
+                assert_eq!(request.url, expected_url);
+                let next = launches
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected extra launch");
+                let gate = first_launch_gate.lock().unwrap().take();
+                Box::pin(async move {
+                    if let Some((entered, release)) = gate {
+                        entered.send(()).unwrap();
+                        release.await.unwrap();
+                    }
+                    let (lifetime, stop, viewer) = next.ok_or(PreviewFailure::Failed)?;
+                    let page = PageSnapshot {
+                        url: format!("{}landed?q=1#ready", request.url),
+                        title: "Landed document".to_owned(),
+                        text: "Rendered content".to_owned(),
+                        status_code: 200,
+                        elements: Vec::new(),
+                        intervention_reason: None,
+                    };
+                    Ok((StandaloneBrowserLease {
+                        request,
+                        viewer,
+                        lifetime,
+                        stop,
+                        inspections: None,
+                    }, page))
+                })
+            });
+            let (routes, _, runtime) = preview_routes_with_standalone_host(
+                auth.clone(),
+                ConsentManager::default(),
+                Default::default(),
+                Default::default(),
+                Arc::new(Mutex::new(None)),
+                None,
+                Some(launch),
+            );
+            let router = routes.clone().router();
+            let replay = || routes.owned_session_snapshot(owner.id.clone(), "recovery".into());
+            call(&router, &other_token, Some(&url), 404).await;
+            let tools = crate::runtime::browser_tools::BrowserTools::new(
+                crate::services::browser_profiles::BrowserProfiles::new(std::path::Path::new(".")),
+                auth.worker(),
+            );
+            tools.attach(&runtime, Default::default());
+            let open = || tools.execute("browser.open", json!({}), &ctx);
+            let denied = |result: Value| {
+                assert_eq!(result["ok"], false);
+                assert!(!result.to_string().contains(&url));
+            };
+            let first = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let request = call(&router, &owner_token, Some(&url), 200);
+                tokio::pin!(request);
+                tokio::select! {
+                    result = &mut request => panic!("reopen returned before launcher was released: {result}"),
+                    entered = entered_rx => entered.unwrap(),
+                }
+                let agent = open();
+                tokio::pin!(agent);
+                // A tool may decline immediately or wait for the owner to finish opening.
+                let early = futures_util::poll!(&mut agent);
+                release.send(()).unwrap();
+                let first = request.await;
+                denied(match early {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => agent.await,
+                });
+                first
+            }).await.expect("private reopen and overlapping chat open must settle");
+            denied(open().await);
+            let id = first["session"]["browserId"].as_str().unwrap();
+            assert_eq!(first["session"]["status"], "ready");
+            let browser = runtime.get_browser(&owner.id, "recovery").unwrap();
+            let landed = format!("{url}landed?q=1#ready");
+            assert_eq!(browser.browser_json()["url"], landed);
+            assert_eq!(browser.browser_json()["title"], "Landed document");
+            assert_eq!(browser.text, "Rendered content");
+            assert_ne!(first["session"]["url"], landed);
+            assert_eq!(
+                call(&router, &owner_token, Some(&url), 200).await["session"]["browserId"],
+                id
+            );
+            assert_eq!(replay().await.as_ref(), Some(&first["session"]));
+            let next_url = format!("{url}next");
+            check_page_controls(&router, &other_token, &next_url, 404).await;
+            check_page_controls(&router, &owner_token, &next_url, 503).await;
+            let after_controls = runtime.get_browser(&owner.id, "recovery").unwrap();
+            assert_eq!(after_controls.browser_json(), browser.browser_json());
+            assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+            first_viewer.stop().await.unwrap();
+            check_page_controls(&router, &owner_token, &next_url, 404).await;
+            let stopped = call(&router, &owner_token, None, 200).await;
+            assert_eq!(stopped["session"]["browserId"], id);
+            assert_eq!(stopped["session"]["status"], "stopped");
+            assert!(stopped["session"]["url"].is_null());
+            assert_eq!(replay().await.as_ref(), Some(&stopped["session"]));
+            denied(open().await);
+            let failure = call(&router, &owner_token, Some(&url), 400).await;
+            assert_eq!(failure["error"], "Could not reopen the browser.");
+            let after_failure = call(&router, &owner_token, None, 200).await;
+            assert_eq!(after_failure["session"]["browserId"], id);
+            assert_eq!(after_failure["session"]["status"], "stopped");
+            let missing = call(&router, &owner_token, Some(&url), 400).await;
+            assert_eq!(missing["error"], failure["error"]);
+            assert_eq!(missing_stopped.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+            assert_eq!(replay().await.as_ref(), Some(&stopped["session"]));
+            drop(first_backend);
+            let replacement = call(&router, &owner_token, Some(&url), 200).await;
+            let replacement_id = replacement["session"]["browserId"].as_str().unwrap();
+            assert_ne!(replacement_id, id);
+            assert_eq!(replacement["session"]["status"], "ready");
+            for session in [&first["session"], &replacement["session"]] {
+                let remote = &session["remoteBrowser"];
+                assert!(remote["novncPort"].as_u64().unwrap() > u64::from(u16::MAX));
+                assert_eq!(session["url"], remote["novncUrl"]);
+            }
+            assert_ne!(first["session"]["url"], replacement["session"]["url"]);
+            assert_eq!(replay().await.as_ref(), Some(&replacement["session"]));
+            assert_ne!(
+                first_stopped.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+            assert_eq!(
+                replacement_stopped.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+            assert!(routes.owned_session_snapshot(other.id.clone(), "recovery".into()).await.is_none());
+            let handle = runtime.owner(&owner.id).await.unwrap();
+            let guard = handle.lock().await;
+            let operation = |operation| runtime.clone().handle(PreviewCall {
+                owner_id: owner.id.clone(),
+                session_id: "recovery".into(),
+                operation,
+            }, ProcessCancellation::default());
+            let read = operation(PreviewOperation::Session);
+            let stop = operation(PreviewOperation::Stop);
+            tokio::pin!(read, stop);
+            // Queue the stop between initial session synchronization and event sampling.
+            assert!(futures_util::poll!(&mut read).is_pending());
+            assert!(futures_util::poll!(&mut stop).is_pending());
+            drop(guard);
+            let (stopped, snapshot) = tokio::join!(biased; stop, read);
+            assert!(matches!(stopped.unwrap(), PreviewReply::Value(value) if value == true));
+            assert!(matches!(snapshot.unwrap(), PreviewReply::Value(value) if value.is_null()));
+            assert!(replay().await.is_none());
+            runtime.shutdown().await;
+            assert_ne!(
+                replacement_stopped.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+            replacement_viewer.stop().await.unwrap();
+            assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
+            page.abort();
+            auth.shutdown().await.unwrap();
+        }
+    }
+
     fn status_str(status: PreviewStatus) -> &'static str {
         match status {
             PreviewStatus::Starting => "starting",
@@ -2730,6 +3685,32 @@ mod unix_impl {
             PreviewLogStream::Stderr => "stderr",
             PreviewLogStream::System => "system",
         }
+    }
+
+    fn snapshot_element_matches_selector(element: &Value, selector: &str) -> bool {
+        // Unicode lowercase like TS target matching (`toLowerCase`), not
+        // ASCII-only: a `#CAFÉ` selector must find the `café-menu` id.
+        let needle = crate::text::js_trim(selector)
+            .trim_start_matches('#')
+            .to_lowercase();
+        element["tag"]
+            .as_str()
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(&needle))
+            || element["id"]
+                .as_str()
+                .is_some_and(|id| id.to_lowercase().contains(&needle))
+            || element["text"]
+                .as_str()
+                .is_some_and(|text| text.to_lowercase().contains(&needle))
+    }
+
+    #[test]
+    fn snapshot_selector_match_lowercases_unicode() {
+        let element = json!({"tag": "div", "id": "café-menu", "text": "Σύνοψη"});
+        assert!(snapshot_element_matches_selector(&element, "#CAFÉ"));
+        assert!(snapshot_element_matches_selector(&element, "σύνοψη"));
+        assert!(snapshot_element_matches_selector(&element, "DIV"));
+        assert!(!snapshot_element_matches_selector(&element, "missing"));
     }
 
     fn preview_inspection(
@@ -2754,23 +3735,34 @@ mod unix_impl {
     }
 
     fn format_inspection_snapshot(page: &Value) -> String {
-        fn text(value: &Value) -> Option<&str> {
-            value
-                .as_str()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
+        // TS `formatInspectionSnapshot` (preview.ts:778) truthiness-checks
+        // title/active/dialog fields without trimming them; only the
+        // body text is trimmed. Whitespace-only fields therefore survive
+        // verbatim instead of collapsing to the fallbacks.
+        fn field(value: &Value) -> Option<&str> {
+            value.as_str().filter(|value| !value.is_empty())
+        }
+        fn nullish_str(value: &Value) -> Option<&str> {
+            if value.is_null() {
+                None
+            } else {
+                value.as_str()
+            }
         }
         let active = &page["activeElement"];
-        let active = if active.is_object() {
+        let active = if !matches!(active, Value::Null | Value::Bool(false)) {
             [
-                text(&active["role"])
-                    .or_else(|| text(&active["tagName"]))
-                    .or(Some("element")),
-                text(&active["name"]),
-                text(&active["selector"]),
+                Some(
+                    nullish_str(&active["role"])
+                        .or_else(|| nullish_str(&active["tagName"]))
+                        .unwrap_or("element"),
+                ),
+                field(&active["name"]),
+                field(&active["selector"]),
             ]
             .into_iter()
             .flatten()
+            .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" - ")
         } else {
@@ -2783,7 +3775,7 @@ mod unix_impl {
             .map(|dialog| {
                 ["title", "name", "selector", "role"]
                     .into_iter()
-                    .find_map(|key| text(&dialog[key]))
+                    .find_map(|key| field(&dialog[key]))
                     .unwrap_or("dialog")
             })
             .collect::<Vec<_>>();
@@ -2792,12 +3784,47 @@ mod unix_impl {
         } else {
             dialogs.join(", ")
         };
-        format!(
-            "URL: {}\nTitle: {}\nActive element: {active}\nDialogs: {dialogs}\n\nText:\n{}",
-            page["url"].as_str().unwrap_or_default(),
-            text(&page["title"]).unwrap_or("(untitled)"),
-            text(&page["text"]).unwrap_or("(no textual content)")
-        )
+        // TS template interpolation: missing url renders "undefined",
+        // explicit null renders "null".
+        let url = match page.get("url") {
+            None => "undefined".to_string(),
+            Some(Value::String(text)) => text.clone(),
+            Some(value) => crate::services::calendar::js_text(value),
+        };
+        let text = page["text"]
+            .as_str()
+            .map(crate::text::js_trim)
+            .filter(|value| !value.is_empty());
+        crate::text::js_trim(&format!(
+            "URL: {url}\nTitle: {}\nActive element: {active}\nDialogs: {dialogs}\n\nText:\n{}",
+            field(&page["title"]).unwrap_or("(untitled)"),
+            text.unwrap_or("(no textual content)")
+        ))
+        .to_string()
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn format_inspection_snapshot_matches_ts_truthiness_semantics() {
+        // Whitespace-only title survives (TS `||` keeps it); active
+        // element parts are not trimmed; empty role falls through the
+        // `filter(Boolean)` without substituting tagName (?? semantics).
+        let page = json!({
+            "url": "https://example.test/",
+            "title": "  ",
+            "activeElement": {"role": "", "tagName": "button", "name": " Save ", "selector": "#save"},
+            "dialogs": [{"title": "", "name": "  ", "role": "dialog"}],
+            "text": "  hello world  "
+        });
+        assert_eq!(
+            format_inspection_snapshot(&page),
+            "URL: https://example.test/\nTitle:   \nActive element:  Save  - #save\nDialogs:   \n\nText:\nhello world"
+        );
+        // Missing url interpolates as "undefined"; missing fields fall back.
+        assert_eq!(
+            format_inspection_snapshot(&json!({"text": "x"})),
+            "URL: undefined\nTitle: (untitled)\nActive element: (none)\nDialogs: (none)\n\nText:\nx"
+        );
     }
 
     fn serialize_session(state: &OwnedPreview, meta: Option<&SessionMeta>) -> Value {

@@ -1618,3 +1618,215 @@ mod cli_dispatch_tests {
 #[cfg(test)]
 #[path = "cli_doctor_tests.rs"]
 mod tests;
+
+/// Build a production read-only doctor scope from captured host facts only.
+/// Every metadata entry is pinned to an existing allowed root and every
+/// process grant is resolved from the captured PATH with no ambient values.
+pub fn doctor_config_from_host(
+    env: &crate::cli_host::HostEnv,
+    env_flag: Option<&str>,
+    port: Option<&str>,
+) -> DoctorConfig {
+    let mut effective = env.clone();
+    let loaded = crate::cli_host::load_env(&mut effective, env_flag);
+    let explicit = env_flag
+        .filter(|flag| !flag.is_empty())
+        .map(|flag| {
+            let path = if Path::new(flag).is_absolute() {
+                PathBuf::from(flag)
+            } else {
+                env.cwd.join(flag)
+            };
+            PathBuf::from(path_join(&[&path.to_string_lossy()]))
+        });
+    let module_origin = native_module_origin();
+    DoctorConfig {
+        cwd: env.cwd.clone(),
+        jait_dir: env.jait_dir(),
+        env_path: explicit.or(loaded),
+        port: port.filter(|p| !p.is_empty()).map(str::to_owned),
+        env_port: effective.var("PORT").map(str::to_owned),
+        min_node_version: "22.18.0".into(),
+        module_origin,
+        windows: cfg!(windows),
+    }
+}
+
+fn valid_doctor_host_path(path: &Path) -> bool {
+    path.is_absolute()
+        && path.parent().is_some()
+        && !path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+}
+
+fn metadata_grant_for(path: &Path) -> Option<MetadataGrant> {
+    if !valid_doctor_host_path(path) {
+        return None;
+    }
+    let normalized = PathBuf::from(path_join(&[&path.to_string_lossy()]));
+    if normalized.is_dir() {
+        if let Ok(root) = ProjectRoot::open(&normalized) {
+            if root.path().join("") == normalized {
+                return Some(MetadataGrant {
+                    root,
+                    relative: String::new(),
+                });
+            }
+        }
+    }
+    for ancestor in normalized.ancestors().skip(1) {
+        if !ancestor.is_dir() {
+            continue;
+        }
+        let Ok(root) = ProjectRoot::open(ancestor) else {
+            continue;
+        };
+        let Ok(relative) = normalized.strip_prefix(root.path()) else {
+            continue;
+        };
+        let Some(relative) = relative.to_str().filter(|r| !r.is_empty()) else {
+            continue;
+        };
+        if relative.len() > 4096
+            || Path::new(relative)
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+            || root.path().join(relative) != normalized
+        {
+            continue;
+        }
+        return Some(MetadataGrant {
+            root,
+            relative: relative.to_owned(),
+        });
+    }
+    None
+}
+
+fn native_module_origin() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/jait"));
+    for ancestor in exe.ancestors().skip(1) {
+        for candidate in [
+            ancestor.join("bin/jait.mjs"),
+            ancestor.join("node_modules/@jait/gateway/bin/jait.mjs"),
+            ancestor.join("packages/gateway/bin/jait.mjs"),
+        ] {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    exe
+}
+
+fn resolve_executable(env: &crate::cli_host::HostEnv, name: &str) -> Option<PathBuf> {
+    let path_var = env.var("PATH")?;
+    let mut names = vec![name.to_owned()];
+    if cfg!(windows) && !name.contains('.') {
+        let extensions = env
+            .var("PATHEXT")
+            .unwrap_or(".COM;.EXE;.BAT;.CMD")
+            .split(';')
+            .filter(|ext| !ext.is_empty() && ext.is_ascii())
+            .map(|ext| ext.to_owned());
+        names.extend(extensions.map(|ext| format!("{name}{ext}")));
+    }
+    for dir in std::env::split_paths(std::ffi::OsStr::new(path_var)) {
+        let directory = if dir.is_absolute() {
+            dir
+        } else {
+            env.cwd.join(dir)
+        };
+        for candidate_name in &names {
+            let candidate = directory.join(candidate_name);
+            let is_executable = candidate.is_file()
+                && (!cfg!(unix) || {
+                    use std::os::unix::fs::PermissionsExt;
+                    candidate
+                        .metadata()
+                        .map(|m| m.permissions().mode() & 0o111 != 0)
+                        .unwrap_or(false)
+                });
+            if is_executable {
+                return Some(
+                    std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone()),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn process_environment(env: &crate::cli_host::HostEnv) -> BTreeMap<String, String> {
+    let mut result = BTreeMap::new();
+    for key in ["PATH", "PATHEXT", "SystemRoot", "SYSTEMROOT", "WINDIR"] {
+        if let Some(value) = env.var(key) {
+            if valid_text(value, 16384) {
+                result.insert(key.to_owned(), value.to_owned());
+            }
+        }
+    }
+    result
+}
+
+/// Resolve the six doctor probes to exact, pre-authorized executables.
+pub fn doctor_scope_from_host(
+    config: &DoctorConfig,
+    env: &crate::cli_host::HostEnv,
+) -> DoctorScope {
+    let mut scope = DoctorScope::default();
+    let mut metadata = BTreeSet::new();
+    metadata.extend(
+        resolve_doctor_env_candidates(config)
+            .into_iter()
+            .map(|path| config.absolute(&path)),
+    );
+    metadata.insert(config.jait_dir.clone());
+    metadata.insert(config.jait_dir.join("data/jait.db"));
+    for path in metadata {
+        if let Some(grant) = metadata_grant_for(&path) {
+            scope.metadata.insert(path, grant);
+        }
+    }
+    let environment = process_environment(env);
+    let grant = |name: &str| {
+        resolve_executable(env, name).map(|program| ProcessGrant {
+            program,
+            environment: environment.clone(),
+        })
+    };
+    if let Some(grant) = grant(if cfg!(windows) { "node.exe" } else { "node" }) {
+        scope.processes.insert(DoctorProbe::NodeVersion, grant.clone());
+        scope.processes.insert(DoctorProbe::Playwright, grant);
+    }
+    for (probe, name) in [
+        (DoctorProbe::Bun, "bun"),
+        (DoctorProbe::Codex, "codex"),
+        (DoctorProbe::Claude, "claude"),
+        (DoctorProbe::GraphifyVersion, "graphify"),
+    ] {
+        let executable = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_owned()
+        };
+        if let Some(grant) = grant(&executable) {
+            scope.processes.insert(probe, grant);
+        }
+    }
+    scope
+}
+
+pub async fn run_native_doctor(
+    env: &crate::cli_host::HostEnv,
+    env_flag: Option<&str>,
+    port: Option<&str>,
+) -> Result<DoctorResult, ProbeIssue> {
+    let config = doctor_config_from_host(env, env_flag, port);
+    let scope = doctor_scope_from_host(&config, env);
+    let pool = ProcessPool::new(std::num::NonZeroU16::new(2).unwrap());
+    let files = BlockingLane::new(std::num::NonZeroU16::new(1).unwrap());
+    let effects = NativeDoctorEffects::new(config.clone(), scope, pool, files)?;
+    run_doctor(&config, &effects, ProcessCancellation::default()).await
+}

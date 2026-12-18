@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::{collections::HashMap, fs, os::unix::fs::FileTypeExt, path::Path, sync::Arc};
 use tokio::{
     io::DuplexStream,
-    sync::{oneshot, watch},
+    sync::{mpsc, oneshot, watch},
 };
 use url::{Host, Url};
 
@@ -42,6 +42,13 @@ impl PreviewInteraction {
 }
 
 pub trait PreviewPipeControl: Send {
+    fn editable_focus<'a>(
+        &'a mut self,
+        _origin: &'a url::Origin,
+        _authority: &'a dyn PreviewBrowserAuthority,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
     fn configure_event_capture(
         &mut self,
         _origin: url::Origin,
@@ -90,6 +97,12 @@ pub trait PreviewPipeControl: Send {
         _origin: &'a url::Origin,
     ) -> BoxFuture<'a, Result<Option<String>>> {
         Box::pin(async { Ok(None) })
+    }
+    fn screenshot_full_page<'a>(
+        &'a mut self,
+        origin: &'a url::Origin,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        self.screenshot(origin)
     }
     fn inspect<'a>(
         &'a mut self,
@@ -178,6 +191,13 @@ impl IsolatedPreviewBrowser {
         self.control.screenshot(origin).await
     }
 
+    pub(crate) async fn screenshot_full_page(
+        &mut self,
+        origin: &url::Origin,
+    ) -> Result<Option<String>> {
+        self.control.screenshot_full_page(origin).await
+    }
+
     pub(crate) async fn inspect(
         &mut self,
         origin: &url::Origin,
@@ -201,6 +221,12 @@ impl IsolatedPreviewBrowser {
     ) -> Result<Option<Value>> {
         self.control
             .network(origin, request, self.rfb_access.authority.as_ref())
+            .await
+    }
+
+    pub(crate) async fn editable_focus(&mut self, origin: &url::Origin) -> Result<bool> {
+        self.control
+            .editable_focus(origin, self.rfb_access.authority.as_ref())
             .await
     }
 
@@ -229,6 +255,7 @@ impl IsolatedPreviewBrowser {
 /// Capabilities cloned from a verified lease expire with the owning browser.
 #[derive(Clone)]
 pub struct PreviewRfbAccess {
+    focus: Option<mpsc::Sender<oneshot::Sender<bool>>>,
     host: Arc<dyn super::PreviewDockerHost>,
     id: String,
     authority: Arc<dyn PreviewBrowserAuthority>,
@@ -236,6 +263,30 @@ pub struct PreviewRfbAccess {
 }
 
 impl PreviewRfbAccess {
+    pub(crate) fn with_focus(mut self, sender: mpsc::Sender<oneshot::Sender<bool>>) -> Self {
+        self.focus = Some(sender);
+        self
+    }
+
+    pub(crate) fn same_browser(&self, other: &Self) -> bool {
+        self.lifetime.same_channel(&other.lifetime)
+    }
+
+    pub(crate) async fn editable_focus(&self) -> bool {
+        let Some(sender) = &self.focus else {
+            return false;
+        };
+        let (reply, result) = oneshot::channel();
+        if !self.is_open() || sender.try_send(reply).is_err() {
+            return false;
+        }
+        tokio::select! {
+            biased;
+            () = self.closed() => false,
+            result = result => result.unwrap_or(false),
+        }
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.lifetime.has_changed().is_ok()
     }
@@ -430,6 +481,7 @@ async fn start(
     authorize_start(authority.as_ref(), send).await?;
     let (rfb_lifetime, lifetime) = watch::channel(());
     let rfb_access = PreviewRfbAccess {
+        focus: None,
         host: docker.host.clone(),
         id: id.to_owned(),
         authority,
@@ -620,8 +672,10 @@ mod tests {
         report: Mutex<Value>,
         removed: Mutex<Vec<String>>,
         cleanup: Arc<Notify>,
+        pause_first_remove: Mutex<Option<oneshot::Sender<()>>>,
         attached: AtomicUsize,
         probing: Arc<Notify>,
+        pending_create: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
         block_probe: bool,
         fail_navigation: bool,
         wrong_label: bool,
@@ -659,11 +713,22 @@ mod tests {
                         "mounts": [{"Type": "bind", "Source": source, "Destination": SOURCE_TARGET,
                             "Propagation": "rprivate", "RW": false}],
                     });
+                    if let Some((created, release)) = self.pending_create.lock().unwrap().take() {
+                        created.send(()).unwrap();
+                        return Box::pin(async move {
+                            release.await.unwrap();
+                            Err(error("Docker create reply lost"))
+                        });
+                    }
                     if self.wrong_id { OTHER_ID } else { ID }.into()
                 }
                 "inspect" => self.report.lock().unwrap().to_string(),
                 "rm" => {
                     assert_eq!(args[3..], ["-f", ID]);
+                    if let Some(started) = self.pause_first_remove.lock().unwrap().take() {
+                        started.send(()).unwrap();
+                        return Box::pin(pending());
+                    }
                     self.removed.lock().unwrap().push(args[4].clone());
                     self.cleanup.notify_one();
                     ID.into()
@@ -740,6 +805,16 @@ mod tests {
         (engine, launcher, launch)
     }
 
+    impl IsolatedPreviewBrowser {
+        pub(crate) async fn for_viewer_test() -> Self {
+            let (_, launcher, launch) = fixture(Engine::default());
+            launcher
+                .launch_isolated(Arc::new(Authority(AtomicUsize::new(usize::MAX))), launch)
+                .await
+                .unwrap()
+        }
+    }
+
     async fn assert_removed(engine: &Engine) {
         timeout(Duration::from_secs(2), engine.cleanup.notified())
             .await
@@ -757,6 +832,31 @@ mod tests {
         assert_eq!(engine.attached.load(Ordering::SeqCst), 1);
         assert!(engine.removed.lock().unwrap().is_empty());
         lease.stop().await.unwrap();
+        assert_removed(&engine).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_stop_revokes_viewer_and_finishes_owned_removal() {
+        let (started, removing) = oneshot::channel();
+        let (engine, launcher, launch) = fixture(Engine {
+            pause_first_remove: Mutex::new(Some(started)),
+            ..Engine::default()
+        });
+        let lease = launcher
+            .launch_isolated(Arc::new(Authority(AtomicUsize::new(4))), launch)
+            .await
+            .unwrap();
+        let viewer = lease.rfb_access();
+        assert!(viewer.is_open());
+
+        let mut stop = Box::pin(lease.stop());
+        tokio::select! {
+            result = &mut stop => panic!("removal finished before cancellation: {result:?}"),
+            result = timeout(Duration::from_secs(2), removing) => result.unwrap().unwrap(),
+        }
+        assert!(!viewer.is_open());
+        assert!(engine.removed.lock().unwrap().is_empty());
+        drop(stop);
         assert_removed(&engine).await;
     }
 
@@ -818,6 +918,29 @@ mod tests {
             assert_eq!(engine.attached.load(Ordering::SeqCst), attaches);
             assert_removed(&engine).await;
         }
+    }
+
+    #[tokio::test]
+    async fn cancelled_start_reconciles_an_unacknowledged_create() {
+        let (created, daemon_created) = oneshot::channel();
+        let (release, create_reply) = oneshot::channel();
+        let (engine, launcher, launch) = fixture(Engine {
+            pending_create: Mutex::new(Some((created, create_reply))),
+            ..Engine::default()
+        });
+        let mut start = Box::pin(launcher.launch_isolated(
+            Arc::new(Authority(AtomicUsize::new(4))),
+            launch,
+        ));
+        tokio::select! {
+            _ = &mut start => panic!("start completed before the create reply"),
+            ready = timeout(Duration::from_secs(2), daemon_created) => ready.unwrap().unwrap(),
+        }
+        drop(start);
+        assert!(engine.removed.lock().unwrap().is_empty());
+        release.send(()).unwrap();
+        assert_removed(&engine).await;
+        assert_eq!(engine.attached.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

@@ -165,6 +165,10 @@ pub mod project_watcher;
 
 pub mod provider_accounts;
 
+pub mod backend_usage;
+pub mod persona_task_schedules;
+pub mod queued_thread_messages;
+
 pub mod provider_usage;
 
 pub mod jait_llm;

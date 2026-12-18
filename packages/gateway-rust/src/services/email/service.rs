@@ -262,7 +262,6 @@ pub struct EmailService {
     pending: Mutex<HashMap<String, Pending>>,
     gmail: Client,
     outlook: Arc<OutlookClient>,
-    #[cfg(target_os = "linux")]
     attachments: Option<super::outlook::attachments::Transfers>,
     host: Arc<dyn MailProtocolHost>,
     resolver: ImageResolver,
@@ -304,7 +303,6 @@ impl EmailService {
             secrets,
             gmail: Arc::new(GmailClient::new(http.clone())),
             outlook: Arc::new(OutlookClient::new(http.clone())),
-            #[cfg(target_os = "linux")]
             attachments: None,
             http,
             clock,

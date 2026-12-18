@@ -41,7 +41,7 @@ function __next(){
 
 pub(crate) fn definition() -> Option<Value> {
     guest::AVAILABLE.then(|| json!({"name":NAME,"tier":"core","category":"meta","source":"builtin","risk":"high",
-        "description":"Run an async JavaScript body in isolation. Use await search({query:'files'}), await call(name,args) or await tools[name](args). Await each operation and return a small JSON result. Up to 16 operations. Normal tool approvals apply. Use direct tools for images and user interaction.",
+        "description":"Prefer Code Mode for multi-step work or filtering large results. Supply an async JavaScript body. Discover this server's tools with return await search({query:'files'}). Use exact returned names with await tools[name](args) or await call(name,args). Results have ok, message, data. Await each call. Up to 16 operations, no host APIs. Return a concise JSON value to the model. Each tool retains normal approvals. Use direct tools for images and user interaction.",
         "parameters":{"type":"object","properties":{"code":{"type":"string","description":"JavaScript function body with await and return"}},"required":["code"]}}))
 }
 
@@ -52,6 +52,7 @@ pub(crate) fn candidate(name: &str) -> bool {
         NAME | "file.batch"
             | "file.write_secret"
             | "user.ask"
+            | "browser.handoff"
             | "image.view"
             | "browser.screenshot"
             | "screenshot.capture"
@@ -89,8 +90,20 @@ fn validate(tool: &Value, args: &Value) -> Result<Value, String> {
         return Err("Expected tool arguments object".into());
     }
     let mut input = ToolInput::new(args);
-    if !validate_tool_input(&tool["parameters"], &mut input).is_ok_and(|v| v.valid) {
-        return Err("Invalid tool arguments".into());
+    let validation = validate_tool_input(&tool["parameters"], &mut input)
+        .map_err(|_| "Invalid tool arguments".to_string())?;
+    if !validation.valid {
+        // TS: `throw Error(validation.errors.join("; "))`.
+        let errors: Vec<String> = validation
+            .errors
+            .iter()
+            .map(|s| String::from_utf16_lossy(&s.0))
+            .collect();
+        return Err(if errors.is_empty() {
+            "Invalid tool arguments".into()
+        } else {
+            errors.join("; ")
+        });
     }
     Ok(input.value())
 }
@@ -209,6 +222,12 @@ mod tests {
             json!({"name":"file.read","description":"Read a project file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}),
             json!({"name":NAME}),
             json!({"name":"user.ask"}),
+            json!({"name":"browser.handoff"}),
+            json!({"name":"file.batch"}),
+            json!({"name":"file.write_secret"}),
+            json!({"name":"image.view"}),
+            json!({"name":"browser.screenshot"}),
+            json!({"name":"screenshot.capture"}),
         ]
     }
 
@@ -261,6 +280,12 @@ mod tests {
         for code in [
             "return await call('tools.execute',{})",
             "return await call('user.ask')",
+            "return await call('browser.handoff')",
+            "return await call('file.batch')",
+            "return await call('file.write_secret')",
+            "return await call('image.view')",
+            "return await call('browser.screenshot')",
+            "return await call('screenshot.capture')",
             "return await call('missing')",
             "return await call('file.read',{})",
             "return await call('file.read',[])",

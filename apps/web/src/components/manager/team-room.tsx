@@ -1,4 +1,5 @@
 import { jaitDestinationHref } from '@jait/shared'
+import { navigateInternalLink } from '@/lib/notification-navigation'
 import { CopyDestinationLink } from '@/components/ui/copy-destination-link'
 import { MessageText } from '@/components/ui/message-text'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -190,7 +191,7 @@ export function TeamWorkingAgentsCard({ members, memberStates, messages = [], de
         </>
         const rowClass = `flex items-center gap-1 rounded-md px-1.5 py-1.5 text-sm${href ? ' transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : ''}`
         return <li key={member.id} data-member-id={member.id} data-member-state={state}>
-          {href ? <a href={href} className={rowClass} aria-label={`${member.name}, ${presentation.label}`}>{content}</a> : <div className={rowClass}>{content}</div>}
+          {href ? <a href={href} onClick={(event) => { navigateInternalLink(event, href) }} className={rowClass} aria-label={`${member.name}, ${presentation.label}`}>{content}</a> : <div className={rowClass}>{content}</div>}
         </li>
       })}
     </ul>
@@ -496,13 +497,22 @@ export function TeamRoomView({ roomId, initialIdentity, onBack, embedded = false
             {imageAttachments.length > 0 && <div className="mt-1"><UserMessageImages images={imageAttachments} /></div>}
             {fileAttachments.map((attachment, index) => <p key={index} className="mt-1 text-xs text-muted-foreground"><a href={attachment.data.startsWith('data:') ? attachment.data : `data:${attachment.mimeType};base64,${attachment.data}`} download={attachment.name} className="inline-flex items-center gap-1 hover:text-foreground"><Paperclip className="size-icon-sm" aria-hidden="true" />{attachment.name}</a></p>)}
             {message.recipientIds.length > 0 && <p className="mt-2 text-xs text-muted-foreground">To: {message.recipientIds.map(id => snapshot.members.find(member => member.id === id)?.name ?? id).join(', ')}</p>}
-            {message.sender.kind === 'chat' && message.sender.sourceSessionId && <a href={'/?sessionId=' + encodeURIComponent(message.sender.sourceSessionId)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">Source chat <ExternalLink className="h-3 w-3" /></a>}
-            {message.workSessionId && <a href={message.workThreadId ? '/threads?threadId=' + encodeURIComponent(message.workThreadId) : '/?sessionId=' + encodeURIComponent(message.workSessionId)} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">{message.workThreadId ? 'Work thread' : 'Work conversation'} <ExternalLink className="h-3 w-3" /></a>}
-            {deliveries.map(delivery => <div key={delivery.id} className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <a className="text-primary" href={delivery.threadId ? '/threads?threadId=' + encodeURIComponent(delivery.threadId) : '/?sessionId=' + encodeURIComponent(delivery.sessionId)}>{snapshot.members.find(member => member.id === delivery.agentId)?.name ?? 'Agent'} · {delivery.threadId ? 'Work thread' : 'Work conversation'}</a>
+            {message.sender.kind === 'chat' && message.sender.sourceSessionId && (() => {
+              const sourceHref = '/?sessionId=' + encodeURIComponent(message.sender.sourceSessionId)
+              return <a href={sourceHref} onClick={(event) => { navigateInternalLink(event, sourceHref) }} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">Source chat <ExternalLink className="h-3 w-3" /></a>
+            })()}
+            {message.workSessionId && (() => {
+              const workHref = message.workThreadId ? '/threads?threadId=' + encodeURIComponent(message.workThreadId) : '/?sessionId=' + encodeURIComponent(message.workSessionId)
+              return <a href={workHref} onClick={(event) => { navigateInternalLink(event, workHref) }} className="mt-2 inline-flex items-center gap-1 text-xs text-primary">{message.workThreadId ? 'Work thread' : 'Work conversation'} <ExternalLink className="h-3 w-3" /></a>
+            })()}
+            {deliveries.map(delivery => {
+              const deliveryHref = delivery.threadId ? '/threads?threadId=' + encodeURIComponent(delivery.threadId) : '/?sessionId=' + encodeURIComponent(delivery.sessionId)
+              return <div key={delivery.id} className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <a className="text-primary" href={deliveryHref} onClick={(event) => { navigateInternalLink(event, deliveryHref) }}>{snapshot.members.find(member => member.id === delivery.agentId)?.name ?? 'Agent'} · {delivery.threadId ? 'Work thread' : 'Work conversation'}</a>
               <span className={delivery.status === 'failed' || delivery.status === 'interrupted' ? 'text-destructive' : 'text-muted-foreground'}>{delivery.status}</span>
               {delivery.error && <span className="text-destructive">{delivery.error}</span>}
-            </div>)}
+            </div>
+            })}
             </ConversationBubble>
             {roomQuestions.filter(question => question.roomMessageId === message.id).map(question => <TeamRoomQuestionCard key={question.id} question={question} isOwner={isRoomOwner} onDone={() => void refreshQuestions()} />)}
           </div>

@@ -1240,7 +1240,9 @@ export function ProviderModelSelector({
       aria-busy={loadingModels || undefined}
       aria-label={triggerLabel ?? `Provider ${currentProvider.label}, model ${displayModelLabel}${reasoningLabel && !separateEffortControl ? `, reasoning ${reasoningLabel}` : ''}`}
     >
-      {currentProvider.iconUrl
+      {compact && loadingModels
+        ? <LoadingIndicator className="size-icon-md" />
+        : currentProvider.iconUrl
         ? <RemoteProviderLogo url={currentProvider.iconUrl} className="size-icon-md" />
         : <CurrentIcon className="size-icon-md shrink-0" />}
       {!compact && (
@@ -1256,7 +1258,7 @@ export function ProviderModelSelector({
           <span className="truncate">{reasoningLabel}</span>
         </span>
       )}
-      {loadingModels && <LoadingIndicator />}
+      {!compact && loadingModels && <LoadingIndicator />}
       <ChevronDown className="size-icon-xs shrink-0 opacity-60" />
     </button>
     </TooltipHint>

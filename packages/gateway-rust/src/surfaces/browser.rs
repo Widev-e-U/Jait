@@ -252,6 +252,16 @@ pub struct BrowserInteractiveElement {
     pub selectors: Option<Vec<BrowserSelectorSuggestion>>,
 }
 
+/// TS `.filter(Boolean)` over string/null/undefined parts: empty strings
+/// drop out exactly like nullish ones before the ` — ` join.
+fn truthy_parts<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> Vec<&'a str> {
+    parts
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
 impl BrowserInteractiveElement {
     pub fn to_json(&self) -> Value {
         let mut map = Map::new();
@@ -307,22 +317,11 @@ impl BrowserInteractiveElement {
         }
     }
 
-    /// `role ?? tagName ?? "element"`, `name`, `text` joined with an em dash.
+    /// `[role ?? "element", name, text].filter(Boolean)` joined with an em
+    /// dash (TS `describeBrowserSnapshot` elements list; no tagName fallback).
     pub fn label(&self) -> String {
-        let mut parts: Vec<&str> = Vec::new();
-        let role = self
-            .role
-            .as_deref()
-            .or(self.tag_name.as_deref())
-            .unwrap_or("element");
-        parts.push(role);
-        if let Some(name) = self.name.as_deref() {
-            parts.push(name);
-        }
-        if let Some(text) = self.text.as_deref() {
-            parts.push(text);
-        }
-        parts.join(" — ")
+        let role = self.role.as_deref().unwrap_or("element");
+        truthy_parts([Some(role), self.name.as_deref(), self.text.as_deref()]).join(" — ")
     }
 }
 
@@ -368,19 +367,18 @@ impl BrowserActiveElement {
 
     /// `role ?? tagName ?? "element"`, `name`, `selector` joined with an em dash.
     pub fn describe_line(&self) -> String {
+        // `[role ?? tagName ?? "element", name, selector].filter(Boolean)`.
         let role = self
             .role
             .as_deref()
             .or(self.tag_name.as_deref())
             .unwrap_or("element");
-        let mut parts: Vec<&str> = vec![role];
-        if let Some(name) = self.name.as_deref() {
-            parts.push(name);
-        }
-        if !self.selector.is_empty() {
-            parts.push(&self.selector);
-        }
-        parts.join(" — ")
+        truthy_parts([
+            Some(role),
+            self.name.as_deref(),
+            Some(self.selector.as_str()),
+        ])
+        .join(" — ")
     }
 }
 
@@ -423,27 +421,32 @@ impl BrowserDialogPresence {
 
     /// `title || name || selector || role || "dialog"`.
     pub fn label(&self) -> String {
-        self.title
-            .as_deref()
-            .or(self.name.as_deref())
-            .or(if self.selector.is_empty() {
-                None
-            } else {
-                Some(self.selector.as_str())
-            })
-            .or(self.role.as_deref())
-            .unwrap_or("dialog")
-            .to_string()
+        // TS `title || name || selector || role || "dialog"`: empty strings
+        // fall through like nullish values.
+        [
+            self.title.as_deref(),
+            self.name.as_deref(),
+            Some(self.selector.as_str()),
+            self.role.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|part| !part.is_empty())
+        .unwrap_or("dialog")
+        .to_string()
     }
 }
 
-/// Element that appears to intercept a click.
+/// Element that appears to intercept a click (`BrowserObstructionElement`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserObstructionSummary {
     pub role: Option<String>,
     pub tag_name: Option<String>,
     pub text: Option<String>,
     pub selector: Option<String>,
+    pub selectors: Option<Vec<BrowserSelectorSuggestion>>,
+    pub reason: Option<String>,
+    pub z_index: Option<f64>,
 }
 
 impl BrowserObstructionSummary {
@@ -453,6 +456,18 @@ impl BrowserObstructionSummary {
         insert_opt(&mut map, "tagName", self.tag_name.clone());
         insert_opt(&mut map, "text", self.text.clone());
         insert_opt(&mut map, "selector", self.selector.clone());
+        if let Some(selectors) = &self.selectors {
+            map.insert(
+                "selectors".into(),
+                Value::Array(
+                    selectors.iter().map(BrowserSelectorSuggestion::to_json).collect(),
+                ),
+            );
+        }
+        insert_opt(&mut map, "reason", self.reason.clone());
+        if let Some(z_index) = self.z_index {
+            map.insert("zIndex".into(), json!(z_index));
+        }
         Value::Object(map)
     }
 
@@ -462,24 +477,34 @@ impl BrowserObstructionSummary {
             tag_name: opt_string(value.get("tagName")),
             text: opt_string(value.get("text")),
             selector: opt_string(value.get("selector")),
+            selectors: value
+                .get("selectors")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(BrowserSelectorSuggestion::from_json)
+                        .collect()
+                }),
+            reason: opt_string(value.get("reason")),
+            z_index: value.get("zIndex").and_then(Value::as_f64),
         }
     }
 
     /// `role ?? tagName ?? "element"`, `text`, `selector` joined with an em dash.
     pub fn label(&self) -> String {
+        // `[role ?? tagName ?? "element", text, selector].filter(Boolean)`.
         let role = self
             .role
             .as_deref()
             .or(self.tag_name.as_deref())
             .unwrap_or("element");
-        let mut parts: Vec<&str> = vec![role];
-        if let Some(text) = self.text.as_deref() {
-            parts.push(text);
-        }
-        if let Some(selector) = self.selector.as_deref() {
-            parts.push(selector);
-        }
-        parts.join(" — ")
+        truthy_parts([
+            Some(role),
+            self.text.as_deref(),
+            self.selector.as_deref(),
+        ])
+        .join(" — ")
     }
 }
 
@@ -489,6 +514,8 @@ pub struct BrowserObstructionDiagnostics {
     pub has_modal: bool,
     pub dialog_count: usize,
     pub active_dialog_title: Option<String>,
+    pub top_layer: Vec<BrowserObstructionSummary>,
+    pub notes: Vec<String>,
 }
 
 impl BrowserObstructionDiagnostics {
@@ -503,6 +530,14 @@ impl BrowserObstructionDiagnostics {
                 None => Value::Null,
             },
         );
+        map.insert(
+            "topLayer".into(),
+            Value::Array(self.top_layer.iter().map(BrowserObstructionSummary::to_json).collect()),
+        );
+        map.insert(
+            "notes".into(),
+            Value::Array(self.notes.iter().map(|note| Value::String(note.clone())).collect()),
+        );
         Value::Object(map)
     }
 
@@ -514,6 +549,26 @@ impl BrowserObstructionDiagnostics {
                 .and_then(Value::as_u64)
                 .unwrap_or(0) as usize,
             active_dialog_title: opt_string(value.get("activeDialogTitle")),
+            top_layer: value
+                .get("topLayer")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(BrowserObstructionSummary::from_json)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            notes: value
+                .get("notes")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }
@@ -589,10 +644,14 @@ impl BrowserTargetDiagnostics {
 /// `BrowserPageSnapshot` from the reference.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BrowserPageSnapshot {
+    pub document_url: Option<String>,
+    pub document_time_origin: Option<f64>,
+    pub scroll_position: Option<Value>,
     pub url: String,
     pub title: String,
     pub text: String,
     pub elements: Vec<BrowserInteractiveElement>,
+    pub visual_content: Option<Value>,
     pub active_element: Option<BrowserActiveElement>,
     pub dialogs: Option<Vec<BrowserDialogPresence>>,
     pub obstruction: Option<BrowserObstructionDiagnostics>,
@@ -601,6 +660,13 @@ pub struct BrowserPageSnapshot {
 impl BrowserPageSnapshot {
     pub fn to_json(&self) -> Value {
         let mut map = Map::new();
+        insert_opt(&mut map, "documentUrl", self.document_url.clone());
+        if let Some(origin) = self.document_time_origin {
+            map.insert("documentTimeOrigin".into(), json!(origin));
+        }
+        if let Some(scroll) = &self.scroll_position {
+            map.insert("scrollPosition".into(), scroll.clone());
+        }
         map.insert("url".into(), Value::String(self.url.clone()));
         map.insert("title".into(), Value::String(self.title.clone()));
         map.insert("text".into(), Value::String(self.text.clone()));
@@ -613,6 +679,9 @@ impl BrowserPageSnapshot {
                     .collect(),
             ),
         );
+        if let Some(visual) = &self.visual_content {
+            map.insert("visualContent".into(), visual.clone());
+        }
         if let Some(active) = &self.active_element {
             map.insert("activeElement".into(), active.to_json());
         }
@@ -630,6 +699,15 @@ impl BrowserPageSnapshot {
 
     pub fn from_json(value: &Value) -> Self {
         Self {
+            document_url: opt_string(value.get("documentUrl")),
+            document_time_origin: value
+                .get("documentTimeOrigin")
+                .and_then(Value::as_f64)
+                .filter(|origin| origin.is_finite()),
+            scroll_position: value
+                .get("scrollPosition")
+                .filter(|inner| !inner.is_null())
+                .cloned(),
             url: opt_string(value.get("url")).unwrap_or_default(),
             title: opt_string(value.get("title")).unwrap_or_default(),
             text: opt_string(value.get("text")).unwrap_or_default(),
@@ -643,6 +721,10 @@ impl BrowserPageSnapshot {
                         .collect()
                 })
                 .unwrap_or_default(),
+            visual_content: value
+                .get("visualContent")
+                .filter(|inner| !inner.is_null())
+                .cloned(),
             active_element: value
                 .get("activeElement")
                 .filter(|inner| !inner.is_null())
@@ -1389,7 +1471,7 @@ impl BrowserSurface {
         });
         lines.push(String::new());
         lines.push("Text:".to_string());
-        let text = snapshot.text.trim();
+        let text = crate::text::js_trim(&snapshot.text);
         lines.push(if text.is_empty() {
             "(no textual content)".to_string()
         } else {
@@ -1411,7 +1493,7 @@ impl BrowserSurface {
             };
             lines.push(format!("{}. {}{}", index + 1, label, selector));
         }
-        Ok(lines.join("\n").trim().to_string())
+        Ok(crate::text::js_trim(&lines.join("\n")).to_string())
     }
 
     pub async fn inspect(&self, selector: Option<&str>) -> SurfaceResult<BrowserInspection> {
@@ -1588,7 +1670,7 @@ impl BrowserRuntimeMode {
 
 /// `resolveBrowserRuntimeMode` over an explicit env value.
 pub fn resolve_browser_runtime_mode(configured: Option<&str>) -> BrowserRuntimeMode {
-    let configured = configured.map(|value| value.trim().to_lowercase());
+    let configured = configured.map(|value| crate::text::js_trim(value).to_lowercase());
     match configured.as_deref() {
         Some("in-process") => BrowserRuntimeMode::InProcess,
         Some("node") | Some("node-bridge") => BrowserRuntimeMode::NodeBridge,
@@ -1601,17 +1683,32 @@ pub fn resolve_browser_runtime_mode_from_env() -> BrowserRuntimeMode {
     resolve_browser_runtime_mode(std::env::var("BROWSER_RUNTIME").ok().as_deref())
 }
 
+/// `SEARCH_START_PAGES`: search-engine new-tab pages a fresh browser opens
+/// on some platforms; reused instead of left behind as stray tabs. Kept in
+/// sync with the runtime bridge copy (`playwright_node_bridge.rs`).
+const SEARCH_START_PAGES: &[&str] = &[
+    "https://start.duckduckgo.com/",
+    "https://www.bing.com/chrome/newtab",
+    "https://search.brave.com/chrome_newtab",
+    "https://www.ecosia.org/newtab/",
+    "https://www.privacywall.org/newtab/",
+    "https://www.qwant.com/newtab?client=cs-chrome-newtab",
+    "chrome://new-tab-page-third-party/",
+];
+
 /// `isReusableBootstrapPageUrl`: blank/bootstrapped pages are reused instead of
 /// creating a new tab.
 pub fn is_reusable_bootstrap_page_url(url: Option<&str>) -> bool {
-    let normalized = url.map(|value| value.trim().to_lowercase());
+    let normalized = url.map(|value| crate::text::js_trim(value).to_lowercase());
     matches!(
         normalized.as_deref(),
         Some("about:blank")
             | Some("chrome://newtab/")
             | Some("chrome://new-tab-page/")
             | Some("edge://newtab/")
-    )
+    ) || normalized
+        .as_deref()
+        .is_some_and(|value| SEARCH_START_PAGES.contains(&value))
 }
 
 /// Page descriptor consumed by [`select_initial_browser_page`].
@@ -1646,6 +1743,74 @@ where
     }
 }
 
+/// `selectVisibleBrowserPage`: follow the tab the user actually sees
+/// (sign-in popups, links opening new tabs) instead of automating a hidden
+/// page. Candidate order is the fallback first, then the remaining pages in
+/// context order, closed pages filtered out; `fallback_index` marks the
+/// fallback inside `pages` (object identity in TS). A single candidate
+/// needs no probe. Otherwise the first visible+focused page wins, then the
+/// first visible page, then the fallback itself (even when closed — the
+/// caller re-checks closedness and falls back to initial selection, exactly
+/// like the TS `ensureActivePage` flow). With no fallback in `pages`
+/// (`fallback_index: None`) the no-visible-match case returns `None`.
+/// Probes return `(visible, focused)`; `None` mirrors a rejected
+/// TS `evaluate` (closing/navigating tab). Probing is sequential where TS
+/// uses `Promise.all`; selection order is unaffected.
+pub async fn select_visible_browser_page<T, F, Fut>(
+    pages: Vec<T>,
+    fallback_index: Option<usize>,
+    probe: F,
+) -> Option<T>
+where
+    T: BrowserPageCandidate,
+    F: Fn(&T) -> Fut,
+    Fut: Future<Output = Option<(bool, bool)>>,
+{
+    let mut pages = pages;
+    let fallback_page = match fallback_index.filter(|&i| i < pages.len()) {
+        Some(i) => Some(pages.remove(i)),
+        None => None,
+    };
+    let fallback_open = fallback_page.as_ref().is_some_and(|page| !page.is_closed());
+    let rest_open: Vec<T> = pages.into_iter().filter(|page| !page.is_closed()).collect();
+    let open_count = rest_open.len() + usize::from(fallback_open);
+    if open_count <= 1 {
+        if fallback_open {
+            return fallback_page;
+        }
+        let mut rest = rest_open;
+        return if rest.is_empty() {
+            fallback_page
+        } else {
+            Some(rest.remove(0))
+        };
+    }
+    // Probe in candidate order: fallback (when open) first, then the rest.
+    let mut states: Vec<Option<(bool, bool)>> = Vec::with_capacity(open_count);
+    if fallback_open {
+        states.push(probe(fallback_page.as_ref().expect("open fallback")).await);
+    }
+    for page in &rest_open {
+        states.push(probe(page).await);
+    }
+    let focused_at = states.iter().position(|state| matches!(state, Some((true, true))));
+    let visible_at = states.iter().position(|state| matches!(state, Some((true, _))));
+    let chosen = focused_at.or(visible_at);
+    match chosen {
+        Some(at) => {
+            let mut rest = rest_open;
+            if fallback_open {
+                if at == 0 {
+                    return fallback_page;
+                }
+                return Some(rest.remove(at - 1));
+            }
+            Some(rest.remove(at))
+        }
+        None => fallback_page,
+    }
+}
+
 fn extract_error_message(error: &str) -> &str {
     error
 }
@@ -1675,9 +1840,11 @@ pub fn enrich_browser_action_error(
         parts.push("Target is disabled.".to_string());
     }
     if diagnostics.in_dialog == Some(true) {
+        // TS `dialogTitle ? ...`: an empty title is falsy and omitted.
         let title = diagnostics
             .dialog_title
             .as_deref()
+            .filter(|title| !title.is_empty())
             .map(|title| format!(" '{title}'"))
             .unwrap_or_default();
         parts.push(format!("Target is inside dialog{title}."));
@@ -1793,6 +1960,9 @@ mod tests {
             let url = self.snapshot_url.lock().expect("url").clone();
             Box::pin(async move {
                 Ok(BrowserPageSnapshot {
+                    document_url: Some(url.clone()),
+                    document_time_origin: None,
+                    scroll_position: None,
                     url,
                     title: "Example".to_string(),
                     text: "  Hello world  ".to_string(),
@@ -1813,6 +1983,7 @@ mod tests {
                         title: Some("Sign in".to_string()),
                         ..BrowserDialogPresence::default()
                     }]),
+                    visual_content: None,
                     obstruction: None,
                 })
             })
@@ -2160,8 +2331,67 @@ mod tests {
         // through the rendering helpers instead.
         assert_eq!(BrowserActiveElement::default().describe_line(), "element");
         assert_eq!(BrowserDialogPresence::default().label(), "dialog");
+        // TS `.filter(Boolean)`: empty-string parts drop out like nullish
+        // ones instead of leaving stray ` — ` separators or winning `??`/`||`
+        // chains. The elements list has no tagName fallback (`role` only).
+        let element = BrowserInteractiveElement {
+            role: Some(String::new()),
+            tag_name: Some("button".into()),
+            name: Some("Save".into()),
+            text: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(element.label(), "Save");
+        let element = BrowserInteractiveElement {
+            role: None,
+            tag_name: Some("button".into()),
+            ..Default::default()
+        };
+        assert_eq!(element.label(), "element");
+        let active = BrowserActiveElement {
+            role: Some(String::new()),
+            tag_name: Some("button".into()),
+            name: Some(String::new()),
+            selector: "#go".into(),
+            ..Default::default()
+        };
+        assert_eq!(active.describe_line(), "#go");
+        let dialog = BrowserDialogPresence {
+            title: Some(String::new()),
+            name: Some("Confirm".into()),
+            ..Default::default()
+        };
+        assert_eq!(dialog.label(), "Confirm");
         let description = block_on(surface.describe()).expect("describe");
         assert!(description.starts_with("URL: \nTitle: Example"));
+    }
+
+    #[test]
+    fn enrich_omits_empty_dialog_title_like_ts_truthiness() {
+        // TS: `dialogTitle ? " '...'" : ""` — an empty title is falsy.
+        let diagnostics = BrowserTargetDiagnostics {
+            selector: "#go".into(),
+            found: true,
+            in_dialog: Some(true),
+            dialog_title: Some(String::new()),
+            ..Default::default()
+        };
+        let enriched =
+            enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
+        assert_eq!(
+            enriched,
+            "browser.click failed for '#go': boom Target is inside dialog."
+        );
+        let diagnostics = BrowserTargetDiagnostics {
+            dialog_title: Some("Confirm".into()),
+            ..diagnostics
+        };
+        let enriched =
+            enrich_browser_action_error("click", "#go", "boom", Some(&diagnostics));
+        assert_eq!(
+            enriched,
+            "browser.click failed for '#go': boom Target is inside dialog 'Confirm'."
+        );
     }
 
     #[test]
@@ -2270,6 +2500,15 @@ mod tests {
             resolve_browser_runtime_mode(Some("auto")),
             BrowserRuntimeMode::Auto
         );
+        // TS `.trim()` strips a BOM but not NEL.
+        assert_eq!(
+            resolve_browser_runtime_mode(Some("\u{feff}IN-PROCESS\u{feff}")),
+            BrowserRuntimeMode::InProcess
+        );
+        assert_eq!(
+            resolve_browser_runtime_mode(Some("\u{85}node-bridge")),
+            BrowserRuntimeMode::Auto
+        );
         assert_eq!(BrowserRuntimeMode::NodeBridge.as_str(), "node-bridge");
     }
 
@@ -2282,6 +2521,23 @@ mod tests {
             "chrome://new-tab-page/"
         )));
         assert!(is_reusable_bootstrap_page_url(Some("edge://newtab/")));
+        // Search-engine start pages (`SEARCH_START_PAGES`) are reusable too;
+        // the surfaces copy previously missed this clause entirely.
+        assert!(is_reusable_bootstrap_page_url(Some(
+            "https://START.DuckDuckGo.com/"
+        )));
+        assert!(is_reusable_bootstrap_page_url(Some(
+            "https://www.bing.com/chrome/newtab"
+        )));
+        assert!(is_reusable_bootstrap_page_url(Some(
+            "chrome://new-tab-page-third-party/"
+        )));
+        assert!(!is_reusable_bootstrap_page_url(Some(
+            "https://start.duckduckgo.com/other"
+        )));
+        // TS `.trim()` strips a BOM but not NEL.
+        assert!(is_reusable_bootstrap_page_url(Some("\u{feff}about:blank\u{feff}")));
+        assert!(!is_reusable_bootstrap_page_url(Some("\u{85}about:blank")));
         assert!(!is_reusable_bootstrap_page_url(Some("https://example.com")));
         assert!(!is_reusable_bootstrap_page_url(None));
     }
@@ -2339,8 +2595,87 @@ mod tests {
     }
 
     #[test]
+    fn select_visible_browser_page_follows_visible_focused_tab() {
+        // Mirrors the TS cases (`browser-runtime.test.ts`): follow the
+        // visible+focused popup over a hidden original; the fallback leads
+        // candidate order when both report focus; a failing probe (closing
+        // tab) is skipped like a rejected TS `evaluate`.
+        let page = |url: &'static str| FakePage {
+            closed: false,
+            url: Some(url),
+        };
+        let probe = |states: &'static [(&'static str, Option<(bool, bool)>)]| {
+            move |candidate: &FakePage| {
+                let state = states
+                    .iter()
+                    .find(|(url, _)| Some(*url) == candidate.url)
+                    .map(|(_, state)| *state)
+                    .unwrap_or(None);
+                async move { state }
+            }
+        };
+
+        let selected = block_on(select_visible_browser_page(
+            vec![page("original"), page("popup")],
+            Some(0),
+            probe(&[
+                ("original", Some((false, false))),
+                ("popup", Some((true, true))),
+            ]),
+        ))
+        .expect("selected");
+        assert_eq!(selected.url, Some("popup"));
+
+        let selected = block_on(select_visible_browser_page(
+            vec![page("original"), page("popup")],
+            Some(1),
+            probe(&[
+                ("original", Some((true, true))),
+                ("popup", Some((true, true))),
+            ]),
+        ))
+        .expect("selected");
+        assert_eq!(selected.url, Some("popup"));
+
+        let selected = block_on(select_visible_browser_page(
+            vec![page("original"), page("popup")],
+            Some(0),
+            probe(&[("original", Some((true, true))), ("popup", None)]),
+        ))
+        .expect("selected");
+        assert_eq!(selected.url, Some("original"));
+
+        // No visible candidate: the fallback itself is returned.
+        let selected = block_on(select_visible_browser_page(
+            vec![page("original"), page("popup")],
+            Some(0),
+            probe(&[
+                ("original", Some((false, false))),
+                ("popup", Some((false, false))),
+            ]),
+        ))
+        .expect("selected");
+        assert_eq!(selected.url, Some("original"));
+
+        // A single open candidate needs no probe at all.
+        let selected = block_on(select_visible_browser_page(
+            vec![FakePage {
+                closed: true,
+                url: Some("about:blank"),
+            }],
+            Some(0),
+            probe(&[]),
+        ))
+        .expect("selected");
+        assert_eq!(selected.url, Some("about:blank"));
+    }
+
+    #[test]
     fn snapshot_json_round_trips_through_driver_boundary() {
         let snapshot = BrowserPageSnapshot {
+            document_url: Some("https://example.com/internal".to_string()),
+            document_time_origin: Some(1_720_000_000_000.0),
+            scroll_position: Some(json!({"x": 0, "y": 42, "height": 800})),
             url: "https://example.com".to_string(),
             title: "Example".to_string(),
             text: "Body".to_string(),
@@ -2365,16 +2700,28 @@ mod tests {
                 aria_modal: Some(true),
                 ..BrowserDialogPresence::default()
             }]),
+            visual_content: Some(json!({"canvas": true, "iframe": false})),
             obstruction: Some(BrowserObstructionDiagnostics {
                 has_modal: true,
                 dialog_count: 1,
                 active_dialog_title: Some("Sign in".to_string()),
+                top_layer: vec![BrowserObstructionSummary {
+                    role: Some("dialog".to_string()),
+                    selector: Some("[role=dialog]".to_string()),
+                    reason: Some("open dialog".to_string()),
+                    z_index: Some(99.0),
+                    ..BrowserObstructionSummary::default()
+                }],
+                notes: vec!["1 dialog(s) visible.".to_string()],
             }),
         };
         let json = snapshot.to_json();
         assert_eq!(json["activeElement"]["readOnly"], json!(false));
         assert_eq!(json["dialogs"][0]["ariaModal"], json!(true));
         assert_eq!(json["obstruction"]["dialogCount"], json!(1));
+        assert_eq!(json["obstruction"]["topLayer"][0]["reason"], json!("open dialog"));
+        assert_eq!(json["obstruction"]["topLayer"][0]["zIndex"], json!(99.0));
+        assert_eq!(json["documentUrl"], json!("https://example.com/internal"));
         assert_eq!(BrowserPageSnapshot::from_json(&json), snapshot);
     }
 }

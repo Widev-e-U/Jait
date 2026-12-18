@@ -12,23 +12,35 @@ use crate::{
     providers::{
         acp_provider::{
             AcpEvent, AcpOwnerEvent, AcpProviderConfig, AcpSessionOwner, AcpSteeringMessage,
-            AcpSteeringMode, AcpTransport, AcpTurnOptions, TransportError,
+            AcpSteeringMode, AcpTransport, AcpTurnOptions, ReusableAcpTransport, TransportError,
             find_reasoning_effort_config, model_config,
         },
         codex_event_mapper::ProviderEvent as MappedEvent,
-        contracts::ProviderEvent,
+        contracts::{ProviderEvent, RuntimeMode},
         openai_stream::{EventSink, ParsedStream, StreamFailure},
+        session_idle::{CliSessionIdleTracker, DriverToken},
+        session_process::{ESCALATION_DELAY_MS, GroupSignals, OsGroupSignals, SessionProcessTable},
     },
     security::{
         consent_manager::{ConsentHandle, ConsentManager, ConsentRequestPolicy, RequestConsent},
         contracts::Risk,
         tool_permissions::{ConsentLevel, PolicySource},
     },
+    time::Clock,
 };
 use agent_client_protocol::v1::schema as acp;
 use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde_json::{Map, Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{mpsc, watch};
 
 pub(crate) type Authority = std::sync::Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 pub(crate) struct WorkflowApproval {
@@ -38,11 +50,343 @@ pub(crate) struct WorkflowApproval {
     pub(crate) authority: Authority,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct McpGrantFingerprint {
+    owner: String,
+    project_id: Option<String>,
+    project_root: String,
+    operator_acp: bool,
+    ask_mode: bool,
+    has_handoff: bool,
+    persona_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AcpSessionFingerprint {
+    owner_id: Option<String>,
+    provider_id: String,
+    provider_type: String,
+    command: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    cwd: String,
+    account_identity: Option<usize>,
+    model: Option<String>,
+    reasoning_effort: Option<String>,
+    response_style: Option<String>,
+    runtime_mode: Option<RuntimeMode>,
+    persona: Option<String>,
+    mcp: Option<McpGrantFingerprint>,
+}
+
+struct ParkedAcpSession {
+    transport: AcpTransport,
+    events: mpsc::Receiver<AcpEvent>,
+    acp_session_id: String,
+    steering_mode: AcpSteeringMode,
+    mcp_lease: Option<super::acp_mcp::Lease>,
+}
+
+struct PooledAcpEntry {
+    identity: Arc<()>,
+    fingerprint: AcpSessionFingerprint,
+    is_busy: Arc<AtomicBool>,
+    parked: Option<ParkedAcpSession>,
+}
+
+enum CheckoutOutcome {
+    Reused {
+        identity: Arc<()>,
+        parked: ParkedAcpSession,
+    },
+    Fresh {
+        evicted: Option<ParkedAcpSession>,
+    },
+}
+
+struct AcpPoolInner {
+    idle: CliSessionIdleTracker,
+    processes: SessionProcessTable,
+    signals: Arc<dyn GroupSignals>,
+    escalation_delay: Duration,
+    sessions: Mutex<HashMap<String, PooledAcpEntry>>,
+    draining: AtomicBool,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+/// Process-wide pool of live ACP chat sessions, enforcing the 10-minute idle
+/// lease (`CliSessionIdleTracker`) and graceful-then-escalated process group
+/// shutdown (`SessionProcessTable`).
+#[derive(Clone)]
+pub struct AcpSessionPool(Arc<AcpPoolInner>);
+
+impl Default for AcpSessionPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AcpSessionPool {
+    pub fn new() -> Self {
+        Self::with_clock_and_escalation(
+            crate::time::default_clock(),
+            Duration::from_millis(ESCALATION_DELAY_MS),
+        )
+    }
+
+    pub fn with_clock_and_escalation(clock: Clock, escalation_delay: Duration) -> Self {
+        let (shutdown_tx, _) = watch::channel(false);
+        Self(Arc::new(AcpPoolInner {
+            idle: CliSessionIdleTracker::new(clock),
+            processes: SessionProcessTable::new(),
+            signals: Arc::new(OsGroupSignals),
+            escalation_delay,
+            sessions: Mutex::new(HashMap::new()),
+            draining: AtomicBool::new(false),
+            shutdown_tx,
+        }))
+    }
+
+    /// Refresh the 10-minute idle lease for a human chat message on `session_id`.
+    ///
+    /// This hook is route-owned: call it only for real human messages, never for
+    /// synthetic notifications, queued drains, or tool turns. `AcpModel::stream`
+    /// deliberately does not call it because provider request bodies erase the
+    /// synthetic marker, so a provider-side call would keep idle sessions alive
+    /// indefinitely and diverge from TypeScript.
+    pub fn record_user_message(&self, session_id: &str) {
+        self.0.idle.record_user_message(session_id);
+    }
+
+    /// Whether a live ACP session is currently tracked for `session_id`.
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.0
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(session_id)
+    }
+
+    pub fn idle_tracker(&self) -> &CliSessionIdleTracker {
+        &self.0.idle
+    }
+
+    pub fn process_table(&self) -> &SessionProcessTable {
+        &self.0.processes
+    }
+
+    fn checkout(&self, session_id: &str, fingerprint: &AcpSessionFingerprint) -> CheckoutOutcome {
+        let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if self.0.draining.load(Ordering::SeqCst) {
+            return CheckoutOutcome::Fresh { evicted: None };
+        }
+        let matches = sessions.get(session_id).is_some_and(|entry| {
+            self.0.idle.is_tracking(session_id)
+                && entry.fingerprint == *fingerprint
+                && entry
+                    .parked
+                    .as_ref()
+                    .is_some_and(|parked| !parked.transport.is_closed())
+        });
+        if matches
+            && let Some(entry) = sessions.get_mut(session_id)
+            && let Some(parked) = entry.parked.take()
+        {
+            entry.is_busy.store(true, Ordering::SeqCst);
+            return CheckoutOutcome::Reused {
+                identity: Arc::clone(&entry.identity),
+                parked,
+            };
+        }
+        let evicted = sessions.remove(session_id).and_then(|entry| entry.parked);
+        self.0.idle.forget(session_id);
+        CheckoutOutcome::Fresh { evicted }
+    }
+
+    fn register_active(&self, session_id: &str, fingerprint: AcpSessionFingerprint) -> Arc<()> {
+        let identity = Arc::new(());
+        let is_busy = Arc::new(AtomicBool::new(true));
+        let probe = Arc::clone(&is_busy);
+        let (evicted, token) = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if self.0.draining.load(Ordering::SeqCst) {
+                return identity;
+            }
+            let evicted = sessions
+                .insert(
+                    session_id.to_owned(),
+                    PooledAcpEntry {
+                        identity: Arc::clone(&identity),
+                        fingerprint,
+                        is_busy,
+                        parked: None,
+                    },
+                )
+                .and_then(|old| old.parked);
+            let token = self.0.idle.watch(
+                session_id,
+                session_id,
+                Arc::new(move || probe.load(Ordering::SeqCst)),
+            );
+            (evicted, token)
+        };
+        if let Some(evicted) = evicted {
+            tokio::spawn(stop_parked(evicted));
+        }
+        if let Some(token) = token {
+            self.spawn_idle_driver(token);
+        }
+        identity
+    }
+
+    fn park(&self, session_id: &str, identity: &Arc<()>, parked: ParkedAcpSession) {
+        if self.0.draining.load(Ordering::SeqCst) || parked.transport.is_closed() {
+            self.discard(session_id, identity);
+            tokio::spawn(stop_parked(parked));
+            return;
+        }
+        if let Some(lease) = &parked.mcp_lease {
+            lease.pause_turn();
+        }
+        let rejected = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            match sessions.get_mut(session_id) {
+                Some(entry) if Arc::ptr_eq(&entry.identity, identity) => {
+                    entry.parked = Some(parked);
+                    entry.is_busy.store(false, Ordering::SeqCst);
+                    None
+                }
+                _ => Some(parked),
+            }
+        };
+        if let Some(rejected) = rejected {
+            tokio::spawn(stop_parked(rejected));
+            return;
+        }
+        if !self.0.draining.load(Ordering::SeqCst)
+            && let Some(token) = self.0.idle.rearm_driver()
+        {
+            self.spawn_idle_driver(token);
+        }
+    }
+
+    fn discard(&self, session_id: &str, identity: &Arc<()>) {
+        let removed = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let should_remove = sessions
+                .get(session_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.identity, identity));
+            if should_remove {
+                self.0.idle.forget(session_id);
+                sessions.remove(session_id)
+            } else {
+                None
+            }
+        };
+        if let Some(parked) = removed.and_then(|entry| entry.parked) {
+            tokio::spawn(stop_parked(parked));
+        }
+    }
+
+    /// Gracefully stop one pooled ACP session (`session/close`, then `SIGTERM`
+    /// with bounded `SIGKILL` escalation).
+    pub async fn stop_session(&self, session_id: &str) {
+        let parked = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.idle.forget(session_id);
+            sessions.remove(session_id).and_then(|entry| entry.parked)
+        };
+        if let Some(parked) = parked {
+            stop_parked(parked).await;
+        }
+    }
+
+    /// Reap any idle sessions past the 10-minute lease right now and await their
+    /// graceful teardown.
+    pub async fn reap_expired_now(&self) -> Vec<String> {
+        let expired = self.0.idle.reap();
+        let mut stopped = Vec::new();
+        let mut to_stop = Vec::new();
+        for item in expired {
+            if let Some(parked) = self.take_expired(&item.session_id) {
+                stopped.push(item.session_id);
+                to_stop.push(parked);
+            }
+        }
+        futures_util::future::join_all(to_stop.into_iter().map(stop_parked)).await;
+        stopped
+    }
+
+    /// Stop the idle reaper and gracefully shut down every live parked ACP session.
+    pub async fn shutdown(&self) {
+        self.0.draining.store(true, Ordering::SeqCst);
+        let _ = self.0.shutdown_tx.send(true);
+        let drained: Vec<(String, Option<ParkedAcpSession>)> = {
+            let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .drain()
+                .map(|(id, entry)| (id, entry.parked))
+                .collect()
+        };
+        for (id, _) in &drained {
+            self.0.idle.forget(id);
+        }
+        futures_util::future::join_all(
+            drained
+                .into_iter()
+                .filter_map(|(_, parked)| parked.map(stop_parked)),
+        )
+        .await;
+    }
+
+    fn take_expired(&self, session_id: &str) -> Option<ParkedAcpSession> {
+        let mut sessions = self.0.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        // A fresh registration can replace the expired lease before this callback runs.
+        if self.0.idle.is_tracking(session_id)
+            || !sessions
+                .get(session_id)
+                .is_some_and(|entry| !entry.is_busy.load(Ordering::SeqCst))
+        {
+            return None;
+        }
+        sessions.remove(session_id).and_then(|entry| entry.parked)
+    }
+
+    fn spawn_idle_driver(&self, token: DriverToken) {
+        if self.0.draining.load(Ordering::SeqCst) {
+            drop(token);
+            return;
+        }
+        let pool = self.clone();
+        let cancel = self.0.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            pool.0
+                .idle
+                .drive(token, cancel, |expired| {
+                    if let Some(parked) = pool.take_expired(&expired.session_id) {
+                        tokio::spawn(stop_parked(parked));
+                    }
+                })
+                .await;
+        });
+    }
+}
+
+async fn stop_parked(mut parked: ParkedAcpSession) {
+    parked
+        .transport
+        .shutdown_session(Some(&parked.acp_session_id))
+        .await;
+    drop(parked.mcp_lease);
+}
+
 pub struct AcpModel {
     /// Fresh utility turns have no chat grants, steering or consent prompts.
     pub(crate) text_only: Option<Authority>,
     pub(crate) workflow: Option<WorkflowApproval>,
     pub(crate) account: Option<crate::providers::account_process::AccountScope>,
+    pub(crate) pool: Option<AcpSessionPool>,
+    pub(crate) owner_id: Option<String>,
     pub config: AcpProviderConfig,
     pub(crate) env: Vec<(String, String)>,
     pub cwd: PathBuf,
@@ -54,6 +398,9 @@ pub struct AcpModel {
     pub reasoning_effort: Option<String>,
     /// The response style the user chose. Its block leads the prompt text, as Node's CLI path does.
     pub response_style: Option<String>,
+    /// The resolved turn posture. Full-access auto-approves permission requests. Providers that
+    /// advertise session modes also receive a best-effort `session/set_mode`.
+    pub(crate) runtime_mode: Option<RuntimeMode>,
     pub(crate) persona: Option<String>,
     pub(crate) question_branch: bool,
     pub(crate) steering: std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<AcpSteeringMessage>>>,
@@ -291,7 +638,8 @@ fn question_prompt(body: &Value, scope: (&str, &str)) -> String {
     text
 }
 
-/// The agent receives instructions on every turn because ACP starts a fresh session per turn.
+/// Prompt text for a fresh ACP session (includes durable transcript recovery,
+/// system context, response style, and persona).
 fn prompt_text(
     body: &Value,
     response_style: Option<&str>,
@@ -322,6 +670,207 @@ fn prompt_text(
     }
 }
 
+/// Prompt text for a reused live ACP session: the agent already holds prior
+/// conversation state in its live session, so send only the current turn's
+/// system context (e.g. turn-specific skill guidance) and current user request.
+fn reused_prompt_text(body: &Value) -> String {
+    let messages = body["messages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let current = messages
+        .last()
+        .map(|request| request_text(&request["content"]))
+        .unwrap_or_default();
+    let system_context = messages
+        .iter()
+        .filter(|message| message["role"] == "system")
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if system_context.is_empty() {
+        current
+    } else {
+        format!("{system_context}\n\n{current}")
+    }
+}
+
+impl AcpModel {
+    fn fingerprint(&self, cwd: &str) -> AcpSessionFingerprint {
+        AcpSessionFingerprint {
+            owner_id: self
+                .owner_id
+                .clone()
+                .or_else(|| self.mcp.as_ref().map(|(_, owner, _)| owner.clone())),
+            provider_id: self.config.id.clone(),
+            provider_type: self.config.provider_type.clone(),
+            command: self.config.command.clone(),
+            args: self.config.args.clone(),
+            env: self.env.clone(),
+            cwd: cwd.to_owned(),
+            account_identity: self.account.as_ref().map(|scope| scope.identity_key()),
+            model: self.model.clone(),
+            reasoning_effort: self.reasoning_effort.clone(),
+            response_style: self.response_style.clone(),
+            runtime_mode: self.runtime_mode,
+            persona: self.persona.clone(),
+            mcp: self.mcp.as_ref().map(|(_, owner, scope)| McpGrantFingerprint {
+                owner: owner.clone(),
+                project_id: scope.project_id.clone(),
+                project_root: scope.project_root.clone(),
+                operator_acp: scope.selection.operator_acp,
+                ask_mode: scope.selection.ask_mode,
+                has_handoff: scope.selection.handoff.is_some(),
+                persona_id: scope.selection.persona.id().map(str::to_owned),
+            }),
+        }
+    }
+
+    async fn spawn_fresh_session(
+        &self,
+        cwd: &str,
+        cancellation: &ProcessCancellation,
+        pool: Option<&AcpSessionPool>,
+    ) -> Result<
+        (
+            AcpTransport,
+            mpsc::Receiver<AcpEvent>,
+            String,
+            AcpSteeringMode,
+            Option<super::acp_mcp::Lease>,
+        ),
+        Result<ParsedStream, StreamFailure>,
+    > {
+        let mcp_tool_names: Vec<_> = super::channels_mount::project_mcp_tool_definitions()
+            .map_err(|e| Err(failure(e)))?
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .collect();
+        let (mut transport, events, _) = AcpTransport::spawn_configured(
+            &self.config,
+            cwd,
+            &self.env,
+            self.account.as_ref(),
+            self.workflow.as_ref().map(|task| &task.workspace),
+        )
+        .map_err(|e| Err(failure(e)))?;
+        if let Some(pool) = pool {
+            transport.attach_process_table(
+                pool.0.processes.clone(),
+                Arc::clone(&pool.0.signals),
+                pool.0.escalation_delay,
+            );
+        }
+        transport.set_mcp_tool_name_resolver(std::sync::Arc::new(move |server, name| {
+            crate::routes::mcp_server::find_registered_mcp_tool_name(
+                &mcp_tool_names,
+                server,
+                name,
+            )
+        }));
+        let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
+            grants.issue(
+                owner.clone(),
+                self.session_id.clone(),
+                scope.clone(),
+                self.question_branch,
+            )
+        });
+        let mcp_servers = mcp_lease
+            .as_ref()
+            .map_or_else(Vec::new, |lease| lease.servers());
+        let handshake = async {
+            let initialized = transport
+                .initialize(&self.config.provider_type)
+                .await
+                .map_err(SetupFailure::Transport)?;
+            let servers = mcp_servers
+                .into_iter()
+                .map(serde_json::from_value)
+                .collect::<Result<Vec<acp::McpServer>, _>>()
+                .map_err(|_| {
+                    SetupFailure::Transport(TransportError::Io(
+                        "Invalid ACP tool server".into(),
+                    ))
+                })?;
+            let created = transport
+                .request_typed(acp::NewSessionRequest::new(cwd).mcp_servers(servers))
+                .await
+                .map_err(SetupFailure::Transport)?;
+            let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
+                return Err(SetupFailure::NoSession);
+            };
+            let supports_session_modes = created["modes"].is_object();
+            let mut settings = created;
+            for (model, effort) in [
+                (self.model.as_deref(), None),
+                (None, self.reasoning_effort.as_deref()),
+            ] {
+                for request in
+                    option_requests(model, effort, &settings).map_err(SetupFailure::Refused)?
+                {
+                    let result = transport
+                        .request_typed(acp::SetSessionConfigOptionRequest::new(
+                            acp_session.clone(),
+                            request.config_id,
+                            request.value.as_str(),
+                        ))
+                        .await
+                        .map_err(|error| match error {
+                            TransportError::Rpc(_) => SetupFailure::Refused(request.refused),
+                            other => SetupFailure::Transport(other),
+                        })?;
+                    if result["configOptions"].is_array() {
+                        settings = result;
+                    }
+                }
+            }
+            if supports_session_modes && let Some(mode) = self.runtime_mode {
+                let mode_id = match mode {
+                    RuntimeMode::FullAccess => "full-access",
+                    RuntimeMode::Supervised => "supervised",
+                };
+                let _ = transport
+                    .request_typed(acp::SetSessionModeRequest::new(
+                        acp_session.clone(),
+                        mode_id,
+                    ))
+                    .await;
+            }
+            Ok::<_, SetupFailure>((
+                acp_session,
+                AcpSteeringMode::from_initialize(&initialized, None, &self.config.provider_type),
+            ))
+        };
+        let created = tokio::select! {
+            _ = cancellation.wait_cancelled() => {
+                transport.shutdown().await;
+                return Err(Ok(ParsedStream { interrupted: true, ..ParsedStream::default() }));
+            }
+            created = tokio::time::timeout(Duration::from_secs(60), handshake) => created,
+        };
+        let (acp_session, steering_mode) = match created {
+            Ok(Ok(session)) => session,
+            Ok(Err(SetupFailure::Transport(error))) => {
+                transport.shutdown().await;
+                return Err(Err(failure(format!("{error:?}"))));
+            }
+            Ok(Err(SetupFailure::NoSession)) => {
+                transport.shutdown().await;
+                return Err(Err(failure("ACP agent returned no session")));
+            }
+            Ok(Err(SetupFailure::Refused(message))) => {
+                transport.shutdown().await;
+                return Err(Err(StreamFailure::SettingRejected(message)));
+            }
+            Err(_) => {
+                transport.shutdown().await;
+                return Err(Err(failure("ACP agent did not start in time")));
+            }
+        };
+        Ok((transport, events, acp_session, steering_mode, mcp_lease))
+    }
+}
+
 impl TurnProvider for AcpModel {
     fn stream<'a>(
         &'a self,
@@ -348,340 +897,406 @@ impl TurnProvider for AcpModel {
             } else {
                 self.cwd.to_string_lossy().into_owned()
             };
-            let mcp_tool_names: Vec<_> = super::channels_mount::project_mcp_tool_definitions()
-                .map_err(failure)?
-                .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
-                .collect();
-            let (mut transport, events, _) = AcpTransport::spawn_configured(
-                &self.config,
-                &cwd,
-                &self.env,
-                self.account.as_ref(),
-                self.workflow.as_ref().map(|task| &task.workspace),
-            )
-            .map_err(failure)?;
-            transport.set_mcp_tool_name_resolver(std::sync::Arc::new(move |server, name| {
-                crate::routes::mcp_server::find_registered_mcp_tool_name(
-                    &mcp_tool_names,
-                    server,
-                    name,
-                )
-            }));
-            let mcp_lease = self.mcp.as_ref().and_then(|(grants, owner, scope)| {
-                grants.issue(
-                    owner.clone(),
-                    self.session_id.clone(),
-                    scope.clone(),
-                    self.question_branch,
-                )
-            });
-            let mcp_servers = mcp_lease
+            let reusable_pool = self
+                .pool
                 .as_ref()
-                .map_or_else(Vec::new, |lease| lease.servers());
-            let handshake = async {
-                let initialized = transport
-                    .initialize(&self.config.provider_type)
-                    .await
-                    .map_err(SetupFailure::Transport)?;
-                let servers = mcp_servers
-                    .into_iter()
-                    .map(serde_json::from_value)
-                    .collect::<Result<Vec<acp::McpServer>, _>>()
-                    .map_err(|_| {
-                        SetupFailure::Transport(TransportError::Io(
-                            "Invalid ACP tool server".into(),
-                        ))
-                    })?;
-                let created = transport
-                    .request_typed(acp::NewSessionRequest::new(&cwd).mcp_servers(servers))
-                    .await
-                    .map_err(SetupFailure::Transport)?;
-                let Some(acp_session) = created["sessionId"].as_str().map(str::to_owned) else {
-                    return Err(SetupFailure::NoSession);
-                };
-                // Set before the prompt, as Node does. An agent that refuses a choice fails the turn
-                // here, so the prompt never runs on a model or effort the user did not pick.
-                // Switching models can change the effort option, its id, or
-                // whether the agent advertises an effort setting at all.
-                let mut settings = created;
-                for (model, effort) in [
-                    (self.model.as_deref(), None),
-                    (None, self.reasoning_effort.as_deref()),
-                ] {
-                    for request in
-                        option_requests(model, effort, &settings).map_err(SetupFailure::Refused)?
-                    {
-                        let result = transport
-                            .request_typed(acp::SetSessionConfigOptionRequest::new(
-                                acp_session.clone(),
-                                request.config_id,
-                                request.value.as_str(),
-                            ))
-                            .await
-                            .map_err(|error| match error {
-                                TransportError::Rpc(_) => SetupFailure::Refused(request.refused),
-                                other => SetupFailure::Transport(other),
-                            })?;
-                        if result["configOptions"].is_array() {
-                            settings = result;
+                .filter(|_| self.text_only.is_none() && self.workflow.is_none() && !self.question_branch);
+            let fingerprint = reusable_pool.map(|_| self.fingerprint(&cwd));
+            // The idle lease is refreshed by the chat route for human messages only
+            // (TypeScript `packages/gateway/src/routes/chat.ts:4393`). Do not refresh
+            // it here: ACP request bodies do not retain the synthetic/queued marker,
+            // so provider-side refreshes would keep sessions alive for tool turns and
+            // system notifications.
+
+            let mut steering_rx = self.steering.lock().unwrap().take();
+            let mut tried_reuse = false;
+
+            loop {
+                let (
+                    transport,
+                    events,
+                    acp_session,
+                    steering_mode,
+                    mcp_lease,
+                    reused,
+                    pool_identity,
+                ) = if !tried_reuse
+                    && let (Some(pool), Some(fp)) = (reusable_pool, fingerprint.as_ref())
+                {
+                    match pool.checkout(&self.session_id, fp) {
+                        CheckoutOutcome::Reused { identity, parked } => {
+                            let account_ok = self
+                                .account
+                                .as_ref()
+                                .map_or(true, |scope| scope.verify().is_ok());
+                            if account_ok {
+                                if let (Some(lease), Some((_, _, scope))) =
+                                    (&parked.mcp_lease, &self.mcp)
+                                {
+                                    lease.resume_turn(scope.clone(), self.question_branch);
+                                }
+                                (
+                                    parked.transport,
+                                    parked.events,
+                                    parked.acp_session_id,
+                                    parked.steering_mode,
+                                    parked.mcp_lease,
+                                    true,
+                                    Some(identity),
+                                )
+                            } else {
+                                pool.discard(&self.session_id, &identity);
+                                stop_parked(parked).await;
+                                let (t, ev, s, sm, lease) =
+                                    match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
+                                        Ok(parts) => parts,
+                                        Err(early) => return early,
+                                    };
+                                let id = pool.register_active(&self.session_id, fp.clone());
+                                (t, ev, s, sm, lease, false, Some(id))
+                            }
+                        }
+                        CheckoutOutcome::Fresh { evicted } => {
+                            if let Some(evicted) = evicted {
+                                stop_parked(evicted).await;
+                            }
+                            let (t, ev, s, sm, lease) =
+                                match self.spawn_fresh_session(&cwd, cancellation, Some(pool)).await {
+                                    Ok(parts) => parts,
+                                    Err(early) => return early,
+                                };
+                            let id = pool.register_active(&self.session_id, fp.clone());
+                            (t, ev, s, sm, lease, false, Some(id))
                         }
                     }
-                }
-                Ok::<_, SetupFailure>((
-                    acp_session,
-                    AcpSteeringMode::from_initialize(&initialized, None),
-                ))
-            };
-            let created = tokio::select! {
-                _ = cancellation.wait_cancelled() => {
-                    transport.shutdown().await;
-                    return Ok(ParsedStream { interrupted: true, ..ParsedStream::default() });
-                }
-                created = tokio::time::timeout(Duration::from_secs(60), handshake) => created,
-            };
-            let (acp_session, steering_mode) = match created {
-                Ok(Ok(session)) => session,
-                Ok(Err(SetupFailure::Transport(error))) => {
-                    transport.shutdown().await;
-                    return Err(failure(format!("{error:?}")));
-                }
-                Ok(Err(SetupFailure::NoSession)) => {
-                    transport.shutdown().await;
-                    return Err(failure("ACP agent returned no session"));
-                }
-                Ok(Err(SetupFailure::Refused(message))) => {
-                    transport.shutdown().await;
-                    return Err(StreamFailure::SettingRejected(message));
-                }
-                Err(_) => {
-                    transport.shutdown().await;
-                    return Err(failure("ACP agent did not start in time"));
-                }
-            };
-            if let Some(task) = &self.workflow
-                && (cancellation.is_cancelled() || !(task.authority)().await)
-            {
-                transport.shutdown().await;
-                return Err(failure("Workflow authority changed before the prompt."));
-            }
-            if let Some(allowed) = &self.text_only
-                && (cancellation.is_cancelled() || !allowed().await)
-            {
-                transport.shutdown().await;
-                return Err(failure("Provider selection changed before the prompt."));
-            }
-            let turn_id = uuid::Uuid::new_v4().to_string();
-            let mut body = body;
-            if let Some(instructions) = mcp_lease
-                .as_ref()
-                .and_then(|lease| lease.instructions(&self.config.provider_type))
-                && let Some(messages) = body["messages"].as_array_mut()
-            {
-                messages.insert(0, json!({"role":"system","content":instructions}));
-            }
-            let mut text = prompt_text(
-                &body,
-                self.response_style.as_deref(),
-                self.question_branch,
-                (&cwd, &self.session_id),
-            );
-            if let Some(instructions) = &self.persona {
-                text = format!("{instructions}\n\n{text}");
-            }
-            let steering = self
-                .steering
-                .lock()
-                .unwrap()
-                .take()
-                .map(|input| (steering_mode, input));
-            let (owner, mut owned) = AcpSessionOwner::start_with_options(
-                transport,
-                events,
-                self.session_id.clone(),
-                acp_session,
-                turn_id,
-                prompt_blocks(&body, text),
-                AcpTurnOptions {
-                    cancellation: cancellation.clone(),
-                    steering,
-                },
-            )
-            .map_err(failure)?;
+                } else {
+                    let (t, ev, s, sm, lease) =
+                        match self.spawn_fresh_session(&cwd, cancellation, reusable_pool).await {
+                            Ok(parts) => parts,
+                            Err(early) => return early,
+                        };
+                    let id = match (reusable_pool, fingerprint.as_ref()) {
+                        (Some(pool), Some(fp)) => Some(pool.register_active(&self.session_id, fp.clone())),
+                        _ => None,
+                    };
+                    (t, ev, s, sm, lease, false, id)
+                };
 
-            let mut content = String::new();
-            let mut thinking = String::new();
-            let mut waiting = FuturesUnordered::new();
-            let mut interrupted = false;
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancellation.wait_cancelled(), if !interrupted => {
-                        interrupted = true;
-                        waiting.clear();
-                        owner.cancel();
+                if let Some(task) = &self.workflow
+                    && (cancellation.is_cancelled() || !(task.authority)().await)
+                {
+                    let mut transport = transport;
+                    transport.shutdown().await;
+                    return Err(failure("Workflow authority changed before the prompt."));
+                }
+                if let Some(allowed) = &self.text_only
+                    && (cancellation.is_cancelled() || !allowed().await)
+                {
+                    let mut transport = transport;
+                    transport.shutdown().await;
+                    return Err(failure("Provider selection changed before the prompt."));
+                }
+
+                let turn_id = uuid::Uuid::new_v4().to_string();
+                let mut turn_body = body.clone();
+                if !reused
+                    && let Some(instructions) = mcp_lease
+                        .as_ref()
+                        .and_then(|lease| lease.instructions(&self.config.provider_type))
+                    && let Some(messages) = turn_body["messages"].as_array_mut()
+                {
+                    messages.insert(0, json!({"role":"system","content":instructions}));
+                }
+                let mut text = if reused {
+                    reused_prompt_text(&turn_body)
+                } else {
+                    prompt_text(
+                        &turn_body,
+                        self.response_style.as_deref(),
+                        self.question_branch,
+                        (&cwd, &self.session_id),
+                    )
+                };
+                if !reused
+                    && let Some(instructions) = &self.persona
+                {
+                    text = format!("{instructions}\n\n{text}");
+                }
+                let steering = steering_rx.take().map(|input| (steering_mode, input));
+                let keep_alive = reusable_pool.is_some();
+                let (owner, mut owned) = AcpSessionOwner::start_with_options(
+                    transport,
+                    events,
+                    self.session_id.clone(),
+                    acp_session.clone(),
+                    turn_id,
+                    prompt_blocks(&turn_body, text),
+                    AcpTurnOptions {
+                        cancellation: cancellation.clone(),
+                        steering,
+                        keep_alive,
+                    },
+                )
+                .map_err(|e| {
+                    if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                        pool.discard(&self.session_id, id);
                     }
-                    Some((request_id, approved)) = waiting.next() => {
-                        let request_id: String = request_id;
-                        if let Some(task)=&self.workflow && (cancellation.is_cancelled() || !(task.authority)().await){
-                            interrupted=true;
+                    failure(e)
+                })?;
+
+                let mut content = String::new();
+                let mut thinking = String::new();
+                let mut emitted_output = false;
+                let mut waiting = FuturesUnordered::new();
+                let mut interrupted = false;
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.wait_cancelled(), if !interrupted => {
+                            interrupted = true;
                             waiting.clear();
                             owner.cancel();
-                            continue;
                         }
-                        if let Ok(true) = owner
-                            .resolve_approval(self.session_id.clone(), request_id.clone(), approved)
-                            .await
-                        {
-                            tokio::select! {
-                                biased;
-                                _ = cancellation.wait_cancelled() => continue,
-                                result = sink(json!({
-                                    "type": "tool.approval-response",
-                                    "sessionId": self.session_id,
-                                    "requestId": request_id,
-                                    "approved": approved,
-                                })) => result.map_err(failure)?,
+                        Some((request_id, approved)) = waiting.next() => {
+                            let request_id: String = request_id;
+                            if let Some(task)=&self.workflow && (cancellation.is_cancelled() || !(task.authority)().await){
+                                interrupted=true;
+                                waiting.clear();
+                                owner.cancel();
+                                continue;
                             }
-                        }
-                    }
-                    event = owned.recv() => {
-                        let Some(event) = event else { break };
-                        match event.event {
-                            AcpOwnerEvent::Update(update) => {
-                                if interrupted {
-                                    continue;
-                                }
-                                match &update {
-                                    AcpEvent::Provider(MappedEvent::Token { content: t, .. }) => content.push_str(t),
-                                    AcpEvent::Provider(MappedEvent::Message{content:t,role,..}) if self.text_only.is_some() && role=="assistant"=>content.clone_from(t),
-                                    AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::SessionError{..})
-                                        if self.text_only.is_some()=>{
-                                            interrupted=true;
-                                            owner.cancel();
-                                            continue;
-                                        }
-                                    AcpEvent::Thinking { content: t, .. } => thinking.push_str(t),
-                                    _ => {}
-                                }
-                                if (self.workflow.is_some() && (content.len()>64*1024 || thinking.len()>256*1024))
-                                    || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024)) {
-                                    interrupted=true;waiting.clear();owner.cancel();continue;
-                                }
+                            if let Ok(true) = owner
+                                .resolve_approval(self.session_id.clone(), request_id.clone(), approved)
+                                .await
+                            {
                                 tokio::select! {
                                     biased;
-                                    _ = cancellation.wait_cancelled() => {
-                                        interrupted = true;
-                                        waiting.clear();
-                                        owner.cancel();
+                                    _ = cancellation.wait_cancelled() => continue,
+                                    result = sink(json!({
+                                        "type": "tool.approval-response",
+                                        "sessionId": self.session_id,
+                                        "requestId": request_id,
+                                        "approved": approved,
+                                    })) => result.map_err(failure)?,
+                                }
+                            }
+                        }
+                        event = owned.recv() => {
+                            let Some(event) = event else { break };
+                            match event.event {
+                                AcpOwnerEvent::Update(update) => {
+                                    if interrupted {
+                                        continue;
                                     }
-                                    result = sink(update.to_value()) => result.map_err(failure)?,
+                                    match &update {
+                                        AcpEvent::Provider(MappedEvent::Token { content: t, .. }) => {
+                                            emitted_output = true;
+                                            content.push_str(t);
+                                        }
+                                        AcpEvent::Provider(MappedEvent::Message{content:t,role,..}) if self.text_only.is_some() && role=="assistant"=> {
+                                            emitted_output = true;
+                                            content.clone_from(t);
+                                        }
+                                        AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::SessionError{..})
+                                            if self.text_only.is_some()=>{
+                                                interrupted=true;
+                                                owner.cancel();
+                                                continue;
+                                            }
+                                        AcpEvent::Provider(MappedEvent::ToolStart{..}|MappedEvent::ToolOutput{..}|MappedEvent::ToolResult{..}|MappedEvent::Message{..}) => {
+                                            emitted_output = true;
+                                        }
+                                        AcpEvent::Thinking { content: t, .. } => {
+                                            emitted_output = true;
+                                            thinking.push_str(t);
+                                        }
+                                        _ => {}
+                                    }
+                                    if (self.workflow.is_some() && (content.len()>64*1024 || thinking.len()>256*1024))
+                                        || (self.text_only.is_some() && (content.len()>8192 || thinking.len()>64*1024)) {
+                                        interrupted=true;waiting.clear();owner.cancel();continue;
+                                    }
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => {
+                                            interrupted = true;
+                                            waiting.clear();
+                                            owner.cancel();
+                                        }
+                                        result = sink(update.to_value()) => result.map_err(failure)?,
+                                    }
                                 }
-                            }
-                            AcpOwnerEvent::Steering(receipt) => {
-                                tokio::select! {
-                                    biased;
-                                    _ = cancellation.wait_cancelled() => continue,
-                                    result = sink(receipt) => result.map_err(failure)?,
+                                AcpOwnerEvent::Steering(receipt) => {
+                                    emitted_output = true;
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => continue,
+                                        result = sink(receipt) => result.map_err(failure)?,
+                                    }
                                 }
-                            }
-                            AcpOwnerEvent::Approval(approval) => {
-                                if self.text_only.is_some(){
-                                    interrupted=true;
-                                    owner.cancel();
-                                    continue;
-                                }
-                                let ProviderEvent::ToolApprovalRequired {
-                                    ref tool, ref args, ref request_id, ref session_id,
-                                } = approval else {
-                                    continue;
-                                };
-                                if interrupted {
-                                    continue;
-                                }
-                                if session_id != &self.session_id {
-                                    return Err(failure("ACP approval does not match the chat session"));
-                                }
-                                // Commit thread activity before notifying the user through consent.
-                                let event = serde_json::to_value(&approval).map_err(failure)?;
-                                tokio::select! {
-                                    biased;
-                                    _ = cancellation.wait_cancelled() => continue,
-                                    result = sink(event) => result.map_err(failure)?,
-                                }
-                                if cancellation.is_cancelled() {
-                                    continue;
-                                }
-                                let mut preview = Map::new();
-                                let mut request=RequestConsent {
-                                    action_id: request_id.clone(),
-                                    tool_name: tool.clone(),
-                                    summary: format!("ACP agent requests: {tool}"),
-                                    preview:Map::new(),
-                                    risk: Risk::High,
-                                    policy: ConsentRequestPolicy {
-                                        consent_level: ConsentLevel::Once,
-                                        description: "Action requested by the ACP agent".into(),
-                                        known_tool: false,
-                                        source: PolicySource::UnknownTool,
-                                    },
-                                    session_id: self.session_id.clone(),
-                                    timeout_ms: None,
-                                };
-                                let handle=if let Some(task)=&self.workflow{
-                                    if !(task.authority)().await || cancellation.is_cancelled(){
+                                AcpOwnerEvent::Approval(approval) => {
+                                    emitted_output = true;
+                                    if self.text_only.is_some(){
                                         interrupted=true;
-                                        waiting.clear();
                                         owner.cancel();
                                         continue;
                                     }
-                                    request.action_id=task.attempt.clone();
-                                    request.tool_name=format!("acp.{}",self.config.id);
-                                    request.summary=format!("{} requests {} for workflow task {}",self.config.id,tool,task.task);
-                                    request.policy.consent_level=ConsentLevel::Dangerous;
-                                    request.policy.description="One provider action in the isolated task worktree.".into();
-                                    preview.insert("tool".into(),json!(tool));
-                                    let safe=crate::routes::providers::redact_value(args).to_string();
-                                    preview.insert("args".into(),json!(safe.chars().take(2000).collect::<String>()));
-                                    request.preview=preview;
-                                    self.consent.request_individual_consent(request)
-                                }else{
-                                    preview.insert("args".into(),args.clone());
-                                    request.preview=preview;
-                                    self.consent.request_consent(request)
-                                };
-                                let handle=match handle{
-                                    Ok(handle)=>handle,
-                                    Err(error)=>{owner.cancel();waiting.clear();let _=owner.settle().await;return Err(failure(error));}
-                                };
-                                waiting.push(wait_for_acp_consent(self.consent.clone(),handle,request_id.clone(),self.workflow.is_some()));
+                                    let ProviderEvent::ToolApprovalRequired {
+                                        ref tool, ref args, ref request_id, ref session_id,
+                                    } = approval else {
+                                        continue;
+                                    };
+                                    if interrupted {
+                                        continue;
+                                    }
+                                    if session_id != &self.session_id {
+                                        return Err(failure("ACP approval does not match the chat session"));
+                                    }
+                                    if self.runtime_mode == Some(RuntimeMode::FullAccess) {
+                                        owner
+                                            .resolve_approval(
+                                                self.session_id.clone(),
+                                                request_id.clone(),
+                                                true,
+                                            )
+                                            .await
+                                            .map_err(failure)?;
+                                        continue;
+                                    }
+                                    // Commit thread activity before notifying the user through consent.
+                                    let event = serde_json::to_value(&approval).map_err(failure)?;
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancellation.wait_cancelled() => continue,
+                                        result = sink(event) => result.map_err(failure)?,
+                                    }
+                                    if cancellation.is_cancelled() {
+                                        continue;
+                                    }
+                                    let mut preview = Map::new();
+                                    let mut request=RequestConsent {
+                                        action_id: request_id.clone(),
+                                        tool_name: tool.clone(),
+                                        summary: format!("ACP agent requests: {tool}"),
+                                        preview:Map::new(),
+                                        risk: Risk::High,
+                                        policy: ConsentRequestPolicy {
+                                            consent_level: ConsentLevel::Once,
+                                            description: "Action requested by the ACP agent".into(),
+                                            known_tool: false,
+                                            source: PolicySource::UnknownTool,
+                                        },
+                                        session_id: self.session_id.clone(),
+                                        timeout_ms: None,
+                                    };
+                                    let handle=if let Some(task)=&self.workflow{
+                                        if !(task.authority)().await || cancellation.is_cancelled(){
+                                            interrupted=true;
+                                            waiting.clear();
+                                            owner.cancel();
+                                            continue;
+                                        }
+                                        request.action_id=task.attempt.clone();
+                                        request.tool_name=format!("acp.{}",self.config.id);
+                                        request.summary=format!("{} requests {} for workflow task {}",self.config.id,tool,task.task);
+                                        request.policy.consent_level=ConsentLevel::Dangerous;
+                                        request.policy.description="One provider action in the isolated task worktree.".into();
+                                        preview.insert("tool".into(),json!(tool));
+                                        let safe=crate::routes::providers::redact_value(args).to_string();
+                                        preview.insert("args".into(),json!(safe.chars().take(2000).collect::<String>()));
+                                        request.preview=preview;
+                                        self.consent.request_individual_consent(request)
+                                    }else{
+                                        preview.insert("args".into(),args.clone());
+                                        request.preview=preview;
+                                        self.consent.request_consent(request)
+                                    };
+                                    let handle=match handle{
+                                        Ok(handle)=>handle,
+                                        Err(error)=>{
+                                            owner.cancel();
+                                            waiting.clear();
+                                            let _=owner.settle().await;
+                                            if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                                                pool.discard(&self.session_id, id);
+                                            }
+                                            return Err(failure(error));
+                                        }
+                                    };
+                                    waiting.push(wait_for_acp_consent(self.consent.clone(),handle,request_id.clone(),self.workflow.is_some()));
+                                }
                             }
                         }
                     }
                 }
-            }
-            waiting.clear();
-            let settled = owner.settle().await.map_err(failure)?;
-            if interrupted {
+                waiting.clear();
+                let settled = owner.settle().await.map_err(|e| {
+                    if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                        pool.discard(&self.session_id, id);
+                    }
+                    failure(e)
+                })?;
+                if interrupted {
+                    if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                        pool.discard(&self.session_id, id);
+                    }
+                    if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
+                        transport.shutdown().await;
+                    }
+                    return Ok(ParsedStream {
+                        content_text: content,
+                        thinking_text: thinking,
+                        interrupted: true,
+                        ..ParsedStream::default()
+                    });
+                }
+                let result = match settled.result {
+                    Ok(result) => result,
+                    Err(err) => {
+                        if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                            pool.discard(&self.session_id, id);
+                        }
+                        if let Some(ReusableAcpTransport { mut transport, .. }) = settled.reusable {
+                            transport.shutdown().await;
+                        }
+                        // Cached session likely died while idle: recover once with a fresh session.
+                        if reused && !emitted_output && !tried_reuse {
+                            tried_reuse = true;
+                            continue;
+                        }
+                        return Err(failure(err));
+                    }
+                };
+                if self.text_only.is_some() && result["stopReason"] != "end_turn" {
+                    return Err(failure("Provider did not finish its text-only turn."));
+                }
+                if self.workflow.is_some() && result["stopReason"] != "end_turn" {
+                    return Err(failure("Workflow provider did not finish its turn."));
+                }
+                if let (Some(pool), Some(id), Some(ReusableAcpTransport { transport, events })) =
+                    (reusable_pool, pool_identity.as_ref(), settled.reusable)
+                {
+                    pool.park(
+                        &self.session_id,
+                        id,
+                        ParkedAcpSession {
+                            transport,
+                            events,
+                            acp_session_id: acp_session,
+                            steering_mode,
+                            mcp_lease,
+                        },
+                    );
+                } else if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
+                    pool.discard(&self.session_id, id);
+                }
                 return Ok(ParsedStream {
                     content_text: content,
                     thinking_text: thinking,
-                    interrupted: true,
+                    finish_reason: Some("stop".into()),
                     ..ParsedStream::default()
                 });
             }
-            let result = settled.result.map_err(failure)?;
-            if self.text_only.is_some() && result["stopReason"] != "end_turn" {
-                return Err(failure("Provider did not finish its text-only turn."));
-            }
-            if self.workflow.is_some() && result["stopReason"] != "end_turn" {
-                return Err(failure("Workflow provider did not finish its turn."));
-            }
-            Ok(ParsedStream {
-                content_text: content,
-                thinking_text: thinking,
-                finish_reason: Some("stop".into()),
-                ..ParsedStream::default()
-            })
         })
     }
 }
@@ -750,6 +1365,8 @@ mod tests {
             text_only: None,
             workflow: None,
             account: None,
+            pool: None,
+            owner_id: None,
             env: Vec::new(),
             config: AcpProviderConfig {
                 id: "test".into(),
@@ -770,6 +1387,7 @@ mod tests {
             model: None,
             reasoning_effort: None,
             response_style: None,
+            runtime_mode: None,
             persona: None,
             question_branch: false,
             steering: std::sync::Mutex::new(None),
@@ -925,5 +1543,278 @@ mod tests {
             assert_eq!(prompt.matches("fixture skill guidance").count(), 1);
             assert!(prompt.ends_with("current request"));
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn acp_session_pool_reuses_live_process_across_turns_and_reaps_after_idle_timeout() {
+        use std::sync::atomic::AtomicI64;
+        let now = Arc::new(AtomicI64::new(1_000));
+        let clock_ref = Arc::clone(&now);
+        let pool = AcpSessionPool::with_clock_and_escalation(
+            Arc::new(move || clock_ref.load(Ordering::SeqCst)),
+            Duration::from_millis(120),
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable/acp-pool-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"python3 -u -c '
+import json, os, sys
+pid = os.getpid()
+turn = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+    elif method == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": f"acp-{pid}"}}), flush=True)
+    elif method == "session/prompt":
+        turn += 1
+        blocks = msg["params"]["prompt"]
+        text = blocks[0]["text"]
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": f"acp-{pid}",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"pid={pid} turn={turn} text={text}"}
+                }
+            }
+        }), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+    elif method == "session/close":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+        break
+'"#;
+        let grants = super::super::acp_mcp::Grants::default();
+        grants.set_endpoint("127.0.0.1:12345".parse().unwrap());
+        let scope = crate::services::input_requests::QuestionResume {
+            project_id: Some("proj".into()),
+            project_root: dir.to_string_lossy().into_owned(),
+            selection: Default::default(),
+        };
+        let make_model = |model_name: Option<&str>| AcpModel {
+            text_only: None,
+            workflow: None,
+            account: None,
+            pool: Some(pool.clone()),
+            owner_id: Some("owner-1".into()),
+            env: Vec::new(),
+            config: AcpProviderConfig {
+                id: "test-acp".into(),
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                provider_type: "test".into(),
+                execution_node_id: None,
+            },
+            cwd: dir.clone(),
+            consent: ConsentManager::new(ConsentManagerOptions::default()),
+            session_id: "chat-1".into(),
+            mcp: Some((grants.clone(), "owner-1".into(), scope.clone())),
+            model: model_name.map(str::to_owned),
+            reasoning_effort: None,
+            response_style: None,
+            runtime_mode: None,
+            persona: None,
+            question_branch: false,
+            steering: std::sync::Mutex::new(None),
+        };
+        let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let cancel = ProcessCancellation::default();
+
+        // Turn 1: fresh spawn
+        let turn1 = make_model(None)
+            .stream(
+                json!({"messages":[{"role":"user","content":"first message"}]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(turn1.content_text.contains("turn=1"));
+        assert!(pool.has_session("chat-1"));
+        let pid1 = turn1
+            .content_text
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned();
+
+        // Turn 2 within 10-minute window: reuses the SAME child process and skips history replay
+        now.store(
+            1_000 + crate::providers::session_idle::CLI_USER_IDLE_TIMEOUT_MS - 1_000,
+            Ordering::SeqCst,
+        );
+        let turn2 = make_model(None)
+            .stream(
+                json!({"messages":[
+                    {"role":"user","content":"first message"},
+                    {"role":"assistant","content": turn1.content_text},
+                    {"role":"user","content":"follow up"}
+                ]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(turn2.content_text.starts_with(&format!("{pid1} turn=2 ")));
+        assert!(turn2.content_text.ends_with("text=follow up"));
+        assert!(
+            !turn2.content_text.contains("<chat-recovery-context>"),
+            "reused session should not replay durable recovery transcript"
+        );
+
+        // Advance past 10-minute idle timeout: idle tracker reaps session cleanly
+        let last_activity = now.load(Ordering::SeqCst);
+        now.store(
+            last_activity + crate::providers::session_idle::CLI_USER_IDLE_TIMEOUT_MS,
+            Ordering::SeqCst,
+        );
+        let reaped = pool.reap_expired_now().await;
+        assert_eq!(reaped, vec!["chat-1".to_owned()]);
+        assert!(!pool.has_session("chat-1"));
+
+        // Turn 3 after idle expiry: spawns a fresh process with recovery transcript
+        let turn3 = make_model(None)
+            .stream(
+                json!({"messages":[
+                    {"role":"user","content":"first message"},
+                    {"role":"assistant","content":"reply"},
+                    {"role":"user","content":"after idle"}
+                ]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        let pid3 = turn3
+            .content_text
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_ne!(pid1, pid3, "new process must spawn after idle expiry");
+        assert!(turn3.content_text.contains("turn=1"));
+        assert!(turn3.content_text.contains("<chat-recovery-context>"));
+
+        // A new turn can arrive after the tracker expires the lease, before the
+        // driver has removed the corresponding parked process from the pool.
+        now.fetch_add(
+            crate::providers::session_idle::CLI_USER_IDLE_TIMEOUT_MS,
+            Ordering::SeqCst,
+        );
+        let pending_expiry = pool.idle_tracker().reap();
+        assert_eq!(pending_expiry.len(), 1);
+        assert!(pool.has_session("chat-1"));
+        let turn4 = make_model(None)
+            .stream(
+                json!({"messages":[{"role":"user","content":"after pending expiry"}]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        assert!(turn4.content_text.contains("turn=1"));
+        assert!(!turn4.content_text.starts_with(&pid3));
+        assert!(pool.take_expired(&pending_expiry[0].session_id).is_none());
+        assert!(pool.has_session("chat-1"));
+
+        pool.shutdown().await;
+        assert!(!pool.has_session("chat-1"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn acp_session_pool_recovers_transparently_when_idle_child_exits() {
+        let pool = AcpSessionPool::with_clock_and_escalation(
+            crate::time::default_clock(),
+            Duration::from_millis(120),
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.jait/artifacts/disposable/acp-pool-recovery")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        // Child serves one turn then exits immediately so the parked session is dead on turn 2.
+        let script = r#"python3 -u -c '
+import json, os, sys
+pid = os.getpid()
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+    elif method == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": f"acp-{pid}"}}), flush=True)
+    elif method == "session/prompt":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": f"acp-{pid}",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"pid={pid}"}
+                }
+            }
+        }), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+        sys.exit(0)
+'"#;
+        let make_model = || AcpModel {
+            text_only: None,
+            workflow: None,
+            account: None,
+            pool: Some(pool.clone()),
+            owner_id: Some("owner-1".into()),
+            env: Vec::new(),
+            config: AcpProviderConfig {
+                id: "test-acp".into(),
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                provider_type: "test".into(),
+                execution_node_id: None,
+            },
+            cwd: dir.clone(),
+            consent: ConsentManager::new(ConsentManagerOptions::default()),
+            session_id: "chat-recover".into(),
+            mcp: None,
+            model: None,
+            reasoning_effort: None,
+            response_style: None,
+            runtime_mode: None,
+            persona: None,
+            question_branch: false,
+            steering: std::sync::Mutex::new(None),
+        };
+        let sink: EventSink = Arc::new(|_| Box::pin(async { Ok(()) }));
+        let cancel = ProcessCancellation::default();
+        let t1 = make_model()
+            .stream(
+                json!({"messages":[{"role":"user","content":"one"}]}),
+                &cancel,
+                sink.clone(),
+            )
+            .await
+            .unwrap();
+        // Wait briefly for child process exit EOF to propagate.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let t2 = make_model()
+            .stream(
+                json!({"messages":[{"role":"user","content":"one"},{"role":"assistant","content":"a"},{"role":"user","content":"two"}]}),
+                &cancel,
+                sink,
+            )
+            .await
+            .unwrap();
+        assert_ne!(t1.content_text, t2.content_text, "recovered on a fresh child");
+        pool.shutdown().await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

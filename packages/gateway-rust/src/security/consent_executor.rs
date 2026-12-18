@@ -98,6 +98,7 @@ pub struct ToolExecutionContext {
     pub runtime_mode: RuntimeMode,
     pub cancellation: ProcessCancellation,
     pub on_output: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    pub on_nested_event: Option<Arc<dyn Fn(Value) + Send + Sync>>,
 }
 pub type ToolDelegate = Arc<
     dyn for<'a> Fn(
@@ -1426,6 +1427,7 @@ mod tests {
             runtime_mode: RuntimeMode::FullAccess,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let reason = "Tool is outside this session's allowed tool scope";
         let direct = executor
@@ -1530,6 +1532,7 @@ mod tests {
             runtime_mode: RuntimeMode::FullAccess,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         };
         let args = json!({"selector":"#button"});
         consent.enable_approve_all_for_session("original").unwrap();
@@ -1629,6 +1632,7 @@ mod tests {
             runtime_mode: RuntimeMode::FullAccess,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         };
         for (name, input, via) in [
             (
@@ -1753,6 +1757,7 @@ mod tests {
             runtime_mode: RuntimeMode::Guarded,
             cancellation: ProcessCancellation::default(),
             on_output: None,
+            on_nested_event: None,
         };
         check_terminal_authority(
             &mut context,

@@ -45,6 +45,7 @@ describe("Ollama quota route", () => {
     try {
       expect((await request()).statusCode).toBe(200);
       expect(fetchSignedInOllamaUsage).not.toHaveBeenCalled();
+      expect(fetchMock.mock.calls[0][1].headers).toBeUndefined();
       expect(fetchMock.mock.calls[1][0]).toBe("https://ollama.com/api/usage");
       expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe("Bearer cloud-key");
       expect(recordOllamaUsage).toHaveBeenCalled();

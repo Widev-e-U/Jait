@@ -17,6 +17,33 @@ export function openNotification(activation: NotificationActivation): void {
   void drain()
 }
 
+/**
+ * Intercepts normal left-clicks on internal Jait `<a>` links so they navigate
+ * in-app without a full page reload, while preserving native browser behavior
+ * for modified clicks (new tab, context menu, etc.).
+ */
+export function navigateInternalLink(
+  event: {
+    button?: number
+    metaKey?: boolean
+    ctrlKey?: boolean
+    shiftKey?: boolean
+    altKey?: boolean
+    defaultPrevented?: boolean
+    preventDefault(): void
+  },
+  href: string | null | undefined,
+): boolean {
+  if (!href || event.defaultPrevented) return false
+  if (event.button !== undefined && event.button !== 0) return false
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
+  const link = safeNotificationLink(href)
+  if (!link) return false
+  event.preventDefault()
+  openNotification({ id: `internal-link:${link}`, link })
+  return true
+}
+
 async function drain(): Promise<void> {
   if (running || !handler || !pending) return
   running = true

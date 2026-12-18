@@ -25,10 +25,58 @@
 //!   reported through [`SignalOutcome::Failed`] for the caller to warn about
 //!   (`console.warn` in the reference). Both leave the escalation unarmed.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::sync::watch;
+
+use crate::providers::provider_isolation::{stop_agent_scope, stop_agent_scope_and_wait};
+
+static PROCESS_REGISTRATION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Generate a unique registration key for a process tracked in [`SessionProcessTable`].
+pub fn unique_process_key(prefix: &str) -> String {
+    let seq = PROCESS_REGISTRATION_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{seq}")
+}
+
+/// Production [`GroupSignals`] implementation sending POSIX process-group signals (`kill(-pid, sig)`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OsGroupSignals;
+
+impl GroupSignals for OsGroupSignals {
+    fn signal_group(&self, pid: u32, signal: SessionSignal) -> Result<(), SignalError> {
+        #[cfg(unix)]
+        {
+            let Ok(pid) = i32::try_from(pid) else {
+                return Err(SignalError::Failed("invalid process group ID".into()));
+            };
+            if pid <= 1 {
+                return Err(SignalError::Failed("invalid process group ID".into()));
+            }
+            let sig = match signal {
+                SessionSignal::Term => libc::SIGTERM,
+                SessionSignal::Kill => libc::SIGKILL,
+            };
+            // SAFETY: callers hold the unreaped child until group escalation finishes
+            // and invoke this under the SessionProcessTable lock.
+            if unsafe { libc::kill(-pid, sig) } == 0 {
+                Ok(())
+            } else {
+                let err = std::io::Error::last_os_error();
+                Err(SignalError::from_raw_os_error(err.raw_os_error()))
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (pid, signal);
+            Err(SignalError::Failed(
+                "POSIX process-group signalling is unavailable on this platform".into(),
+            ))
+        }
+    }
+}
 
 /// Reference: `const ESCALATION_DELAY_MS = 5_000;`
 pub const ESCALATION_DELAY_MS: u64 = 5_000;
@@ -334,13 +382,32 @@ impl SessionProcessTable {
         &self,
         handle: SessionHandle,
         signals: Arc<dyn GroupSignals>,
+        cancel: watch::Receiver<bool>,
+    ) -> Escalation {
+        self.escalate_after_delay(
+            handle,
+            signals,
+            cancel,
+            Duration::from_millis(ESCALATION_DELAY_MS),
+        )
+        .await
+    }
+
+    /// Same as [`Self::escalate_after`] with an explicit grace window (used for
+    /// shorter probe timeouts and deterministic tests; production sessions use
+    /// [`ESCALATION_DELAY_MS`]).
+    pub async fn escalate_after_delay(
+        &self,
+        handle: SessionHandle,
+        signals: Arc<dyn GroupSignals>,
         mut cancel: watch::Receiver<bool>,
+        delay: Duration,
     ) -> Escalation {
         if *cancel.borrow() {
             return Escalation::Cancelled;
         }
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(ESCALATION_DELAY_MS)) => {}
+            () = tokio::time::sleep(delay) => {}
             _ = cancel.changed() => return Escalation::Cancelled,
         }
         if *cancel.borrow() {
@@ -375,6 +442,117 @@ pub enum Escalation {
     Refused(SignalRefusal),
     /// `cancel` fired first: the reference's unref'd timer never ran.
     Cancelled,
+}
+
+/// Gracefully stop a registered child process group: deliver `SIGTERM`, wait up
+/// to `escalation_delay` for the child to exit cleanly, and escalate to
+/// `SIGKILL` (plus direct child kill for an escaped leader) only if it does not
+/// exit within the grace window. Always retains the unreaped child until group
+/// escalation finishes so PID/PGID reuse cannot happen before `SIGKILL`.
+pub async fn stop_child_process_group(
+    table: &SessionProcessTable,
+    handle: &SessionHandle,
+    child: &mut tokio::process::Child,
+    signals: Arc<dyn GroupSignals>,
+    escalation_delay: Duration,
+) -> Option<std::process::ExitStatus> {
+    let status = match table.stop(handle, signals.as_ref()) {
+        Ok(SignalOutcome::Delivered) => {
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            let escalate = table.escalate_after_delay(
+                handle.clone(),
+                Arc::clone(&signals),
+                cancel_rx,
+                escalation_delay,
+            );
+            tokio::pin!(escalate);
+            tokio::select! {
+                exited = child.wait() => {
+                    let _ = cancel_tx.send(true);
+                    exited.ok()
+                }
+                _ = &mut escalate => {
+                    // Also directly kill the leader in case it moved to another process group.
+                    let _ = child.start_kill();
+                    tokio::time::timeout(Duration::from_secs(5), child.wait())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                }
+            }
+        }
+        Ok(SignalOutcome::AlreadyGone) | Err(SignalRefusal::Reaped) => {
+            tokio::time::timeout(Duration::from_millis(500), child.wait())
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+        Ok(SignalOutcome::Failed(_))
+        | Err(SignalRefusal::AlreadySignalled)
+        | Err(SignalRefusal::Unknown)
+        | Err(SignalRefusal::Replaced)
+        | Err(SignalRefusal::NotPending) => {
+            let _ = child.start_kill();
+            tokio::time::timeout(Duration::from_secs(2), child.wait())
+                .await
+                .ok()
+                .and_then(Result::ok)
+        }
+    };
+    table.mark_reaped(handle);
+    table.release(handle);
+    status
+}
+
+/// Non-async graceful teardown for `Drop` paths. Sends `SIGTERM` immediately
+/// and, when a Tokio runtime is active, spawns a background cleanup task that
+/// holds the unreaped child through the escalation window before reaping it.
+pub fn drop_child_process_group(
+    table: SessionProcessTable,
+    handle: SessionHandle,
+    mut child: tokio::process::Child,
+    signals: Arc<dyn GroupSignals>,
+    escalation_delay: Duration,
+    scope_unit: Option<String>,
+) {
+    let delivered = matches!(
+        table.stop(&handle, signals.as_ref()),
+        Ok(SignalOutcome::Delivered)
+    );
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::spawn(async move {
+            if delivered {
+                let (cancel_tx, cancel_rx) = watch::channel(false);
+                let escalate = table.escalate_after_delay(
+                    handle.clone(),
+                    Arc::clone(&signals),
+                    cancel_rx,
+                    escalation_delay,
+                );
+                tokio::pin!(escalate);
+                tokio::select! {
+                    _ = child.wait() => {
+                        let _ = cancel_tx.send(true);
+                    }
+                    _ = &mut escalate => {
+                        let _ = child.start_kill();
+                        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+                    }
+                }
+            } else {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            }
+            table.mark_reaped(&handle);
+            table.release(&handle);
+            stop_agent_scope_and_wait(scope_unit.as_deref()).await;
+        });
+    } else {
+        let _ = child.start_kill();
+        table.mark_reaped(&handle);
+        table.release(&handle);
+        stop_agent_scope(scope_unit.as_deref());
+    }
 }
 
 #[cfg(test)]
@@ -729,5 +907,89 @@ mod tests {
         );
         assert!(!table.mark_reaped(&handle));
         assert!(recorder.calls().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_child_process_group_allows_graceful_sigterm_exit_without_escalation() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let table = SessionProcessTable::new();
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("trap 'echo caught_term; exit 0' TERM; echo ready; while :; do sleep 1; done")
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id().unwrap();
+        let handle = table.register(&unique_process_key("term"), pid).unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        stdout.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "ready\n");
+
+        let started = tokio::time::Instant::now();
+        let status = stop_child_process_group(
+            &table,
+            &handle,
+            &mut child,
+            Arc::new(OsGroupSignals),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("child should exit gracefully");
+        assert!(status.success(), "graceful SIGTERM trap exits 0");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "graceful exit must not wait for 5s SIGKILL escalation"
+        );
+        let mut tail = String::new();
+        stdout.read_line(&mut tail).await.unwrap();
+        assert_eq!(tail, "caught_term\n");
+        assert_eq!(table.state(&handle), None, "handle released after reap");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_child_process_group_escalates_to_sigkill_when_sigterm_ignored() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+        let table = SessionProcessTable::new();
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("trap '' TERM; (trap '' TERM; echo ready; while :; do sleep 1; done) & wait")
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id().unwrap();
+        let handle = table.register(&unique_process_key("kill"), pid).unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        stdout.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "ready\n");
+
+        let started = tokio::time::Instant::now();
+        let status = stop_child_process_group(
+            &table,
+            &handle,
+            &mut child,
+            Arc::new(OsGroupSignals),
+            Duration::from_millis(120),
+        )
+        .await
+        .expect("child should be reaped after SIGKILL escalation");
+        assert!(!status.success(), "escalated process dies by SIGKILL");
+        assert!(
+            started.elapsed() >= Duration::from_millis(100),
+            "escalation waits for the grace window"
+        );
+        let mut remaining = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut remaining))
+            .await
+            .expect("descendant holding stdout must be killed with process group")
+            .unwrap();
+        assert_eq!(table.state(&handle), None);
     }
 }

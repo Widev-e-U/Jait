@@ -10,6 +10,7 @@ import type {
   StartSessionOptions,
 } from "../providers/contracts.js";
 import type { GitStepResult } from "../services/git.js";
+import { ProviderUsageService } from "../services/provider-usage.js";
 import { ProviderRegistry } from "../providers/registry.js";
 import { SessionStateService } from "../services/session-state.js";
 import { ThreadService } from "../services/threads.js";
@@ -1844,17 +1845,27 @@ describe("thread.control tool", () => {
       const provider = new MockThreadProvider("codex");
       provider.listModels.mockResolvedValue([{ id: "small", name: "Small" }, { id: "large", name: "Large" }]);
       providerRegistry.register(provider);
+      const providerUsageService = new ProviderUsageService(db);
+      providerUsageService.recordClaudeRateLimit(provider.id, "claude-code", {
+        status: "allowed_warning", utilization: 0.94, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 60,
+      });
       const threadService = new ThreadService(db);
       const tool = createThreadControlTool({ threadService, providerRegistry, userService,
-        sessionState, config: {} as import("../config.js").AppConfig });
-      vi.stubGlobal("fetch", vi.fn(async (_url, init) => Response.json({ model: "router", answers: {
+        sessionState, providerUsageService, config: {} as import("../config.js").AppConfig });
+      const fetcher = vi.fn(async (_url, init) => Response.json({ model: "router", answers: {
         route: { type: "choice", choice: JSON.parse(init.body).state === "review" ? "m1" : "m0" },
-      } })));
+      } }));
+      vi.stubGlobal("fetch", fetcher);
       const result = await tool.execute({ action: "create_many", threads: [
         { title: "A", prompt: "review" }, { title: "B", prompt: "format" },
         { title: "C", prompt: "format", providerId: "codex", model: "pinned" },
       ] }, context);
       expect(result.ok).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (const [, init] of fetcher.mock.calls) {
+        const criteria = JSON.parse(init.body).questions.route.criteria;
+        expect(JSON.parse(criteria.m0)).toMatchObject({ usage: { usedPercent: 94, nearLimit: true } });
+      }
       expect(Object.fromEntries(threadService.list(context.userId).map(t => [t.title, t.model])))
         .toEqual({ A: "large", B: "small", C: "pinned" });
     } finally { vi.unstubAllGlobals(); sqlite.close(); }

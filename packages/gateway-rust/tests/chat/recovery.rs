@@ -102,6 +102,35 @@ async fn disconnected_turn_replays_and_survives_restart_once() {
         .collect();
     assert_eq!(answer, "alphaomega", "{text}");
     gateway.restart();
+    let (status, history) = call(
+        &client,
+        &gateway.base,
+        Some(&owner),
+        "GET",
+        &format!("/api/sessions/{id}/messages"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(history["streaming"], false);
+    assert_eq!(history["total"], 2);
+    let mut saved_messages: Vec<_> = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| {
+            (
+                message["role"].as_str().unwrap(),
+                message["content"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    saved_messages.sort_unstable();
+    assert_eq!(
+        saved_messages,
+        [("assistant", "alphaomega"), ("user", "recover me")]
+    );
+
     let retry = send(&gateway.base).send().await.unwrap();
     assert_eq!(retry.status(), 409);
     assert_eq!(

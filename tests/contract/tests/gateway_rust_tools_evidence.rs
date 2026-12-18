@@ -270,7 +270,8 @@ mod terminal_tools {
         // zero / negative / non-numeric fall back to the default.
         assert_eq!(resolve_command_timeout_ms(Some(&json!(0))), 3_600_000);
         assert_eq!(resolve_command_timeout_ms(Some(&json!(-5))), 3_600_000);
-        assert_eq!(resolve_command_timeout_ms(Some(&json!("9000"))), 3_600_000);
+        // TS lib coerces with Number(...), so numeric strings are honored.
+        assert_eq!(resolve_command_timeout_ms(Some(&json!("9000"))), 9_000);
         // capped at one day.
         assert_eq!(
             resolve_command_timeout_ms(Some(&json!(86_400_001u64))),
@@ -285,7 +286,8 @@ mod terminal_tools {
         assert_eq!(resolve_command_yield_ms(Some(&json!(50_000)), 5_000), 5_000);
         // yield is always >= 1 ms.
         assert_eq!(resolve_command_yield_ms(Some(&json!(0)), 10_000), 1);
-        assert_eq!(resolve_command_yield_ms(Some(&json!(-3)), 10_000), 1);
+        // Negative yields fall back to the default, then clamp to the timeout.
+        assert_eq!(resolve_command_yield_ms(Some(&json!(-3)), 10_000), 10_000);
         // non-numeric -> default, then clamped by a small timeout.
         assert_eq!(
             resolve_command_yield_ms(Some(&json!("soon")), 10_000),

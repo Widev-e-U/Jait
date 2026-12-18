@@ -27,9 +27,21 @@ vi.mock('@/components/manager/manager-thread-ui', () => ({
 vi.mock('./thread-approval-notice', () => ({ ThreadApprovalNotice: () => null }))
 import { ThreadsPage } from './threads-page'
 
-function render(selectedThread: Record<string, unknown> | null, messages: unknown[] = [], threadSelectionOverride?: Record<string, unknown> | null) {
+function render(
+  selectedThread: Record<string, unknown> | null,
+  messages: unknown[] = [],
+  threadSelectionOverride?: Record<string, unknown> | null,
+  automationOverrides?: Record<string, unknown>,
+) {
   return renderToStaticMarkup(createElement(ThreadsPage, {
-    automation: { selectedThread, selectedThreadTodos: [], repositories: [], threadPrStates: {}, refreshSelectedThread: mocks.refresh },
+    automation: {
+      selectedThread,
+      selectedThreadTodos: [],
+      repositories: [],
+      threadPrStates: {},
+      refreshSelectedThread: mocks.refresh,
+      ...automationOverrides,
+    },
     automationMessages: messages, managerThreads: [], selectedManagerQueue: [],
     availableFiles: [], availableSkills: [],
     chatProvider: 'jait', cliModel: 'default-model', chatReasoningEffort: 'low',
@@ -92,6 +104,20 @@ describe('thread composer execution selection', () => {
     expect(html).toContain('data-provider="jait"')
     expect(html).toContain('data-model="default-model"')
     expect(html).toContain('data-locked="false"')
+  })
+
+  it('shows a loading state instead of the threads list while a linked thread is resolving', () => {
+    const html = render(null, [], null, { selectedThreadId: 'linked-thread-1', loadingSelectedThread: true })
+    expect(html).toContain('Loading thread')
+    expect(html).not.toContain('What do you want to build?')
+  })
+
+  it('shows an unavailable message with recovery actions when a linked thread fails to load', () => {
+    const html = render(null, [], null, { selectedThreadId: 'missing-thread', selectedThreadLoadError: 'Not found' })
+    expect(html).toContain('This thread is unavailable.')
+    expect(html).toContain('Retry')
+    expect(html).toContain('All threads')
+    expect(html).not.toContain('What do you want to build?')
   })
 })
 

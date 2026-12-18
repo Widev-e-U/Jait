@@ -9,22 +9,23 @@
 //! `docker inspect` on the host. Input primitives are `user32.dll` P/Invokes
 //! (`SetCursorPos`, `mouse_event`) and `System.Windows.Forms.SendKeys`.
 //!
-//! # Platform boundary (read this before using the crate on Windows)
+//! # Platform support
 //!
-//! The TypeScript implementation spends `node-pty` to get a PTY so it can answer
-//! the SSH password prompt. This crate reproduces that with `libc::openpty` and
-//! is therefore **only able to drive the VM from a Unix host**:
+//! The TypeScript implementation uses `node-pty` to get a PTY so it can answer
+//! the SSH password prompt. This crate reproduces that on both Unix and Windows:
 //!
-//! * Unix host: [`PtySshTransport`] is a real PTY runner — it allocates a
-//!   pseudo terminal, makes it the child's controlling terminal (`setsid` +
+//! * Unix host: [`PtySshTransport`] allocates a pseudo terminal with
+//!   `libc::openpty`, makes it the child's controlling terminal (`setsid` +
 //!   `TIOCSCTTY`), waits for the password prompt, feeds the password and
 //!   collects the output until EOF.
-//! * Windows host: `ConPTY` is the equivalent API, but it needs a Win32 binding
-//!   this crate does not have. [`PtySshTransport`] therefore returns
-//!   [`WindowsDriverError::UnsupportedPlatform`] instead of silently trying to
-//!   write a password into a pipe (which can never work: `ssh` reads passwords
-//!   from the terminal device, not stdin). Adding Windows-host support requires
-//!   a `windows`/`winpty` style dependency — reported, not silently invented.
+//! * Windows host: [`PtySshTransport`] spawns `ssh` inside a Windows ConPTY
+//!   session via `conpty_oxide`, drains VT output on a dedicated reader thread,
+//!   answers the password prompt over console input while keeping input open
+//!   until EOF or timeout, and terminates the Job tree on timeout.
+//! * Other targets without PTY support return
+//!   [`WindowsDriverError::UnsupportedPlatform`] instead of silently writing a
+//!   password into a pipe (which cannot work: `ssh` reads passwords from the
+//!   terminal device, not stdin).
 //!
 //! The *guest* side is unaffected: the guest is always Windows, and the
 //! PowerShell snippets here are byte-identical to the original's.
@@ -343,14 +344,18 @@ impl std::error::Error for WindowsDriverError {}
 // Pure logic core
 // ---------------------------------------------------------------------------
 
-/// `Math.round` semantics (`floor(x + 0.5)`), i.e. half-up towards +infinity,
-/// which differs from Rust's `f64::round` for negative halves.
+/// JS `Math.round` (halves towards +∞). The `(value + 0.5).floor()`
+/// shortcut misrounds the largest double below a `.5` boundary (e.g.
+/// `0.49999999999999994 + 0.5 == 1.0`), so compare the fraction exactly;
+/// the `+0.0` normalisation keeps `-0` out of the Display-formatted
+/// snippet interpolations below.
 pub fn js_round(value: f64) -> f64 {
-    if value.is_finite() {
-        (value + 0.5).floor()
-    } else {
-        value
+    if !value.is_finite() {
+        return value;
     }
+    let floor = value.floor();
+    let rounded = if value - floor < 0.5 { floor } else { floor + 1.0 };
+    if rounded == 0.0 { 0.0 } else { rounded }
 }
 
 /// Strip ANSI escape sequences from PTY output.
@@ -384,8 +389,14 @@ fn ansi_escape_len(chars: &[char], i: usize) -> Option<usize> {
             if chars[j] == '\x07' {
                 return Some(j + 1 - i);
             }
-            if chars[j] == '\x1b' && chars.get(j + 1) == Some(&'\\') {
-                return Some(j + 2 - i);
+            if chars[j] == '\x1b' {
+                if chars.get(j + 1) == Some(&'\\') {
+                    return Some(j + 2 - i);
+                }
+                // The regex content class `[^\x07\x1b]*` stops at any ESC,
+                // so a stray ESC not followed by `\` fails the OSC branch
+                // entirely instead of scanning on to a later terminator.
+                break;
             }
             j += 1;
         }
@@ -471,7 +482,9 @@ pub fn windows_key_token(part: &str) -> String {
         "right" => "{RIGHT}",
         "space" => " ",
         "super" | "win" | "meta" => "{LWIN}",
-        other => return other.to_string(),
+        // TS: `map[p] ?? part` — an unmapped part passes through with its
+        // original case, not the lowercased lookup key.
+        _ => return part.to_string(),
     };
     token.to_string()
 }
@@ -481,7 +494,7 @@ pub fn build_windows_send_keys(combo: &str) -> String {
     let mut out = String::new();
     for part in combo
         .split('+')
-        .map(|p| p.trim().to_lowercase())
+        .map(|p| crate::text::js_trim(p).to_lowercase())
         .filter(|p| !p.is_empty())
     {
         match part.as_str() {
@@ -569,17 +582,24 @@ fn host_port_after(json: &str, key_end: usize) -> Option<u16> {
 /// Whether PTY output ends in an SSH password prompt
 /// (`/(?:password|passphrase).*:\s*$/im`).
 pub fn looks_like_password_prompt(visible: &str) -> bool {
-    visible.lines().any(|line| {
-        let lower = line.to_lowercase();
-        let mentions = lower.contains("password") || lower.contains("passphrase");
-        if !mentions {
-            return false;
-        }
-        match lower.rfind(':') {
-            Some(idx) => lower[idx + 1..].trim().is_empty(),
-            None => false,
-        }
-    })
+    // TS: `/(?:password|passphrase).*:\s*$/im` — JS `.` stops at line
+    // terminators (\n, \r, U+2028, U+2029), the `i` flag folds like
+    // Canonicalize, and the greedy `.*` makes the LAST colon the one whose
+    // remainder must be JS-whitespace only. Split on JS line terminators
+    // (Rust `lines()` misses U+2028/U+2029) and fold like the regex flag.
+    visible
+        .split(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        .any(|line| {
+            let folded = crate::text::js_i_fold(line);
+            let mentions = folded.contains("PASSWORD") || folded.contains("PASSPHRASE");
+            if !mentions {
+                return false;
+            }
+            match folded.rfind(':') {
+                Some(idx) => crate::text::js_trim(&folded[idx + 1..]).is_empty(),
+                None => false,
+            }
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -701,11 +721,26 @@ pub fn scroll_snippet(opts: &OsScrollOptions) -> String {
 /// Strip whitespace from a base64 screenshot payload, as the original does
 /// before decoding.
 pub fn decode_screenshot(output: &str) -> Vec<u8> {
-    let cleaned: String = output
-        .trim()
+    // Node's Buffer base64 decoder ignores non-alphabet characters, accepts
+    // both the standard and URL-safe alphabets, tolerates missing padding,
+    // and drops a trailing incomplete quantum (a lone sextet carries fewer
+    // than 8 bits); mirror that leniency so stray VM output around the
+    // payload does not blank the screenshot.
+    let mut cleaned: String = output
         .chars()
-        .filter(|c| !c.is_whitespace())
+        .filter_map(|c| match c {
+            '-' => Some('+'),
+            '_' => Some('/'),
+            c if c.is_ascii_alphanumeric() || c == '+' || c == '/' => Some(c),
+            _ => None,
+        })
         .collect();
+    if cleaned.len() % 4 == 1 {
+        cleaned.pop();
+    }
+    while cleaned.len() % 4 != 0 {
+        cleaned.push('=');
+    }
     base64::engine::general_purpose::STANDARD
         .decode(cleaned)
         .unwrap_or_default()
@@ -734,12 +769,12 @@ pub struct SshInvocation {
 }
 
 /// Replaces the injected `PtyFactory` of the original.
-pub trait SshTransport {
+pub trait SshTransport: Send {
     fn run(&mut self, invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError>;
 }
 
 /// Replaces `execFileAsync("docker", ["inspect", "-f", …])` on the host.
-pub trait DockerInspector {
+pub trait DockerInspector: Send {
     fn inspect(&mut self, format: &str, container: &str) -> Result<String, WindowsDriverError>;
 }
 
@@ -866,11 +901,28 @@ impl DockerInspector for CommandDockerInspector {
     }
 }
 
+/// Maximum raw PTY output retained for a single SSH invocation (32 MiB).
+const SSH_OUTPUT_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Decides whether accumulated PTY bytes show an SSH password prompt that has
+/// not yet been answered, returning the carriage-return-terminated password
+/// payload once.
+fn maybe_password_reply(raw: &[u8], password_sent: &mut bool, password: &str) -> Option<String> {
+    if *password_sent {
+        return None;
+    }
+    let visible = strip_ansi(&String::from_utf8_lossy(raw));
+    if looks_like_password_prompt(&visible) {
+        *password_sent = true;
+        return Some(format!("{password}\r"));
+    }
+    None
+}
+
 /// The real PTY-backed `ssh` runner.
 ///
-/// Unix hosts use `libc::openpty`; on Windows hosts the equivalent primitive is
-/// ConPTY, which this crate cannot reach without a Win32 binding, so `run`
-/// refuses with [`WindowsDriverError::UnsupportedPlatform`].
+/// Unix hosts use `libc::openpty`; Windows hosts use `conpty_oxide` (ConPTY);
+/// targets without PTY support return [`WindowsDriverError::UnsupportedPlatform`].
 #[derive(Clone, Debug)]
 pub struct PtySshTransport {
     pub program: String,
@@ -1036,7 +1088,7 @@ impl PtySshTransport {
                     timed_out: false,
                 };
             }
-            if raw.len().saturating_add(read as usize) > 32 * 1024 * 1024 {
+            if raw.len().saturating_add(read as usize) > SSH_OUTPUT_LIMIT_BYTES {
                 let _ = child.kill();
                 let _ = child.wait();
                 unsafe { libc::close(master) };
@@ -1045,16 +1097,13 @@ impl PtySshTransport {
                 });
             }
             raw.extend_from_slice(&buffer[..read as usize]);
-            if !password_sent {
-                let visible = strip_ansi(&String::from_utf8_lossy(&raw));
-                if looks_like_password_prompt(&visible) {
-                    password_sent = true;
-                    let payload = format!("{}\r", invocation.password);
-                    let mut stdin = unsafe { std::fs::File::from_raw_fd(libc::dup(master)) };
-                    let _ = stdin.write_all(payload.as_bytes());
-                    let _ = stdin.flush();
-                    // `File` owns the duplicate; dropping it closes only the dup.
-                }
+            if let Some(payload) =
+                maybe_password_reply(&raw, &mut password_sent, &invocation.password)
+            {
+                let mut stdin = unsafe { std::fs::File::from_raw_fd(libc::dup(master)) };
+                let _ = stdin.write_all(payload.as_bytes());
+                let _ = stdin.flush();
+                // `File` owns the duplicate; dropping it closes only the dup.
             }
         };
 
@@ -1118,13 +1167,153 @@ impl SshTransport for PtySshTransport {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+impl PtySshTransport {
+    fn run_conpty(&mut self, invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+        use conpty_oxide::{SessionOptions, Size, blocking::Command};
+        use std::io::{Read as _, Write as _};
+        use std::sync::mpsc::{self, RecvTimeoutError};
+
+        let size = Size::try_new(PTY_COLS, PTY_ROWS).map_err(|error| {
+            WindowsDriverError::Transport {
+                detail: format!("conpty size: {error}"),
+            }
+        })?;
+        let mut command = Command::new(&self.program);
+        command.args(&invocation.args);
+        // Force the PTY password prompt: no askpass helper, no X display.
+        command.env_remove("SSH_ASKPASS");
+        command.env_remove("DISPLAY");
+        let session = command
+            .spawn_with(SessionOptions::new().size(size))
+            .map_err(|error| WindowsDriverError::Transport {
+                detail: format!("spawn {}: {error}", self.program),
+            })?;
+        let parts = session.into_parts();
+        let mut child = parts.child;
+        let mut output = parts.output;
+        // Keep console input alive until ssh exits; dropping OwnedWriteHalf
+        // requests pseudoconsole teardown in ConPTY.
+        let mut input = parts.input;
+        let _controller = parts.controller;
+
+        let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(16);
+        let reader = std::thread::Builder::new()
+            .name("jait-win-ssh-pty".into())
+            .spawn(move || {
+                let mut buffer = [0u8; 8192];
+                loop {
+                    match output.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            if tx.send(Ok(buffer[..count].to_vec())).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            let _ = tx.send(Err(format!("read: {error}")));
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|error| WindowsDriverError::Transport {
+                detail: format!("spawn reader thread: {error}"),
+            })?;
+
+        let deadline = std::time::Instant::now() + invocation.timeout;
+        let mut raw: Vec<u8> = Vec::new();
+        let mut password_sent = false;
+
+        let outcome = loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break SshOutcome {
+                    output: String::from_utf8_lossy(&raw).into_owned(),
+                    exit_code: None,
+                    timed_out: true,
+                };
+            }
+            let wait = (deadline - now).min(Duration::from_millis(50));
+            match rx.recv_timeout(wait) {
+                Ok(Ok(chunk)) => {
+                    if raw.len().saturating_add(chunk.len()) > SSH_OUTPUT_LIMIT_BYTES {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        drop(input);
+                        let _ = reader.join();
+                        return Err(WindowsDriverError::Transport {
+                            detail: "SSH output limit exceeded".into(),
+                        });
+                    }
+                    raw.extend_from_slice(&chunk);
+                    if let Some(payload) =
+                        maybe_password_reply(&raw, &mut password_sent, &invocation.password)
+                    {
+                        let _ = input.write_all(payload.as_bytes());
+                        let _ = input.flush();
+                    }
+                }
+                Ok(Err(detail)) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    drop(input);
+                    let _ = reader.join();
+                    return Err(WindowsDriverError::Transport { detail });
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    break SshOutcome {
+                        output: String::from_utf8_lossy(&raw).into_owned(),
+                        exit_code: reap_conpty(&mut child),
+                        timed_out: false,
+                    };
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+            }
+        };
+
+        drop(input);
+        drop(_controller);
+        let _ = reader.join();
+        Ok(outcome)
+    }
+}
+
+#[cfg(windows)]
+fn reap_conpty(child: &mut conpty_oxide::blocking::Child) -> Option<i32> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.code() as i32),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl SshTransport for PtySshTransport {
+    fn run(&mut self, invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+        self.run_conpty(invocation)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 impl SshTransport for PtySshTransport {
     fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
         Err(WindowsDriverError::UnsupportedPlatform {
             detail: "Windows OS control needs a PTY to answer the SSH password prompt; this \
-                     build has no ConPTY binding, so the driver can only run from a Unix host. \
-                     Use ssh key auth plus a pipe transport, or add a Win32/ConPTY dependency."
+                     target has no PTY backend."
                 .to_string(),
         })
     }
@@ -1240,7 +1429,8 @@ impl WindowsOsControlDriver {
             .inspector
             .inspect("{{json .Config.Env}}", &self.container_name)
         {
-            Ok(stdout) => serde_json::from_str::<serde_json::Value>(stdout.trim())
+            Ok(stdout) => {
+                serde_json::from_str::<serde_json::Value>(crate::text::js_trim(&stdout))
                 .ok()
                 .and_then(|value| value.as_array().cloned())
                 .map(|entries| {
@@ -1249,7 +1439,8 @@ impl WindowsOsControlDriver {
                         .filter_map(|entry| entry.as_str().map(|text| text.to_string()))
                         .collect()
                 })
-                .unwrap_or_default(),
+                .unwrap_or_default()
+            }
             Err(_) => Vec::new(),
         };
         let get = |key: &str| -> Option<String> {
@@ -1261,7 +1452,11 @@ impl WindowsOsControlDriver {
         };
         SshCredentials {
             username: get("SSH_USERNAME").unwrap_or_else(|| self.ssh_username.clone()),
-            password: get("SSH_PASSWORD").or_else(|| self.ssh_password.clone()),
+            // TS treats an empty password as missing (`if (!password) throw`),
+            // whether it came from the container env or the constructor.
+            password: get("SSH_PASSWORD")
+                .or_else(|| self.ssh_password.clone())
+                .filter(|password| !password.is_empty()),
         }
     }
 
@@ -1297,9 +1492,15 @@ impl WindowsOsControlDriver {
             });
         }
         if result.exit_code != Some(0) {
-            let cleaned = strip_ansi(&result.output).replace(&invocation.password, "[redacted]");
-            let trimmed = cleaned.trim();
-            let detail: String = trimmed.chars().take(500).collect();
+            let stripped = strip_ansi(&result.output);
+            let cleaned = if invocation.password.is_empty() {
+                stripped
+            } else {
+                stripped.replace(&invocation.password, "[redacted]")
+            };
+            let trimmed = crate::text::js_trim(&cleaned);
+            // TS: `.trim().slice(0, 500)` — UTF-16 units.
+            let detail = crate::text::utf16_truncate(trimmed, 500);
             let detail = if detail.is_empty() {
                 "no output".to_string()
             } else {
@@ -1445,6 +1646,11 @@ mod tests {
         assert_eq!(strip_ansi("no escapes"), "no escapes");
         // Unterminated OSC degrades to the single-character escape rule.
         assert_eq!(strip_ansi("\x1b]0;unterminated"), "0;unterminated");
+        // A stray ESC inside OSC content fails the OSC branch (the regex
+        // content class excludes ESC) instead of scanning to a terminator.
+        assert_eq!(strip_ansi("\x1b]0;ti\x1btle\x07x"), "0;ti\x1btle\x07x");
+        assert_eq!(strip_ansi("\x1b]0;ab\x1b"), "0;ab\x1b");
+        assert_eq!(strip_ansi("\x1b]a\x1bZb\x07c"), "ab\x07c");
         // A bare ESC that matches nothing is preserved.
         assert_eq!(strip_ansi("a\x1bb"), "a\x1bb");
     }
@@ -1458,6 +1664,16 @@ mod tests {
         assert_eq!(build_windows_send_keys("space"), " ");
         assert_eq!(build_windows_send_keys("pagedown"), "{PGDN}");
         assert_eq!(build_windows_send_keys(""), "");
+        // TS `.trim()` per part strips a BOM but not NEL: a NEL-prefixed
+        // part stays unmapped and passes through verbatim.
+        assert_eq!(
+            build_windows_send_keys("\u{feff}ctrl\u{feff}+\u{feff}shift+t"),
+            "^+t"
+        );
+        assert_eq!(build_windows_send_keys("\u{85}ctrl+t"), "\u{85}ctrlt");
+        // Unmapped key tokens keep their original case (TS `map[p] ?? part`).
+        assert_eq!(windows_key_token("F1"), "F1");
+        assert_eq!(windows_key_token("Enter"), "{ENTER}");
         assert_eq!(
             escape_send_keys_text("a+b(c){d}[e]~%^"),
             "a{+}b{(}c{)}{{}d{}}{[}e{]}{~}{%}{^}"
@@ -1505,8 +1721,40 @@ mod tests {
     fn password_prompt_detection() {
         assert!(looks_like_password_prompt("docker@127.0.0.1's password: "));
         assert!(looks_like_password_prompt("Enter passphrase for key: "));
+        // TS regex `\s*$` is JS whitespace: BOM after the colon still reads
+        // as a prompt, NEL does not.
+        assert!(looks_like_password_prompt("password:\u{feff}"));
+        assert!(!looks_like_password_prompt("password:\u{85}"));
+        // JS regex `i` folds `ſ` to `S`; a U+2028 line terminator ends the
+        // JS line, so `password` before it cannot carry the trailing colon.
+        assert!(looks_like_password_prompt("pa\u{17f}\u{17f}word: "));
+        assert!(!looks_like_password_prompt("password\u{2028}foo:"));
+        assert!(looks_like_password_prompt("password\u{2028}password:"));
         assert!(!looks_like_password_prompt("password accepted"));
         assert!(!looks_like_password_prompt(""));
+    }
+
+    #[test]
+    fn pty_password_reply_triggers_once_after_ansi_stripped_prompt() {
+        let mut sent = false;
+        assert_eq!(
+            maybe_password_reply(b"\x1b[2Kbanner only", &mut sent, "s3cr3t"),
+            None
+        );
+        assert!(!sent);
+        assert_eq!(
+            maybe_password_reply(
+                b"\x1b[32mdocker@127.0.0.1's password:\x1b[0m ",
+                &mut sent,
+                "s3cr3t"
+            ),
+            Some("s3cr3t\r".to_string())
+        );
+        assert!(sent);
+        assert_eq!(
+            maybe_password_reply(b"docker@127.0.0.1's password: ", &mut sent, "s3cr3t"),
+            None
+        );
     }
 
     #[test]
@@ -1532,5 +1780,129 @@ mod tests {
                 .amount(1.0),
         );
         assert!(horizontal.contains("[OsInput]::mouse_event(0x1000, 0, 0, 120, [UIntPtr]::Zero);"));
+    }
+
+    #[test]
+    fn screenshot_decode_tolerates_stray_output_and_missing_padding() {
+        // Node Buffer.from(..., "base64") ignores non-alphabet characters
+        // and accepts unpadded input; the strict decoder must not blank it.
+        assert_eq!(decode_screenshot("QQ"), b"A");
+        assert_eq!(decode_screenshot(" Y W Jj!!\r\n"), b"abc");
+        assert_eq!(decode_screenshot(""), b"");
+        // A trailing lone sextet is an incomplete quantum: Node drops it
+        // and keeps the decoded bytes instead of failing the whole input.
+        assert_eq!(decode_screenshot("QQQQQ"), b"A\x04\x10");
+        assert_eq!(decode_screenshot("Q"), b"");
+        // Node's base64 decoder accepts the URL-safe alphabet as well.
+        assert_eq!(decode_screenshot("-w"), [0xFB]);
+        assert_eq!(decode_screenshot("_w"), [0xFF]);
+    }
+
+    #[test]
+    fn empty_constructor_password_is_missing_like_ts() {
+        struct FailingInspector;
+        impl DockerInspector for FailingInspector {
+            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+                Err(WindowsDriverError::Inspect {
+                    detail: "no such container".to_string(),
+                })
+            }
+        }
+        struct PanickingTransport;
+        impl SshTransport for PanickingTransport {
+            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+                panic!("transport must not run without a password");
+            }
+        }
+        let mut driver = WindowsOsControlDriver::with_seams(
+            "vm",
+            "docker",
+            Some(String::new()),
+            Box::new(FailingInspector),
+            Box::new(PanickingTransport),
+        );
+        let credentials = driver.resolve_ssh_credentials();
+        assert_eq!(credentials.password, None);
+        let result = driver.run_powershell("hostname", std::time::Duration::from_millis(1));
+        assert!(matches!(result, Err(WindowsDriverError::MissingPassword)));
+    }
+
+    #[test]
+    fn env_inspect_json_trimmed_with_js_whitespace_like_ts() {
+        struct BomInspector;
+        impl DockerInspector for BomInspector {
+            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+                Ok("\u{feff}[\"SSH_USERNAME=alice\",\"SSH_PASSWORD=secret\"]\u{feff}".to_string())
+            }
+        }
+        struct PanickingTransport;
+        impl SshTransport for PanickingTransport {
+            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+                panic!("transport must not run in this test");
+            }
+        }
+        let mut driver = WindowsOsControlDriver::with_seams(
+            "vm",
+            "fallback-user",
+            None,
+            Box::new(BomInspector),
+            Box::new(PanickingTransport),
+        );
+        let credentials = driver.resolve_ssh_credentials();
+        assert_eq!(credentials.username, "alice");
+        assert_eq!(credentials.password.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn ssh_failure_detail_bound_counts_utf16_units_like_ts() {
+        struct FailingInspector;
+        impl DockerInspector for FailingInspector {
+            fn inspect(&mut self, _format: &str, _container: &str) -> Result<String, WindowsDriverError> {
+                Err(WindowsDriverError::Inspect {
+                    detail: "no such container".to_string(),
+                })
+            }
+        }
+        struct FailingTransport;
+        impl SshTransport for FailingTransport {
+            fn run(&mut self, _invocation: &SshInvocation) -> Result<SshOutcome, WindowsDriverError> {
+                Ok(SshOutcome {
+                    exit_code: Some(1),
+                    output: "\u{1F600}".repeat(300),
+                    timed_out: false,
+                })
+            }
+        }
+        let mut driver = WindowsOsControlDriver::with_seams(
+            "vm",
+            "docker",
+            Some("pw".to_string()),
+            Box::new(FailingInspector),
+            Box::new(FailingTransport),
+        );
+        let result = driver.run_powershell("hostname", std::time::Duration::from_millis(1));
+        match result {
+            Err(WindowsDriverError::SshExit { exit_code, detail }) => {
+                assert_eq!(exit_code, Some(1));
+                // TS `.trim().slice(0, 500)`: 300 emoji = 600 units → 250 emoji.
+                assert_eq!(detail.encode_utf16().count(), 500);
+                assert_eq!(detail.chars().count(), 250);
+            }
+            other => panic!("expected SshExit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn js_round_matches_math_round_boundaries() {
+        assert_eq!(js_round(0.49999999999999994), 0.0);
+        assert_eq!(js_round(0.5), 1.0);
+        assert_eq!(js_round(1.5), 2.0);
+        assert_eq!(js_round(-0.5), 0.0);
+        assert_eq!(js_round(-1.5), -1.0);
+        assert_eq!(js_round(-1.6), -2.0);
+        assert_eq!(js_round(-0.0), 0.0);
+        assert!(js_round(-0.0).is_sign_positive());
+        assert!(js_round(f64::NAN).is_nan());
+        assert_eq!(js_round(f64::INFINITY), f64::INFINITY);
     }
 }

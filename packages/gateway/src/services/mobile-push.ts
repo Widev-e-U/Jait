@@ -219,8 +219,14 @@ export class MobilePushService {
     });
     if (!response.ok) {
       const body = await response.text();
-      if (response.status === 404 || response.status === 400) {
-        this.db.delete(mobilePushRegistrations).where(eq(mobilePushRegistrations.deviceId, registration.deviceId)).run();
+      // A malformed or oversized message can also produce INVALID_ARGUMENT.
+      // Only remove the exact token FCM reported as no longer registered.
+      if (response.status === 404 && isUnregisteredToken(body)) {
+        this.db.delete(mobilePushRegistrations).where(and(
+          eq(mobilePushRegistrations.deviceId, registration.deviceId),
+          eq(mobilePushRegistrations.userId, registration.userId),
+          eq(mobilePushRegistrations.token, registration.token),
+        )).run();
       }
       throw new Error(`FCM send failed (${response.status}): ${body.slice(0, 300)}`);
     }
@@ -262,5 +268,16 @@ export class MobilePushService {
     const result = await response.json() as { access_token: string; expires_in?: number };
     this.accessToken = { value: result.access_token, expiresAt: Date.now() + (result.expires_in ?? 3600) * 1000 };
     return result.access_token;
+  }
+}
+
+function isUnregisteredToken(body: string): boolean {
+  try {
+    const details: unknown = JSON.parse(body)?.error?.details;
+    return Array.isArray(details) && details.some(detail =>
+      detail?.["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError"
+      && detail.errorCode === "UNREGISTERED");
+  } catch {
+    return false;
   }
 }

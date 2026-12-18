@@ -13,13 +13,16 @@ function Harness() {
         items={[
           // Accepted by the gateway, waiting to join the running turn, so it must
           // read as steering and never as "Queued #N".
-          { id: 'q-pending-steer', content: 'Actually use the second approach', queuedAt: 1, pendingSteer: true },
+          { id: 'q-pending-steer', content: 'remember not headscale though', queuedAt: 1, pendingSteer: true },
           // A real queued message, sent as its own turn once this one finishes.
           { id: 'q-selected', content: 'Investigate the selected issue', queuedAt: 2 },
         ]}
         iconOnly={iconOnly}
         onSteer={id => setAction(`steer:${id}`)}
         onStopAndSteer={id => setAction(`stop-and-steer:${id}`)}
+        onSendToParallelThread={id => setAction(`parallel:${id}`)}
+        parallelActionLabel="Ask in parallel"
+        onRemove={id => setAction(`remove:${id}`)}
       />
       <output data-testid="action">{action}</output>
     </main>

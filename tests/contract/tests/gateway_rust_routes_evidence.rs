@@ -3047,7 +3047,20 @@ mod git {
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("jait-git-{}-{tag}", std::process::id()));
+        // The artifact-retention wrapper points TMPDIR inside the repo, where
+        // git would discover the parent repository; plain-directory fixtures
+        // must live outside the tree (system /tmp) to stay non-repositories.
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap_or_default();
+        let base = std::env::temp_dir();
+        let base = if base.starts_with(&workspace) {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let path = base.join(format!("jait-git-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path

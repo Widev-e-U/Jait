@@ -1,4 +1,4 @@
-//! Single-instance lock for the Linux desktop gateway host.
+//! Single-instance lock for the desktop gateway host (Unix and Windows).
 //!
 //! The caller must supply a directory handle already authorized and protected
 //! against untrusted writers, retain the returned guard for the entire host
@@ -13,11 +13,11 @@
 use std::io;
 
 pub struct DesktopHostLock {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(unix, windows))]
     _file: std::fs::File,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Drop for DesktopHostLock {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
@@ -27,7 +27,7 @@ impl Drop for DesktopHostLock {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn try_acquire(directory: &std::fs::File) -> io::Result<DesktopHostLock> {
     use std::{
         fs::File,
@@ -61,7 +61,99 @@ pub fn try_acquire(directory: &std::fs::File) -> io::Result<DesktopHostLock> {
     Ok(DesktopHostLock { _file: file })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+impl Drop for DesktopHostLock {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Storage::FileSystem::UnlockFileEx,
+            System::IO::OVERLAPPED,
+        };
+        let mut overlapped = OVERLAPPED::default();
+        // SAFETY: the handle is live and owns byte 0 until drop.
+        unsafe { UnlockFileEx(self._file.as_raw_handle(), 0, 1, 0, &mut overlapped) };
+    }
+}
+
+#[cfg(windows)]
+pub fn try_acquire(directory: &std::fs::File) -> io::Result<DesktopHostLock> {
+    use crate::security::windows_file::{
+        ChildCreation, ChildKind, open_child, require_persistent_acl, user_descriptor,
+    };
+    use std::{ffi::OsStr, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::{
+        Foundation::ERROR_LOCK_VIOLATION,
+        Storage::FileSystem::{
+            FILE_GENERIC_READ, FILE_GENERIC_WRITE, LOCKFILE_EXCLUSIVE_LOCK,
+            LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        },
+        System::IO::OVERLAPPED,
+    };
+
+    const LOCK_NAME: &str = "desktop-host.native.lock";
+    let access = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+    let file = match open_child(
+        directory,
+        OsStr::new(LOCK_NAME),
+        access,
+        ChildKind::File,
+        ChildCreation::Existing,
+    ) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            require_persistent_acl(directory)?;
+            let descriptor = user_descriptor()?;
+            match open_child(
+                directory,
+                OsStr::new(LOCK_NAME),
+                access,
+                ChildKind::File,
+                ChildCreation::New(Some(&descriptor)),
+            ) {
+                Ok(file) => file,
+                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {
+                    open_child(
+                        directory,
+                        OsStr::new(LOCK_NAME),
+                        access,
+                        ChildKind::File,
+                        ChildCreation::Existing,
+                    )?
+                }
+                Err(create_err) => return Err(create_err),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid desktop host lock",
+        ));
+    }
+    let mut overlapped = OVERLAPPED::default();
+    // SAFETY: the file handle is synchronous and live; LOCKFILE_FAIL_IMMEDIATELY returns immediately.
+    let locked = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if locked == 0 {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, err));
+        }
+        return Err(err);
+    }
+    Ok(DesktopHostLock { _file: file })
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn try_acquire(_directory: &std::fs::File) -> io::Result<DesktopHostLock> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -69,7 +161,7 @@ pub fn try_acquire(_directory: &std::fs::File) -> io::Result<DesktopHostLock> {
     ))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

@@ -66,6 +66,7 @@ fn require_current(origin: &ReadyPreviewOrigin) -> Result<()> {
 type MetricsReply = oneshot::Sender<Result<Option<PreviewPageMetrics>>>;
 
 enum BrowserRequest {
+    Focus(oneshot::Sender<bool>),
     Metrics(MetricsReply),
     Events(oneshot::Sender<Vec<serde_json::Value>>),
     Network(
@@ -78,7 +79,7 @@ enum BrowserRequest {
         Option<PreviewInteraction>,
         oneshot::Sender<Option<serde_json::Value>>,
     ),
-    Screenshot(oneshot::Sender<Option<String>>),
+    Screenshot(bool, oneshot::Sender<Option<String>>),
 }
 
 pub(super) enum ManagedPageChange {
@@ -180,9 +181,17 @@ impl ManagedPreviewMetrics {
     }
 
     pub async fn screenshot(&self) -> Option<String> {
+        self.screenshot_request(false).await
+    }
+
+    pub async fn screenshot_full_page(&self) -> Option<String> {
+        self.screenshot_request(true).await
+    }
+
+    async fn screenshot_request(&self, full_page: bool) -> Option<String> {
         let (reply, result) = oneshot::channel();
         self.requests
-            .send(BrowserRequest::Screenshot(reply))
+            .send(BrowserRequest::Screenshot(full_page, reply))
             .await
             .ok()?;
         result.await.ok()?
@@ -237,7 +246,8 @@ impl ManagedPreviewLease {
         let mut browser = launcher
             .start_isolated(authority.clone(), relay.socket_path(), url)
             .await?;
-        let rfb_access = browser.rfb_access();
+        let (focus, mut focus_requests) = mpsc::channel(1);
+        let rfb_access = browser.rfb_access().with_focus(focus);
         let initial_page = browser.take_initial_page();
         let (close, closed) = oneshot::channel();
         let (finished, supervisor) = oneshot::channel();
@@ -248,6 +258,7 @@ impl ManagedPreviewLease {
                     let request = tokio::select! {
                         biased;
                         request = requests.recv() => request,
+                        Some(reply) = focus_requests.recv() => Some(BrowserRequest::Focus(reply)),
                         event = browser.receive_idle_event() => {
                             if event.is_err() {
                                 break;
@@ -277,6 +288,13 @@ impl ManagedPreviewLease {
                             };
                             let _ = reply.send(log);
                         }
+                        BrowserRequest::Focus(reply) if !reply.is_closed() => {
+                            let editing = browser
+                                .editable_focus(&authority.origin.url().origin())
+                                .await
+                                .unwrap_or(false);
+                            let _ = reply.send(editing);
+                        }
                         BrowserRequest::Metrics(reply) if !reply.is_closed() => {
                             let _ = reply.send(browser.page_metrics().await);
                         }
@@ -303,17 +321,19 @@ impl ManagedPreviewLease {
                             };
                             let _ = reply.send(result);
                         }
-                        BrowserRequest::Screenshot(reply) if !reply.is_closed() => {
+                        BrowserRequest::Screenshot(full_page, reply) if !reply.is_closed() => {
                             let mut result = None;
                             if authority.origin.is_current()
                                 && authority.session.capture_allowed().await
                                 && !reply.is_closed()
                             {
-                                result = browser
-                                    .screenshot(&authority.origin.url().origin())
-                                    .await
-                                    .ok()
-                                    .flatten();
+                                let shot_origin = authority.origin.url().origin();
+                                let shot = if full_page {
+                                    browser.screenshot_full_page(&shot_origin).await
+                                } else {
+                                    browser.screenshot(&shot_origin).await
+                                };
+                                result = shot.ok().flatten();
                                 if !authority.session.capture_allowed().await
                                     || !authority.origin.is_current()
                                 {

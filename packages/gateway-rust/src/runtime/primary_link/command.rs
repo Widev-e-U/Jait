@@ -213,7 +213,9 @@ pub async fn node(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     if cfg!(unix) {
         link.hello["payload"]["capabilities"]["surfaces"] =
             serde_json::json!(["filesystem", "terminal"]);
+        link.hello["payload"]["capabilities"]["interactiveTerminal"] = serde_json::json!(true);
     }
+    link.registration["payload"]["confirmRegistration"] = serde_json::json!(true);
     #[cfg(target_os = "linux")]
     {
         link.hello["payload"]["capabilities"]["tools"] =

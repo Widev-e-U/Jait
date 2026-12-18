@@ -117,10 +117,19 @@ try {
         + '<button id="draft">Save draft</button><input id="title" name="Title">'
         + '<input id="private" type="password"><input id="replace"><input id="hidden" hidden>'
         + '<select id="mode" name="Mode"><option value="a">A</option><option value="b">B</option></select>'
-        + '<a href="/result" id="go">View result</a><button type="reset" id="reset">Clear</button>'
+        + '<a href="/result" id="go">View result</a><button type="reset" id="reset" form="settings-form">Clear</button>'
         + '<label role="button" for="private" id="indirect">Private field</label>'
         + '<input id="fake" role="button" aria-label="Text disguised as a button">'
+        + '<form id="settings-form" action="/default" method="get">'
+        + '<input name="topic" value="initial"><input name="token" type="hidden" value="private-form-fixture">'
+        + '<fieldset disabled><input name="disabledEntry" value="omitted"></fieldset><input value="unnamed">'
+        + '<label for="send-settings" id="send-label">Apply settings</label>'
+        + '<button id="send-settings" type="submit" formaction="/settings" formmethod="post">Apply</button></form>'
+        + '<output id="form-result">Form idle</output>'
         + '<p id="status"></p><div style="height:2400px"></div><script>'
+        + 'const form=document.querySelector("#settings-form"),topic=form.elements.namedItem("topic"),result=document.querySelector("#form-result");'
+        + 'topic.value="edited";form.onsubmit=e=>{e.preventDefault();result.textContent="Submitted by "+e.submitter.id};'
+        + 'form.onreset=()=>setTimeout(()=>{result.textContent="Reset to "+topic.value},0);'
         + 'document.querySelector("#draft").onclick=()=>document.querySelector("#status").textContent="saved the draft";'
         + 'document.querySelector("#title").oninput=e=>{document.querySelector("#status").textContent="typed "+e.target.value.length;'
         + 'fetch("/check?token=omit-query",{method:"POST",headers:{"Content-Type":"application/json","X-Probe":"omit-header"},'
@@ -198,10 +207,38 @@ try {
   assert.equal(lost.ok, false);
   assert.deepEqual((await request('consent/pending')).requests, []);
   for (const args of [{ selector: '#draft', review: {} }, { selector: '#private' }, { target: 'draft' },
-    { selector: '#fake' }, { selector: '#reset' }, { selector: '#indirect' },
+    { selector: '#fake' }, { selector: '#indirect' },
     { selector: '#draft', expected: JSON.stringify({ ...identity('#draft'), documentTimeOrigin: 1 }) }]) {
     assert.equal((await call('browser.click', { browserId, ...args })).ok, false);
   }
+  const formClick = (selector, decision, inspect) => approved('browser.click',
+    call('browser.click', { browserId, selector }), pending => {
+      assert.equal(pending.risk, 'high');
+      assert.notEqual(pending.canApproveForever, true);
+      assert.ok(!JSON.stringify(pending).includes('private-form-fixture'));
+      inspect(pending.preview);
+      return decision;
+    });
+  const inspectSubmit = preview => {
+    assert.equal(preview.action, 'Apply settings');
+    assert.equal(preview.destination, new URL('/settings', target).href);
+    assert.equal(preview.method, 'POST');
+    assert.deepEqual(preview.fields, [{ name: 'topic', value: 'edited' }, { name: 'token', value: '[protected]' }]);
+  };
+  const inspectReset = preview => {
+    assert.equal(preview.action, 'Clear');
+    assert.equal(preview.destination, target);
+  };
+  assert.equal((await formClick('#send-label', 'reject', inspectSubmit)).ok, false);
+  assert.match((await call('browser.snapshot', { browserId })).data.textPreview, /Form idle/);
+  const submitted = await formClick('#send-label', 'approve', inspectSubmit);
+  assert.ok(submitted.ok, submitted.message);
+  assert.match(submitted.data.textPreview, /Submitted by send-settings/);
+  assert.equal((await formClick('#reset', 'reject', inspectReset)).ok, false);
+  assert.match((await call('browser.snapshot', { browserId })).data.textPreview, /Submitted by send-settings/);
+  const reset = await formClick('#reset', 'approve', inspectReset);
+  assert.ok(reset.ok, reset.message);
+  assert.match(reset.data.textPreview, /Reset to initial/);
   const clicked = await click({ target: 'Save draft' });
   assert.ok(clicked.ok, clicked.message);
   assert.match(clicked.data.textPreview, /saved the draft/);

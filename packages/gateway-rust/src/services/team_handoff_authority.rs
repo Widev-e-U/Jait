@@ -16,6 +16,15 @@ pub(crate) struct ThreadHandoff {
     runtime_mode: RuntimeMode,
     pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) consent_session_id: String,
+    /// TS `selfCheck`: a recorded persona self-check thread may only run on
+    /// its recorded provider session. Omitted (false) in stored grants that
+    /// predate the field so existing persisted JSON stays valid.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) self_check: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +49,7 @@ impl ThreadHandoff {
             },
             allowed_tools,
             consent_session_id: source.to_owned(),
+            self_check: false,
         };
         if let Some(earlier) = prior {
             grant
@@ -91,6 +101,9 @@ impl ThreadHandoff {
     }
 
     fn restrict_with(&mut self, older: Self) {
+        if older.self_check {
+            self.self_check = true;
+        }
         if older.requires_supervision() {
             self.runtime_mode = RuntimeMode::Supervised;
         }
@@ -190,6 +203,7 @@ pub(crate) fn restrict_profile(
             runtime_mode: RuntimeMode::Supervised,
             allowed_tools: Some(tools),
             consent_session_id: session.to_owned(),
+            self_check: false,
         };
         if let Some(current) = &mut grant {
             current.restrict_with(limit)
@@ -216,6 +230,51 @@ pub(crate) fn for_thread(
     )?;
     let mut rows = statement.query(params![thread_id, owner])?;
     let mut handoff: Option<ThreadHandoff> = None;
+    // TS `sessionTeamHandoffAuthority`: a recorded self-check scope seeds a
+    // full-access, self-checking authority before delivery grants intersect
+    // over it. The stored value is the TS writer's JSON tool array, or `true`
+    // for an unrestricted private check; anything else is rejected rather
+    // than treated as unlimited.
+    let seed_raw: Option<String> = db
+        .query_row(
+            "SELECT ss.value FROM agent_threads t
+             JOIN session_state ss ON ss.session_id = t.id
+             WHERE t.id = ?1 AND t.user_id = ?2 AND ss.key = ?3",
+            params![
+                thread_id,
+                owner,
+                crate::services::persona_self_check::PERSONA_SELF_CHECK_SCOPE
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(raw) = seed_raw {
+        let stored: Value = serde_json::from_str(&raw).map_err(invalid_message)?;
+        let allowed_tools = if stored == Value::Bool(true) {
+            None
+        } else if let Some(list) = stored.as_array() {
+            let mut tools = Vec::with_capacity(list.len());
+            for entry in list {
+                let Some(tool) = entry.as_str() else {
+                    return Err(invalid_message(serde::de::Error::custom(
+                        "team handoff self-check scope contains a non-string tool",
+                    )));
+                };
+                tools.push(tool.to_owned());
+            }
+            Some(tools)
+        } else {
+            return Err(invalid_message(serde::de::Error::custom(
+                "team handoff self-check scope is malformed",
+            )));
+        };
+        handoff = Some(ThreadHandoff {
+            runtime_mode: RuntimeMode::FullAccess,
+            allowed_tools,
+            consent_session_id: thread_id.to_owned(),
+            self_check: true,
+        });
+    }
     while let Some(row) = rows.next()? {
         let data: String = row.get(0)?;
         let message: Value = serde_json::from_str(&data).map_err(invalid_message)?;
@@ -238,6 +297,7 @@ pub(crate) fn for_thread(
                 runtime_mode: RuntimeMode::Supervised,
                 allowed_tools: None,
                 consent_session_id: source.to_owned(),
+                self_check: false,
             }
         } else {
             continue;
@@ -390,5 +450,89 @@ mod tests {
             grant("full-access", Value::Null, ""),
         );
         assert!(for_thread(&db, "owner", "thread").is_err());
+    }
+
+    #[test]
+    fn self_check_defaults_false_and_old_grants_still_parse() {
+        let old: ThreadHandoff = serde_json::from_value(json!({
+            "runtimeMode": "full-access",
+            "allowedTools": null,
+            "consentSessionId": "origin",
+        }))
+        .unwrap();
+        assert!(!old.self_check);
+        let stored = serde_json::to_value(&old).unwrap();
+        assert!(stored.get("selfCheck").is_none());
+    }
+
+    #[test]
+    fn self_check_propagates_through_restriction_and_relay() {
+        let checked: ThreadHandoff = serde_json::from_value(json!({
+            "runtimeMode": "full-access",
+            "allowedTools": ["todo"],
+            "consentSessionId": "check-session",
+            "selfCheck": true,
+        }))
+        .unwrap();
+        let mut grant = ThreadHandoff::relay(true, None, "new-source", None);
+        grant.restrict_with(checked);
+        assert!(grant.self_check);
+        assert_eq!(grant.consent_session_id, "new-source");
+        let relayed = ThreadHandoff::relay(true, None, "ignored", Some(grant));
+        assert!(relayed.self_check);
+        assert_eq!(relayed.consent_session_id, "new-source");
+    }
+
+    fn seed_self_check(db: &Connection, value: &str) {
+        db.execute(
+            "INSERT INTO agent_threads (
+                id, user_id, persona_agent_id, title, provider_id, model, runtime_mode,
+                kind, skill_ids, status, created_at, updated_at
+             ) VALUES ('thread', 'owner', 'agent', 'check', 'jait', 'm', 'full-access', 'delivery', '[]', 'idle', 1, 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO session_state (session_id, key, value, updated_at)
+             VALUES ('thread', 'thread.personaSelfCheck', ?1, 1)",
+            params![value],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn recorded_self_check_seeds_authority_without_deliveries() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_database(&db).unwrap();
+        seed_self_check(&db, "[\"todo\"]");
+        let handoff = for_thread(&db, "owner", "thread").unwrap().unwrap();
+        assert!(handoff.self_check);
+        assert!(!handoff.requires_supervision());
+        assert_eq!(handoff.allowed_tools, Some(vec!["todo".to_owned()]));
+        assert_eq!(handoff.consent_session_id, "thread");
+        assert!(for_thread(&db, "absent", "thread").unwrap().is_none());
+    }
+
+    #[test]
+    fn recorded_self_check_true_is_unrestricted_but_malformed_scopes_are_rejected() {
+        for (value, expect_unrestricted) in [
+            ("true", true),
+            ("not json", false),
+            ("\"self-check\"", false),
+            ("[\"todo\", 1]", false),
+            ("{}", false),
+        ] {
+            let db = Connection::open_in_memory().unwrap();
+            crate::db::migrate_database(&db).unwrap();
+            seed_self_check(&db, value);
+            let result = for_thread(&db, "owner", "thread");
+            if expect_unrestricted {
+                let handoff = result.unwrap().unwrap();
+                assert!(handoff.self_check);
+                assert_eq!(handoff.allowed_tools, None);
+            } else {
+                assert!(result.is_err(), "stored scope {value} must be rejected");
+            }
+        }
     }
 }

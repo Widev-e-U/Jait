@@ -451,6 +451,27 @@ pub async fn call_jait_llm_completion(
     session_id: &str,
     cancel: &ProcessCancellation,
 ) -> Result<String, String> {
+    call_jait_llm_completion_with_reasoning(
+        llm,
+        messages,
+        max_tokens,
+        temperature,
+        session_id,
+        None,
+        cancel,
+    )
+    .await
+}
+
+pub async fn call_jait_llm_completion_with_reasoning(
+    llm: &ResolvedJaitLlmConfig,
+    messages: Vec<Value>,
+    max_tokens: Option<u32>,
+    temperature: Option<f64>,
+    session_id: &str,
+    reasoning_effort: Option<&str>,
+    cancel: &ProcessCancellation,
+) -> Result<String, String> {
     let url = completion_url(&llm.openai_base_url)?;
     let config:LlmRequestConfig=serde_json::from_value(json!({"backend":llm.backend,"openaiApiKey":llm.openai_api_key,"openaiBaseUrl":llm.openai_base_url})).map_err(|_|"Invalid LLM configuration")?;
     let protocol = if llm.backend == JaitBackend::OpenCodeGo
@@ -460,7 +481,13 @@ pub async fn call_jait_llm_completion(
     } else {
         Protocol::ChatCompletions
     };
-    let body = json!({"model":llm.openai_model,"messages":messages,"max_tokens":max_tokens.unwrap_or(256),"temperature":temperature.unwrap_or(0.3),"stream":false});
+    let mut body = json!({"model":llm.openai_model,"messages":messages,"max_tokens":max_tokens.unwrap_or(256),"temperature":temperature.unwrap_or(0.3),"stream":false});
+    if let Some(effort) = reasoning_effort
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
+    {
+        body["reasoning_effort"] = json!(effort);
+    }
     // The reference posts this body unchanged to `/chat/completions`. The translator covers
     // only the Responses and Messages shapes, so it must not reject Chat Completions.
     let body = if protocol == Protocol::ChatCompletions {

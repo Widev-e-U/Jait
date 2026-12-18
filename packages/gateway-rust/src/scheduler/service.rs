@@ -319,8 +319,41 @@ impl SchedulerRepository<'_> {
         if self.get(id, user)?.is_none() {
             return Ok(false);
         }
-        self.db
-            .execute("DELETE FROM scheduled_jobs WHERE id=?", [id])?;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM scheduled_jobs WHERE id=?", [id])?;
+        if let Some(user_id) = user {
+            let removed: std::collections::HashSet<String> =
+                std::iter::once(id.to_owned()).collect();
+            let now = self.now()?;
+            let rows = {
+                let mut statement =
+                    tx.prepare("SELECT id, data FROM persona_agents WHERE user_id = ?1")?;
+                let mapped = statement.query_map([user_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for (profile_id, data) in rows {
+                let Ok(profile) = serde_json::from_str::<Value>(&data) else {
+                    continue;
+                };
+                let Some(next) =
+                    crate::services::persona_task_schedules::detach_task_schedules(&profile, &removed)
+                else {
+                    continue;
+                };
+                let mut next = next;
+                if let Some(fields) = next.as_object_mut() {
+                    fields.insert("updatedAt".into(), json!(now));
+                }
+                tx.execute(
+                    "UPDATE persona_agents SET data = ?1, updated_at = ?2 \
+                     WHERE id = ?3 AND user_id = ?4",
+                    params![next.to_string(), now, profile_id, user_id],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(true)
     }
     pub fn update(

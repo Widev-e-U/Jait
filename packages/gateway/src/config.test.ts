@@ -127,3 +127,47 @@ describe("inferContextWindow", () => {
     expect(inferContextWindow("Claude-3-5-Sonnet")).toBe(200_000);
   });
 });
+
+describe("loadConfig OIDC auto-provision", () => {
+  const originalEnv = { ...process.env };
+  const oidcKeys = ["JAIT_OIDC_ISSUER", "JAIT_OIDC_CLIENT_ID", "JAIT_OIDC_CLIENT_SECRET",
+    "JAIT_OIDC_ALLOWED_GROUP", "JAIT_OIDC_AUTO_PROVISION", "JAIT_AUTH_ORIGIN"] as const;
+
+  afterEach(() => {
+    for (const key of oidcKeys) {
+      if (key in originalEnv) process.env[key] = originalEnv[key];
+      else delete process.env[key];
+    }
+  });
+
+  function clearOidcEnv() {
+    for (const key of oidcKeys) delete process.env[key];
+  }
+
+  it("ignores auto-provision when OIDC is not configured", () => {
+    clearOidcEnv();
+    process.env["JAIT_OIDC_AUTO_PROVISION"] = "true";
+    expect(loadConfig().authOidc).toBeUndefined();
+  });
+
+  it("requires an allowed group when configured OIDC enables auto-provision", () => {
+    clearOidcEnv();
+    process.env["JAIT_AUTH_ORIGIN"] = "https://jait.example.test";
+    process.env["JAIT_OIDC_ISSUER"] = "https://identity.example.test";
+    process.env["JAIT_OIDC_CLIENT_ID"] = "jait";
+    process.env["JAIT_OIDC_CLIENT_SECRET"] = "fixture-secret";
+    process.env["JAIT_OIDC_AUTO_PROVISION"] = "true";
+    expect(() => loadConfig()).toThrow("JAIT_OIDC_AUTO_PROVISION requires JAIT_OIDC_ALLOWED_GROUP");
+  });
+
+  it("reads the allowed group and auto-provision flag into the OIDC config", () => {
+    clearOidcEnv();
+    process.env["JAIT_AUTH_ORIGIN"] = "https://jait.example.test";
+    process.env["JAIT_OIDC_ISSUER"] = "https://identity.example.test";
+    process.env["JAIT_OIDC_CLIENT_ID"] = "jait";
+    process.env["JAIT_OIDC_CLIENT_SECRET"] = "fixture-secret";
+    process.env["JAIT_OIDC_ALLOWED_GROUP"] = "jait-members";
+    process.env["JAIT_OIDC_AUTO_PROVISION"] = "true";
+    expect(loadConfig().authOidc).toMatchObject({ allowedGroup: "jait-members", autoProvision: true });
+  });
+});

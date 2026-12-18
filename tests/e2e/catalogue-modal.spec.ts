@@ -147,6 +147,10 @@ test('catalogue refresh includes newly registered tools and reports loading fail
   await page.route('**/api/tools', async (route) => {
     if (failed) await route.fulfill({ status: 503, json: { error: 'Unavailable' } })
     else await route.fulfill({ json: { tools: [
+      ...['get_stack', 'list_deployments', 'list_servers', 'list_stacks', 'list_swarm_nodes', 'list_swarm_services', 'list_swarms', 'stack_diagnose'].map(name => ({
+        name: `mcp.komodo.${name}`, description: 'Inspect Komodo resources', category: 'external', source: 'mcp',
+        sourceMetadata: { kind: 'mcp', serverId: 'komodo', serverName: 'Komodo' },
+      })),
       { name: 'agent.profiles.new', description: 'New live tool', page: 'agents' },
       { name: 'rea.inspect', description: 'Inspect binaries', category: 'external', source: 'plugin:rea', sourceMetadata: { kind: 'plugin', pluginId: 'rea', pluginDisplayName: 'Reverse Engineer Anything' } },
       { name: 'mcp.docs.read', description: 'Read documents', category: 'external', source: 'mcp', sourceMetadata: { kind: 'mcp', serverId: 'docs', serverName: 'Documentation Server' } },
@@ -165,6 +169,21 @@ test('catalogue refresh includes newly registered tools and reports loading fail
   await expect(modal.getByRole('alert')).toHaveCount(0)
   await modal.getByText(/^Features$/, { exact: true }).click()
   await expect(modal.getByRole('button', { name: 'Settings · Reverse Engineer Anything', exact: true })).toBeVisible()
+  await modal.getByRole('button', { name: 'Settings · Reverse Engineer Anything', exact: true }).click()
+  const search = modal.getByLabel('Search catalogue')
+  await search.fill('stacks komodo')
+  await search.press('Enter')
+  await expect(modal.getByRole('heading', { name: 'mcp.komodo.list_stacks' })).toBeVisible()
+  await search.fill('komodo')
+  const results = modal.getByRole('navigation', { name: 'Browse catalogue entries' })
+  await expect(results.getByRole('button')).toHaveCount(9)
+  const camera = () => modal.locator('canvas').first().evaluate((canvas: HTMLCanvasElement) => canvas.getContext('2d')!.getTransform().toString())
+  await results.getByRole('button', { name: 'Komodo', exact: true }).click()
+  const before = await camera()
+  await results.getByRole('button', { name: 'mcp.komodo.list_stacks' }).click()
+  await expect(modal.getByRole('heading', { name: 'mcp.komodo.list_stacks' })).toBeVisible()
+  expect(await camera()).toBe(before)
+  await modal.screenshot({ path: path.join(shotsDir, 'catalogue-explorer-komodo.png'), animations: 'disabled' })
   await modal.getByLabel('Search catalogue').fill('Reverse Engineer Anything')
   await modal.getByRole('button', { name: 'rea.inspect', exact: true }).click()
   await expect(modal.getByRole('heading', { name: 'rea.inspect', exact: true })).toBeVisible()

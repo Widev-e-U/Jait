@@ -224,6 +224,12 @@ elif command == 'start':
             assert attached and session == 'preview-session'
             assert request['params'] == {'frameId': 'main-frame', 'worldName': 'jait-preview-inspection'}
             result = {'executionContextId': 73}
+        elif method == 'Runtime.callFunctionOn' and request['params']['functionDeclaration'].startswith('function editableFocus('):
+            assert attached and session == 'preview-session'
+            params = request['params']
+            assert params['executionContextId'] == 73 and params['returnByValue'] and params['silent']
+            assert params['arguments'] == [{'value': current_url}]
+            result = {'result': {'type': 'boolean', 'value': True}}
         elif method == 'Runtime.callFunctionOn':
             assert attached and session == 'preview-session'
             params = request['params']

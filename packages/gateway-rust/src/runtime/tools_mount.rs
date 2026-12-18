@@ -66,6 +66,7 @@ impl InteractiveTools {
         chat_tools::ProjectToolOptions {
             decision_db: Some(auth.worker()),
             attachment_db: Some(auth.worker()),
+            meeting_notes_db: Some(auth.worker()),
             messenger: Some(self.messenger.clone()),
             calendar: Some(self.calendar.clone()),
             browser_tools: Some(self.browser_tools.clone()),
@@ -254,6 +255,7 @@ pub(crate) fn scheduled_tool_executor(
                 runtime_mode: RuntimeMode::Guarded,
                 cancellation,
                 on_output: None,
+                on_nested_event: None,
             };
             let mut input = execution["input"].clone();
             if let Some(map) = input.as_object_mut() {
@@ -362,7 +364,11 @@ fn paired_attachment_project(
     else {
         return Ok(None);
     };
-    if workspace.status.as_deref() != Some("active") || workspace.root_path.as_deref() != Some(root)
+    let Some(workspace_root) = workspace.root_path.as_deref() else {
+        return Ok(None);
+    };
+    if workspace.status.as_deref() != Some("active")
+        || !crate::providers::paired_mcp::path_within_root(root, workspace_root)
     {
         return Ok(None);
     }
@@ -387,9 +393,29 @@ fn paired_attachment_project(
     }
     Ok(Some(PairedAttachmentProject {
         project: project.to_owned(),
-        root: root.to_owned(),
+        root: workspace_root.to_owned(),
         node,
     }))
+}
+
+fn paired_repository_root(
+    db: &rusqlite::Connection,
+    owner: &str,
+    node: &str,
+    working_directory: &str,
+) -> rusqlite::Result<Option<String>> {
+    Ok(crate::services::repositories::RepositoryService::new(db)
+        .list(Some(owner))?
+        .into_iter()
+        .filter(|repo| {
+            repo.device_id.as_deref() == Some(node)
+                && crate::providers::paired_mcp::path_within_root(
+                    working_directory,
+                    &repo.local_path,
+                )
+        })
+        .max_by_key(|repo| repo.local_path.len())
+        .map(|repo| repo.local_path))
 }
 
 /// Revalidate the paired provider's original binding using persisted authority.
@@ -442,7 +468,8 @@ fn paired_mcp_scope_is_current(
     Ok(current.as_ref() == Some(scope))
 }
 
-/// Resolve the scope from the active workspace, never from a startup payload.
+/// Resolve the scope from the active workspace or owned paired repository,
+/// never from a startup payload.
 pub(crate) fn paired_mcp_scope(
     db: &rusqlite::Connection,
     owner: &str,
@@ -451,35 +478,70 @@ pub(crate) fn paired_mcp_scope(
     node: &str,
     provider_session: &str,
 ) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
+    paired_mcp_scope_for_provider(
+        db,
+        owner,
+        thread,
+        chat_session,
+        node,
+        provider_session,
+        None,
+    )
+}
+
+/// Resolve paired MCP scope, optionally checking a candidate replacement provider
+/// before a selection change is committed to `agent_threads`.
+pub(crate) fn paired_mcp_scope_for_provider(
+    db: &rusqlite::Connection,
+    owner: &str,
+    thread: &str,
+    chat_session: &str,
+    node: &str,
+    provider_session: &str,
+    override_provider: Option<&str>,
+) -> rusqlite::Result<Option<crate::providers::paired_mcp::Scope>> {
     use rusqlite::OptionalExtension;
     // Re-resolve the selection for every grant check. A missing account must
     // never fall back to a device's default credentials.
-    let Some((provider_id, persona_agent_id)) = db
+    let Some((stored_provider_id, persona_agent_id, working_directory)) = db
         .query_row(
-            "SELECT provider_id, NULLIF(persona_agent_id, '') FROM agent_threads
+            "SELECT provider_id, NULLIF(persona_agent_id, ''), working_directory FROM agent_threads
          WHERE id=?1 AND user_id=?2 AND provider_id IS NOT NULL",
             [thread, owner],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
         .optional()?
     else {
         return Ok(None);
     };
-    // A paired provider cannot enforce a handoff tool list. Recheck on every
-    // use, including after consent, in case permissions changed after startup.
-    use crate::services::team_handoff_authority::{PersonaBinding, for_thread};
-    if let Some(agent) = &persona_agent_id {
+    let provider_id = override_provider
+        .map(str::to_owned)
+        .unwrap_or(stored_provider_id);
+    // Compute and recheck team handoff and persona permissions on every use,
+    // including after consent, so narrowed tool allowlists and source consent
+    // scopes cannot be bypassed if permissions change after startup.
+    use crate::services::team_handoff_authority::{PersonaBinding, for_thread, restrict_profile};
+    let thread_handoff = for_thread(db, owner, thread)?;
+    let handoff = if let Some(agent) = &persona_agent_id {
+        let effective = restrict_profile(db, owner, agent, chat_session, thread_handoff)?;
         let binding = PersonaBinding {
             agent: agent.clone(),
             delivery: thread.to_owned(),
             thread: true,
         };
-        if !binding.current(db, owner, chat_session, None)? {
+        if !binding.current(db, owner, chat_session, effective.as_ref())? {
             return Ok(None);
         }
-    } else if for_thread(db, owner, thread)?.is_some() {
-        return Ok(None);
-    }
+        effective
+    } else {
+        thread_handoff
+    };
     let Some(kind) = crate::providers::paired_mcp::provider_type(&provider_id) else {
         return Ok(None);
     };
@@ -497,19 +559,48 @@ pub(crate) fn paired_mcp_scope(
     else {
         return Ok(None);
     };
-    Ok(paired_attachment_project(db, owner, &session)?
-        .filter(|project| project.node == node)
-        .map(|project| crate::providers::paired_mcp::Scope {
-            owner: owner.to_owned(),
-            thread: thread.to_owned(),
-            chat_session: chat_session.to_owned(),
-            provider_session: provider_session.to_owned(),
-            provider_id,
-            persona_agent_id,
-            project: project.project,
-            project_root: project.root,
-            node: project.node,
-        }))
+    let (project, project_root, resolved_cwd) =
+        if let Some(project) = paired_attachment_project(db, owner, &session)? {
+            if project.node != node {
+                return Ok(None);
+            }
+            let project_root = project.root;
+            let cwd = working_directory
+                .as_deref()
+                .filter(|dir| !dir.is_empty())
+                .unwrap_or(&project_root);
+            if !crate::providers::paired_mcp::path_within_root(cwd, &project_root) {
+                return Ok(None);
+            }
+            let resolved_cwd = cwd.to_owned();
+            (Some(project.project), project_root, resolved_cwd)
+        } else if session.project_id.is_none() {
+            // Repository-only device selection: authorize when the thread's
+            // working directory matches (or is a subdirectory of) an owned
+            // repository pinned to this paired device.
+            let Some(cwd) = working_directory.as_deref().filter(|dir| !dir.is_empty()) else {
+                return Ok(None);
+            };
+            let Some(repo_root) = paired_repository_root(db, owner, node, cwd)? else {
+                return Ok(None);
+            };
+            (None, repo_root, cwd.to_owned())
+        } else {
+            return Ok(None);
+        };
+    Ok(Some(crate::providers::paired_mcp::Scope {
+        owner: owner.to_owned(),
+        thread: thread.to_owned(),
+        chat_session: chat_session.to_owned(),
+        provider_session: provider_session.to_owned(),
+        provider_id,
+        persona_agent_id,
+        project,
+        project_root,
+        working_directory: resolved_cwd,
+        node: node.to_owned(),
+        handoff,
+    }))
 }
 
 /// Check persisted provider authority and lease revocation together. Callers must
@@ -536,7 +627,8 @@ pub(crate) fn enforce_paired_mcp_authority(
     Arc::new(move |context| {
         let matches_scope = context.user_id == grant.scope.owner
             && context.session_id == grant.scope.chat_session
-            && context.project_root == std::path::Path::new(&grant.scope.project_root);
+            && (context.project_root == std::path::Path::new(&grant.scope.project_root)
+                || context.project_root == std::path::Path::new(&grant.scope.working_directory));
         let (auth, grant) = (auth.clone(), grant.clone());
         Box::pin(async move {
             if matches_scope && paired_mcp_grant_is_current(&auth, &grant).await? {
@@ -807,6 +899,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         runtime_mode: RuntimeMode::Guarded,
         cancellation: ProcessCancellation::default(),
         on_output: None,
+        on_nested_event: None,
     };
     let options = ExecuteOptions {
         dry_run: body["dryRun"].as_bool() == Some(true),
@@ -821,9 +914,14 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
     let dry_run = options.dry_run;
     match executor.execute(&tool, &input, &context, options).await {
         Ok(result) => {
-            use super::floorplan_tools::{QUERY, STATUS, project_root_text};
+            use super::floorplan_tools::{BUILD, QUERY, SCAN, STATUS, project_root_text};
 
-            let include_root = result.ok && !dry_run && matches!(tool.as_str(), QUERY | STATUS);
+            let include_root = !dry_run
+                && match tool.as_str() {
+                    QUERY | STATUS => result.ok,
+                    SCAN | BUILD => true,
+                    _ => false,
+                };
             let mut response = serde_json::to_value(result).unwrap_or(Value::Null);
             if include_root {
                 response["projectRoot"] = json!(project_root_text(&input, &context.project_root));
@@ -833,6 +931,19 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
                         .and_then(|object| object.remove("data"))
                 {
                     response["status"] = status;
+                }
+                if matches!(tool.as_str(), SCAN | BUILD) {
+                    let data = response
+                        .as_object_mut()
+                        .and_then(|object| object.remove("data"));
+                    if let Some(data) = data {
+                        if let Some(status) = data.get("status") {
+                            response["status"] = status.clone();
+                        }
+                        if let Some(output) = data.get("output") {
+                            response["output"] = output.clone();
+                        }
+                    }
                 }
             }
             auth::response(200, response)

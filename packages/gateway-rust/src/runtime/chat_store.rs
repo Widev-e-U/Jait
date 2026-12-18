@@ -26,12 +26,12 @@ use std::sync::Arc;
 
 const EVENT_TYPE: &str = "rust.chat.message";
 const MAX_EVENT_BYTES: usize = 1024 * 1024;
-const MAX_HISTORY_EVENTS: usize = 512;
+const MAX_HISTORY_EVENTS: usize = 16_384;
 pub(super) const STREAM_EVENT_TYPE: &str = "rust.chat.stream";
 pub(super) const MAX_STREAM_EVENTS: i64 = 8192;
 pub(super) const MAX_STREAM_BYTES: i64 = 16 * 1024 * 1024;
 pub(crate) const MAX_STREAM_EVENT_BYTES: usize = 64 * 1024;
-const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 // Forked tool summaries and system notices remain display-only. Model history is
 // seeded with copied user and assistant messages before replaying native events.
@@ -2121,6 +2121,73 @@ mod tests {
         assert_eq!(store(&restarted).load().await.unwrap(), events);
         restarted.shutdown().await.unwrap();
     }
+    #[tokio::test]
+    async fn checkpointed_native_history_continues_past_legacy_journal_limit() {
+        let auth = open(Path::new(":memory:"));
+        auth.with_database(|db| {
+            db.execute(
+                "INSERT INTO users (id,username,password_hash,created_at,updated_at)
+                 VALUES ('owner','owner','unused','1','1')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let history = store(&auth);
+        for index in 0..512 {
+            let event = if index % 2 == 0 {
+                TurnEvent::User {
+                    content: format!("Prompt {index}"),
+                }
+            } else {
+                TurnEvent::Assistant {
+                    content: format!("Reply {index}"),
+                    thinking: String::new(),
+                    tool_calls: vec![],
+                }
+            };
+            history.append(event).await.unwrap();
+        }
+        let boundary = auth
+            .with_database(|db| {
+                Ok(db.query_row(
+                    "SELECT id FROM messages WHERE session_id='session' AND role='user'
+                     ORDER BY created_at,id LIMIT 1 OFFSET 1",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let turn = store(&auth).with_turn();
+        turn.append(TurnEvent::User {
+            content: "Past the old limit".into(),
+        })
+        .await
+        .unwrap();
+        let summary = "[conversation-summary]\nEarly chat\n[/conversation-summary]".to_string();
+        turn.save_checkpoint(
+            GeneratedCheckpoint {
+                first_retained: 1,
+                first_retained_id: Some(boundary),
+                summary: summary.clone(),
+                summarized_prompts: 1,
+            },
+            ProcessCancellation::default(),
+        )
+        .await
+        .unwrap();
+        let loaded = turn.load_history(true).await.unwrap();
+        assert_eq!(loaded.checkpoint.unwrap().summary, summary);
+        assert_eq!(loaded.messages.len(), 513);
+        assert!(matches!(
+            loaded.messages.last(),
+            Some(TurnEvent::User { content }) if content == "Past the old limit"
+        ));
+        auth.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_checkpoint_cannot_replace_the_saved_context_after_cancellation_or_owner_transfer() {
         let auth = open(Path::new(":memory:"));

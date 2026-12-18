@@ -506,6 +506,27 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .args(["init", "-q"])
         .status()
         .unwrap();
+    // Seed a committed artifact so artifact verification gates have a file
+    // to find in both the repo root and any linked worktree.
+    std::fs::write(repo_dir.join("out.txt"), "seed\n").unwrap();
+    Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["add", "out.txt"])
+        .status()
+        .unwrap();
+    Command::new("git")
+        .current_dir(&repo_dir)
+        .args([
+            "-c",
+            "user.name=Plan Test",
+            "-c",
+            "user.email=plan-test@example.com",
+            "commit",
+            "-qm",
+            "seed out.txt",
+        ])
+        .status()
+        .unwrap();
     let repo: Value = client
         .post(format!("{}/api/repos", gateway.base))
         .bearer_auth(&owner)
@@ -570,7 +591,8 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
                     "title": "Second step",
                     "status": "approved",
                     "dependsOn": ["step-1"],
-                    "resources": { "reads": ["out.txt"], "writes": ["final.txt"] }
+                    "resources": { "reads": ["out.txt"], "writes": ["final.txt"] },
+                    "verification": gate
                 },
                 {
                     "id": "step-1",
@@ -579,8 +601,8 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
                     "resources": { "writes": ["out.txt"] },
                     "verification": [{ "label": "smoke-check", "command": "echo verified-ok" }]
                 },
-                { "id": "z-first", "title": "First high-priority task", "status": "approved", "priority": 5 },
-                { "id": "a-second", "title": "Second high-priority task", "status": "approved", "priority": 5 }
+                { "id": "z-first", "title": "First high-priority task", "status": "approved", "priority": 5, "verification": gate },
+                { "id": "a-second", "title": "Second high-priority task", "status": "approved", "priority": 5, "verification": gate }
             ]
         }))
         .send()
@@ -666,14 +688,22 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         *order.lock().unwrap(),
         ["z-first", "a-second", "step-1", "step-2"]
     );
-    assert_eq!(
-        finished["run"]["tasks"][0]["verification"][0]["passed"],
-        true
-    );
-    assert_eq!(
-        finished["run"]["tasks"][0]["verification"][0]["output"],
-        "verified-ok"
-    );
+    let step1 = finished["run"]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["taskId"] == "step-1")
+        .expect("step-1 in finished run");
+    // The run view prepends a synthetic scope gate, so find the command
+    // gate outcome by label; its output carries the verified stdout.
+    let smoke = step1["verification"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gate| gate["label"] == "smoke-check")
+        .expect("smoke-check outcome");
+    assert_eq!(smoke["passed"], true, "{step1}");
+    assert_eq!(smoke["output"], "verified-ok", "{step1}");
 
     // 3. Multi-task resume (POST /api/plan-runs/:runId/resume) after interruption
     let resume_plan: Value = client
@@ -682,8 +712,8 @@ async fn plan_runs_dag_claims_verification_and_resume_through_the_binary() {
         .json(&json!({
             "title": "Resume Plan",
             "tasks": [
-                { "id": "r1", "title": "Resume 1", "status": "approved" },
-                { "id": "r2", "title": "Resume 2", "status": "approved", "dependsOn": ["r1"] }
+                { "id": "r1", "title": "Resume 1", "status": "approved", "verification": gate },
+                { "id": "r2", "title": "Resume 2", "status": "approved", "dependsOn": ["r1"], "verification": gate }
             ]
         }))
         .send()

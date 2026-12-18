@@ -13,6 +13,45 @@ pub fn source_data() -> &'static Value {
 pub fn metadata() -> &'static Value {
     &source_data()["metadata"]
 }
+
+const COMMON_WORDS: &[&str] = &[
+    "the", "for", "with", "jait", "can", "you", "harness", "want", "would", "please", "zum", "zur",
+    "mit", "den", "das", "der", "die", "dem", "ein", "eine", "einen", "und", "ich", "will", "gerne",
+    "meinem", "meine", "meinen",
+];
+fn terms(text: &str) -> HashSet<String> {
+    let lowered: String = text.chars().take(1000).collect::<String>().to_lowercase();
+    let mut tokens: Vec<String> = vec![];
+    let mut current = String::new();
+    for ch in lowered.chars() {
+        if ch.is_alphanumeric() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+        .into_iter()
+        .filter(|word| word.encode_utf16().count() > 2 && !COMMON_WORDS.contains(&word.as_str()))
+        .collect()
+}
+fn overlap(query: &HashSet<String>, text: &str) -> usize {
+    terms(text).iter().filter(|word| query.contains(*word)).count()
+}
+fn integration_setup(integration: &str) -> Option<Value> {
+    let (href, label) = match integration {
+        "messenger" => ("/messenger", "Connect Matrix in Messenger"),
+        "email" => ("/settings?tab=email", "Connect a mailbox"),
+        "outlook" => ("/settings?tab=email", "Connect Outlook"),
+        "calendar" => ("/settings?tab=email", "Connect a calendar"),
+        "meetingRecording" => ("/settings?tab=voice&q=Parakeet", "Set up meeting recording"),
+        _ => return None,
+    };
+    Some(json!({"href":href,"label":label}))
+}
 fn ids() -> impl Iterator<Item = &'static str> {
     source_data()["ids"]
         .as_array()
@@ -125,140 +164,364 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         Self { registry }
     }
     pub fn execute(&self, input: &Value, context: &Value) -> Value {
-        let tools = self.registry.list(context["requestedBy"] == "mcp-client");
-        let offset = input["toolOffset"].as_f64().unwrap_or(0.0).floor().max(0.0) as usize;
-        let query = input["query"].as_str().unwrap_or("").to_lowercase();
-        let query = js_trim(&query);
-        let words: Vec<_> = query
-            .split(js_whitespace)
-            .filter(|s| {
-                s.encode_utf16().count() > 2
-                    && !["the", "for", "with", "jait", "can", "you", "harness"].contains(s)
+        let mcp = context["requestedBy"] == "mcp-client";
+        let registered = self.registry.list(mcp);
+        let registered_names: HashSet<String> =
+            registered.iter().map(|t| name(t).to_string()).collect();
+        let handoff_scope: Option<HashSet<String>> = context["handoffToolScope"]
+            .as_array()
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            });
+        let tools: Vec<Value> = registered
+            .iter()
+            .filter(|tool| {
+                handoff_scope
+                    .as_ref()
+                    .is_none_or(|scope: &HashSet<String>| scope.contains(name(tool)))
             })
+            .cloned()
             .collect();
+        let available_names: HashSet<String> =
+            tools.iter().map(|t| name(t).to_string()).collect();
+        let account = context.get("account");
+        let integration_availability = |integration: &str| -> String {
+            account
+                .and_then(|account| account["integrationAvailability"].get(integration))
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string()
+        };
+        let offset = input["toolOffset"].as_f64().unwrap_or(0.0).floor().max(0.0) as usize;
+        let query = js_trim(
+            &input["query"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(1000)
+                .collect::<String>()
+                .to_lowercase(),
+        )
+        .to_string();
+        let words = terms(&query);
         let page_id = input["pageId"].as_str().filter(|s| !s.is_empty());
-        let all_names: HashSet<_> = tools.iter().map(name).collect();
-        let mut detailed = vec![];
+        let mut detailed: Vec<Value> = vec![];
         for id in ids().filter(|id| page_id.is_none_or(|wanted| wanted == *id)) {
             let page = &source_data()["pages"][id];
-            let destinations: Vec<_> = super::links::destinations()
+            let destinations: Vec<Value> = super::links::destinations()
                 .iter()
                 .filter(|destination| destination["pageId"] == id)
+                .cloned()
                 .collect();
-            let resolved: Vec<_> = tools.iter().filter(|t| is_page_tool(t, id)).collect();
-            let mut text = vec![
-                id.to_string(),
-                page["title"].as_str().unwrap().into(),
-                page["description"].as_str().unwrap().into(),
-            ];
-            text.extend(
-                page["examples"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|v| v.as_str().unwrap().to_owned()),
-            );
-            text.extend(
-                destinations
-                    .iter()
-                    .filter_map(|destination| destination["title"].as_str().map(str::to_owned)),
-            );
-            if let Some(parameters) = page["queryParameters"].as_object() {
-                text.extend(parameters.values().map(|v| v.as_str().unwrap().to_owned()));
-            }
-            text.extend(
-                page["features"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|f| f["description"].as_str().unwrap().to_owned()),
-            );
-            text.extend(
-                resolved
-                    .iter()
-                    .map(|t| t["description"].as_str().unwrap().to_owned()),
-            );
-            let text = text.join(" ").to_lowercase();
-            let score = words.iter().filter(|word| text.contains(**word)).count();
-            if !words.is_empty() && score == 0 {
-                continue;
-            }
-            let features: Vec<_> = page["features"]
+            let resolved: Vec<&Value> =
+                tools.iter().filter(|t| is_page_tool(t, id)).collect();
+            let page_integration = page["integration"].as_str();
+            let availability = match page_integration {
+                Some(integration) => integration_availability(integration),
+                None => "available".to_string(),
+            };
+            let features: Vec<Value> = page["features"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|f| {
-                    let mut feature = f.clone();
+                    let integration = f["integration"].as_str().or(page_integration);
+                    let feature_availability = match integration {
+                        Some(integration) => integration_availability(integration),
+                        None => "available".to_string(),
+                    };
                     let refs = f["toolRefs"].as_array().unwrap();
+                    let restricted = feature_availability == "available"
+                        && !refs.is_empty()
+                        && refs.iter().any(|n| {
+                            registered_names.contains(n.as_str().unwrap_or_default())
+                        })
+                        && refs.iter().all(|n| {
+                            !available_names.contains(n.as_str().unwrap_or_default())
+                        });
+                    let feature_score = f["examples"]
+                        .as_array()
+                        .map(|examples| {
+                            examples
+                                .iter()
+                                .map(|example| {
+                                    overlap(&words, example.as_str().unwrap_or("")) * 4
+                                })
+                                .max()
+                                .unwrap_or(0)
+                        })
+                        .unwrap_or(0)
+                        + overlap(&words, f["description"].as_str().unwrap_or("")).min(2);
+                    let mut feature = f.clone();
+                    feature["availability"] =
+                        json!(if restricted { "restricted" } else { &feature_availability });
+                    if let Some(integration) = integration
+                        && let Some(setup) = integration_setup(integration)
+                    {
+                        feature["setup"] = setup;
+                    }
                     feature["availableToolRefs"] = json!(
                         refs.iter()
-                            .filter(|n| all_names.contains(n.as_str().unwrap()))
+                            .filter(|n| available_names.contains(n.as_str().unwrap_or_default()))
                             .collect::<Vec<_>>()
                     );
                     feature["missingToolRefs"] = json!(
                         refs.iter()
-                            .filter(|n| !all_names.contains(n.as_str().unwrap()))
+                            .filter(|n| !available_names.contains(n.as_str().unwrap_or_default()))
                             .collect::<Vec<_>>()
                     );
+                    feature["featureScore"] = json!(feature_score);
                     feature
                 })
                 .collect();
-            let listed:Vec<_>=resolved.iter().skip(offset).take(15).map(|t|json!({"name":t["name"],"risk":t.get("risk").filter(|v|!v.is_null()).cloned().unwrap_or(json!("low")),"consent":t.get("defaultConsentLevel").filter(|v|!v.is_null()).cloned().unwrap_or(json!("none"))})).collect();
-            let mut out = json!({"id":id,"title":page["title"],"description":page["description"],"examples":page["examples"],"link":{"pageId":id,"title":page["title"],"href":page["path"]},"features":features,"destinationCount":destinations.len(),"destinations":destinations,"toolCount":resolved.len(),"hasMoreTools":resolved.len()>offset.saturating_add(15),"tools":listed,"score":score});
+            let mut page_score = (overlap(&words, &format!("{id} {}", page["title"].as_str().unwrap_or(""))) * 4)
+                .max(
+                    page["examples"]
+                        .as_array()
+                        .map(|examples| {
+                            examples
+                                .iter()
+                                .map(|example| {
+                                    overlap(&words, example.as_str().unwrap_or("")) * 3
+                                })
+                                .max()
+                                .unwrap_or(0)
+                        })
+                        .unwrap_or(0),
+                )
+                + overlap(&words, page["description"].as_str().unwrap_or("")).min(2);
+            let score = page_score.max(
+                features
+                    .iter()
+                    .map(|f| f["featureScore"].as_u64().unwrap_or(0) as usize)
+                    .max()
+                    .unwrap_or(0),
+            );
+            let _ = &mut page_score;
+            let listed: Vec<Value> = resolved
+                .iter()
+                .skip(offset)
+                .take(15)
+                .map(|t| {
+                    json!({"name":t["name"],"risk":t.get("risk").filter(|v|!v.is_null()).cloned().unwrap_or(json!("low")),"consent":t.get("defaultConsentLevel").filter(|v|!v.is_null()).cloned().unwrap_or(json!("none"))})
+                })
+                .collect();
+            let mut out = json!({"id":id,"title":page["title"],"description":page["description"],"examples":page["examples"],"availability":availability,"link":{"pageId":id,"title":page["title"],"href":page["path"]},"destinationCount":destinations.len(),"destinations":destinations,"features":features,"toolCount":resolved.len(),"hasMoreTools":resolved.len()>offset.saturating_add(15),"tools":listed,"score":score});
+            if let Some(integration) = page_integration
+                && let Some(setup) = integration_setup(integration)
+            {
+                out["setup"] = setup;
+            }
             if let Some(parameters) = page.get("queryParameters") {
                 out["queryParameters"] = parameters.clone();
             }
             detailed.push(out);
         }
         detailed.sort_by(|a, b| b["score"].as_u64().cmp(&a["score"].as_u64()));
-        if !words.is_empty() && page_id.is_none() {
-            detailed.truncate(3);
-        }
-        let pages: Vec<_> = detailed
-            .iter()
-            .map(|page| {
-                if page_id.is_some() {
-                    return page.clone();
-                }
-                let mut summary = json!({
-                    "id": page["id"], "title": page["title"], "description": page["description"],
-                    "link": page["link"], "toolCount": page["toolCount"],
-                    "destinationCount": page["destinationCount"],
-                });
-                if !query.is_empty() {
-                    summary["destinations"] = page["destinations"].clone();
-                }
-                summary
-            })
-            .collect();
-        let candidates: Vec<_> = tools
-            .iter()
-            .filter(|tool| {
-                pages
-                    .iter()
-                    .any(|page| is_page_tool(tool, page["id"].as_str().unwrap()))
-            })
-            .cloned()
-            .collect();
-        let selected = if page_id.is_some() {
-            candidates.into_iter().skip(offset).take(3).collect()
-        } else if !words.is_empty() {
-            self.registry.search(query, candidates, 3)
+        let can_surface = |page: &Value| {
+            matches!(
+                page["availability"].as_str(),
+                Some("available") | Some("unknown")
+            )
+        };
+        let fallback_tools: Vec<Value> = if !words.is_empty()
+            && page_id.is_none()
+            && detailed.first().and_then(|p| p["score"].as_u64()).unwrap_or(0) < 4
+        {
+            let candidates: Vec<Value> = tools
+                .iter()
+                .filter(|tool| {
+                    detailed.iter().any(|page| {
+                        can_surface(page) && is_page_tool(tool, page["id"].as_str().unwrap())
+                    })
+                })
+                .cloned()
+                .collect();
+            self.registry.search(&query, candidates, 3)
         } else {
             vec![]
         };
-        let matches:Vec<_>=selected.iter().map(|tool|json!({"name":tool["name"],"description":tool["description"],"parameters":tool["parameters"],"openai_name":name(tool).replace('.',"_")})).collect();
+        let mut selected_pages: Vec<Value> = if !words.is_empty() && page_id.is_none() {
+            detailed
+                .iter()
+                .filter(|page| {
+                    page["score"].as_u64().unwrap_or(0) > 0
+                        || fallback_tools
+                            .iter()
+                            .any(|tool| is_page_tool(tool, page["id"].as_str().unwrap()))
+                })
+                .take(3)
+                .cloned()
+                .collect()
+        } else {
+            detailed.clone()
+        };
+        let strongest_feature_score = selected_pages
+            .iter()
+            .flat_map(|page| {
+                page["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| f["featureScore"].as_u64().unwrap_or(0))
+            })
+            .max()
+            .unwrap_or(0);
+        let minimum_feature_score = (strongest_feature_score * 2).div_ceil(3);
+        let recommendations: Vec<Value> = if words.is_empty() {
+            vec![]
+        } else {
+            let fallback_is_empty = fallback_tools.is_empty();
+            let mut recs: Vec<Value> = selected_pages
+                .iter()
+                .flat_map(|page| {
+                    let page_score = page["score"].as_u64().unwrap_or(0);
+                    page["features"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(move |feature| {
+                            let feature_score = feature["featureScore"].as_u64().unwrap_or(0);
+                            feature_score >= minimum_feature_score
+                                && (feature_score >= 4
+                                    || (feature_score > 0
+                                        && feature_score == page_score
+                                        && fallback_is_empty))
+                        })
+                        .map(move |feature| {
+                            let mut rec = json!({
+                                "pageId": page["id"],
+                                "featureId": feature["id"],
+                                "description": feature["description"],
+                                "href": feature.get("href").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| page["link"]["href"].clone()),
+                                "availability": feature["availability"],
+                                "availableToolRefs": if feature["availability"] == "available" {
+                                    feature["availableToolRefs"].clone()
+                                } else {
+                                    json!([])
+                                },
+                                "score": feature["featureScore"],
+                            });
+                            if let Some(setup) = feature.get("setup") {
+                                rec["setup"] = setup.clone();
+                            }
+                            rec
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            recs.sort_by(|a, b| b["score"].as_u64().cmp(&a["score"].as_u64()));
+            recs.truncate(3);
+            recs.into_iter()
+                .map(|mut rec| {
+                    rec.as_object_mut().unwrap().remove("score");
+                    rec
+                })
+                .collect()
+        };
+        let pages: Vec<Value> = selected_pages
+            .iter()
+            .map(|page| {
+                let mut page = page.clone();
+                page.as_object_mut().unwrap().remove("score");
+                for feature in page["features"].as_array_mut().unwrap() {
+                    feature.as_object_mut().unwrap().remove("featureScore");
+                }
+                if page_id.is_some() {
+                    page
+                } else {
+                    let mut summary = json!({
+                        "id": page["id"], "title": page["title"], "description": page["description"],
+                        "link": page["link"], "toolCount": page["toolCount"],
+                        "destinationCount": page["destinationCount"],
+                        "availability": page["availability"],
+                    });
+                    if let Some(setup) = page.get("setup") {
+                        summary["setup"] = setup.clone();
+                    }
+                    if !query.is_empty() {
+                        summary["destinations"] = page["destinations"].clone();
+                    }
+                    summary
+                }
+            })
+            .collect();
+        let unavailable_feature_tools: HashSet<String> = selected_pages
+            .iter()
+            .flat_map(|page| page["features"].as_array().unwrap().iter())
+            .filter(|feature| {
+                feature.get("integration").is_some()
+                    && feature["availability"] == "needs-setup"
+            })
+            .flat_map(|feature| {
+                feature["toolRefs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let candidates: Vec<Value> = tools
+            .iter()
+            .filter(|tool| {
+                !unavailable_feature_tools.contains(name(tool))
+                    && selected_pages.iter().any(|page| {
+                        can_surface(page) && is_page_tool(tool, page["id"].as_str().unwrap())
+                    })
+            })
+            .cloned()
+            .collect();
+        let by_name: std::collections::HashMap<String, Value> = candidates
+            .iter()
+            .map(|tool| (name(tool).to_string(), tool.clone()))
+            .collect();
+        let mut preferred: Vec<Value> = vec![];
+        {
+            let mut seen: HashSet<String> = HashSet::new();
+            for rec in &recommendations {
+                for tool_name in
+                    rec["availableToolRefs"].as_array().unwrap().iter()
+                {
+                    let tool_name = tool_name.as_str().unwrap();
+                    if seen.insert(tool_name.to_string())
+                        && let Some(tool) = by_name.get(tool_name)
+                    {
+                        preferred.push(tool.clone());
+                    }
+                }
+            }
+        }
+        let selected: Vec<Value> = if page_id.is_some() {
+            candidates.into_iter().skip(offset).take(3).collect()
+        } else if !preferred.is_empty() || !recommendations.is_empty() {
+            preferred.into_iter().take(3).collect()
+        } else if !words.is_empty() {
+            self.registry.search(&query, candidates, 3)
+        } else {
+            vec![]
+        };
+        let matches: Vec<Value> = selected
+            .iter()
+            .map(|tool| {
+                json!({"name":tool["name"],"description":tool["description"],"parameters":tool["parameters"],"openai_name":name(tool).replace('.',"_")})
+            })
+            .collect();
         let covered: HashSet<_> = tools
             .iter()
             .filter(|t| ids().any(|id| is_page_tool(t, id)))
             .map(name)
             .collect();
-        let required: Vec<_> = if page_id.is_some() {
-            detailed
+        let required: Vec<Value> = if page_id.is_some() {
+            selected_pages
                 .iter()
-                .flat_map(|p| p["tools"].as_array().unwrap())
-                .filter(|t| !matches.iter().any(|m| m["name"] == t["name"]))
+                .flat_map(|p| p["tools"].as_array().unwrap().iter())
                 .map(|t| t["name"].clone())
+                .filter(|n| !matches.iter().any(|m| &m["name"] == n))
                 .collect()
         } else {
             vec![]
@@ -266,6 +529,9 @@ impl<R: CatalogRegistry> CatalogTool<R> {
         let count = pages.len();
         let links: Vec<_> = pages.iter().map(|p| p["link"].clone()).collect();
         let mut data = json!({"version":1,"pages":pages,"matches":matches,"pageLinks":links,"uncataloguedTools":tools.iter().filter(|t|!covered.contains(name(t))).map(|t|json!({"name":t["name"]})).collect::<Vec<_>>(),"schemaLookupRequired":required});
+        if !words.is_empty() {
+            data["recommendations"] = json!(recommendations);
+        }
         while !data["matches"].as_array().unwrap().is_empty()
             && crate::contracts::bounded_json::JsonGraph::from_value(&data)
                 .stringify()

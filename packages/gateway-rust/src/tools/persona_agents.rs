@@ -94,11 +94,12 @@ pub fn execute_with_id(
             }
         }
     }
-    merged["id"] = json!(if action == "create" {
+    let destination_id = if action == "create" {
         id_source()
     } else {
-        id.into()
-    });
+        id.to_string()
+    };
+    merged["id"] = json!(destination_id.clone());
     let parsed = match parse_profile(&merged) {
         Ok(v) => v,
         Err(error) => return Ok(fail(format!("Invalid agent profile: {error}"))),
@@ -111,7 +112,21 @@ pub fn execute_with_id(
     }
     Ok(match port.save(user, parsed) {
         Ok(agent) => {
-            json!({"ok":true,"message":format!("Agent {}: {}",if action == "create" {"created"} else {"updated"},agent["name"].as_str().unwrap_or("undefined")),"data":{"agent":agent}})
+            let created = action == "create";
+            let name = agent["name"].as_str().unwrap_or("undefined");
+            let message = if created {
+                format!("Agent created: {name}. Saved agents work independently and run scheduled tasks. Jait requests individual approval for recognized outgoing actions such as sending email. Scripts and provider tools may access the network directly.")
+            } else {
+                format!("Agent updated: {name}")
+            };
+            let change_fields: Vec<Value> = match profile {
+                Value::Object(fields) => fields.keys().map(|k| json!(k)).collect(),
+                Value::String(text) => (0..text.encode_utf16().count())
+                    .map(|i| json!(i.to_string()))
+                    .collect(),
+                _ => vec![],
+            };
+            json!({"ok":true,"message":message,"changeFields":change_fields,"data":{"agent":agent,"destinationLinks":[{"kind":"jait-link","href":format!("/agents?agentTab=profile&agentId={destination_id}"),"label":"View agent profile"}]}})
         }
         Err(HostError::Error(message)) => fail(message),
         Err(HostError::Thrown(_)) => fail("Unable to save agent profile."),
@@ -239,11 +254,15 @@ impl Validation {
             self.issue(
                 path,
                 if value.is_none() {
-                    "Required".into()
+                    if let Rule::Enum(values) = rule {
+                        format!("Invalid input: expected {}", enum_text(values))
+                    } else {
+                        format!("Invalid input: expected {expected}, received undefined")
+                    }
                 } else if let Rule::Enum(values) = rule {
-                    format!("Expected {}, received {received}", enum_text(values))
+                    format!("Invalid option: expected one of {}", enum_text(values))
                 } else {
-                    format!("Expected {expected}, received {received}")
+                    format!("Invalid input: expected {expected}, received {received}")
                 },
                 true,
             );
@@ -252,18 +271,19 @@ impl Validation {
         let v = value.unwrap();
         match rule {
             Rule::String(min, max) => {
-                let len = v.as_str().unwrap().encode_utf16().count();
+                // Zod 4 measures string length in Unicode code points.
+                let len = v.as_str().unwrap().chars().count();
                 if len < *min {
                     self.issue(
                         path,
-                        format!("String must contain at least {min} character(s)"),
+                        format!("Too small: expected string to have >={min} characters"),
                         false,
                     );
                 }
                 if len > *max {
                     self.issue(
                         path,
-                        format!("String must contain at most {max} character(s)"),
+                        format!("Too big: expected string to have <={max} characters"),
                         false,
                     );
                 }
@@ -274,11 +294,7 @@ impl Validation {
                 if !values.contains(&v.as_str().unwrap()) {
                     self.issue(
                         path,
-                        format!(
-                            "Invalid enum value. Expected {}, received '{}'",
-                            enum_text(values),
-                            v.as_str().unwrap()
-                        ),
+                        format!("Invalid option: expected one of {}", enum_text(values)),
                         true,
                     );
                 }
@@ -289,7 +305,7 @@ impl Validation {
                 if values.len() > *max {
                     self.issue(
                         path,
-                        format!("Array must contain at most {max} element(s)"),
+                        format!("Too big: expected array to have <={max} items"),
                         false,
                     );
                 }
@@ -366,9 +382,9 @@ impl Validation {
 fn enum_text(values: &[&str]) -> String {
     values
         .iter()
-        .map(|v| format!("'{v}'"))
+        .map(|v| format!("\"{v}\""))
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join("|")
 }
 pub fn parse_profile(value: &Value) -> Result<Value, String> {
     let mut validation = Validation::default();

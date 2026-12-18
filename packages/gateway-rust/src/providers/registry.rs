@@ -115,6 +115,16 @@ pub trait ProviderAdapter: Send + Sync {
     fn preflight_list_models(&self) -> Option<BoxFuture<'static, Result<(), String>>> {
         None
     }
+    /// Run an isolated, text-only title turn on the adapter's execution node.
+    /// Implementations must be owner-scoped and stop any temporary session.
+    fn title_turn(
+        &self,
+        _prompt: String,
+        _cwd: String,
+        _model: Option<String>,
+    ) -> Option<BoxFuture<'static, Result<String, String>>> {
+        None
+    }
     fn dispose(&self) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
@@ -185,6 +195,16 @@ impl ProviderRegistry {
         };
         provider.dispose().await?;
         Ok(true)
+    }
+    /// TS `disposeAll`: settle every registered provider at gateway
+    /// shutdown. One failing dispose must not block the rest.
+    pub async fn dispose_all(&self) {
+        let pending = self
+            .list()
+            .iter()
+            .map(|provider| provider.dispose())
+            .collect::<Vec<_>>();
+        for _ in join_all(pending).await {}
     }
     pub async fn check_all(&self) -> Vec<Value> {
         self.check_all_with_log(Arc::new(|e| {
@@ -361,5 +381,53 @@ mod scheduled_preflight_tests {
             calls,
         }));
         assert_eq!(registry.scheduled_preflight("p", "alice").await["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn dispose_all_settles_every_provider_despite_failures() {
+        struct Stub {
+            id: &'static str,
+            calls: Arc<AtomicUsize>,
+            fail: bool,
+        }
+        impl ProviderAdapter for Stub {
+            fn id(&self) -> &str {
+                self.id
+            }
+            fn info(&self) -> Value {
+                json!({})
+            }
+            fn check_availability(&self) -> BoxFuture<'static, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn dispose(&self) -> BoxFuture<'static, Result<(), String>> {
+                let calls = self.calls.clone();
+                let fail = self.fail;
+                Box::pin(async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    if fail {
+                        Err("dispose failed".into())
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+        }
+        let registry = ProviderRegistry::default();
+        let good_calls = Arc::new(AtomicUsize::new(0));
+        let bad_calls = Arc::new(AtomicUsize::new(0));
+        registry.register(Arc::new(Stub {
+            id: "good",
+            calls: good_calls.clone(),
+            fail: false,
+        }));
+        registry.register(Arc::new(Stub {
+            id: "bad",
+            calls: bad_calls.clone(),
+            fail: true,
+        }));
+        registry.dispose_all().await;
+        assert_eq!(good_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(bad_calls.load(Ordering::SeqCst), 1);
     }
 }

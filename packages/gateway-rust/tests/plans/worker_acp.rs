@@ -278,6 +278,8 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
             assert_eq!(task["workerLabel"], "agent:Test operator");
         }
         let consent = format!("consent/{}", req["id"].as_str().unwrap());
+        // TS parity (consent-workflow.test.ts): worker sessions never bulk-approve,
+        // so approve-all is not found rather than individually-approval-required.
         assert_eq!(
             request(
                 M::POST,
@@ -287,7 +289,7 @@ async fn plan_tools_supervised_acp_writes_only_after_owner_consent_and_revokes_c
             )
             .await
             .0,
-            409
+            404
         );
         assert!(matches!(
             request(M::POST, &format!("{consent}/approve"), &other, json!({}))

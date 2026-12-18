@@ -135,24 +135,48 @@ impl LiveViewHost for Fixture {
         }))
     }
 }
+struct FixtureLease {
+    container: String,
+    events: Arc<Mutex<Vec<Value>>>,
+    fail: bool,
+}
+impl Drop for FixtureLease {
+    fn drop(&mut self) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({"name":"sandboxStop","container":self.container}));
+    }
+}
+impl BrowserSandboxLease for FixtureLease {
+    fn stop(self: Box<Self>) -> Fut<'static, Result<()>> {
+        Box::pin(async move {
+            if self.fail {
+                Err(LiveViewError("stop failed".into()))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+impl Fixture {
+    fn started(&self, session: BrowserSandboxSession) -> StartedBrowserSandbox {
+        let lease = Box::new(FixtureLease {
+            container: session.container_name.clone(),
+            events: self.events.clone(),
+            fail: self.call["stopFailure"] == true,
+        });
+        StartedBrowserSandbox { session, lease }
+    }
+}
 impl BrowserSandboxPort for Fixture {
-    fn start(&self, request: BrowserSandboxRequest) -> Fut<'_, Result<BrowserSandboxSession>> {
+    fn start(&self, request: BrowserSandboxRequest) -> Fut<'_, Result<StartedBrowserSandbox>> {
         Box::pin(async move {
             self.event(json!({"name":"sandboxStart","request":request}));
             if let Some(error) = self.call["sandboxFailure"].as_str() {
                 return Err(LiveViewError(error.into()));
             }
-            Ok(serde_json::from_value(self.call.get("sandbox").cloned().unwrap_or_else(||json!({"containerName":"fixture-container","vncPort":7001,"novncPort":7002,"novncUrl":"http://fixture/vnc","cdpUrl":"http://fixture/cdp"}))).unwrap())
-        })
-    }
-    fn stop(&self, container: String) -> Fut<'_, Result<()>> {
-        Box::pin(async move {
-            self.event(json!({"name":"sandboxStop","container":container}));
-            if self.call["stopFailure"] == true {
-                Err(LiveViewError("stop failed".into()))
-            } else {
-                Ok(())
-            }
+            Ok(self.started(serde_json::from_value(self.call.get("sandbox").cloned().unwrap_or_else(||json!({"containerName":"fixture-container","vncPort":7001,"novncPort":7002,"novncUrl":"http://fixture/vnc","cdpUrl":"http://fixture/cdp"}))).unwrap()))
         })
     }
 }
@@ -209,6 +233,34 @@ async fn compare(mut call: Value) {
     assert_eq!(native, reference, "{}", path.display());
     drop(kept);
 }
+#[tokio::test]
+async fn standalone_cleanup_stays_with_the_opening_session() {
+    let owner = Arc::new(Fixture::new(json!({})));
+    let other = Arc::new(Fixture::new(json!({})));
+    let manager = LiveViewManager::new(owner.clone(), owner.clone(), 1);
+    let other_manager = LiveViewManager::new(other.clone(), other.clone(), 1);
+    let mut session = manager.start(LiveViewOptions::default()).await.unwrap();
+    session.description.container_name = Some("replacement".into());
+    other_manager.stop(&mut session).await;
+    manager.stop(&mut session).await;
+    drop(session);
+    let session = manager.start(LiveViewOptions::default()).await.unwrap();
+    drop(session);
+    let stops: Vec<_> = owner
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event["name"] == "sandboxStop")
+        .map(|event| event["container"].clone())
+        .collect();
+    assert_eq!(
+        stops,
+        [json!("fixture-container"), json!("fixture-container")]
+    );
+    assert!(other.events.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn missing_extension_fails_before_starting_sandbox() {
     let fixture = Arc::new(Fixture::new(json!({"extensionMissing": true})));
@@ -345,7 +397,7 @@ impl Drop for WaitingRegistration<'_> {
     }
 }
 impl BrowserSandboxPort for QueueFixture {
-    fn start(&self, request: BrowserSandboxRequest) -> Fut<'_, Result<BrowserSandboxSession>> {
+    fn start(&self, request: BrowserSandboxRequest) -> Fut<'_, Result<StartedBrowserSandbox>> {
         Box::pin(async move {
             let id = request.project_root;
             self.started.lock().unwrap().push(id.clone());
@@ -361,17 +413,14 @@ impl BrowserSandboxPort for QueueFixture {
             {
                 return Err(LiveViewError(error));
             }
-            Ok(BrowserSandboxSession {
+            Ok(self.host.started(BrowserSandboxSession {
                 container_name: id,
                 vnc_port: 5900,
                 novnc_port: 6080,
                 novnc_url: "fixture".into(),
                 cdp_url: None,
-            })
+            }))
         })
-    }
-    fn stop(&self, _container: String) -> Fut<'_, Result<()>> {
-        Box::pin(async { Ok(()) })
     }
 }
 async fn settle() {

@@ -153,11 +153,17 @@ async fn plan_tools_worktree_writes_require_consent_and_explicit_apply() {
             .is_empty()
     );
     let approve = format!("consent/{}/approve", consent["id"].as_str().unwrap());
-    for operation in [
-        format!("{approve}-all"),
-        format!("{path}/apply"),
-        format!("{path}/cleanup"),
-    ] {
+    // TS parity (consent-workflow.test.ts): worker sessions never bulk-approve,
+    // so approve-all is not found rather than individually-approval-required.
+    let response = client
+        .post(url(&format!("{approve}-all")))
+        .bearer_auth(&owner)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 404, "{approve}-all");
+    for operation in [format!("{path}/apply"), format!("{path}/cleanup")] {
         let response = client
             .post(url(&operation))
             .bearer_auth(&owner)

@@ -55,7 +55,7 @@ pub fn parse_messenger_command(input: &Value) -> Option<Value> {
         return None;
     }
     let mut result = input.clone();
-    let length = |s: &str| s.encode_utf16().count();
+    let length = |s: &str| s.chars().count();
     let room = |s: &str| s.starts_with('!') && (3..=512).contains(&length(s));
     if matches!(action, "rooms" | "messages" | "search") {
         let limit = object.get("limit").map_or(Some(20.0), Value::as_f64)?;

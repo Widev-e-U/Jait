@@ -1857,30 +1857,111 @@ use crate::providers::provider_isolation::{
     AgentIsolationKind, resolve_agent_spawn_spec, stop_agent_scope, stop_agent_scope_and_wait,
     unique_scope_key,
 };
+use crate::providers::session_process::{
+    ESCALATION_DELAY_MS, GroupSignals, OsGroupSignals, SessionHandle, SessionProcessTable,
+    drop_child_process_group, stop_child_process_group, unique_process_key,
+};
+
+fn default_process_table() -> SessionProcessTable {
+    static TABLE: std::sync::OnceLock<SessionProcessTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(SessionProcessTable::new).clone()
+}
+
+/// Process-wide ACP child process group table shared by default spawns.
+pub fn acp_process_table() -> SessionProcessTable {
+    default_process_table()
+}
+
+struct DirectChild {
+    child: Option<Child>,
+    table: SessionProcessTable,
+    handle: Option<SessionHandle>,
+    signals: Arc<dyn GroupSignals>,
+    escalation_delay: Duration,
+}
 
 enum AgentChild {
-    Direct(Child),
+    Direct(DirectChild),
     Account(super::account_process::AccountChild),
 }
 impl AgentChild {
     async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         match self {
-            Self::Direct(child) => child.wait().await,
+            Self::Direct(direct) => {
+                let Some(child) = direct.child.as_mut() else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "ACP child already reaped",
+                    ));
+                };
+                let status = child.wait().await;
+                if status.is_ok()
+                    && let Some(handle) = direct.handle.take()
+                {
+                    direct.table.mark_reaped(&handle);
+                    direct.table.release(&handle);
+                }
+                status
+            }
             Self::Account(child) => child.wait().await,
         }
     }
-    fn stop(&mut self) {
+
+    async fn shutdown_gracefully(&mut self) {
         match self {
-            Self::Account(child) => child.stop(),
-            Self::Direct(child) => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    // SAFETY: the unreaped child still owns its process group id.
-                    unsafe {
-                        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-                    }
+            Self::Account(child) => {
+                child.stop();
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(ESCALATION_DELAY_MS),
+                    child.wait(),
+                )
+                .await;
+            }
+            Self::Direct(direct) => {
+                let Some(mut child) = direct.child.take() else {
+                    return;
+                };
+                if let Some(handle) = direct.handle.take() {
+                    let _ = stop_child_process_group(
+                        &direct.table,
+                        &handle,
+                        &mut child,
+                        Arc::clone(&direct.signals),
+                        direct.escalation_delay,
+                    )
+                    .await;
+                } else {
+                    let _ = child.start_kill();
+                    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
                 }
-                let _ = child.start_kill();
+            }
+        }
+    }
+
+    fn drop_gracefully(&mut self, scope_unit: Option<String>) {
+        match self {
+            Self::Account(child) => {
+                child.stop();
+                stop_agent_scope(scope_unit.as_deref());
+            }
+            Self::Direct(direct) => {
+                let Some(mut child) = direct.child.take() else {
+                    stop_agent_scope(scope_unit.as_deref());
+                    return;
+                };
+                if let Some(handle) = direct.handle.take() {
+                    drop_child_process_group(
+                        direct.table.clone(),
+                        handle,
+                        child,
+                        Arc::clone(&direct.signals),
+                        direct.escalation_delay,
+                        scope_unit,
+                    );
+                } else {
+                    let _ = child.start_kill();
+                    stop_agent_scope(scope_unit.as_deref());
+                }
             }
         }
     }
@@ -1905,8 +1986,7 @@ pub struct AcpTransport {
 
 impl Drop for AcpTransport {
     fn drop(&mut self) {
-        self.child.stop();
-        stop_agent_scope(self.scope_unit.as_deref());
+        self.child.drop_gracefully(self.scope_unit.take());
         self._reader.abort();
         self._stderr.abort();
         // The reader no longer runs its normal EOF cleanup after abort. Close
@@ -2121,7 +2201,20 @@ impl AcpTransport {
 
         let child = match guard {
             Some(guard) => AgentChild::Account(guard.supervise(child)),
-            None => AgentChild::Direct(child),
+            None => {
+                let table = default_process_table();
+                let handle = child.id().and_then(|pid| {
+                    let key = unique_process_key(&format!("acp-{}", config.id));
+                    table.register(&key, pid).ok()
+                });
+                AgentChild::Direct(DirectChild {
+                    child: Some(child),
+                    table,
+                    handle,
+                    signals: Arc::new(OsGroupSignals),
+                    escalation_delay: Duration::from_millis(ESCALATION_DELAY_MS),
+                })
+            }
         };
         let pending: Pending = Arc::new(Mutex::new(PendingState::default()));
         let (closed, _) = watch::channel(false);
@@ -2322,6 +2415,48 @@ impl AcpTransport {
         self.callbacks.take()
     }
 
+    /// Restore the callback receiver when keeping a live transport for reuse.
+    pub fn restore_callbacks(&mut self, callbacks: mpsc::Receiver<AcpCallback>) {
+        self.callbacks = Some(callbacks);
+    }
+
+    /// Whether the child's stdout stream has closed (EOF or fatal transport error).
+    pub fn is_closed(&self) -> bool {
+        *self.closed.borrow()
+    }
+
+    /// Override the SIGTERM-to-SIGKILL escalation window (defaults to
+    /// [`ESCALATION_DELAY_MS`] = 5s).
+    pub fn set_escalation_delay(&mut self, delay: Duration) {
+        if let AgentChild::Direct(direct) = &mut self.child {
+            direct.escalation_delay = delay;
+        }
+    }
+
+    /// Override the [`SessionProcessTable`] and [`GroupSignals`] implementation
+    /// (used for pool ownership and deterministic lifecycle tests).
+    pub fn attach_process_table(
+        &mut self,
+        table: SessionProcessTable,
+        signals: Arc<dyn GroupSignals>,
+        escalation_delay: Duration,
+    ) {
+        if let AgentChild::Direct(direct) = &mut self.child {
+            if let Some(old_handle) = direct.handle.take() {
+                direct.table.release(&old_handle);
+            }
+            let new_handle = direct
+                .child
+                .as_ref()
+                .and_then(|c| c.id())
+                .and_then(|pid| table.register(&unique_process_key("acp-session"), pid).ok());
+            direct.table = table;
+            direct.handle = new_handle;
+            direct.signals = signals;
+            direct.escalation_delay = escalation_delay;
+        }
+    }
+
     pub fn event_sender(&self) -> mpsc::Sender<AcpEvent> {
         self.events.clone()
     }
@@ -2379,15 +2514,33 @@ impl AcpTransport {
         .await
     }
 
-    /// Terminate the child; bounded so a wedged agent cannot hang shutdown.
+    /// Terminate the child gracefully (`SIGTERM`, then `SIGKILL` escalation
+    /// via [`SessionProcessTable`] if it does not exit within the grace window).
     pub async fn shutdown(&mut self) {
+        self.shutdown_session(None).await;
+    }
+
+    /// Best-effort `session/close` followed by graceful-then-escalated process
+    /// group shutdown (matching `AcpProvider.stopSession` in TypeScript).
+    pub async fn shutdown_session(&mut self, acp_session_id: Option<&str>) {
+        if let Some(session_id) = acp_session_id
+            && !self.is_closed()
+            && !self.cancel.is_cancelled()
+        {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.writer.request(
+                    "session/close",
+                    json!({ "sessionId": session_id }),
+                ),
+            )
+            .await;
+        }
         self.cancel.cancel();
-        self.child.stop();
-        let child = tokio::time::timeout(
-            Duration::from_millis(ACP_PROBE_CLOSE_TIMEOUT_MS),
-            self.child.wait(),
+        let (_, _) = tokio::join!(
+            self.child.shutdown_gracefully(),
+            stop_agent_scope_and_wait(self.scope_unit.as_deref()),
         );
-        let (_, _) = tokio::join!(child, stop_agent_scope_and_wait(self.scope_unit.as_deref()));
         self.scope_unit = None;
         // Descendants can inherit the pipes after the direct child exits. Do not
         // leave their readers running after explicit shutdown, and wake anyone
@@ -2434,11 +2587,28 @@ pub struct AcpSessionOwner {
     task: Option<tokio::task::JoinHandle<AcpTurnSettlement>>,
 }
 
-/// Completion is returned only after callback and child teardown has finished.
+/// A live ACP transport and its event stream returned from a clean turn when
+/// session reuse (`keep_alive`) is enabled.
+pub struct ReusableAcpTransport {
+    pub transport: AcpTransport,
+    pub events: mpsc::Receiver<AcpEvent>,
+}
+
+impl std::fmt::Debug for ReusableAcpTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReusableAcpTransport")
+            .field("provider_type", &self.transport.provider_type)
+            .field("closed", &self.transport.is_closed())
+            .finish()
+    }
+}
+
+/// Completion is returned only after callback cleanup (and teardown when not kept alive).
 #[derive(Debug)]
 pub struct AcpTurnSettlement {
     pub turn_id: String,
     pub result: Result<Value, String>,
+    pub reusable: Option<ReusableAcpTransport>,
 }
 
 #[derive(Debug)]
@@ -2469,16 +2639,21 @@ pub enum AcpSteeringMode {
 }
 
 impl AcpSteeringMode {
-    pub fn from_initialize(initialized: &Value, concurrent_prompt: Option<bool>) -> Self {
+    pub fn from_initialize(
+        initialized: &Value,
+        concurrent_prompt: Option<bool>,
+        provider_type: &str,
+    ) -> Self {
         if initialized
             .pointer("/_meta/steering/supported")
             .and_then(Value::as_bool)
             == Some(true)
         {
             Self::Extension
-        } else if concurrent_prompt
-            .unwrap_or(initialized["agentInfo"]["name"] == "Antigravity ACP Server")
-        {
+        } else if concurrent_prompt.unwrap_or(
+            initialized["agentInfo"]["name"] == "Antigravity ACP Server"
+                || provider_type == "antigravity-acp",
+        ) {
             Self::ConcurrentPrompt
         } else {
             Self::FollowUp
@@ -2535,7 +2710,12 @@ fn steering_prompt(text: String, images: impl IntoIterator<Item = Value>) -> Vec
 pub struct AcpTurnOptions {
     pub cancellation: ProcessCancellation,
     pub steering: Option<(AcpSteeringMode, mpsc::Receiver<AcpSteeringMessage>)>,
+    /// Keep the live transport alive on a clean, non-cancelled turn completion
+    /// so the session pool can reuse it within the 10-minute idle window.
+    pub keep_alive: bool,
 }
+
+const CONCURRENT_PROMPT_STEERING_ACK_MS: u64 = 50;
 
 struct AcpSteeringDelivery<'a> {
     writer: &'a AcpWriter,
@@ -2571,6 +2751,8 @@ impl AcpSteeringDelivery<'_> {
         mut prompt_finished: oneshot::Receiver<bool>,
         started: &mut bool,
     ) -> Result<(), String> {
+        let mut active_concurrent: Vec<tokio::task::JoinHandle<Result<Value, TransportError>>> =
+            Vec::new();
         let (follow_up, mut first) = loop {
             let message = tokio::select! {
                 biased;
@@ -2578,15 +2760,55 @@ impl AcpSteeringDelivery<'_> {
                 message = input.recv(), if mode != AcpSteeringMode::FollowUp => message,
             };
             let Some(message) = message else {
-                return Ok(());
+                break (prompt_finished.await.unwrap_or(false), None);
             };
             self.check_live()?;
             *started = true;
+            if mode == AcpSteeringMode::ConcurrentPrompt {
+                let writer = self.writer.clone();
+                let session = self.session.to_owned();
+                let prompt = json!(steering_prompt(
+                    format!("[STEERING] {}", message.text),
+                    message.images.iter().cloned(),
+                ));
+                let mut handle = tokio::spawn(async move { writer.prompt(&session, prompt).await });
+                let settled = tokio::select! {
+                    biased;
+                    joined = &mut handle => Some(joined),
+                    _ = tokio::time::sleep(Duration::from_millis(CONCURRENT_PROMPT_STEERING_ACK_MS)) => None,
+                };
+                match settled {
+                    Some(Ok(Ok(result)))
+                        if result["stopReason"] != "cancelled"
+                            && read_acp_session_failure(&result["_meta"]).is_none() =>
+                    {
+                        self.acknowledge(message.receipt)?;
+                    }
+                    Some(_) => {
+                        break (prompt_finished.await.unwrap_or(false), Some(message));
+                    }
+                    None => {
+                        // Concurrent `session/prompt` stays open until the turn finishes.
+                        // Acknowledge immediately so the UI promotes the steer and allows
+                        // additional steers, while still awaiting settlement before turn end.
+                        active_concurrent.push(handle);
+                        self.acknowledge(message.receipt)?;
+                    }
+                }
+                continue;
+            }
             if !mode.deliver(self.writer, self.session, &message).await {
                 break (prompt_finished.await.unwrap_or(false), Some(message));
             }
             self.acknowledge(message.receipt)?;
         };
+        for handle in active_concurrent {
+            if let Ok(Ok(result)) = handle.await
+                && let Some(error) = read_acp_session_failure(&result["_meta"])
+            {
+                return Err(error);
+            }
+        }
         if !follow_up {
             input.close();
             return Ok(());
@@ -2690,6 +2912,7 @@ impl AcpSessionOwner {
             AcpTurnOptions {
                 cancellation,
                 steering: None,
+                keep_alive: false,
             },
         )
     }
@@ -2706,6 +2929,7 @@ impl AcpSessionOwner {
         let AcpTurnOptions {
             cancellation,
             mut steering,
+            keep_alive,
         } = options;
         if turn_id.is_empty() {
             return Err("Turn identity must be nonempty");
@@ -2941,8 +3165,30 @@ impl AcpSessionOwner {
             // A timeout or dropped reply closes the writer through callback guards.
             let _ = tokio::time::timeout(Duration::from_secs(1), approvals.cancel_all()).await;
             drop(approvals);
-            transport.shutdown().await;
-            AcpTurnSettlement { turn_id, result }
+            let can_reuse = keep_alive
+                && !cancellation.is_cancelled()
+                && !task_stop.is_cancelled()
+                && !transport.is_closed()
+                && callbacks.is_empty()
+                && result
+                    .as_ref()
+                    .is_ok_and(|value| value["stopReason"] != "cancelled");
+            let reusable = if can_reuse {
+                transport.restore_callbacks(callbacks);
+                transport.mcp_names = mapper.mcp_names.take();
+                Some(ReusableAcpTransport {
+                    transport,
+                    events: transport_events,
+                })
+            } else {
+                transport.shutdown().await;
+                None
+            };
+            AcpTurnSettlement {
+                turn_id,
+                result,
+                reusable,
+            }
         });
         Ok((
             Self {
@@ -4074,6 +4320,34 @@ while IFS= read -r line; do :; done"#;
         assert_eq!(notification["params"]["sessionId"], "agent");
         assert!(notification.get("id").is_none());
         transport.shutdown().await;
+    }
+
+    #[test]
+    fn steering_mode_matches_antigravity_by_provider_type_or_agent_name() {
+        let unnamed = json!({"agentInfo": {"name": "other agent"}});
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&unnamed, None, "antigravity-acp"),
+            AcpSteeringMode::ConcurrentPrompt
+        );
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&unnamed, None, "codex"),
+            AcpSteeringMode::FollowUp
+        );
+        // An explicit config choice still wins over both identity matches.
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&unnamed, Some(false), "antigravity-acp"),
+            AcpSteeringMode::FollowUp
+        );
+        let named = json!({"agentInfo": {"name": "Antigravity ACP Server"}});
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&named, None, "codex"),
+            AcpSteeringMode::ConcurrentPrompt
+        );
+        let advertised = json!({"_meta": {"steering": {"supported": true}}});
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&advertised, None, "codex"),
+            AcpSteeringMode::Extension
+        );
     }
 
     #[tokio::test]

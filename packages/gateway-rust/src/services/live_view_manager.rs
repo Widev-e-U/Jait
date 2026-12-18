@@ -49,12 +49,20 @@ pub struct BrowserSandboxSession {
     pub novnc_url: String,
     pub cdp_url: Option<String>,
 }
+/// The launcher binds this lease to the exact browser it created. Dropping the
+/// lease or an unfinished stop future must arrange cleanup through its owner.
+pub trait BrowserSandboxLease: Send {
+    fn stop(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
+}
+pub struct StartedBrowserSandbox {
+    pub session: BrowserSandboxSession,
+    pub lease: Box<dyn BrowserSandboxLease>,
+}
 /// start must be cancellation-safe: dropping its future cleans any sandbox
 /// not yet transferred in the returned session. Authority is host-constructed.
 pub trait BrowserSandboxPort: Send + Sync {
     fn start(&self, request: BrowserSandboxRequest)
-    -> BoxFuture<'_, Result<BrowserSandboxSession>>;
-    fn stop(&self, container: String) -> BoxFuture<'_, Result<()>>;
+    -> BoxFuture<'_, Result<StartedBrowserSandbox>>;
 }
 /// An owned child must terminate and reap on Drop as well as explicit terminate.
 /// Implementations must not hand out detached/unowned process identifiers.
@@ -124,6 +132,7 @@ impl Drop for OwnedProcesses {
 pub struct LiveViewSession {
     pub description: LiveViewDescription,
     processes: OwnedProcesses,
+    container: Option<Box<dyn BrowserSandboxLease>>,
 }
 impl LiveViewSession {
     pub fn process_count(&self) -> usize {
@@ -269,7 +278,7 @@ impl LiveViewManager {
             cdp_port: c,
             stagehand_extension_path: self.host.stagehand_extension_path()?,
         };
-        let session = self.sandbox.start(request).await?;
+        let StartedBrowserSandbox { session, lease } = self.sandbox.start(request).await?;
         Ok(LiveViewSession {
             description: LiveViewDescription {
                 kind: LiveViewKind::Container,
@@ -281,6 +290,7 @@ impl LiveViewManager {
                 cdp_url: session.cdp_url,
             },
             processes: OwnedProcesses(vec![]),
+            container: Some(lease),
         })
     }
     async fn start_host(&self, options: LiveViewOptions) -> Result<LiveViewSession> {
@@ -361,17 +371,22 @@ impl LiveViewManager {
                 cdp_url: None,
             },
             processes,
+            container: None,
         })
     }
     pub async fn stop(&self, session: &mut LiveViewSession) {
-        if session.description.kind == LiveViewKind::Container
-            && let Some(name) = session
+        if session.container.is_some() {
+            // Preserve explicit stop's empty-name behavior. Session drop still
+            // releases the lease, even if the public description was cleared.
+            if session
                 .description
                 .container_name
                 .as_ref()
-                .filter(|n| !n.is_empty())
-        {
-            let _ = self.sandbox.stop(name.clone()).await;
+                .is_some_and(|s| !s.is_empty())
+                && let Some(lease) = session.container.take()
+            {
+                let _ = lease.stop().await;
+            }
             return;
         }
         for p in session.processes.0.iter_mut().rev() {

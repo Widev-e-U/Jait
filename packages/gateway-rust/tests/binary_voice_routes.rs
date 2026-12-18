@@ -293,7 +293,7 @@ async fn voice_routes_through_the_binary() {
                             }
                             [3, 3, 3] => Json(json!({"segments":[]})).into_response(),
                             [4, 4, 4] => Json(json!({
-                                "segments": vec![json!({"start":0,"text":"word"}); 4001],
+                                "segments": vec![json!({"start":0,"text":"word"}); 6001],
                             }))
                             .into_response(),
                             [byte @ 5..=8, _, _] => {
@@ -601,7 +601,7 @@ async fn voice_routes_through_the_binary() {
     let profile_id = list[0]["id"].as_str().unwrap();
     assert_eq!(
         list[0],
-        json!({"id":profile_id,"name":null,"recordedAt":"2026-01-02T03:04:05.000Z","start":4.0})
+        json!({"id":profile_id,"name":null,"recordedAt":"2026-01-02T03:04:05.000Z","start":4})
     );
     let profile_path = format!("{profiles}/{profile_id}");
     let sample = || {
@@ -785,6 +785,53 @@ async fn wyoming_requires_matching_operator_destination_and_credential() {
     upstream.abort();
 }
 
+async fn reference_transcripts(fixture: &str, providers: &[&str]) -> Vec<String> {
+    let script = r#"
+import { VoiceService } from './packages/gateway/src/voice/service.ts';
+
+const [fixture, ...providers] = process.argv.slice(1);
+const voice = new VoiceService();
+const signal = AbortSignal.timeout(5_000);
+const prompt = '  Jait  ';
+const cases = {
+  'whisper-raw': () => voice.transcribeViaWhisper({
+    audioBase64: 'cmF3IGF1ZGlv', whisperUrl: fixture, signal,
+  }),
+  'whisper-prompted': () => voice.transcribeViaWhisper({
+    audioBase64: 'cHJvbXB0ZWQgYXVkaW8=', whisperUrl: fixture, prompt, signal,
+  }),
+  gpt: () => voice.transcribeViaGpt({
+    audioBase64: 'aGk=', apiKey: 'gpt-key', baseUrl: `${fixture}/v1/`,
+    model: 'gpt-4o-mini-transcribe', prompt, signal,
+  }),
+  elevenlabs: () => voice.transcribeViaElevenLabs({
+    audioBase64: 'aGk=', apiKey: 'el-key', endpoint: `${fixture}/v1/speech-to-text/`,
+    model: 'scribe_v2', languageCode: 'de', signal,
+  }),
+};
+console.log(JSON.stringify(await Promise.all(providers.map(provider => cases[provider]()))));
+"#;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new("bun")
+            .current_dir(root)
+            .args(["--no-env-file", "-e", script, fixture])
+            .args(providers)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .expect("TypeScript transcription fixture timed out")
+    .expect("Bun is required for the TypeScript transcription comparison");
+    assert!(
+        output.status.success(),
+        "TypeScript transcription fixture failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("TypeScript fixture must return transcripts")
+}
+
 #[tokio::test]
 async fn whisper_transcribes_raw_and_prompted_audio_through_the_binary() {
     use axum::{Router, body::Bytes, http::HeaderMap, response::IntoResponse, routing::post};
@@ -832,14 +879,18 @@ async fn whisper_transcribes_raw_and_prompted_audio_through_the_binary() {
             .json(&json!({"provider":"whisper","audioBase64":audio}))
             .send()
     };
-    for (audio, text, settings) in [
-        ("cmF3IGF1ZGlv", "raw transcript", None),
+    let reference = reference_transcripts(&whisper_url, &["whisper-raw", "whisper-prompted"]).await;
+    assert_eq!(reference, ["raw transcript", "prompted transcript"]);
+    for ((audio, settings), text) in [
+        ("cmF3IGF1ZGlv", None),
         (
             "cHJvbXB0ZWQgYXVkaW8=",
-            "prompted transcript",
             Some(json!({"api_keys":{"STT_PROMPT":"  Jait  "}})),
         ),
-    ] {
+    ]
+    .into_iter()
+    .zip(reference)
+    {
         if let Some(settings) = settings {
             client
                 .patch(format!("{}/api/auth/settings", gateway.base))
@@ -856,6 +907,112 @@ async fn whisper_transcribes_raw_and_prompted_audio_through_the_binary() {
         assert_eq!(
             response.json::<Value>().await.unwrap(),
             json!({"text":text})
+        );
+    }
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn gpt_and_elevenlabs_transcribe_configured_audio_through_the_binary() {
+    use axum::{
+        Router,
+        body::Bytes,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::post,
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = Router::new()
+        .route(
+            "/v1/audio/transcriptions",
+            post(|headers: HeaderMap, body: Bytes| async move {
+                assert_eq!(headers["authorization"], "Bearer gpt-key");
+                assert!(
+                    headers["content-type"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("multipart/form-data; boundary=")
+                );
+                let body = std::str::from_utf8(&body).unwrap();
+                assert!(body.contains("name=\"file\"; filename=\"audio.wav\""));
+                assert!(body.contains("\r\n\r\nhi\r\n"));
+                assert!(body.contains("name=\"model\"\r\n\r\ngpt-4o-mini-transcribe\r\n"));
+                assert!(body.contains("name=\"prompt\"\r\n\r\nJait\r\n"));
+                axum::Json(json!({"text":"gpt transcript"})).into_response()
+            }),
+        )
+        .route(
+            "/v1/speech-to-text",
+            post(|headers: HeaderMap, body: Bytes| async move {
+                assert_eq!(headers["xi-api-key"], "el-key");
+                assert!(
+                    headers["content-type"]
+                        .to_str()
+                        .unwrap()
+                        .starts_with("multipart/form-data; boundary=")
+                );
+                let body = std::str::from_utf8(&body).unwrap();
+                assert!(body.contains("name=\"file\"; filename=\"audio.wav\""));
+                assert!(body.contains("\r\n\r\nhi\r\n"));
+                assert!(body.contains("name=\"model_id\"\r\n\r\nscribe_v2\r\n"));
+                assert!(
+                    body.contains("name=\"language_code\"\r\n\r\nde\r\n"),
+                    "elevenlabs body: {body}"
+                );
+                assert!(!body.contains("name=\"prompt\""));
+                (
+                    StatusCode::OK,
+                    axum::Json(json!({"text":"elevenlabs transcript"})),
+                )
+                    .into_response()
+            }),
+        );
+    let upstream = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let openai_base = format!("{fixture}/v1/");
+    let elevenlabs_url = format!("{fixture}/v1/speech-to-text/");
+    let gateway = Gateway::start_with_env([
+        ("OPENAI_API_KEY", "gpt-key"),
+        ("OPENAI_BASE_URL", openai_base.as_str()),
+        ("ELEVENLABS_API_KEY", "el-key"),
+        ("ELEVENLABS_STT_URL", elevenlabs_url.as_str()),
+        ("ELEVENLABS_LANGUAGE_CODE", "de"),
+        ("STT_PROMPT", "  Jait  "),
+    ]);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let registration = client
+        .post(format!("{}/api/auth/register", gateway.base))
+        .json(&json!({"username":"owner","password":"owner-pass-123"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = registration["access_token"].as_str().unwrap();
+    let providers = ["gpt", "elevenlabs"];
+    let reference = reference_transcripts(&fixture, &providers).await;
+    assert_eq!(reference, ["gpt transcript", "elevenlabs transcript"]);
+    for (provider, expected) in providers.into_iter().zip(reference) {
+        let response = client
+            .post(format!("{}/api/voice/transcribe-audio", gateway.base))
+            .bearer_auth(token)
+            .json(&json!({"provider":provider,"audioBase64":"aGk="}))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert_eq!(status, 200, "provider {provider}: {body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"text":expected})
         );
     }
     upstream.abort();

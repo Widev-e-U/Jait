@@ -35,6 +35,8 @@ use crate::{
     },
     runtime::{blocking::BlockingLane, node_ws::ComposedNodes},
     services::{
+        backend_usage::{BackendUsageRefresher, BackendUsageResult},
+        jait_models::{JaitBackend, JaitBackendInstanceConfig, parse_jait_backend_instances},
         provider_accounts::{
             ACCOUNT_LABEL_CONFLICT, AccountAdapterFactory, AccountDefinition, AccountHomeLease,
             AccountLaunch, ProviderAccountService,
@@ -42,6 +44,7 @@ use crate::{
         provider_usage::ProviderUsageService,
         subscription_usage_fetchers::{UsageTransport, native_transport},
         usage_refresh_cache::{RefreshOptions, UsageRefreshCache},
+        users::{UserService, UserSettings},
     },
     text::js_trim,
 };
@@ -518,6 +521,7 @@ struct UsageRefreshResult {
 
 /// Usage rows for the authenticated user's accounts.
 pub struct DbUsageStore {
+    auth: AuthState,
     service: ProviderUsageService,
     accounts: ProviderAccountService,
     transport: UsageTransport,
@@ -532,7 +536,8 @@ impl DbUsageStore {
         nodes: Arc<ComposedNodes>,
     ) -> Result<Self, String> {
         Ok(Self {
-            service: ProviderUsageService::new(auth.worker(), None),
+            auth: auth.clone(),
+            service: auth.provider_usage.clone(),
             accounts,
             transport: native_transport()?,
             nodes,
@@ -549,13 +554,30 @@ impl UsageStore for DbUsageStore {
 
     /// Refresh supported account quotas, then read the current observations.
     /// Chat activity can update those rows independently of the refresh cache.
-    fn summary(&self, user: &str, mode: RefreshMode) -> BoxFuture<'static, Result<Value, String>> {
+    fn summary(
+        &self,
+        user: &str,
+        mode: RefreshMode,
+        profile: Option<String>,
+    ) -> BoxFuture<'static, Result<Value, String>> {
         let (usage, accounts, user) =
             (self.service.clone(), self.accounts.clone(), user.to_owned());
         let transport = self.transport.clone();
         let refreshes = self.refreshes.clone();
         let nodes = self.nodes.clone();
+        let auth = self.auth.clone();
         Box::pin(async move {
+            let settings_owner = user.clone();
+            let settings = auth
+                .with_database(move |db| Ok(UserService::new(db).get_settings(&settings_owner)?))
+                .await
+                .map_err(|error| error.to_string())?;
+            let matches_profile = |id: &str| profile.as_deref().is_none_or(|profile| profile == id);
+            let backends: Vec<_> = backend_usage_profiles(&settings)
+                .into_iter()
+                .map(|backend| (format!("jait-backend:{user}:{}", backend.id), backend))
+                .filter(|(id, _)| matches_profile(id))
+                .collect();
             let mut rows: Vec<Value> = accounts
                 .list(user.clone())
                 .await?
@@ -563,24 +585,27 @@ impl UsageStore for DbUsageStore {
                 .map(record)
                 .collect();
             let mut refreshed = UsageRefreshResult::default();
-            if mode != RefreshMode::Cached {
+            rows.retain(|row| row["id"].as_str().is_some_and(matches_profile));
+            if mode != RefreshMode::Cached && !rows.is_empty() {
                 let fingerprint =
                     Sha256::digest(serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
                 let key = format!("{user}:{fingerprint:x}");
                 let (refresh_accounts, refresh_user, refresh_usage) =
                     (accounts.clone(), user.clone(), usage.clone());
                 let force = mode == RefreshMode::Force;
+                let refresh_profile = profile.clone();
                 refreshed = refreshes
                     .run(
                         &key,
                         move || async move {
                             let errors = tokio::time::timeout(
                                 Duration::from_secs(30),
-                                refresh_accounts.refresh_usage(
+                                refresh_accounts.refresh_usage_for_profile(
                                     refresh_user,
                                     &refresh_usage,
                                     &transport,
                                     force,
+                                    refresh_profile.as_deref(),
                                 ),
                             )
                             .await
@@ -603,11 +628,48 @@ impl UsageStore for DbUsageStore {
                     .await?
                     .into_iter()
                     .map(record)
+                    .filter(|row| row["id"].as_str().is_some_and(matches_profile))
                     .collect();
             }
+            let keys: HashMap<_, _> = settings.api_keys.into_iter().collect();
+            let backend_usage = BackendUsageRefresher::new(Some(usage.clone()));
+            let backend_results =
+                futures_util::future::join_all(backends.iter().map(|(id, backend)| {
+                    let refresh = &backend_usage;
+                    let keys = &keys;
+                    async move {
+                        if mode == RefreshMode::Cached {
+                            return BackendUsageResult::default();
+                        }
+                        let force = mode == RefreshMode::Force;
+                        if backend.backend == JaitBackend::Ollama {
+                            refresh
+                                .ollama(
+                                    id,
+                                    &backend.base_url,
+                                    backend.api_key.as_deref(),
+                                    keys,
+                                    force,
+                                )
+                                .await
+                        } else {
+                            let key = backend
+                                .api_key
+                                .as_deref()
+                                .map(js_trim)
+                                .filter(|key| !key.is_empty())
+                                .or_else(|| {
+                                    keys.get("OPENCODE_GO_API_KEY").map(|key| js_trim(key))
+                                });
+                            refresh.open_code_go(id, key, force).await
+                        }
+                    }
+                }))
+                .await;
             let ids = rows
                 .iter()
                 .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .chain(backends.iter().map(|(id, _)| id.clone()))
                 .collect();
             let node_ids = rows
                 .iter()
@@ -617,7 +679,31 @@ impl UsageStore for DbUsageStore {
                 .collect();
             let node_names = nodes.owned_node_names(user.clone(), node_ids).await?;
             let quotas = usage.list_for_user(user, ids).await?;
-            if mode == RefreshMode::Cached {
+            let backend_profiles: Vec<_> = backends.iter().zip(backend_results).map(|((id, backend), result)| {
+                if let Some(error) = result.error {
+                    refreshed.errors.insert(id.clone(), error);
+                }
+                let cached = quotas.iter().find(|quota| {
+                    quota["accountId"].as_str() == Some(id.as_str())
+                        && (quota["planType"].is_string() || quota["accountLabel"].is_string())
+                });
+                let account = result.account.as_ref();
+                let ollama = backend.backend == JaitBackend::Ollama;
+                json!({
+                    "id": id,
+                    "quotaAccountId": id,
+                    "providerType": if ollama { "ollama" } else { "opencode-go" },
+                    "providerLabel": if ollama { "Ollama" } else { "OpenCode Go" },
+                    "profileLabel": backend.name,
+                    "accountLabel": account.and_then(|account| account.email.as_deref().or(account.name.as_deref()))
+                        .or_else(|| cached.and_then(|quota| quota["accountLabel"].as_str())),
+                    "planType": if ollama {
+                        account.and_then(|account| account.plan.as_deref())
+                            .or_else(|| cached.and_then(|quota| quota["planType"].as_str()))
+                    } else { Some("Go") },
+                })
+            }).collect();
+            if refreshed.generated_at.is_empty() {
                 refreshed.generated_at =
                     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             }
@@ -639,6 +725,7 @@ impl UsageStore for DbUsageStore {
                 &quotas,
                 &json!({
                     "quotaErrors": refreshed.errors,
+                    "jaitBackendProfiles": backend_profiles,
                     "nodeNames": node_names,
                     "providerTypeLabels": provider_type_labels,
                     "providerTypeIcons": provider_type_icons,
@@ -648,4 +735,64 @@ impl UsageStore for DbUsageStore {
             ))
         })
     }
+}
+
+fn backend_usage_profiles(settings: &UserSettings) -> Vec<JaitBackendInstanceConfig> {
+    let keys = &settings.api_keys;
+    let mut backends =
+        parse_jait_backend_instances(keys.get("JAIT_BACKEND_INSTANCES").map(String::as_str));
+    backends.retain(|instance| {
+        matches!(
+            instance.backend,
+            JaitBackend::Ollama | JaitBackend::OpenCodeGo
+        )
+    });
+    let legacy_ollama_url = keys
+        .get("OLLAMA_URL")
+        .map(|url| js_trim(url))
+        .filter(|url| !url.is_empty());
+    let has_cookie = keys
+        .get("OLLAMA_SESSION_COOKIE")
+        .is_some_and(|cookie| !cookie.is_empty());
+    let go_key = keys
+        .get("OPENCODE_GO_API_KEY")
+        .filter(|key| !key.is_empty());
+    for (backend, id, label, configured) in [
+        (
+            JaitBackend::Ollama,
+            "ollama",
+            "Ollama",
+            legacy_ollama_url.is_some() || has_cookie,
+        ),
+        (
+            JaitBackend::OpenCodeGo,
+            "opencode-go",
+            "OpenCode Go",
+            go_key.is_some(),
+        ),
+    ] {
+        if (configured || settings.jait_backend == id)
+            && !backends.iter().any(|instance| instance.backend == backend)
+        {
+            let (base_url, api_key) = if backend == JaitBackend::Ollama {
+                (
+                    legacy_ollama_url.unwrap_or(backend.default_base_url()),
+                    None,
+                )
+            } else {
+                (backend.default_base_url(), go_key.cloned())
+            };
+            backends.push(JaitBackendInstanceConfig {
+                id: id.into(),
+                backend,
+                name: label.into(),
+                base_url: base_url.into(),
+                api_key,
+                model: None,
+                num_ctx: None,
+            });
+        }
+    }
+    backends.sort_by_key(|backend| backend.backend == JaitBackend::Ollama);
+    backends
 }

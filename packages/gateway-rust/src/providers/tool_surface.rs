@@ -107,13 +107,17 @@ pub(crate) fn overlay(provider: &str, existing: Option<&str>) -> Option<String> 
 /// Advertise only paths from the scoped Jait servers. A path is a discovery
 /// hint and carries no authority to execute a tool.
 pub(crate) fn instructions(provider: &str, terminal: bool) -> Option<String> {
+    // TS `formatProviderToolCallingInstructions`: direct providers get only
+    // the gateway Code Mode preference, as a bare sentence.
+    const GATEWAY_CODE_MODE: &str =
+        "Prefer each server's tools_execute for chaining calls or filtering large results when available.";
     let help = match surface(provider) {
-        Surface::Direct => return None,
+        Surface::Direct => return Some(GATEWAY_CODE_MODE.to_string()),
         Surface::CodeMode => {
-            "OpenCode exposes Jait's MCP tools through Code Mode. Inside execute, call search({ query: \"capability\", limit: 20 }) and await the exact path it returns with the tool's normal arguments. Core paths start with tools.jait_core and deferred paths with tools.jait. Use Jait tools for every action. Never fall back to native shell, file, web or question tools."
+            "OpenCode exposes Jait's MCP tools through Code Mode. Use the native sandbox directly. Do not nest tools_execute inside it. Inside execute, call search({ query: \"capability\", limit: 20 }) and await the exact path it returns with the tool's normal arguments. Core paths start with tools.jait_core and deferred paths with tools.jait. Use Jait tools for every action. Never fall back to native shell, file, web or question tools."
         }
         Surface::Unknown => {
-            "Use Jait tools exactly as the provider exposes them. For direct MCP functions, use the displayed names, such as mcp__jait_core__user_ask. For Code Mode, call search({ query: \"capability\", limit: 20 }) inside execute and await the returned path, such as tools.jait_core.user_ask."
+            "Prefer each server's tools_execute for chaining calls or filtering large results when available. Use Jait tools exactly as the provider exposes them. For direct MCP functions, use the displayed names, such as mcp__jait_core__user_ask. For Code Mode, call search({ query: \"capability\", limit: 20 }) inside execute and await the returned path, such as tools.jait_core.user_ask."
         }
     };
     let command = if terminal {
@@ -137,6 +141,7 @@ mod tests {
             assert!(
                 advice.contains("tools.jait_core.terminal_run")
                     && advice.contains("search({ query:")
+                    && advice.contains("Do not nest tools_execute inside it")
             );
             assert!(!instructions(name, false).unwrap().contains("terminal_run"));
         }
@@ -152,7 +157,13 @@ mod tests {
             "cursor-agent-acp",
         ] {
             assert_eq!(surface(name), Surface::Direct);
-            assert!(instructions(name, true).is_none() && overlay(name, None).is_none());
+            // TS: direct providers get the bare gateway Code Mode preference.
+            let direct = instructions(name, true).expect("direct instructions");
+            assert!(
+                direct.contains("tools_execute for chaining calls")
+                    && !direct.contains("providerToolCalling")
+            );
+            assert!(overlay(name, None).is_none());
         }
     }
 

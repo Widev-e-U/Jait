@@ -57,6 +57,7 @@ export const ChatLoopSchema = z.object({
   measurement: LoopMeasurementSchema.optional(),
   completedMilestones: z.number().int().nonnegative().max(20).optional(),
   status: z.enum(["running", "paused", "waiting", "completed", "error", "stopped"]),
+  errorSource: z.enum(["provider", "gateway"]).optional(),
   iteration: z.number().int().nonnegative(),
   revision: z.number().int().nonnegative(),
   checkedIteration: z.number().int().min(-1),

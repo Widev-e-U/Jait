@@ -5,7 +5,7 @@
 (() => {
   const SC = window.Floorplan;
   const S = window.FLOORPLAN_SERVER;
-  if (!SC || !S) return;
+  if (!SC || !S || document.documentElement.classList.contains('jait-embed')) return;
   const { h } = SC;
   const AFTER = 120; // seconds of the map being on screen
   const PRIVACY = 'https://github.com/haydenschmitty/floorplan/blob/main/docs/privacy-and-security.md#floorplan-cloud-waitlist';

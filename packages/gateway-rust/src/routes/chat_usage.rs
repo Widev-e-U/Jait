@@ -70,9 +70,14 @@ async fn history(
         };
         now = now.min(date.and_hms_milli_opt(23, 59, 59, 999).unwrap().and_utc());
     }
+    // Refresh one bounded batch first so recently seeded replies are visible;
+    // the periodic sweep continues draining larger backlogs.
     match auth
         .worker()
-        .run(move |db| chat_usage_history::load(db, &user.id, period, now, provider, model))
+        .run_mut(move |db| {
+            chat_usage_history::refresh_batch(db)?;
+            chat_usage_history::load(db, &user.id, period, now, provider, model)
+        })
         .await
     {
         Ok(history) => {

@@ -140,6 +140,38 @@ describe("MobilePushService", () => {
     } finally { sqlite.close(); }
   });
 
+  it("retains phones on payload errors and only removes a confirmed stale token", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const stale = JSON.stringify({ error: { details: [{
+        "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED",
+      }] } });
+      const send = vi.fn()
+        .mockResolvedValueOnce(new Response("invalid payload", { status: 400 }))
+        .mockResolvedValueOnce(new Response("not found", { status: 404 }))
+        .mockResolvedValueOnce(new Response(stale, { status: 404 }))
+        .mockResolvedValueOnce(new Response(stale, { status: 404 }));
+      const service = new MobilePushService(db, {
+        project_id: "test", client_email: "test@example.com", private_key: "unused",
+      }, send as typeof fetch);
+      Object.assign(service, { accessToken: { value: "test-token", expiresAt: Date.now() + 3600_000 } });
+      const push = () => service.sendChatCompleted("user", { id: "loop", title: "Loop stopped", body: "Review" });
+      const phone = service.register("phone", "user", "old");
+      await push();
+      expect(service.list("user")).toEqual([phone]);
+      await push();
+      expect(service.list("user")).toEqual([phone]);
+      const inFlight = push();
+      const refreshed = service.register("phone", "user", "new");
+      await inFlight;
+      expect(service.list("user")).toEqual([refreshed]);
+      await push();
+      expect(service.list("user")).toEqual([]);
+    } finally { warn.mockRestore(); sqlite.close(); }
+  });
+
   it("persists registrations across service instances", async () => {
     const { db, sqlite } = await openDatabase(":memory:");
     migrateDatabase(sqlite);

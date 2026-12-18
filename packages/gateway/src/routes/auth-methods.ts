@@ -52,9 +52,17 @@ function oidcProvider(settings: NonNullable<AppConfig["authOidc"]>) {
   }
   validate(issuer);
   if (issuer.search) throw new Error("Invalid OIDC issuer");
+  const basic = oidc.ClientSecretBasic(settings.clientSecret);
+  const post = oidc.ClientSecretPost(settings.clientSecret);
+  const authenticate: oidc.ClientAuth = (metadata, client, body, headers) => {
+    const methods = metadata.token_endpoint_auth_methods_supported;
+    if (!methods || methods.includes("client_secret_post")) post(metadata, client, body, headers);
+    else if (methods.includes("client_secret_basic")) basic(metadata, client, body, headers);
+    else throw new Error("OIDC provider does not support client secret authentication");
+  };
   let discovery: Promise<oidc.Configuration> | undefined;
   return () => {
-    discovery ??= oidc.discovery(issuer, settings.clientId, settings.clientSecret, undefined, {
+    discovery ??= oidc.discovery(issuer, settings.clientId, settings.clientSecret, authenticate, {
       [oidc.customFetch]: (url, options) => {
         validate(new URL(url));
         return fetch(url, { ...options, redirect: "error" });
@@ -228,7 +236,7 @@ export function registerAuthMethodRoutes(
       const state = oidc.randomState();
       const nonce = oidc.randomNonce();
       const url = oidc.buildAuthorizationUrl(configuration, {
-        redirect_uri: redirectUri, scope: "openid", state, nonce,
+        redirect_uri: redirectUri, scope: provider.autoProvision ? "openid profile" : "openid", state, nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256",
       });
       if (!begin(request, reply, { kind: "oidc", verifier, state, nonce, userId })) return reply.code(429).send({ detail: "Too many sign-in requests" });
@@ -271,12 +279,17 @@ export function registerAuthMethodRoutes(
       });
       const claims = tokens.claims();
       if (!claims || claims.iss !== provider.issuer || !claims.sub) return finish("failed");
+      if (provider.allowedGroup && (!Array.isArray(claims.groups) || !claims.groups.includes(provider.allowedGroup))) {
+        return finish("failed");
+      }
       if (attempt.userId) {
         const existing = users.findOidcUser(claims.iss, claims.sub);
         if (existing?.id === attempt.userId || users.linkOidcUser(attempt.userId, claims.iss, claims.sub)) return finish("linked");
         return finish("failed");
       }
-      const user = users.findOidcUser(claims.iss, claims.sub);
+      const user = provider.autoProvision && provider.allowedGroup
+        ? users.provisionOidcUser(claims.iss, claims.sub, claims.preferred_username)
+        : users.findOidcUser(claims.iss, claims.sub);
       if (!user) return finish("unlinked");
       await issueSession(reply, user);
       return reply.redirect("/", 303);

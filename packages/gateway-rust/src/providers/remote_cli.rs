@@ -2,6 +2,7 @@
 //! bounded requests, wire framing and subscription multiplexing; this adapter owns
 //! provider sessions and streamed turn completion. No network is opened implicitly.
 use super::{codex_event_mapper::map_codex_notification, provider_auth::DEVICE_PROVIDER_AUTH};
+use crate::ws::WsHub;
 use crate::{
     identifiers::uuidv7,
     text::js_trim,
@@ -40,6 +41,151 @@ pub trait RemoteProviderTransport: Send + Sync {
     ) -> OperationFuture<'a>;
     /// One listener per adapter, multiplexed with other users of the same peer.
     fn subscribe(&self, handler: RemoteEventHandler) -> Unsubscribe;
+}
+
+pub struct HubRemoteProviderTransport {
+    hub: Arc<WsHub>,
+    owner: String,
+    node_id: String,
+    snapshot: Value,
+    dispatch_check: Arc<Mutex<crate::ws::ProviderDispatchCheck>>,
+}
+
+impl HubRemoteProviderTransport {
+    pub fn new(
+        hub: Arc<WsHub>,
+        directory: Arc<dyn crate::routes::providers::ProviderDirectory>,
+        owner: String,
+        node_id: String,
+        account_id: String,
+        snapshot: Value,
+    ) -> Self {
+        let check = Self::account_check(
+            directory.clone(),
+            owner.clone(),
+            account_id.clone(),
+            snapshot.clone(),
+        );
+        Self {
+            hub,
+            owner,
+            node_id,
+            snapshot,
+            dispatch_check: Arc::new(Mutex::new(check)),
+        }
+    }
+
+    fn account_check(
+        directory: Arc<dyn crate::routes::providers::ProviderDirectory>,
+        owner: String,
+        account_id: String,
+        snapshot: Value,
+    ) -> crate::ws::ProviderDispatchCheck {
+        Arc::new(move || {
+            let directory = directory.clone();
+            let owner = owner.clone();
+            let account_id = account_id.clone();
+            let snapshot = snapshot.clone();
+            Box::pin(async move {
+                let Some(fresh) = directory.get_account(&account_id, &owner).await else {
+                    return false;
+                };
+                ["id", "userId", "nodeId", "providerType"]
+                    .iter()
+                    .all(|key| fresh.get(*key) == snapshot.get(*key))
+            })
+        })
+    }
+}
+
+impl RemoteProviderTransport for HubRemoteProviderTransport {
+    fn providers(&self, node_id: &str) -> Option<Vec<String>> {
+        (node_id == self.node_id).then(|| {
+            vec![self.snapshot["providerType"].as_str().unwrap_or("codex").to_owned()]
+        })
+    }
+
+    fn operation<'a>(
+        &'a self,
+        node_id: &'a str,
+        operation: &'a str,
+        params: Value,
+        timeout: Duration,
+    ) -> OperationFuture<'a> {
+        let hub = self.hub.clone();
+        let owner = self.owner.clone();
+        let node = self.node_id.clone();
+        let expected_node = node.clone();
+        let dispatch_check = self.dispatch_check.clone();
+        let op = operation.to_owned();
+        Box::pin(async move {
+            if node_id != expected_node {
+                return Err("Remote node mismatch".into());
+            }
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let mut body = params;
+            if let Some(object) = body.as_object_mut() {
+                object.remove("op");
+            }
+            let check = dispatch_check
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let failed = |error: crate::ws::FilesystemRequestError| {
+                format!("Remote provider request failed: {error:?}")
+            };
+            match op.as_str() {
+                "start-session" => {
+                    let on_socket = tokio::time::timeout(
+                        timeout,
+                        hub.request_bound_provider_start(
+                            &owner,
+                            &node,
+                            &session_id,
+                            body,
+                            check.clone(),
+                        ),
+                    )
+                    .await
+                    .map_err(|_| "Remote operation timed out".to_string())?
+                    .map_err(failed)?;
+                    *dispatch_check
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        WsHub::check_provider_socket(check, on_socket);
+                    Ok(json!({"ok": true}))
+                }
+                "send-turn" => tokio::time::timeout(
+                    timeout,
+                    hub.request_bound_provider_turn(&owner, &node, &session_id, body, check),
+                )
+                .await
+                .map_err(|_| "Remote operation timed out".to_string())?
+                .map_err(failed),
+                "stop-session" => tokio::time::timeout(
+                    timeout,
+                    hub.request_bound_provider_stop(&owner, &node, &session_id, check),
+                )
+                .await
+                .map_err(|_| "Remote operation timed out".to_string())?
+                .map_err(failed),
+                other => Err(format!("Unsupported remote provider operation: {other}")),
+            }
+        })
+    }
+
+    fn subscribe(&self, handler: RemoteEventHandler) -> Unsubscribe {
+        let guard = self.hub.register_provider_event_listener(
+            &self.owner,
+            &self.node_id,
+            Arc::new(move |session, event| handler(session, event.clone())),
+        );
+        Box::new(move || drop(guard))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -146,9 +292,96 @@ impl super::registry::ProviderAdapter for OwnedRemoteProvider {
             async move { provider.list_models().await.map(|_| ()) },
         ))
     }
+    fn title_turn(
+        &self,
+        prompt: String,
+        cwd: String,
+        model: Option<String>,
+    ) -> Option<futures_util::future::BoxFuture<'static, Result<String, String>>> {
+        let provider = self.provider.clone();
+        Some(Box::pin(async move {
+            provider.title_turn(&prompt, &cwd, model).await
+        }))
+    }
 }
 
 impl RemoteCliProvider {
+    pub async fn title_turn(
+        &self,
+        prompt: &str,
+        cwd: &str,
+        model: Option<String>,
+    ) -> Result<String, String> {
+        if cwd.trim().is_empty() {
+            return Err("Title session working directory is required".into());
+        }
+        let session = self
+            .start_session(StartSessionOptions {
+                thread_id: format!("title-{}", uuidv7()),
+                working_directory: cwd.to_string(),
+                mode: "supervised".into(),
+                model,
+                reasoning_effort: None,
+                env: None,
+                mcp_servers: None,
+            })
+            .await?;
+        let session_id = session.id.clone();
+        let output = Arc::new(Mutex::new(String::new()));
+        let captured = output.clone();
+        let sid = session_id.clone();
+        let unsubscribe = self.on_event(Arc::new(move |event| {
+            if event.get("sessionId").and_then(Value::as_str) != Some(sid.as_str()) {
+                return;
+            }
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            if matches!(
+                kind,
+                "text.delta" | "content.delta" | "message.delta" | "turn.delta" | "text"
+            ) {
+                let delta = event
+                    .get("delta")
+                    .or_else(|| event.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !delta.is_empty() {
+                    captured.lock().unwrap().push_str(delta);
+                }
+            } else if matches!(kind, "turn.completed" | "session.completed")
+                && let Some(text) = event
+                    .get("content")
+                    .or_else(|| event.get("text"))
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+            {
+                let mut captured = captured.lock().unwrap();
+                if captured.is_empty() {
+                    captured.push_str(text);
+                }
+            }
+        }));
+        let body = format!(
+            "{}\n\n{}",
+            crate::services::thread_title::THREAD_TITLE_PROMPT,
+            prompt
+        );
+        let turn = tokio::time::timeout(
+            crate::services::thread_title::TITLE_TURN_TIMEOUT,
+            self.send_turn(&session_id, &body, None),
+        )
+        .await;
+        unsubscribe();
+        let stopped = self.stop_session(&session_id).await;
+        turn.map_err(|_| "Title turn timed out".to_string())??;
+        if let Err(error) = stopped {
+            return Err(format!("Failed to stop title session: {error}"));
+        }
+        let text = output.lock().unwrap().clone();
+        if text.trim().is_empty() {
+            return Err("Title turn produced no text".into());
+        }
+        Ok(text)
+    }
     pub fn new(
         transport: Arc<dyn RemoteProviderTransport>,
         node_id: String,
@@ -733,6 +966,180 @@ mod registry_preflight_tests {
                 .as_str()
                 .unwrap()
                 .contains("remote model discovery failed")
+        );
+    }
+}
+
+// Draft for insertion into src/providers/remote_cli.rs after FREEZE lifts.
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    struct TitleTransport {
+        calls: Mutex<Vec<(String, Value)>>,
+        handler: Mutex<Option<RemoteEventHandler>>,
+        text: &'static str,
+        send_error: bool,
+        stop_error: bool,
+    }
+
+    impl TitleTransport {
+        fn new(text: &'static str, send_error: bool, stop_error: bool) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                handler: Mutex::new(None),
+                text,
+                send_error,
+                stop_error,
+            }
+        }
+
+        fn operations(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(operation, _)| operation.clone())
+                .collect()
+        }
+    }
+
+    impl RemoteProviderTransport for TitleTransport {
+        fn providers(&self, _: &str) -> Option<Vec<String>> {
+            Some(vec!["codex".into()])
+        }
+
+        fn operation<'a>(
+            &'a self,
+            _: &'a str,
+            operation: &'a str,
+            params: Value,
+            _: Duration,
+        ) -> OperationFuture<'a> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((operation.to_string(), params.clone()));
+            let operation = operation.to_string();
+            let handler = self.handler.lock().unwrap().clone();
+            let text = self.text;
+            let send_error = self.send_error;
+            let stop_error = self.stop_error;
+            Box::pin(async move {
+                match operation.as_str() {
+                    "start-session" => Ok(json!({"providerThreadId":"provider-title-1"})),
+                    "send-turn" => {
+                        if send_error {
+                            return Err("remote send failed".into());
+                        }
+                        if let Some(handler) = handler {
+                            let session = params
+                                .get("sessionId")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            handler(
+                                &session,
+                                json!({"type":"text.delta","sessionId":session,"delta":text}),
+                            );
+                            handler(
+                                &session,
+                                json!({"type":"turn.completed","sessionId":session}),
+                            );
+                        }
+                        Ok(json!({"completed": false}))
+                    }
+                    "stop-session" => {
+                        if stop_error {
+                            return Err("remote stop failed".into());
+                        }
+                        Ok(json!({"stopped": true}))
+                    }
+                    other => Err(format!("unexpected operation {other}")),
+                }
+            })
+        }
+
+        fn subscribe(&self, handler: RemoteEventHandler) -> Unsubscribe {
+            *self.handler.lock().unwrap() = Some(handler);
+            Box::new(|| {})
+        }
+    }
+
+    #[tokio::test]
+    async fn title_turn_starts_supervised_session_collects_text_and_stops() {
+        let transport = Arc::new(TitleTransport::new("Compose title", false, false));
+        let provider = RemoteCliProvider::new(
+            transport.clone(),
+            "node".into(),
+            "codex".into(),
+            None,
+        );
+        let title = provider
+            .title_turn("Original prompt", "/repo", Some("gpt-5".into()))
+            .await
+            .unwrap();
+        assert_eq!(title, "Compose title");
+        let calls = transport.calls.lock().unwrap();
+        let operations: Vec<&str> = calls.iter().map(|(op, _)| op.as_str()).collect();
+        assert_eq!(
+            operations,
+            ["start-session", "send-turn", "stop-session"]
+        );
+        let start = &calls[0].1;
+        let session_id = start["sessionId"].as_str().unwrap();
+        assert_eq!(start["workingDirectory"], "/repo");
+        assert_eq!(start["mode"], "supervised");
+        assert_eq!(start["model"], "gpt-5");
+        assert!(start["sessionId"].as_str().is_some_and(|id| !id.is_empty()));
+        assert_eq!(calls[1].1["sessionId"], session_id);
+        assert_eq!(calls[1].1["providerThreadId"], "provider-title-1");
+        let message = calls[1].1["message"].as_str().unwrap();
+        assert!(message.starts_with(crate::services::thread_title::THREAD_TITLE_PROMPT));
+        assert!(message.ends_with("Original prompt"));
+        assert_eq!(calls[2].1["sessionId"], session_id);
+    }
+
+    #[tokio::test]
+    async fn title_turn_stops_session_when_send_fails() {
+        let transport = Arc::new(TitleTransport::new("unused", true, false));
+        let provider = RemoteCliProvider::new(
+            transport.clone(),
+            "node".into(),
+            "codex".into(),
+            None,
+        );
+        let error = provider
+            .title_turn("Original prompt", "/repo", None)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "remote send failed");
+        assert_eq!(
+            transport.operations(),
+            ["start-session", "send-turn", "stop-session"]
+        );
+    }
+
+    #[tokio::test]
+    async fn title_turn_surfaces_stop_failure_after_successful_turn() {
+        let transport = Arc::new(TitleTransport::new("Compose title", false, true));
+        let provider = RemoteCliProvider::new(
+            transport.clone(),
+            "node".into(),
+            "codex".into(),
+            None,
+        );
+        let error = provider
+            .title_turn("Original prompt", "/repo", None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            "Failed to stop title session: remote stop failed"
+        );
+        assert_eq!(
+            transport.operations(),
+            ["start-session", "send-turn", "stop-session"]
         );
     }
 }

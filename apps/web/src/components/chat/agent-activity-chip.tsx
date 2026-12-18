@@ -1,4 +1,5 @@
 import { useCallback, useReducer, useRef } from 'react'
+import { navigateInternalLink } from '@/lib/notification-navigation'
 import { cn } from '@/lib/utils'
 import type { AgentLiveTone } from '@/lib/agent-live-state'
 import {
@@ -158,6 +159,7 @@ export function AgentActivityChip({
               {threadId && (
                 <a
                   href={`/threads?threadId=${encodeURIComponent(threadId)}`}
+                  onClick={(event) => { navigateInternalLink(event, `/threads?threadId=${encodeURIComponent(threadId)}`) }}
                   className="text-2xs font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   View thread

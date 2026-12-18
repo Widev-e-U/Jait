@@ -50,6 +50,7 @@ import { NO_PROVIDER_AUTH, unsupportedLogin, unsupportedLogout } from "./provide
 
 const JAIT_COMMAND_TOOLS = new Set(["execute", "terminal.run", "jait.terminal"]);
 const MAX_ACTIVATED_TOOL_NAMES = 20;
+const SELF_CHECK_MAX_OUTPUT_TOKENS = 4_096;
 
 function rememberActivatedToolNames(activeNames: Set<string>, toolNames: Iterable<string>): void {
   for (const toolName of toolNames) {
@@ -347,6 +348,10 @@ export class JaitProvider implements CliProviderAdapter {
           rememberActivatedToolNames(state.activatedToolNames, selected.map((tool) => tool.name));
         }
         const llm = this.buildLlmConfig(state.userId, state.model);
+        // OpenRouter checks credits against the model's full output limit when max_tokens is omitted.
+        const isOpenRouter = llm.backend === "openrouter" || /^https?:\/\/openrouter\.ai(?:\/|$)/i.test(llm.openaiBaseUrl);
+        const isOpenRouterSelfCheck = isOpenRouter && state.userId
+          && this.deps.threadService.handoffAuthority(state.userId, state.threadId)?.selfCheck;
         const toolSchemas = registry
           ? await buildSystemOneToolSchemas(registry, disabledTools, {
               ollamaEssentials: isLocalModelBackend(llm.backend),
@@ -371,6 +376,7 @@ export class JaitProvider implements CliProviderAdapter {
               reasoningEffort: state.reasoningEffort,
             },
             abort,
+            maxOutputTokens: isOpenRouterSelfCheck ? SELF_CHECK_MAX_OUTPUT_TOKENS : undefined,
             maxRounds: this.resolveMaxRounds(userSettings?.apiKeys),
             continuous: true,
             parallel: true,

@@ -37,6 +37,18 @@ pub trait RelayTools: Send + Sync {
     fn set_workspace_context(&self, context: Value) -> VoiceFuture<'_, ()>;
     /// Drain bounded background completions from the connection supervisor.
     fn announcements(&self) -> Vec<String>;
+    /// Drain pending spoken response instructions (e.g. approval notices).
+    fn instructions(&self) -> Vec<Value> {
+        vec![]
+    }
+    /// Drain pending direct client events emitted by tools (e.g. `chat.session`).
+    fn client_events(&self) -> Vec<Value> {
+        vec![]
+    }
+    /// Drain any queued announcement texts or instructions to cancel after a tool finishes.
+    fn clear_queued_notices(&self) -> (Vec<String>, Vec<Value>) {
+        (vec![], vec![])
+    }
     fn cancel_all(&self);
     /// Uses per-connection authenticated identity/project/consent. Future Drop
     /// cancels the owned execution; no detached mutations may remain.
@@ -61,7 +73,7 @@ pub async fn run(
 ) -> Result<(), String> {
     let owner = OwnedIo(io);
     let _tool_owner = OwnedTools(tools);
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut state = RealtimeSession::default();
     let mut effects: VecDeque<Effect> = state.opened(session_update).into();
@@ -162,17 +174,18 @@ pub async fn run(
         };
         match ready {
             Ready::Tick => {
-                let announcements = tools.announcements();
-                if announcements.len() > 32 {
-                    return Err("Background announcement capacity reached".into());
-                }
-                for text in announcements {
-                    effects
-                        .extend(state.client(&serde_json::json!({"type":"announce","text":text}))?);
-                }
+                drain_tool_signals(tools, &mut state, &mut effects)?;
             }
             Ready::Tool(result) => {
                 active = None;
+                let (clear_texts, clear_instructions) = tools.clear_queued_notices();
+                for text in clear_texts {
+                    state.remove_announcement(&text);
+                }
+                for instruction in clear_instructions {
+                    state.remove_instruction(&instruction);
+                }
+                drain_tool_signals(tools, &mut state, &mut effects)?;
                 let output = result.unwrap_or_else(|error| ToolOutput {
                     text: format!("Tool error: {error}"),
                     browser_event: None,
@@ -213,6 +226,35 @@ pub async fn run(
             }
         }
     }
+}
+
+fn drain_tool_signals(
+    tools: &impl RelayTools,
+    state: &mut RealtimeSession,
+    effects: &mut VecDeque<Effect>,
+) -> Result<(), String> {
+    let client_events = tools.client_events();
+    if client_events.len() > 32 {
+        return Err("Voice client event capacity reached".into());
+    }
+    for event in client_events {
+        effects.push_back(Effect::Client(event));
+    }
+    let instructions = tools.instructions();
+    if instructions.len() > 32 {
+        return Err("Background announcement capacity reached".into());
+    }
+    for instruction in instructions {
+        effects.extend(state.enqueue_instruction(instruction)?);
+    }
+    let announcements = tools.announcements();
+    if announcements.len() > 32 {
+        return Err("Background announcement capacity reached".into());
+    }
+    for text in announcements {
+        effects.extend(state.client(&serde_json::json!({"type":"announce","text":text}))?);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

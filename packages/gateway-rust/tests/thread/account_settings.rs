@@ -251,6 +251,20 @@ async fn account_settings_use_owned_email_channel_and_meeting_services() {
     .await;
     h.approve(
         UPDATE,
+        json!({"meetingRecording":{"obsidianUrl":"http://localhost:12345/"}}),
+    )
+    .await;
+    assert_eq!(
+        h.settings().await["meetingRecording"]["obsidianUrl"],
+        "http://localhost:12345/"
+    );
+    h.approve(
+        UPDATE,
+        json!({"meetingRecording":{"obsidianUrl":"http://127.0.0.1:12345"}}),
+    )
+    .await;
+    h.approve(
+        UPDATE,
         json!({"meetingRecording":{"obsidianCredential":"clear"}}),
     )
     .await;

@@ -14,7 +14,7 @@ async function load(){return loaded??=(async()=>{
    'export function uuidv7(){return globalThis[Symbol.for("jait.registry.contract")].id();}':
    'export function systemOneEnabled(keys){return globalThis[Symbol.for("jait.registry.contract")].enabled(keys);}export async function rankSystemOne(keys,query,candidates,describe,purpose,signal,onScore,minimum){return globalThis[Symbol.for("jait.registry.contract")].rank(keys,query,candidates,describe,purpose,signal,onScore,minimum);}',loader:'js'}));
  }}]});if(!built.success)throw Error('registry fixture build failed: '+built.logs.join('\n'));
- const code=await built.outputs[0].text();const hash=createHash('sha256').update(code).digest('hex');const artifact=new URL(`../../../.jait/artifacts/gateway-rust/registry/fixtures/${hash}.mjs`,import.meta.url);await Bun.write(artifact,code);return import(artifact.href);
+ const code=await built.outputs[0].text();const hash=createHash('sha256').update(code).digest('hex');const artifact=new URL(`../../../.jait/artifacts/gateway-rust/registry/fixtures/${hash}.mjs`,import.meta.url);const tmp=fileURLToPath(artifact)+`.${process.pid}.tmp`;await Bun.write(tmp,code);const {renameSync}=await import('node:fs');renameSync(tmp,fileURLToPath(artifact));return import(artifact.href);
 })();}
 const units=(s:string)=>Array.from({length:s.length},(_,i)=>s.charCodeAt(i));
 const snapshot=(v:any)=>v===undefined?null:JSON.parse(JSON.stringify(v));

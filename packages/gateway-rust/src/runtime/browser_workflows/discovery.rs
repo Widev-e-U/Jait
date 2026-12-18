@@ -70,7 +70,7 @@ pub(in crate::runtime) fn definitions() -> [Value; 2] {
     ]
 }
 
-fn configure(
+pub(super) fn configure(
     keys: &HashMap<String, String>,
     selected: Option<&str>,
     backend: &str,
@@ -159,7 +159,7 @@ fn method(element: &Value) -> Option<&'static str> {
         "textarea" => Some("type"),
         "input" => match element["inputType"].as_str()? {
             "text" | "search" | "email" | "tel" | "url" => Some("type"),
-            "checkbox" | "radio" | "button" | "submit" => Some("click"),
+            "checkbox" | "radio" | "button" | "submit" | "reset" | "image" => Some("click"),
             _ => None,
         },
         _ => None,
@@ -192,7 +192,16 @@ fn step(action: &Value, elements: &[&Value]) -> Option<Value> {
         return None;
     }
     let element = elements.get(usize::try_from(action["index"].as_u64()?).ok()?)?;
-    let label = utf16_truncate(action["label"].as_str()?, 120);
+    // TS `workflowStepFromStagehand` substitutes "Discovered action" when
+    // the description slices to empty (`browser-intelligence.ts:40`); the
+    // shared step schema requires label length ≥ 1, so an empty model
+    // label would otherwise discard an otherwise-supported step.
+    let truncated = utf16_truncate(action["label"].as_str()?, 120);
+    let label = if truncated.is_empty() {
+        "Discovered action".to_string()
+    } else {
+        truncated
+    };
     let method = method(element)?;
     let mut step = json!({"label":label,"action":method,"selector":element["selector"]});
     match method {
@@ -211,11 +220,27 @@ fn step(action: &Value, elements: &[&Value]) -> Option<Value> {
     definition::valid_step(&step).then_some(step)
 }
 
+fn parse_json_reply(raw: &str) -> Option<Value> {
+    // JS `trim()` semantics (BOM trims, NEL does not), matching the TS
+    // reply handling; Rust `str::trim` inverts both edges.
+    let trimmed = js_trim(raw);
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        return Some(value);
+    }
+    let body = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```JSON"))
+        .or_else(|| trimmed.strip_prefix("```"))?
+        .strip_suffix("```")?;
+    let body = js_trim(body);
+    serde_json::from_str::<Value>(body).ok()
+}
+
 fn observe(elements: &[&Value], reply: &Value) -> Checked<Value> {
-    let actions = reply["actions"]
-        .as_array()
-        .filter(|a| a.len() <= 50)
-        .ok_or(FAILED)?;
+    let actions = reply["actions"].as_array().ok_or(FAILED)?;
+    if actions.len() > 50 {
+        return Err("Too many candidates; use a narrower instruction.");
+    }
     let actions=actions.iter().map(|action|match step(action,elements){
         Some(step)=>json!({"supported":true,"step":step}),
         None=>json!({"supported":false,"reason":"The suggestion does not match a supported visible control."}),
@@ -327,7 +352,7 @@ impl Workflows {
                     FAILED
                 }
             })?;
-            let reply: Value = serde_json::from_str(&raw).map_err(|_| FAILED)?;
+            let reply: Value = parse_json_reply(&raw).ok_or(FAILED)?;
             let current = read().await?;
             if revoked.is_cancelled()
                 || ctx.cancellation.is_cancelled()
@@ -427,7 +452,40 @@ mod tests {
         for i in [1, 2] {
             assert_eq!(out["actions"][i]["supported"], false);
         }
-        assert!(observe(&controls, &json!({"actions":vec![json!({});51]})).is_err());
+        assert_eq!(
+            observe(&controls, &json!({"actions":vec![json!({});51]})),
+            Err("Too many candidates; use a narrower instruction.")
+        );
+    }
+
+    #[test]
+    fn discovery_supports_reset_and_image_inputs_and_fenced_json_replies() {
+        let page = json!({"title":"Form","interactiveElements":[
+            {"tagName":"input","inputType":"reset","name":"Reset","selector":"#reset"},
+            {"tagName":"input","inputType":"image","name":"Pay","selector":"#pay"}
+        ]});
+        let controls = candidates(&page);
+        assert_eq!(controls.len(), 2);
+        let parsed = parse_json_reply("```json\n{\"actions\":[{\"index\":0,\"label\":\"Reset\"},{\"index\":1,\"label\":\"Pay\"}]}\n```").unwrap();
+        let out = observe(&controls, &parsed).unwrap();
+        assert_eq!(out["actions"][0]["supported"], true);
+        assert_eq!(out["actions"][0]["step"]["selector"], "#reset");
+        assert_eq!(out["actions"][1]["supported"], true);
+        assert_eq!(out["actions"][1]["step"]["selector"], "#pay");
+        // TS `workflowStepFromStagehand`: an empty description falls back
+        // to the "Discovered action" label instead of failing the schema.
+        let out = observe(&controls, &json!({"actions":[{"index":0,"label":""}]})).unwrap();
+        assert_eq!(out["actions"][0]["supported"], true);
+        assert_eq!(out["actions"][0]["step"]["label"], "Discovered action");
+    }
+
+    #[test]
+    fn parse_json_reply_trims_with_js_semantics() {
+        // BOM edges trim (JS): plain and fenced replies parse.
+        assert!(parse_json_reply("\u{feff}{\"a\":1}\u{feff}").is_some());
+        assert!(parse_json_reply("\u{feff}```json\n{\"a\":1}\n```").is_some());
+        // NEL is not JS whitespace: the reply stays malformed.
+        assert!(parse_json_reply("\u{85}{\"a\":1}").is_none());
     }
 
     #[test]

@@ -366,7 +366,6 @@
     --image-space: 0px;
   }
 
-  .notification-image,
   .quiet-inbox-alerts [data-sonner-toast][data-styled='true'] [data-icon],
   .quiet-inbox-alerts .agent-identity-toast-avatar {
     position: absolute;
@@ -380,7 +379,6 @@
     background: hsl(var(--muted));
   }
 
-  .notification-heading,
   .quiet-inbox-alerts [data-sonner-toast][data-styled='true'] [data-title]:not(:has(.agent-identity-toast)),
   .quiet-inbox-alerts .agent-identity-toast-name,
   .quiet-inbox-alerts .agent-identity-toast-title:first-child {
@@ -394,8 +392,6 @@
     overflow-wrap: anywhere;
     white-space: var(--subject-wrap);
   }
-
-  .notification-subject { white-space: var(--subject-wrap); overflow-wrap: anywhere; }
 
   .notification-preview,
   .quiet-inbox-alerts [data-sonner-toast][data-styled='true'] [data-description],
@@ -417,14 +413,12 @@
     margin-left: var(--image-space);
   }
 
-  .notification-row > button:first-child,
   .quiet-inbox-alerts [data-sonner-toast]:has([data-icon], .agent-identity-toast-avatar) [data-content] {
     position: relative;
     min-height: 36px;
   }
 
   /* Reserve just the first line for the bottom of the avatar. */
-  .notification-preview,
   .quiet-inbox-alerts [data-description],
   .quiet-inbox-alerts .agent-identity-toast-name + .agent-identity-toast-body,
   .quiet-inbox-alerts .agent-identity-toast-title:first-child + .agent-identity-toast-body {
@@ -446,6 +440,8 @@
   .quiet-inbox-alerts [data-content] {
     max-height: 60dvh;
     overflow-y: auto;
+    /* Keep vertical scrolling in long previews and let Sonner handle horizontal swipes. */
+    touch-action: pan-y;
   }
 
   .quiet-inbox-alerts [data-sonner-toast] .agent-identity-toast-action {
@@ -502,7 +498,7 @@
 
   /* Keep the selector icons and chevrons together in equal touch targets. */
   .composer-mobile-selectors button:not(.sr-only) {
-    @apply h-11 min-w-11 justify-center gap-1 px-1;
+    @apply h-11 w-11 min-w-11 shrink-0 justify-center gap-1 px-1;
   }
 
   /* Hide scrollbar while keeping scroll functionality */

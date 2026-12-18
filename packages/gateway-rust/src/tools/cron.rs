@@ -15,6 +15,7 @@ pub trait CronScheduler {
 
 pub struct CronContext<'a> {
     pub user_id: Option<&'a str>,
+    pub session_id: Option<&'a str>,
     pub project_root: &'a str,
 }
 
@@ -60,6 +61,46 @@ fn nullish_default(value: &Value) -> Value {
         value.clone()
     }
 }
+/// TS `withJaitDestination(job, "jobs.job", { jobId: job.id }, label)`:
+/// spread the job record and attach the jobs-page destination link.
+fn with_job_destination(data: Value, label: &str) -> Value {
+    // TS `withJaitDestination` leaves data unchanged when the destination
+    // parameter is not a valid destination string (see jait-destinations.ts).
+    let valid_id = data
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| {
+            id.encode_utf16().count() <= 512
+                && !js_trim(id).is_empty()
+                && *id != "."
+                && *id != ".."
+                && !id.chars().any(char::is_control)
+        });
+    let Some(job_id) = valid_id else {
+        return data;
+    };
+    let job_id = job_id.to_string();
+    let link = json!({"kind":"jait-link","href":format!("/jobs?jobId={job_id}"),"label":label});
+    match data {
+        Value::Object(mut map) => {
+            map.insert("destinationLinks".into(), json!([link]));
+            Value::Object(map)
+        }
+        Value::Array(items) => {
+            let mut map = serde_json::Map::new();
+            for (index, item) in items.into_iter().enumerate() {
+                map.insert(index.to_string(), item);
+            }
+            map.insert("destinationLinks".into(), json!([link]));
+            Value::Object(map)
+        }
+        _ => {
+            let mut map = serde_json::Map::new();
+            map.insert("destinationLinks".into(), json!([link]));
+            Value::Object(map)
+        }
+    }
+}
 
 pub fn execute(
     scheduler: &impl CronScheduler,
@@ -69,20 +110,30 @@ pub fn execute(
 ) -> Result<Value, String> {
     match operation {
         "add" => {
+            if context.user_id.is_none_or(|user| user.is_empty()) {
+                return Ok(json!({"ok":false,"message":"A scheduled job requires an owning account."}));
+            }
+            let session_id = string(&input["sessionId"], "default");
+            let project_root = string(&input["projectRoot"], context.project_root);
+            if (session_id != "default" && Some(session_id.as_str()) != context.session_id)
+                || project_root != context.project_root
+            {
+                return Ok(json!({"ok":false,"message":"Schedule the job from the chat and project where it will run."}));
+            }
             let raw = string(&input["toolName"], "");
             let raw = js_trim(&raw);
             let tool_name = raw.replacen('_', ".", 1);
             let mut request = json!({
                 "name":string(&input["name"],""),"cron":string(&input["cron"],""),
                 "toolName":tool_name,"input":nullish_default(&input["input"]),
-                "sessionId":string(&input["sessionId"],"default"),
-                "projectRoot":string(&input["projectRoot"],context.project_root)
+                "sessionId":session_id,
+                "projectRoot":project_root
             });
             if let Some(user_id) = context.user_id {
                 request["userId"] = json!(user_id);
             }
             let job = scheduler.call("create", vec![request])?;
-            Ok(json!({"ok":true,"message":"Cron job created","data":job}))
+            Ok(json!({"ok":true,"message":"Cron job created","changeFields":["schedule","toolName","input"],"data":with_job_destination(job,"View scheduled job")}))
         }
         "list" => {
             let jobs = scheduler.call("list", vec![json!(context.user_id)])?;
@@ -150,10 +201,21 @@ pub fn execute(
                 "update",
                 vec![json!(id), Value::Object(patch), json!(context.user_id)],
             )?;
-            let ok = truthy(&updated);
-            Ok(
-                json!({"ok":ok,"message":if ok {"Cron job updated"} else {"Cron job not found"},"data":if updated.is_null(){json!({"id":id})}else{updated}}),
-            )
+            if truthy(&updated) {
+                let change_fields: Vec<Value> = ["name", "cron", "enabled", "input"]
+                    .into_iter()
+                    .filter(|name| {
+                        input
+                            .as_object()
+                            .map(|fields| fields.contains_key(*name))
+                            .unwrap_or(false)
+                    })
+                    .map(|name| json!(name))
+                    .collect();
+                Ok(json!({"ok":true,"message":"Cron job updated","changeFields":change_fields,"data":with_job_destination(updated,"View updated job")}))
+            } else {
+                Ok(json!({"ok":false,"message":"Cron job not found","data":{"id":id}}))
+            }
         }
         _ => Err("unknown cron operation".into()),
     }

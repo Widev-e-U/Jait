@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { getApiUrl } from '@/lib/gateway-url'
+import { maintainAndroidPush } from '@/lib/android-push'
 import { generateDeviceId } from '@/lib/device-id'
 import { triggerSystemNotification } from '@/lib/system-notifications'
 import {
@@ -490,12 +491,12 @@ export function shouldNotifyForUserQuestion({
   activeSessionId,
   appIsBackgrounded,
 }: {
-  request: Pick<UserQuestionRequest, 'sessionId' | 'requestedBy' | 'agentNotification'>
+  request: Pick<UserQuestionRequest, 'sessionId' | 'requestedBy' | 'agentNotification' | 'roomId'>
   activeSessionId: string | null
   appIsBackgrounded: boolean
 }) {
-  return Boolean(request.agentNotification || request.requestedBy === 'browser.handoff')
-    && (request.sessionId !== activeSessionId || appIsBackgrounded)
+  if (request.roomId && !request.agentNotification && request.requestedBy !== 'browser.handoff') return false
+  return request.sessionId !== activeSessionId || appIsBackgrounded
 }
 
 function notifyForUserQuestion(request: UserQuestionRequest) {
@@ -506,7 +507,7 @@ function notifyForUserQuestion(request: UserQuestionRequest) {
     title: request.title,
     body: request.questions[0]?.question ?? 'Jait needs your input.',
     ...request.agentNotification,
-    includeToast: Boolean(request.agentNotification),
+    level: 'warning',
   })
 }
 
@@ -544,8 +545,7 @@ export function useUserQuestionPrompt({
   const nativeQuestionStatesRef = useRef(new Map<string, 'presenting' | 'resolved'>())
   const activeRequest = getActiveUserQuestion(requests, sessionId)
   // Browser handoffs stay inline so a native question modal cannot cover the browser.
-  // Only saved agents can interrupt with the native question prompt.
-  const nativeRequest = requests.find(request => request.agentNotification && request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
+  const nativeRequest = requests.find(request => request.requestedBy !== 'browser.handoff' && !request.roomId) ?? null
 
   const authHeaders = useCallback((contentType = false) => {
     const headers: Record<string, string> = {}
@@ -561,27 +561,8 @@ export function useUserQuestionPrompt({
       configurePush?: (options: { gatewayUrl: string; authToken: string; deviceId: string }) => Promise<unknown>
     } } } | undefined)?.Plugins?.AgentOverlay
     if (!overlay) return
-    const deviceId = generateDeviceId()
-    // Watch sync and answers need these credentials even without Firebase.
-    void Promise.resolve(overlay.configurePush?.({ gatewayUrl: API_URL, authToken: token, deviceId }))
-      .then(() => overlay.getPushToken?.())
-      .then(async (result) => {
-      const pushToken = result?.token
-      if (!pushToken) return
-      await fetch(`${API_URL}/api/mobile/devices/register`, {
-        method: 'POST',
-        headers: authHeaders(true),
-        credentials: 'include',
-        body: JSON.stringify({
-          id: deviceId,
-          name: 'Jait Android',
-          platform: 'mobile',
-          capabilities: ['notifications', 'agent-question-overlay'],
-          pushToken,
-        }),
-      })
-    }).catch(() => { /* Push remains optional when Firebase is not configured. */ })
-  }, [authHeaders, token])
+    return maintainAndroidPush(overlay, API_URL, token, generateDeviceId())
+  }, [token])
 
   useEffect(() => {
     if (activeRequest?.requestedBy !== 'browser.handoff') return

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { type AppView, appViewToPath, parseAppView } from '@/lib/app-view'
+import { URL_SEARCH_CHANGE } from './useUrlSearchState'
 
 export function isLegacyTeamChatLocation(location: Pick<Location, 'pathname' | 'search'>): boolean {
   const params = new URLSearchParams(location.search)
@@ -12,6 +13,7 @@ function redirectLegacyTeamChat() {
   url.pathname = appViewToPath('chat')
   url.searchParams.set('panel', 'team-chats')
   window.history.replaceState(window.history.state, '', url)
+  window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
 }
 
 /**
@@ -29,12 +31,14 @@ export function useViewRouting(currentView: AppView, setCurrentView: (view: AppV
       // On mount, replace the URL to match the resolved view (e.g. '/' → '/chat')
       if (window.location.pathname !== target) {
         window.history.replaceState(null, '', target + window.location.search)
+        window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
       }
       isInitialViewRef.current = false
       return
     }
     if (window.location.pathname !== target) {
       window.history.pushState(null, '', target)
+      window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
     }
   }, [currentView])
 
@@ -67,5 +71,6 @@ export function useViewRouting(currentView: AppView, setCurrentView: (view: AppV
     const clean = new URL(window.location.href)
     clean.searchParams.delete('jait')
     window.history.replaceState(null, '', clean.toString())
+    window.dispatchEvent(new Event(URL_SEARCH_CHANGE))
   }, [setCurrentView])
 }

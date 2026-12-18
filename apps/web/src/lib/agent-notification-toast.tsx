@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { notificationContextHasAgentIdentity, safeNotificationLink, type NotificationContext } from '@jait/shared'
-import { AgentAvatar } from '@/components/manager/agent-avatar'
+import { AgentNotificationAvatar } from '@/components/ui/agent-notification-avatar'
 import { normalizePersonaAvatar } from '@/lib/persona-agents'
 import { openNotification } from './notification-navigation'
 import './agent-notification-toast.css'
@@ -20,13 +20,6 @@ export function agentIdentityToastEnabled(notif: NotificationContext | null | un
   return notificationContextHasAgentIdentity(notif)
 }
 
-/** First grapheme of the agent name, for the avatar-less fallback badge. */
-function agentInitial(name: string): string {
-  const trimmed = name.trim()
-  // Spread iterates code points, so an emoji or accented label yields one glyph.
-  return trimmed ? (Array.from(trimmed)[0] ?? '') : ''
-}
-
 export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): ReactElement {
   const name = notif.agentName?.trim() ?? ''
   const senderIsTitle = Boolean(name && notif.title === name)
@@ -34,7 +27,6 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
   const title = name && notif.title.startsWith(senderPrefix) ? notif.title.slice(senderPrefix.length) : notif.title
   const role = senderIsTitle ? '' : (notif.agentRole?.trim() ?? '')
   const avatar = notif.agentAvatar?.trim() ?? ''
-  const initial = agentInitial(name || role)
   // The same sanitizer the OS activation path uses: an unsafe or unknown target
   // never renders an inert or dangerous action.
   const link = safeNotificationLink(notif.link)
@@ -48,9 +40,7 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
       data-agent-avatar={avatar ? normalizePersonaAvatar(avatar) : ''}
     >
       <div className="agent-identity-toast-avatar">
-        {avatar
-          ? <AgentAvatar avatar={avatar} className="h-9 w-9" />
-          : <span className="agent-identity-toast-initial" aria-hidden="true">{initial}</span>}
+        <AgentNotificationAvatar avatar={avatar} name={name || role} />
       </div>
       {link ? (
         <button

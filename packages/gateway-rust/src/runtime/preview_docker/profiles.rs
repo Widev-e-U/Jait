@@ -32,6 +32,28 @@ fn unavailable() -> String {
     "Private browser setup unavailable".into()
 }
 
+/// Count `docker ps --format {{.Names}}` lines carrying `prefix`, mirroring
+/// TS `listBrowserSandboxContainers`: split lines, JS-trim each, prefix-match.
+fn count_prefixed_names(output: &str, prefix: &str) -> usize {
+    output
+        .lines()
+        .filter(|name| crate::text::js_trim(name).starts_with(prefix))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefixed_name_count_uses_js_trim() {
+        let output = "jait-browser-sb-a\n\u{feff}jait-browser-sb-b\u{feff}\n\u{85}jait-browser-sb-c\nother\n";
+        // BOM trims (JS), NEL does not: the NEL-prefixed name is not counted.
+        assert_eq!(count_prefixed_names(output, PREFIX), 2);
+        assert_eq!(count_prefixed_names("", PREFIX), 0);
+    }
+}
+
 impl DockerProfileLauncher {
     pub(crate) fn new(
         host: Arc<LocalPreviewDockerHost>,
@@ -75,11 +97,7 @@ impl DockerProfileLauncher {
             )
             .await
             .map_err(|_| unavailable())?;
-        if active
-            .lines()
-            .filter(|name| name.trim().starts_with(PREFIX))
-            .count() as f64
-            >= self.max_active
+        if count_prefixed_names(&active, PREFIX) as f64 >= self.max_active
         {
             return Err("Browser sandbox limit reached".into());
         }
@@ -191,7 +209,7 @@ impl DockerProfileLauncher {
         let Some((id, _)) = inspected else {
             return Err(unavailable());
         };
-        if !create.is_ok_and(|reply| reply.trim() == id) {
+        if !create.is_ok_and(|reply| crate::text::js_trim(&reply) == id) {
             self.remove_failed_start(&id).await;
             return Err(unavailable());
         }
@@ -253,12 +271,20 @@ impl ProfileBrowserLauncher for DockerProfileLauncher {
                 .await
             {
                 Ok(_) => Ok(()),
-                Err(HostError::Error(message))
-                    if message.to_ascii_lowercase().contains("no such container") =>
-                {
-                    Ok(())
+                Err(_) => {
+                    // A lost stop reply is recoverable once the daemon confirms the
+                    // exact container is gone. Include stopped containers in the query.
+                    let filter = format!("id={id}");
+                    let listed = launcher
+                        .run(&["ps", "--all", "--no-trunc", "--quiet", "--filter", &filter], 15_000, None)
+                        .await
+                        .map_err(|_| unavailable())?;
+                    if listed.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(unavailable())
+                    }
                 }
-                Err(_) => Err(unavailable()),
             }
         })
     }

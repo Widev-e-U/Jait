@@ -46,14 +46,26 @@ pub(super) async fn request(
         .ok()
         .and_then(|slot| slot.clone())
         .ok_or(FilesystemRequestError::Unavailable)?;
-    let mut params = json!({"providerId":account["id"],"providerType":account["providerType"]});
-    if let Some(input) = input {
-        params["input"] = json!(input);
-    }
     let directory = state
         .directory
         .clone()
         .ok_or(FilesystemRequestError::Unavailable)?;
+    request_account(&hub, &directory, user, account, op, input).await
+}
+
+pub(crate) async fn request_account(
+    hub: &crate::ws::WsHub,
+    directory: &std::sync::Arc<dyn super::ProviderDirectory>,
+    user: &str,
+    account: &Value,
+    op: &str,
+    input: Option<&str>,
+) -> Result<Value, FilesystemRequestError> {
+    let mut params = json!({"providerId":account["id"],"providerType":account["providerType"]});
+    if let Some(input) = input {
+        params["input"] = json!(input);
+    }
+    let directory = directory.clone();
     let owner = user.to_owned();
     let expected = account.clone();
     let check: crate::ws::ProviderDispatchCheck = std::sync::Arc::new(move || {

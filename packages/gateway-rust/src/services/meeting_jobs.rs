@@ -511,3 +511,109 @@ impl MeetingJobStore<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE meeting_recordings (
+                    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, started_at TEXT NOT NULL,
+                    stage TEXT NOT NULL, mime_type TEXT NOT NULL, total_bytes INTEGER NOT NULL,
+                    uploaded_bytes INTEGER NOT NULL DEFAULT 0, transcript TEXT, live_edits TEXT,
+                    auto_save INTEGER NOT NULL DEFAULT 0, summary TEXT, note_path TEXT,
+                    note_url TEXT, error TEXT, created_at TEXT NOT NULL
+                );
+                CREATE TABLE meeting_recording_chunks (
+                    recording_id TEXT NOT NULL, byte_offset INTEGER NOT NULL, audio BLOB NOT NULL
+                );
+                CREATE TABLE meeting_notes (
+                    user_id TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL,
+                    started_at TEXT NOT NULL, markdown TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (user_id, id)
+                );",
+            )
+            .unwrap();
+        connection
+    }
+
+    fn insert_row(
+        connection: &Connection,
+        id: &str,
+        stage: &str,
+        transcript: Option<&str>,
+        summary: Option<&str>,
+    ) {
+        connection
+            .execute(
+                "INSERT INTO meeting_recordings
+                (id, user_id, started_at, stage, mime_type, total_bytes, uploaded_bytes,
+                 transcript, summary, created_at)
+                VALUES (?, 'owner', '2025-01-01T00:00:00.000Z', ?, 'audio/webm', 4, 4, ?, ?, ?)",
+                params![
+                    id,
+                    stage,
+                    transcript,
+                    summary,
+                    format!("2025-01-01T00:00:0{id}.000Z")
+                ],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn interrupted_stages_resume_after_restart() {
+        let connection = database();
+        insert_row(&connection, "1", "transcribing", None, None);
+        connection
+            .execute(
+                "INSERT INTO meeting_recording_chunks VALUES ('1', 0, X'01020304')",
+                [],
+            )
+            .unwrap();
+        let store = MeetingJobStore(&connection);
+        let row = store.next().unwrap().expect("transcribing job resumes");
+        assert_eq!(row.id, "1");
+        assert_eq!(row.stage, "transcribing");
+        assert_eq!(
+            store.audio(&row.user_id, &row.id).unwrap(),
+            Some(vec![1, 2, 3, 4])
+        );
+        store
+            .checkpoint_transcript(&row, "hello", true, false)
+            .unwrap();
+        let row = store.next().unwrap().expect("summarizing job resumes");
+        assert_eq!(row.stage, "summarizing");
+        assert_eq!(row.transcript.as_deref(), Some("hello"));
+        assert!(store.audio(&row.user_id, &row.id).unwrap().is_none());
+        store.checkpoint_summary(&row, "summary").unwrap();
+        let row = store.next().unwrap().expect("saving job resumes");
+        assert_eq!(row.stage, "saving");
+        store.complete(&row, "meetings/1.md", "# Note").unwrap();
+        assert!(store.next().unwrap().is_none());
+        let note: String = connection
+            .query_row(
+                "SELECT markdown FROM meeting_notes WHERE user_id = 'owner' AND id = '1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(note, "# Note");
+    }
+
+    #[test]
+    fn new_job_waits_behind_interrupted_saving_job() {
+        let connection = database();
+        insert_row(&connection, "1", "saving", Some("done"), Some("summary"));
+        insert_row(&connection, "2", "transcribing", None, None);
+        let store = MeetingJobStore(&connection);
+        let row = store.next().unwrap().unwrap();
+        assert_eq!(row.id, "1");
+        store.complete(&row, "meetings/1.md", "# First").unwrap();
+        let row = store.next().unwrap().unwrap();
+        assert_eq!(row.id, "2");
+    }
+}

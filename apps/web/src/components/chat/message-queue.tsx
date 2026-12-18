@@ -297,7 +297,7 @@ function QueueItem({
       <div className={cn(
         'flex shrink-0 items-center gap-0.5 transition-opacity',
         iconOnly && 'absolute right-1 top-1/2 -translate-y-1/2 gap-0',
-        iconOnly || onSteer ? 'opacity-100' : showActions ? 'opacity-0 group-hover:opacity-100' : 'opacity-0',
+        iconOnly || onSteer || (item.pendingSteer && onStopAndSteer) ? 'opacity-100' : showActions ? 'opacity-0 group-hover:opacity-100' : 'opacity-0',
       )}>
         {editing ? null : (
           <>
@@ -362,6 +362,25 @@ function QueueItem({
                 </DropdownMenu>
               )}
               </div>
+            )}
+            {onStopAndSteer && item.pendingSteer && (
+              <TooltipHint content="Stop and send">
+              <button
+                type="button"
+                data-no-drag="true"
+                aria-label="Stop and send"
+                className={cn(
+                  'text-primary transition-colors',
+                  iconOnly
+                    ? 'p-1 rounded hover:bg-primary/10'
+                    : 'inline-flex h-6 items-center gap-1 rounded border border-primary/25 bg-primary/5 px-1.5 text-2xs font-medium hover:bg-primary/10',
+                )}
+                onClick={() => onStopAndSteer(item.id)}
+              >
+                <Square className="h-3 w-3 shrink-0" />
+                {!iconOnly && <span className="relative top-px leading-none">Stop and send</span>}
+              </button>
+              </TooltipHint>
             )}
             {onSendToParallelThread && (
               <TooltipHint content={parallelActionLabel ?? 'Send to parallel thread'}>

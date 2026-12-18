@@ -157,6 +157,40 @@ test('archive confirmation has rounded corners and fits a mobile viewport', asyn
   await expect(dialog).toHaveCount(0)
 })
 
+test('marks one chat or a whole project as read from the sidebar menus', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?status=1&preview=1&readActions=1')
+  await loadSidebar(page)
+
+  const project = projectRow(page, 'project-1')
+  const unreadCount = (count: number) => project.locator(`[aria-label="Unread chats: ${count}"]`)
+  const personal = page.locator('[data-dnd-key="session:Personal chat-1"]')
+  const unreadPersonal = personal.getByText('Personal chat 1', { exact: true })
+  await expect(unreadPersonal).toHaveClass(/font-bold/)
+
+  await openProject(page, 'Jait').click()
+  await expect(unreadCount(43)).toBeVisible()
+  await page.locator('[data-dnd-key="session:Project chat-3"]').click({ button: 'right' })
+  const markChat = page.getByRole('menuitem', { name: 'Mark as read', exact: true })
+  await expect(markChat).toBeEnabled()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-mark-as-read.png'), animations: 'disabled' })
+  await markChat.click()
+  await expect(unreadCount(42)).toBeVisible()
+  await expect(unreadPersonal).toHaveClass(/font-bold/)
+
+  await project.getByText('Jait', { exact: true }).click({ button: 'right' })
+  const markProject = page.getByRole('menuitem', { name: 'Mark all as read' })
+  await expect(markProject).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/project-mark-all-as-read.png'), animations: 'disabled' })
+  await markProject.click()
+  await expect(project.locator('[aria-label^="Unread chats:"]')).toHaveCount(0)
+  await expect(unreadPersonal).toHaveClass(/font-bold/)
+
+  await personal.click({ button: 'right' })
+  await markChat.click()
+  await expect(unreadPersonal).not.toHaveClass(/font-bold/)
+})
+
 test('offers Move chat to top from search results and applies it to the full lists', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 })
   await page.goto('/src/e2e-fixtures/index.html?archive=1')

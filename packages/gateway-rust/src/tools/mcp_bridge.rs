@@ -262,6 +262,7 @@ fn tool_result_of(ok: bool, message: String, data: Option<Value>) -> ToolResult 
         ok: json!(ok),
         message: message.into(),
         data,
+        change_fields: None,
     }
 }
 

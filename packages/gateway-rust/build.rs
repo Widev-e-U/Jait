@@ -6,11 +6,18 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(jait_code_mode)");
     println!("cargo:rerun-if-env-changed=JAIT_CODE_MODE_WASM");
     let configured = env::var_os("JAIT_CODE_MODE_WASM");
-    let path = PathBuf::from(
-        configured
-            .clone()
-            .unwrap_or_else(|| "../gateway/node_modules/quickjs-wasi/quickjs.wasm".into()),
-    );
+    let path = if let Some(path) = configured.as_ref() {
+        PathBuf::from(path)
+    } else {
+        // Prefer the gateway dependency when it is installed locally. A
+        // workspace with hoisted dependencies has the same pinned reactor.
+        let local = PathBuf::from("../gateway/node_modules/quickjs-wasi/quickjs.wasm");
+        let hoisted = PathBuf::from("../../node_modules/quickjs-wasi/quickjs.wasm");
+        match fs::metadata(&local) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => hoisted,
+            _ => local,
+        }
+    };
     println!("cargo:rerun-if-changed={}", path.display());
     let wasm = match fs::read(&path) {
         Ok(data) => {

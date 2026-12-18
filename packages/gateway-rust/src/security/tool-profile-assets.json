@@ -13,6 +13,30 @@
       "description": "Inspect Jait pages and available capabilities."
     },
     {
+      "toolName": "settings.get",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read saved account settings and credential status."
+    },
+    {
+      "toolName": "meeting.notes.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List or search saved meeting notes owned by the user."
+    },
+    {
+      "toolName": "meeting.notes.read",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read a saved meeting note owned by the user."
+    },
+    {
+      "toolName": "settings.update",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Change persistent account settings."
+    },
+    {
       "toolName": "tools.search",
       "consentLevel": "none",
       "risk": "low",
@@ -241,6 +265,36 @@
       "consentLevel": "none",
       "risk": "low",
       "description": "Inspect Jait pages and available capabilities."
+    },
+    {
+      "toolName": "settings.get",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read saved account settings and credential status."
+    },
+    {
+      "toolName": "meeting.notes.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List or search saved meeting notes owned by the user."
+    },
+    {
+      "toolName": "meeting.notes.read",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read a saved meeting note owned by the user."
+    },
+    {
+      "toolName": "meeting.notes.update",
+      "consentLevel": "once",
+      "risk": "medium",
+      "description": "Replace the Markdown of a saved meeting note."
+    },
+    {
+      "toolName": "settings.update",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Change persistent account settings."
     },
     {
       "toolName": "tools.search",
@@ -482,6 +536,36 @@
       "consentLevel": "none",
       "risk": "low",
       "description": "Inspect Jait pages and available capabilities."
+    },
+    {
+      "toolName": "settings.get",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read saved account settings and credential status."
+    },
+    {
+      "toolName": "meeting.notes.list",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "List or search saved meeting notes owned by the user."
+    },
+    {
+      "toolName": "meeting.notes.read",
+      "consentLevel": "none",
+      "risk": "low",
+      "description": "Read a saved meeting note owned by the user."
+    },
+    {
+      "toolName": "meeting.notes.update",
+      "consentLevel": "once",
+      "risk": "medium",
+      "description": "Replace the Markdown of a saved meeting note."
+    },
+    {
+      "toolName": "settings.update",
+      "consentLevel": "dangerous",
+      "risk": "high",
+      "description": "Change persistent account settings."
     },
     {
       "toolName": "tools.search",

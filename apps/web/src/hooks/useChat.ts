@@ -654,6 +654,7 @@ interface ChatState {
 
 /** Execution context info sent by the gateway at the start of a CLI session */
 export interface SessionInfo {
+  autoProviderLabel?: string
   provider: string
   projectPath: string
   isRemote: boolean
@@ -1149,6 +1150,15 @@ export function useChat(
       })
     }
 
+    const updateAutoProvider = (label: unknown, provider?: unknown) => {
+      const autoProviderLabel = typeof label === 'string' ? label : undefined
+      setSessionInfo(prev => {
+        if (prev?.autoProviderLabel === autoProviderLabel) return prev
+        return { ...(prev ?? { provider: '', projectPath: '', isRemote: false }),
+          ...(typeof provider === 'string' ? { provider } : {}), autoProviderLabel }
+      })
+    }
+
     const handleEvent = (data: Record<string, unknown>) => {
       if (!isCurrent()) return
       if (data.type === 'heartbeat') {
@@ -1182,6 +1192,7 @@ export function useChat(
       }
 
       if (isTurnStartEvent(data.type)) {
+        updateAutoProvider(data.autoProviderLabel, data.provider)
         // Queue state is broadcast over WebSocket while turn events arrive over
         // SSE, so the started turn can render before the queue-removal packet.
         // Reconcile from the request marker too: a running message must never
@@ -1425,12 +1436,13 @@ export function useChat(
         // Provider was unavailable, gateway fell back to jait
         setSessionInfo({ provider: 'jait', projectPath: '', isRemote: false })
       } else if (data.type === 'session_info') {
-        setSessionInfo({
+        setSessionInfo(prev => ({
+          autoProviderLabel: prev?.autoProviderLabel,
           provider: data.provider as string,
           projectPath: data.projectPath as string,
           isRemote: data.isRemote as boolean,
           remoteNode: data.remoteNode as SessionInfo['remoteNode'],
-        })
+        }))
       } else if (data.type === 'file_changed') {
         setFileChangeCount((count) => count + 1)
         trackChangedFile(data.path as string, data.name as string)
@@ -1517,6 +1529,7 @@ export function useChat(
     }
 
     interface SnapshotResponse {
+      autoProviderLabel?: string
       messages?: RawSnapshotMessage[]
       streaming?: boolean
       seq?: number
@@ -1528,6 +1541,7 @@ export function useChat(
     let snapshotApplied = false
 
     const applySnapshot = (data: SnapshotResponse) => {
+      updateAutoProvider(data.autoProviderLabel)
       scheduler.flushNow()
       pendingUpdates = null
       snapshotApplied = true

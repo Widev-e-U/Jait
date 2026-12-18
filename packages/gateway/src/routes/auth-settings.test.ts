@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config.js";
 import { migrateDatabase, openDatabase } from "../db/index.js";
 import { signAuthToken } from "../security/http-auth.js";
@@ -85,5 +85,31 @@ describe("auth settings routes", () => {
 
     await app.close();
     sqlite.close();
+  });
+
+  it("prepares Auto routing when the user selects Auto or reloads Auto settings", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const config = { ...loadConfig(), jwtSecret: "test-jwt-secret", logLevel: "silent" };
+    const users = new UserService(db);
+    const user = users.createUser("tester", "password123");
+    const warmAuto = vi.fn();
+    const app = Fastify();
+    registerAuthRoutes(app, config, users, undefined, warmAuto);
+    try {
+      const headers = await authHeader(config.jwtSecret, user.id);
+      const url = "/api/auth/settings";
+      expect((await app.inject({ method: "GET", url, headers })).statusCode).toBe(200);
+      expect(warmAuto).not.toHaveBeenCalled();
+      const apiKeys = { JEV_API_KEY: "local-test-key" };
+      const select = await app.inject({ method: "PATCH", url, headers, payload: { chat_provider: "auto", api_keys: apiKeys } });
+      expect(select.statusCode).toBe(200);
+      expect(warmAuto).toHaveBeenCalledWith(user.id, apiKeys);
+      expect((await app.inject({ method: "GET", url, headers })).statusCode).toBe(200);
+      expect(warmAuto).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
   });
 });
