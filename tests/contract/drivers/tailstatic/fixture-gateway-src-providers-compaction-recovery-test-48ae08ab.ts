@@ -48,7 +48,7 @@ case "tailstatic_packages_gateway_src_providers_compaction_recovery_test_ts_14_3
 function setup(prompt: ReturnType<typeof vi.fn>, cancel = vi.fn().mockResolvedValue(undefined)) {
   const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: "unused" });
   const control: ProviderContextState = { commands: ["compact"], usedTokens: 90_000, contextWindow: 100_000 };
-  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
+  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), activeSteeringPrompts: new Set(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
   (provider as unknown as { sessions: Map<string, unknown> }).sessions.set("test", state);
   return { provider, state, control, cancel };
 }
@@ -81,7 +81,7 @@ case "tailstatic_packages_gateway_src_providers_compaction_recovery_test_ts_25_3
 function setup(prompt: ReturnType<typeof vi.fn>, cancel = vi.fn().mockResolvedValue(undefined)) {
   const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: "unused" });
   const control: ProviderContextState = { commands: ["compact"], usedTokens: 90_000, contextWindow: 100_000 };
-  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
+  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), activeSteeringPrompts: new Set(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
   (provider as unknown as { sessions: Map<string, unknown> }).sessions.set("test", state);
   return { provider, state, control, cancel };
 }
@@ -114,7 +114,7 @@ case "tailstatic_packages_gateway_src_providers_compaction_recovery_test_ts_36_3
 function setup(prompt: ReturnType<typeof vi.fn>, cancel = vi.fn().mockResolvedValue(undefined)) {
   const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: "unused" });
   const control: ProviderContextState = { commands: ["compact"], usedTokens: 90_000, contextWindow: 100_000 };
-  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
+  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), activeSteeringPrompts: new Set(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
   (provider as unknown as { sessions: Map<string, unknown> }).sessions.set("test", state);
   return { provider, state, control, cancel };
 }
@@ -152,7 +152,7 @@ case "tailstatic_packages_gateway_src_providers_compaction_recovery_test_ts_52_3
 function setup(prompt: ReturnType<typeof vi.fn>, cancel = vi.fn().mockResolvedValue(undefined)) {
   const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: "unused" });
   const control: ProviderContextState = { commands: ["compact"], usedTokens: 90_000, contextWindow: 100_000 };
-  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
+  const state = { contextControl: control, session: { status: "idle" }, connection: { prompt, cancel }, acpSessionId: "acp", approvals: new Map(), activeSteeringPrompts: new Set(), client: { terminals: new Map(), trackedTerminalIds: new Set() } };
   (provider as unknown as { sessions: Map<string, unknown> }).sessions.set("test", state);
   return { provider, state, control, cancel };
 }
