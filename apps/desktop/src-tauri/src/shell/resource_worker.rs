@@ -125,7 +125,11 @@ impl ResourceWorker {
             fields.next() == Some(DISTRO) && fields.last() == Some("2")
         });
         if !list.status.success() || !installed {
-            return Err("Set up the dedicated JaitWorker WSL 2 distribution first.".into());
+            return Err(format!(
+                "Set up the dedicated {DISTRO} WSL 2 distribution before sharing this PC.\n\n\
+                 In PowerShell, run: wsl --install Ubuntu --name {DISTRO}\n\n\
+                 Finish the Linux user setup and configure the worker as described in the Jait setup guide."
+            ));
         }
         state.sharing = true;
         Ok(())

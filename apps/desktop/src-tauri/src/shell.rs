@@ -413,12 +413,17 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
 
     let glue_for_menu = glue.clone();
     #[cfg(windows)]
-    let icon = worker_tray_icon()?;
-    #[cfg(not(windows))]
+    let active_worker_icon = worker_tray_icon()?;
     let icon = tray_icon()?;
+    #[cfg(windows)]
+    let idle_worker_icon = icon.clone();
     TrayIconBuilder::with_id("jait-tray")
         .icon(icon)
-        .tooltip("Jait Desktop")
+        .tooltip(if cfg!(windows) {
+            "Jait Desktop · Resource sharing off"
+        } else {
+            "Jait Desktop"
+        })
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -445,10 +450,16 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
                         Ok(()) => "Jait Desktop · Resource sharing off",
                     };
                     let _ = tray.set_tooltip(Some(label));
+                    let icon = if sharing { &active_worker_icon } else { &idle_worker_icon };
+                    let _ = tray.set_icon(Some(icon.clone()));
                 }
                 if let Err(error) = &result {
-                    use tauri_plugin_notification::NotificationExt;
-                    let _ = app.notification().builder().title("Jait PC resource sharing").body(error).show();
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog()
+                        .message(error.as_str())
+                        .title("Jait PC resource sharing")
+                        .kind(MessageDialogKind::Warning)
+                        .show(|_| {});
                 }
                 let _ = app.emit("gateway:event", json!({"type": "resource.worker-changed"}));
             }

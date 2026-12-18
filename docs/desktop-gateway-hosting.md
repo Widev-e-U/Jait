@@ -106,7 +106,7 @@ Local runtime/lifecycle execution was verified on Linux. Native Windows runtime 
 
 ## Share a Windows PC for resource jobs
 
-The Windows tray has **Share with Jait** and **Stop sharing this PC**. Sharing starts off after each desktop launch. Stop sharing denies new work and terminates the dedicated `JaitWorker` WSL distribution, including processes the job launched inside it. The tray and gateway remain connected. Only put Jait work in this distribution. Its checkout and build cache persist between runs.
+The Windows tray has **Share with Jait** and **Stop sharing this PC**. Sharing starts off after each desktop launch. The tray icon shows a sync badge while sharing is on. If setup is missing, the tray opens a message with the next step. Stop sharing denies new work and terminates the dedicated `JaitWorker` WSL distribution, including processes the job launched inside it. The tray and gateway remain connected. Only put Jait work in this distribution. Its checkout and build cache persist between runs.
 
 1. Install WSL 2 and create a fresh Linux distribution named `JaitWorker`. On current WSL releases, for example, use `wsl --install Ubuntu --name JaitWorker`. Verify the name and version with `wsl --list --verbose`. Use a separate unprivileged user without passwordless `sudo` for jobs.
 2. In `JaitWorker`, set `[automount]` with `enabled=false` and `[interop]` with `enabled=false` and `appendWindowsPath=false` in `/etc/wsl.conf`. Set `[user]` with `default=<worker-user>` if needed. Restart that distribution with `wsl --terminate JaitWorker` so WSL reloads its configuration. Keep personal credentials and files outside the worker.
