@@ -13,8 +13,8 @@
     "wsWithoutDirectionalRustReference": 0,
     "clientPathCandidates": 287,
     "clientOnlyRoutes": 5,
-    "rustOnlyRoutes": 31,
-    "clientRequestCalls": 451,
+    "rustOnlyRoutes": 41,
+    "clientRequestCalls": 452,
     "clientNonLiteralRequestCalls": 120,
     "clientReviewedRequestSites": 89,
     "backgroundServices": 39,
@@ -5759,7 +5759,7 @@
         "routes/floorplan.ts"
       ],
       "status": "native-tested",
-      "testPathReference": false,
+      "testPathReference": true,
       "rustFile": "routes/floorplan.rs",
       "binaryTests": [
         {
@@ -11750,7 +11750,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:186 primaryLink.start",
-        "index.ts:1850 primaryLink.start"
+        "index.ts:1834 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11802,7 +11802,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1111 scheduler.start",
+        "index.ts:1095 scheduler.start",
         "scheduler/service.ts:310 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11925,7 +11925,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3212 wakeLoop"
+        "routes/chat.ts:3237 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11942,7 +11942,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1112 threadReviewSync.start",
+        "index.ts:1096 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11960,7 +11960,7 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1801 ws.start",
+        "index.ts:1785 ws.start",
         "ws.ts:326 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11978,7 +11978,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1822 scheduleDatabaseRetention",
+        "index.ts:1806 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12000,7 +12000,7 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1824 diskJanitor.start",
+        "index.ts:1808 diskJanitor.start",
         "services/disk-janitor.ts:287 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12018,7 +12018,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1828 jaitProvider.startSandboxMaintenance",
+        "index.ts:1812 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12036,7 +12036,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1838 channelManager.startEnabled"
+        "index.ts:1822 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12053,7 +12053,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1425 mcpManager.connectAll"
+        "index.ts:1409 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12070,7 +12070,7 @@
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1382 pluginManager.syncAndLoad"
+        "index.ts:1366 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12087,7 +12087,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1819 ensureGraphifyRuntime"
+        "index.ts:1803 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12121,7 +12121,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1855 setInterval"
+        "index.ts:1839 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12138,7 +12138,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1920 setInterval"
+        "index.ts:1904 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12361,7 +12361,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1829 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1813 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12472,14 +12472,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5021 setInterval",
-        "routes/chat.ts:7297 setInterval",
-        "routes/chat.ts:7412 setInterval",
-        "routes/chat.ts:7420 setInterval",
-        "routes/chat.ts:7508 setInterval",
-        "routes/chat.ts:7542 setInterval",
-        "routes/chat.ts:7620 setInterval",
-        "routes/chat.ts:7636 setInterval"
+        "routes/chat.ts:5083 setInterval",
+        "routes/chat.ts:7398 setInterval",
+        "routes/chat.ts:7513 setInterval",
+        "routes/chat.ts:7521 setInterval",
+        "routes/chat.ts:7609 setInterval",
+        "routes/chat.ts:7643 setInterval",
+        "routes/chat.ts:7721 setInterval",
+        "routes/chat.ts:7737 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12494,7 +12494,7 @@
     {
       "key": "routes/floorplan.ts|registerFloorplanRoutes",
       "sites": [
-        "routes/floorplan.ts:354 setInterval"
+        "routes/floorplan.ts:355 setInterval"
       ],
       "reason": "keep-alive pings for one floorplan SSE response, cleared when the request closes"
     },
@@ -12522,7 +12522,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5906 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5972 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12607,42 +12607,42 @@
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia",
       "sites": [
-        "providers/acp-provider.ts:2543 for (;;)"
+        "providers/acp-provider.ts:2603 for (;;)"
       ],
       "reason": "skips whitespace and comments in one literal input, advancing the index"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString",
       "sites": [
-        "providers/acp-provider.ts:2617 for (;;)"
+        "providers/acp-provider.ts:2677 for (;;)"
       ],
       "reason": "parses one string literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate",
       "sites": [
-        "providers/acp-provider.ts:2634 for (;;)"
+        "providers/acp-provider.ts:2694 for (;;)"
       ],
       "reason": "parses one template literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject",
       "sites": [
-        "providers/acp-provider.ts:2665 for (;;)"
+        "providers/acp-provider.ts:2725 for (;;)"
       ],
       "reason": "parses one object literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray",
       "sites": [
-        "providers/acp-provider.ts:2706 for (;;)"
+        "providers/acp-provider.ts:2766 for (;;)"
       ],
       "reason": "parses one array literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|AcpProvider.sendTurn",
       "sites": [
-        "providers/acp-provider.ts:1571 while (true)"
+        "providers/acp-provider.ts:1578 while (true)"
       ],
       "reason": "bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes"
     },
@@ -12656,21 +12656,21 @@
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1500 while (true)"
+        "tools/agent-loop.ts:1507 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1938 while (true)"
+        "tools/agent-loop.ts:1945 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1907 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1891 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }
@@ -13798,7 +13798,7 @@
     {
       "path": "/api/mobile/devices/register",
       "files": [
-        "apps/web/src/components/prompts/input-prompts.tsx"
+        "apps/web/src/lib/android-push.ts"
       ],
       "serverPathReference": true,
       "serverRoutes": [
@@ -16317,6 +16317,8 @@
     "ALL /preview/{}/devtools/{}/socket",
     "ALL /preview/{}/live/{}/websockify",
     "DELETE /api/plugins/scan",
+    "GET /_matrix/client/v3/rooms/{}/joined_members",
+    "GET /_matrix/client/v3/sync",
     "GET /api/architecture",
     "GET /api/consent/pending/approve",
     "GET /api/consent/pending/approve-all",
@@ -16324,6 +16326,10 @@
     "GET /api/plugins/scan",
     "GET /api/projects/{}/skill-proposals",
     "GET /stall",
+    "POST /_matrix/client/v3/keys/claim",
+    "POST /_matrix/client/v3/keys/query",
+    "POST /_matrix/client/v3/keys/upload",
+    "POST /_matrix/media/v3/upload",
     "POST /api/agents/{}/github-app/installation-url",
     "POST /api/chat/cancel",
     "POST /api/consent/pending/approve",
@@ -16336,6 +16342,10 @@
     "POST /v1/chat/completions",
     "POST /v3/conversations/{}/activities",
     "PUT /_matrix/client/v3/rooms/{}/send/m.reaction/{}",
+    "PUT /_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
+    "PUT /_matrix/client/v3/rooms/{}/send/{}/{}",
+    "PUT /_matrix/client/v3/sendToDevice/m.room_key/{}",
+    "PUT /_matrix/client/v3/sendToDevice/m.room_key_request/{}",
     "PUT /api/architecture"
   ]
 }
