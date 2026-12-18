@@ -1825,8 +1825,14 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       const local = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "gateway turn", provider: "codex" } });
       expect(local.body).toContain('"type":"done"');
       expect(gatewayProvider.startSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ workingDirectory: process.cwd() }));
-      await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledTimes(2));
-      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledTimes(3));
+      expect(ws.publishChatNotification).toHaveBeenNthCalledWith(2, user.id, expect.objectContaining({
+        sessionId: session.id, includeToast: true, level: "error", title: "Chat failed",
+      }));
+      expect(ws.publishChatNotification).toHaveBeenNthCalledWith(3, user.id, expect.objectContaining({
+        sessionId: session.id, includeToast: true, level: "success", body: "New reply in chat.",
+      }));
+      expect(gatewayProvider.startSession).toHaveBeenCalledOnce();
       expect(spies[4]).toHaveBeenCalled();
       // A saved binding does not authorize a device after ownership changes.
       sessionService.updateChatSelection(session.id, { nodeId: node.id }, user.id);
@@ -1834,7 +1840,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
       const denied = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "revoked device", provider: "codex" } });
       expect(denied.statusCode).toBe(403);
       expect(denied.json().error).toBe("NODE_FORBIDDEN");
-      expect(gatewayProvider.startSession).toHaveBeenCalledTimes(2);
+      expect(gatewayProvider.startSession).toHaveBeenCalledOnce();
     }
   } finally {
     await app.close();
