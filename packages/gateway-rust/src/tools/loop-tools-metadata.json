@@ -12,6 +12,38 @@
     "parameters": {
       "type": "object",
       "properties": {
+        "progressSource": {
+          "type": "object",
+          "description": "Prefer a local project JSON ledger (type json, collection array key, completedWhen string fields, unit) or type file for a JSON object with completed, total, unit. Use a relative .json path. Omit for manual progress.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "file",
+                "json"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "collection": {
+              "type": "string"
+            },
+            "completedWhen": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        },
         "goal": {
           "type": "string",
           "minLength": 1,
@@ -88,6 +120,64 @@
       "required": [
         "goal",
         "criteria"
+      ]
+    }
+  },
+  {
+    "page": "chat",
+    "risk": "low",
+    "defaultConsentLevel": "none",
+    "tier": "standard",
+    "category": "meta",
+    "source": "builtin",
+    "name": "loop.progress",
+    "displayName": "Loop progress source",
+    "description": "Attach or replace automatic tracking on this loop. Pass null to return to manual measurements. Use the current loop.status revision.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "progressSource": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Prefer a local project JSON ledger (type json, collection array key, completedWhen string fields, unit) or type file for a JSON object with completed, total, unit. Use a relative .json path. Omit for manual progress.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "file",
+                "json"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "collection": {
+              "type": "string"
+            },
+            "completedWhen": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "unit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "progressSource"
       ]
     }
   },

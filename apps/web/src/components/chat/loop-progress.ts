@@ -15,7 +15,10 @@ export function loopProgress(loop: ChatLoop, approval = false) {
   const measured = observed?.milestone === undefined || observed.milestone === done ? observed : undefined
   const ratio = measured ? measured.completed / measured.total : undefined
   const percent = ratio === undefined ? undefined : ratio === 1 ? 100 : Math.min(99, Math.round(100 * ratio))
-  const reading = measured && `${measured.completed}/${measured.total} ${measured.unit} · ${percent}%`
+  const tracking = loop.progressSnapshot?.status
+  const suffix = tracking === 'current' ? ' · Auto' : tracking === 'stale' ? ' · Stale' : ''
+  const reading = measured ? `${measured.completed}/${measured.total} ${measured.unit} · ${percent}%${suffix}`
+    : tracking === 'error' ? 'Progress unavailable' : undefined
   const review = loop.monitor?.reviewedRevision === loop.revision - 1 ? loop.monitor : undefined
   const gate = loop.checkResults?.revision === loop.revision - 1 ? loop.checkResults : undefined
   const conditions = loop.criteria.map((title, index) => {

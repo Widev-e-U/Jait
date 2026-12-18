@@ -154,7 +154,7 @@ impl TurnTools for SavedLoopTools {
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
         if !matches!(
             name,
-            "loop.status" | "loop.check" | "loop.goal" | "loop.resume"
+            "loop.status" | "loop.check" | "loop.goal" | "loop.resume" | "loop.progress"
         ) {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
@@ -1094,7 +1094,7 @@ fn mounted_loop_tools(
             let name = definition["name"].as_str()?;
             (matches!(
                 name,
-                "loop.status" | "loop.check" | "loop.goal" | "loop.resume"
+                "loop.status" | "loop.check" | "loop.goal" | "loop.resume" | "loop.progress"
             ) && allowed_tools.is_none_or(|allowed| allowed.contains(name))
                 && !is_tool_disabled(name, disabled_tools))
             .then(|| super::chat_tools::turn_tool(definition, name))
@@ -1117,7 +1117,13 @@ mod tests {
         sorted.sort();
         assert_eq!(
             sorted,
-            vec!["loop.check", "loop.goal", "loop.resume", "loop.status"]
+            vec![
+                "loop.check",
+                "loop.goal",
+                "loop.progress",
+                "loop.resume",
+                "loop.status"
+            ]
         );
         let allowed = HashSet::from(["loop.goal".to_owned()]);
         let allowed_names: Vec<String> = mounted_loop_tools(Some(&allowed), &HashSet::new())

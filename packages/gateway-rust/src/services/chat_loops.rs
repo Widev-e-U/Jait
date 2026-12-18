@@ -15,6 +15,7 @@ use crate::{
     text::js_whitespace,
     time::{Clock, default_clock, iso},
 };
+mod progress;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -76,6 +77,10 @@ pub struct ChatLoop {
     pub criteria: Vec<Utf16Text>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<Utf16Text>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_source: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_snapshot: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measurement: Option<LoopMeasurement>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,6 +313,10 @@ fn parse_at(doc: &JsonDocument, id: usize) -> Option<ChatLoop> {
         criteria,
         milestones,
         completed_milestones,
+        progress_source: get("progressSource")
+            .and_then(|v| serde_json::from_str(&doc.stringify_value(v)).ok()),
+        progress_snapshot: get("progressSnapshot")
+            .and_then(|v| serde_json::from_str(&doc.stringify_value(v)).ok()),
         measurement: match get("measurement") {
             Some(id) => Some(measurement(
                 &serde_json::from_str(&doc.stringify_value(id)).ok()?,
@@ -989,6 +998,8 @@ enum LoopWrite {
         archived: String,
     },
     Update,
+    Configure,
+    Observe,
     Pause,
     Resume,
     Checkpoint {
@@ -1055,7 +1066,7 @@ impl LoopVerification {
                 "completionRetry",
                 "milestones",
                 "completedMilestones",
-                "measurement",
+                "progressSource",
             ]
             .map(|field| {
                 loop_id
@@ -1147,6 +1158,7 @@ fn update_loop_metadata(
         unreachable!("chat loop serializes as an object");
     };
     let clear: &[&str] = match write {
+        LoopWrite::Configure => &["measurement", "progressSource", "progressSnapshot"],
         LoopWrite::Pause => &["completionRetry"],
         LoopWrite::Resume => &["completionRetry", "continuation", "waitForExecution"],
         LoopWrite::Checkpoint {
@@ -1412,8 +1424,32 @@ impl<'a> ChatLoopService<'a> {
         {
             return Err("Loop changed before it could be saved".into());
         }
-        state.revision += 1.0;
-        state.updated_at = Utf16Text::from(iso((self.runtime.clock)())?);
+        let observing = matches!(write, LoopWrite::Observe);
+        if state.progress_source.is_some()
+            && !matches!(
+                write,
+                LoopWrite::Replace { .. } | LoopWrite::Configure | LoopWrite::Restore { .. }
+            )
+            && let Some(old) = current
+        {
+            state.measurement = old.measurement;
+            state.progress_snapshot = old.progress_snapshot;
+        }
+        if !matches!(write, LoopWrite::Restore { .. })
+            && !self.observe(
+                &mut state,
+                session.metadata.as_deref(),
+                session.project_path.as_deref(),
+                &write,
+            )?
+            && observing
+        {
+            return Ok(state);
+        }
+        if !observing {
+            state.revision += 1.0;
+            state.updated_at = Utf16Text::from(iso((self.runtime.clock)())?);
+        }
         let mut issues = vec![];
         for (key, value, limit) in [
             ("summary", &state.summary, 8000),
@@ -1462,7 +1498,8 @@ impl<'a> ChatLoopService<'a> {
                 json!({"type":"chat.updated","sessionId":id,"timestamp":state.updated_at,"payload":{"session":updated}}),
             )?;
         }
-        if state.status == "running"
+        if !observing
+            && state.status == "running"
             && let Some(wake) = &self.runtime.wake
         {
             wake(id)?;
@@ -1520,6 +1557,38 @@ impl<'a> ChatLoopService<'a> {
         steering: Option<&str>,
         milestones: Option<&Value>,
     ) -> Result<ChatLoop, String> {
+        self.goal_with_progress(
+            id,
+            goal,
+            criteria,
+            user,
+            checks,
+            project_root,
+            execution_node_id,
+            max_turns,
+            steering,
+            milestones,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn goal_with_progress(
+        &self,
+        id: &str,
+        goal: Option<&Value>,
+        criteria: Option<&Value>,
+        user: Option<&str>,
+        checks: Option<&Value>,
+        project_root: Option<&std::path::Path>,
+        execution_node_id: Option<&str>,
+        max_turns: Option<f64>,
+        steering: Option<&str>,
+        milestones: Option<&Value>,
+        source: Option<&Value>,
+    ) -> Result<ChatLoop, String> {
+        if source.is_some_and(|s| !progress::valid(s)) {
+            return Err("Invalid progress source".into());
+        }
         if let Some(max_turns) = max_turns
             && (max_turns.fract() != 0.0 || !(1.0..=1000.0).contains(&max_turns))
         {
@@ -1600,6 +1669,8 @@ impl<'a> ChatLoopService<'a> {
                 milestones: Some(milestones),
                 criteria,
                 completed_milestones: Some(0),
+                progress_source: source.cloned(),
+                progress_snapshot: None,
                 measurement: None,
                 status: "running".into(),
                 iteration: 0.0,
@@ -2490,7 +2561,7 @@ fn milestone_lines(s: &ChatLoop) -> Vec<Utf16Text> {
             }
         )),
         Utf16Text::from(
-            "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+            "Prefer loop.progress with a project JSON ledger or a file containing completed, total and unit. With automatic tracking omit measurement. Otherwise for a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
         ),
         Utf16Text::from(
             "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
@@ -3527,6 +3598,58 @@ mod gate_plan_tests {
         assert_eq!(results["guard"]["changed"], json!(["tests/original.rs"]));
     }
 
+    #[test]
+    fn automatic_progress_survives_restart_without_a_revision_change() {
+        let db = goal_checks_db();
+        let dir = std::env::temp_dir().join(format!("loop-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        db.execute(
+            "UPDATE sessions SET project_path=?1",
+            [dir.to_str().unwrap()],
+        )
+        .unwrap();
+        let service = ChatLoopService::new(&db, LoopRuntime::default());
+        let source = json!({"type":"file","path":"progress.json"});
+        let initial = service
+            .goal_with_progress(
+                "chat",
+                Some(&json!("Track")),
+                Some(&json!(["Done"])),
+                Some("owner"),
+                None,
+                Some(&dir),
+                None,
+                None,
+                None,
+                None,
+                Some(&source),
+            )
+            .unwrap();
+        assert_eq!(saved_loop(&db)["progressSnapshot"]["status"], "error");
+        let path = dir.join("progress.json");
+        std::fs::write(&path, r#"{"completed":1,"total":2,"unit":"tasks"}"#).unwrap();
+        let restored = ChatLoopService::new(&db, LoopRuntime::default());
+        restored.refresh_progress().unwrap();
+        assert_eq!(saved_loop(&db)["progressSnapshot"]["status"], "current");
+        std::fs::write(&path, "{").unwrap();
+        restored.refresh_progress().unwrap();
+        let saved = saved_loop(&db);
+        assert_eq!(saved["progressSnapshot"]["status"], "stale");
+        assert_eq!(saved["measurement"]["completed"], 1);
+        assert_eq!(saved["revision"].as_f64(), Some(initial.revision));
+        restored
+            .set_progress(
+                "chat",
+                Some("owner"),
+                &json!({"revision":initial.revision,"progressSource":null}),
+                Some(&dir),
+                None,
+            )
+            .unwrap();
+        assert!(saved_loop(&db).get("progressSource").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn goal_checks_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         crate::db::migrate_database(&db).unwrap();
@@ -3872,6 +3995,8 @@ mod loop_budget_tests {
             criteria: vec!["criterion one".into(), "criterion two".into()],
             milestones: Some(vec!["first".into(), "second".into()]),
             completed_milestones: Some(1),
+            progress_source: None,
+            progress_snapshot: None,
             measurement: None,
             status: "running".into(),
             iteration: 4.0,

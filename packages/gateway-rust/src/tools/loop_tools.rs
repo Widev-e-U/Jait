@@ -179,7 +179,7 @@ pub fn execute(
                     );
                 }
                 service
-                    .goal_with_options(
+                    .goal_with_progress(
                         id,
                         input.get("goal"),
                         input.get("criteria"),
@@ -202,9 +202,19 @@ pub fn execute(
                             None => None,
                         },
                         input.get("milestones"),
+                        input.get("progressSource"),
                     )
                     .map(Some)
             }
+            "loop.progress" => service
+                .set_progress(
+                    id,
+                    user,
+                    input,
+                    context.project_root.as_deref(),
+                    context.execution_node_id.as_deref(),
+                )
+                .map(Some),
             "loop.status" => service.get(id, user),
             "loop.check" => {
                 if crate::services::system_one::system_one_enabled(context.api_keys.as_ref()) {

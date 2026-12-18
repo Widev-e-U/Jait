@@ -5,7 +5,7 @@ import type { ChatLoopService } from "../services/chat-loops.js";
 import { publicLoopView } from "../services/loop-checks.js";
 
 /** The whole loop-tool surface. Agent chats never discover or execute these (core hierarchy in docs/map/chat-sessions-threads.md). */
-export const LOOP_TOOL_NAMES = ["loop.goal", "loop.status", "loop.check", "loop.resume"] as const;
+export const LOOP_TOOL_NAMES = ["loop.goal", "loop.progress", "loop.status", "loop.check", "loop.resume"] as const;
 
 const ACTIONS: Record<string, string> = { "loop.goal": "Loop goal set.", "loop.check": "Loop checked.", "loop.pause": "Loop paused.", "loop.resume": "Loop resumed." };
 const clip = (text: string, max = 240) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -39,7 +39,9 @@ export function describeLoop(tool: string, loop: unknown): string {
 }
 
 export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
-  type LoopInput = { loopId?: string; checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
+  const progressSource = { type: "object", description: "Prefer a local project JSON ledger (type json, collection array key, completedWhen string fields, unit) or type file for a JSON object with completed, total, unit. Use a relative .json path. Omit for manual progress.",
+    properties: { type: { type: "string", enum: ["file", "json"] }, path: { type: "string" }, collection: { type: "string" }, completedWhen: { type: "object", additionalProperties: { type: "string" } }, unit: { type: "string" } }, required: ["type", "path"] };
+  type LoopInput = { progressSource?: ChatLoop["progressSource"]; loopId?: string; checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
     goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; measurement?: LoopMeasurement | null; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
@@ -59,6 +61,7 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
       ...base, name: "loop.goal", displayName: "Chat loop goal",
       description: "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until a real user.ask Q&A request, an explicit user stop, a provider error, or repeated unverified completion evidence. Verified completion prompts a Q&A handoff instead of stopping automatically. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
       parameters: { type: "object", properties: {
+        progressSource,
         goal: { type: "string", minLength: 1, maxLength: 8000 },
         criteria: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000 } },
         milestones: { type: "array", minItems: 1, maxItems: 20, description: "Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.", items: { type: "string", minLength: 1, maxLength: 2000 } },
@@ -72,7 +75,16 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
         steering: { type: "string", enum: ["off", "review"], description: "Default off: you choose your own process. review: a small model inserts follow/verify/reassess guidance after every turn. Use review only if the user asks for it." },
       }, required: ["goal", "criteria"] },
       execute: execute("loop.goal", (input, ctx) => service.goalWithGuard(ctx.sessionId, input.goal, input.criteria, ctx.userId, input.executionCriteria, input.milestones,
-        { checks: input.checks, maxTurns: input.maxTurns, steering: input.steering, workspaceRoot: ctx.projectRoot, executionNodeId: ctx.executionNodeId })),
+        { progressSource: input.progressSource, checks: input.checks, maxTurns: input.maxTurns, steering: input.steering, workspaceRoot: ctx.projectRoot, executionNodeId: ctx.executionNodeId })),
+    },
+    {
+      ...base, name: "loop.progress", displayName: "Loop progress source",
+      description: "Attach or replace automatic tracking on this loop. Pass null to return to manual measurements. Use the current loop.status revision.",
+      parameters: { type: "object", properties: { revision: { type: "number" }, progressSource: { ...progressSource, type: ["object", "null"] } }, required: ["revision", "progressSource"] },
+      execute: execute("loop.progress", (input, ctx) => {
+        if (ctx.executionNodeId && ctx.executionNodeId !== "gateway") throw new Error("Progress needs a local project");
+        return service.setProgress(ctx.sessionId, ctx.userId, input.revision, input.progressSource, ctx.projectRoot);
+      }),
     },
     {
       ...base, name: "loop.status", displayName: "Chat loop status",

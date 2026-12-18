@@ -27,7 +27,7 @@ the differences are bindings and tooling on top of it.
   ([loop tools](../../packages/gateway/src/tools/loop-tools.ts),
   [ChatLoopService](../../packages/gateway/src/services/chat-loops.ts)): goal
   metadata on the session plus gateway-dispatched continuation turns
-  (loop.goal/status/check/resume). The loop itself decides the next message;
+  (loop.goal/status/check/resume/progress). The loop itself decides the next message;
   the gateway only re-enters the normal chat turn.
 - **Agent** - a saved persona profile (Agents page: provider/model, skills,
   tools, reporting line). An agent chat is the session bound to that profile.
@@ -35,6 +35,32 @@ the differences are bindings and tooling on top of it.
   not get the loop tools. They execute through threads instead, and can start,
   send to, and continue threads when that makes sense (thread.control,
   team.chat handoffs), exactly as a loop chat can. Its in-flight threads appear as a card in the chat's left gutter beside the transcript column - the placement the loop goal card uses ([agent-active-threads-card](../../apps/web/src/components/chat/agent-active-threads-card.tsx)).
+
+### Automatic loop progress
+
+Pass `progressSource` to `loop.goal` or attach it later with `loop.progress`
+in the owning chat using the current `loop.status` revision. For example,
+a project ledger can track rows that match every specified field.
+
+```json
+{
+  "revision": 7,
+  "progressSource": {
+    "type": "json",
+    "path": "reports/tasks.json",
+    "collection": "tasks",
+    "completedWhen": { "status": "done" },
+    "unit": "tasks"
+  }
+}
+```
+
+For a direct count, use `{"type":"file","path":"reports/counts.json"}`
+with a file containing `{"completed":3,"total":5,"unit":"tests"}`.
+Use a local project file up to 4 MiB. Running loops refresh automatically.
+The panel keeps the last good count as stale until a valid reading returns.
+Observations leave the loop revision and completion checks alone. Pass
+`progressSource: null` to `loop.progress` to resume manual reporting.
 
 ### Invariants
 

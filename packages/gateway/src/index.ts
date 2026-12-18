@@ -275,6 +275,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
   // WebSocket control plane (created early so consent callbacks can reference it)
   const ws = new WsControlPlane(config, db);
   const chatLoops = new ChatLoopService(sessionService, ws);
+  chatLoops.restoreProgress();
   const threadReviewSync = new ThreadReviewSyncService({ threadService, ws });
 
   // Notification service — broadcasts to all connected clients
@@ -1908,6 +1909,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
 
   let shuttingDown = false;
   const shutdown = async () => {
+    chatLoops.progress.close();
     if (shuttingDown) return;
     shuttingDown = true;
     stopDatabaseRetention?.();

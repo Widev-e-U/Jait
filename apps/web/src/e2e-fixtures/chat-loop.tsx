@@ -11,7 +11,11 @@ import '@/index.css'
 function Fixture() {
   const isMobile = useIsMobile()
   const [sessionId, setSessionId] = useState('fixture-a')
-  const [loop, setLoop] = useState<ChatLoop>({ id: 'goal', goal: 'Fix the failing network inventory check and verify the result', criteria: ['Regression check passes', 'Existing authorization boundaries remain enforced'], milestones: ['Reproduce the failing check', 'Fix the inventory check', 'Run the regression suite', 'Verify authorization boundaries'], completedMilestones: 1, status: 'running', iteration: 3, revision: 7, checkedIteration: 2, summary: 'The cause is identified. Preparing the regression check.', nextMessage: 'Run the regression check', evidence: [], updatedAt: new Date().toISOString() })
+  const [loop, setLoop] = useState<ChatLoop>({
+    ...(new URLSearchParams(location.search).has('auto') ? {
+      measurement: { workId: 'automatic', completed: 18, total: 25, unit: 'devices' },
+      progressSnapshot: { sequence: 1, observedAt: new Date().toISOString(), status: 'current' as const },
+    } : {}), id: 'goal', goal: 'Fix the failing network inventory check and verify the result', criteria: ['Regression check passes', 'Existing authorization boundaries remain enforced'], milestones: ['Reproduce the failing check', 'Fix the inventory check', 'Run the regression suite', 'Verify authorization boundaries'], completedMilestones: 1, status: 'running', iteration: 3, revision: 7, checkedIteration: 2, summary: 'The cause is identified. Preparing the regression check.', nextMessage: 'Run the regression check', evidence: [], updatedAt: new Date().toISOString() })
   const [history, setHistory] = useState<ChatLoop[]>([{ ...loop, id: "earlier", goal: "Audit inventory access", status: "stopped", summary: "Found two access checks to verify." }])
   const [starting, setStarting] = useState(new URLSearchParams(location.search).has('starting'))
   const [fail, setFail] = useState(false)

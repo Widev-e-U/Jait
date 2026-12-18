@@ -54,7 +54,7 @@ export const JAIT_PAGES = {
       { id: "navigation", description: "Render an explicit link to where a Jait change happened.", toolRefs: ["jait.link"] },
       { id: "team_chat", href: "/?panel=team-chats",
         examples: ["Chat with my team", "Team chat", "Talk to my agents", "Mit meinem Team tratschen", "Mit meinem Team reden", "Mit meinen Agenten chatten"], description: "Open or create team chats with saved agents, address handoffs, and participate in room conversations.", toolRefs: ["team.chat"] },
-      { id: "goal_loop", description: "Continue a chat towards an explicit goal across turns, with progress, verification evidence, pause/resume and quiet completion notifications.", toolRefs: ["loop.goal", "loop.status", "loop.check", "loop.pause", "loop.resume"] },
+      { id: "goal_loop", description: "Continue a chat towards an explicit goal across turns, with progress, verification evidence, pause/resume and quiet completion notifications.", toolRefs: ["loop.goal", "loop.status", "loop.check", "loop.pause", "loop.resume", "loop.progress"] },
       { id: "meeting_recording", integration: "meetingRecording", href: JAIT_INTEGRATION_SETUP.meetingRecording.href,
         description: "Record and transcribe a meeting in the Jait desktop or Android app with Parakeet and Nemotron, then save the Markdown note in Memory.",
         examples: ["Record a meeting", "Transcribe a meeting", "Meeting aufnehmen", "Besprechung transkribieren", "Parakeet"],

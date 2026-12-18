@@ -1,3 +1,4 @@
+import { observeProgress, ProgressTracker } from "./loop-progress.js";
 import { createHash, randomUUID } from "node:crypto";
 import { ChatLoopSchema, LoopMeasurementSchema, LoopCheckSchema, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
 import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";
@@ -25,6 +26,7 @@ function measurementFor(loop: ChatLoop, input: LoopCheckInput, done: number) {
 
 export type CheckInput = { command: string; criterion?: number; hidden?: boolean; timeoutSeconds?: number };
 export type GoalOptions = {
+  progressSource?: ChatLoop["progressSource"];
   checks?: CheckInput[]; maxTurns?: number; steering?: "review" | "off";
   workspaceRoot?: string; executionNodeId?: string;
 };
@@ -107,13 +109,54 @@ export class ChatLoopService {
     return readChatLoopHistory(this.sessions.getById(sessionId, userId)?.metadata);
   }
 
+  readonly progress = new ProgressTracker();
+
+  restoreProgress() {
+    for (const { sessionId, loop } of this.running()) if (loop.progressSource) this.refreshProgress(sessionId);
+  }
+
+  private trackProgress(sessionId: string, loop: ChatLoop, projectPath?: string | null) {
+    this.progress.track(sessionId, loop, projectPath, () => {
+      try { this.refreshProgress(sessionId); }
+      catch (error) { console.warn("Could not refresh loop progress", error); }
+    });
+  }
+
+  private refreshProgress(sessionId: string) {
+    const session = this.sessions.getById(sessionId);
+    const loop = readChatLoop(session?.metadata);
+    if (session?.status !== "active" || loop?.status !== "running" || !loop.progressSource) return this.progress.stop(sessionId);
+    this.trackProgress(sessionId, loop, session.projectPath);
+    const next = observeProgress(loop, session.projectPath);
+    if (next === loop) return;
+    // Measurements never invalidate an in-flight check or schedule a turn.
+    this.sessions.update(sessionId, { metadata: { ...JSON.parse(session.metadata!), loop: next } });
+    const updated = this.sessions.getById(sessionId)!;
+    if (updated.userId) this.ws?.broadcastToUser(updated.userId, {
+      type: "chat.updated", sessionId, timestamp: next.progressSnapshot!.observedAt, payload: { session: updated },
+    });
+  }
+
+  setProgress(sessionId: string, userId: string | undefined, revision: number, source: ChatLoop["progressSource"] | null, root: string) {
+    const loop = this.get(sessionId, userId);
+    if (!loop || loop.revision !== revision || source === undefined || (loop.workspaceRoot && loop.workspaceRoot !== root)) throw new Error("Check the current loop revision and project");
+    return this.save(sessionId, { ...loop, workspaceRoot: root, progressSource: source ?? undefined, progressSnapshot: undefined, measurement: undefined }, userId);
+  }
+
   private save(sessionId: string, loop: ChatLoop, userId?: string): ChatLoop {
     const session = this.sessions.getById(sessionId, userId);
     if (!session || session.status !== "active") throw new Error("Active chat not found");
     let metadata: Record<string, unknown> = {};
     try { metadata = JSON.parse(session.metadata ?? "{}"); } catch { /* old metadata */ }
-    const saved = ChatLoopSchema.parse({ ...loop, revision: loop.revision + 1, updatedAt: new Date().toISOString() });
+    let saved = ChatLoopSchema.parse({ ...loop, revision: loop.revision + 1, updatedAt: new Date().toISOString() });
     const current = readChatLoop(metadata);
+    if (saved.progressSource) {
+      if (current?.id === saved.id && saved.progressSnapshot) {
+        saved.measurement = current.measurement;
+        saved.progressSnapshot = current.progressSnapshot;
+      }
+      saved = observeProgress(saved, session.projectPath);
+    }
     if (current && current.id !== saved.id) {
       const archived = current.status === "running" || current.status === "waiting" ? { ...current, status: "paused" } : current;
       metadata.loopHistory = [archived, ...readChatLoopHistory(metadata).filter(entry => entry.id !== saved.id)];
@@ -123,6 +166,7 @@ export class ChatLoopService {
     if (updated.userId) this.ws?.broadcastToUser(updated.userId, {
       type: "chat.updated", sessionId, timestamp: saved.updatedAt, payload: { session: updated },
     });
+    this.trackProgress(sessionId, saved, session.projectPath);
     if (saved.status === "running") this.onWake?.(sessionId);
     return saved;
   }
@@ -141,6 +185,7 @@ export class ChatLoopService {
       id: randomUUID(), goal, criteria, milestones, completedMilestones: 0, status: "running", iteration: 0, revision: previous?.revision ?? 0,
       checkedIteration: -1, summary: "", nextMessage: "", evidence: [], executionCriteria, updatedAt: new Date().toISOString(),
       // New goals leave the process to the agent unless review steering is requested.
+      progressSource: options.progressSource,
       steering: options.steering ?? "off",
       ...(checks.length ? { checks } : {}),
       ...(options.workspaceRoot ? { workspaceRoot: options.workspaceRoot } : {}),
@@ -554,7 +599,7 @@ function milestoneInstructions(loop: ChatLoop): string[] {
   const done = Math.min(loop.completedMilestones ?? 0, milestones.length);
   return [
     `Milestones: ${JSON.stringify(milestones)}. Completed milestones: ${done} of ${milestones.length}.${milestones[done] ? ` Current milestone: ${JSON.stringify(milestones[done])}.` : ""}`,
-    "For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
+    "Prefer loop.progress with a project JSON ledger or a file containing completed, total and unit. With automatic tracking omit measurement. Otherwise for a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.",
     "As soon as you verify a new milestone, call loop.check with outcome=continue and the updated completedMilestones count before starting the next milestone or waiting on a command, even in the middle of a turn. Include a short summary of what you verified and what comes next. Use the latest revision for each check; this updates the visible progress card and you can keep working in the same turn. Report the count of consecutive milestones finished from the start on every check. Finishing the last milestone requires an accepted outcome=complete check.",
   ];
 }

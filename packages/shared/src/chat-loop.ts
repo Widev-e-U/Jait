@@ -47,6 +47,15 @@ export const LoopMeasurementSchema = z.object({
 }).refine(value => value.completed <= value.total, { message: "Completed work exceeds the total" });
 export type LoopMeasurement = z.infer<typeof LoopMeasurementSchema>;
 
+const progressPath = z.string().max(512).regex(/^(?:[a-zA-Z0-9_ -][a-zA-Z0-9_. -]*\/)*[a-zA-Z0-9_ -][a-zA-Z0-9_. -]*\.json$/);
+export const ProgressSourceSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("file"), path: progressPath }).strict(),
+  z.object({ type: z.literal("json"), path: progressPath, collection: z.string().min(1).max(128),
+    completedWhen: z.record(z.string().min(1).max(128), z.string().max(128)).refine(v => Object.keys(v).length > 0),
+    unit: z.string().trim().min(1).max(32) }).strict(),
+]);
+export type ProgressSource = z.infer<typeof ProgressSourceSchema>;
+
 /** A loop belongs to one chat and never grants additional tool permissions. */
 export const ChatLoopSchema = z.object({
   id: z.string().min(1),
@@ -55,6 +64,8 @@ export const ChatLoopSchema = z.object({
   // Older goals use their acceptance criteria as milestones until saved again.
   milestones: z.array(z.string().trim().min(1).max(2000)).min(1).max(20).optional(),
   measurement: LoopMeasurementSchema.optional(),
+  progressSource: ProgressSourceSchema.optional(),
+  progressSnapshot: z.object({ sequence: z.number().int().positive(), observedAt: z.string(), status: z.enum(["current", "stale", "error"]) }).optional(),
   completedMilestones: z.number().int().nonnegative().max(20).optional(),
   status: z.enum(["running", "paused", "waiting", "completed", "error", "stopped"]),
   errorSource: z.enum(["provider", "gateway"]).optional(),

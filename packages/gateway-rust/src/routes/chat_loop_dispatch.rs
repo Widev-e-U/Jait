@@ -385,6 +385,8 @@ pub(crate) async fn run_saved_loops(
             (session, retry)
         }
     };
+    let mut progress = tokio::time::interval(Duration::from_secs(5));
+    progress.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let debounce = Duration::from_millis(250);
     loop {
         tokio::select! {
@@ -398,6 +400,10 @@ pub(crate) async fn run_saved_loops(
                     active.insert(session.clone());
                     tasks.push(dispatch_after(session, delay));
                 }
+            }
+            _ = progress.tick() => {
+                let runtime=routes.loop_runtime();
+                let _=routes.auth.with_database(move |db|Ok(ChatLoopService::new(db,runtime).refresh_progress())).await;
             }
             ended = watcher_ends.recv() => {
                 match ended {

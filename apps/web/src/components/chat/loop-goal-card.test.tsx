@@ -18,6 +18,14 @@ const render = (mobile: boolean, goal = loop) => renderToStaticMarkup(createElem
 
 describe('compact chat progress', () => {
   const measurement = { workId: 'batch', unit: 'tests run', completed: 18, total: 32 }
+  it('distinguishes automatic, stale and unavailable readings', () => {
+    const snapshot = { sequence: 1, observedAt: loop.updatedAt }
+    for (const mobile of [true, false]) {
+      expect(render(mobile, { ...loop, measurement, progressSnapshot: { ...snapshot, status: 'current' } })).toContain('18/32 tests run · 56% · Auto')
+      expect(render(mobile, { ...loop, measurement, progressSnapshot: { ...snapshot, status: 'stale' } })).toContain('18/32 tests run · 56% · Stale')
+      expect(render(mobile, { ...loop, progressSnapshot: { ...snapshot, status: 'error' } })).toContain('Progress unavailable')
+    }
+  })
   it('uses the top strip for phones and vertical segments for desktop', () => {
     expect(render(true)).toContain('data-layout="phone"')
     expect(render(false)).toContain('data-layout="side"')

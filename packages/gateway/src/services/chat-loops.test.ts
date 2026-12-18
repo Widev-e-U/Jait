@@ -1,3 +1,5 @@
+import { mkdtempSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, migrateDatabase } from "../db/index.js";
 import { SessionService } from "./sessions.js";
@@ -23,6 +25,56 @@ describe("persistent chat goal loops", () => {
     loops = new ChatLoopService(sessions);
   });
   afterEach(() => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); });
+
+  it("restores a file source, rejects stale revisions and ignores symlinks", () => {
+    const root = mkdtempSync(`${tmpdir()}/progress-`);
+    const id = sessions.create({ name: "File", projectPath: root }).id;
+    const source = { type: "file" as const, path: "work.json" };
+    try {
+      const goal = loops.goal(id, "Work", ["verified"]);
+      expect(() => loops.setProgress(id, undefined, goal.revision, { ...source, path: "../work.json" }, root)).toThrow();
+      const tracked = loops.setProgress(id, undefined, goal.revision, source, root);
+      expect(tracked.progressSnapshot?.status).toBe("error");
+      expect(() => loops.setProgress(id, undefined, goal.revision, null, root)).toThrow();
+      loops.progress.close();
+      writeFileSync(`${root}/work.json`, JSON.stringify({completed: 3, total: 4, unit: "tests"}));
+      loops = new ChatLoopService(sessions);
+      loops.restoreProgress();
+      expect(loops.get(id)?.measurement?.completed).toBe(3);
+      symlinkSync(`${root}/work.json`, `${root}/link.json`);
+      const linked = loops.setProgress(id, undefined, tracked.revision, { ...source, path: "link.json" }, root);
+      expect(linked.progressSnapshot?.status).toBe("error");
+      expect(linked.measurement).toBeUndefined();
+      expect(loops.setProgress(id, undefined, linked.revision, null, root).progressSnapshot).toBeUndefined();
+    } finally {
+      loops.progress.close();
+      rmSync(root, {recursive:true});
+    }
+  });
+
+  it("observes only the configured ledger and recovers without advancing the loop", async () => {
+    const root = mkdtempSync(`${tmpdir()}/ledger-`);
+    const id = sessions.create({ name: "Ledger", projectPath: root }).id;
+    const write = (raw: string) => writeFileSync(`${root}/data.json`, raw);
+    const read = () => loops.get(id)!;
+    try {
+      loops.goal(sessionId, "Manual", ["done"]);
+      write('{"rows":[{"status":"todo"}]}');
+      const initial = loops.goal(id, "Track", ["done"], undefined, [], undefined, {workspaceRoot: root,
+        progressSource: { type: "json", path: "data.json", collection: "rows", completedWhen: {status:"done"}, unit:"rows" }});
+      expect(initial.measurement?.completed).toBe(0);
+      write('{');
+      await vi.waitFor(() => expect(read().progressSnapshot?.status).toBe("stale"), {timeout: 2500});
+      expect(read().measurement).toEqual(initial.measurement);
+      write('{"rows":[{"status":"done"}]}');
+      await vi.waitFor(() => expect(read().measurement?.completed).toBe(1), {timeout: 2500});
+      expect(read()).toMatchObject({revision:initial.revision,status:"running"});
+      expect(loops.get(sessionId)?.measurement).toBeUndefined();
+    } finally {
+      if (read()) loops.setProgress(id, undefined, read().revision, null, root);
+      rmSync(root, {recursive:true});
+    }
+  }, 8000);
 
   it("initializes milestone defaults for new and saved goals and persists checkpoint progress", () => {
     const criteria = ["First check passes", "Second check passes"];
