@@ -6695,30 +6695,33 @@ export function registerChatRoutes(
         const cli = summaryProvider;
         const summary = new AbortController();
         pendingNotificationSummaries.set(sessionId, summary);
-        void generateChatNotificationDetail({
-          signal: summary.signal,
-          task: content,
-          response: fullContent,
-          ...(cli ? {
-            complete: (prompt, signal) => waitForCliProviderRequest(async () => {
-              const session = await cli.adapter.startSession({
-                threadId: uuidv7(),
-                workingDirectory: cli.workingDirectory,
-                mode: "supervised",
-                model: requestBodyModel || undefined,
-                mcpServers: [],
-              });
-              try {
-                signal.throwIfAborted();
-                return await collectProviderTurnText(cli.adapter, session.id, prompt, CHAT_NOTIFICATION_TIMEOUT_MS, signal);
-              } finally {
-                void cli.adapter.stopSession(session.id).catch((err) => {
-                  request.log.debug({ err }, "Could not stop the chat notification provider session");
+        const detailPromise = personaProfile && teamChat?.isDirectProfileChat(authUser.id, sessionId)
+          ? generateChatNotificationDetail({
+            signal: summary.signal,
+            task: content,
+            response: fullContent,
+            ...(cli ? {
+              complete: (prompt, signal) => waitForCliProviderRequest(async () => {
+                const session = await cli.adapter.startSession({
+                  threadId: uuidv7(),
+                  workingDirectory: cli.workingDirectory,
+                  mode: "supervised",
+                  model: requestBodyModel || undefined,
+                  mcpServers: [],
                 });
-              }
-            }, signal),
-          } : { llm: llmRuntime }),
-        }).then((detail) => {
+                try {
+                  signal.throwIfAborted();
+                  return await collectProviderTurnText(cli.adapter, session.id, prompt, CHAT_NOTIFICATION_TIMEOUT_MS, signal);
+                } finally {
+                  void cli.adapter.stopSession(session.id).catch((err) => {
+                    request.log.debug({ err }, "Could not stop the chat notification provider session");
+                  });
+                }
+              }, signal),
+            } : { llm: llmRuntime }),
+          })
+          : Promise.resolve(null);
+        void detailPromise.then((detail) => {
           if (summary.signal.aborted) return;
           const notification = {
             id: `chat-complete:${sessionId}:${randomUUID()}`,
@@ -6727,7 +6730,7 @@ export function registerChatRoutes(
             sessionId,
             link: chatNotificationLink(sessionId, completedSession?.projectId),
             title: detail?.title ?? "Response ready",
-            body: "",
+            body: detail ? "" : "New reply in chat.",
             ...(detail ? { expandedBody: detail.expandedBody } : {}),
             level: "success" as const,
             includeToast: true,

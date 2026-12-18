@@ -4,6 +4,12 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.7](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.7) — 2026-12-17
+
+- Cover manual chat alerts and the saved-agent summary fallback — 34b87a3c
+- Verify reply navigation through notification history — 40208de0
+- Restore chat alerts and audible Android question and approval notifications — d3946ba0
+
 ## [v0.2.6](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.6) — 2026-12-16
 
 - test: align voice approval, thread and panel tests with main and record Code Mode inventory — fd46b245d

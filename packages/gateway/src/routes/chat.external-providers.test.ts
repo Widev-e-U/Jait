@@ -695,11 +695,16 @@ describe("chat external provider runtime mode selection", () => {
         payload: { content: "Check the connection", sessionId: session.id, provider: "codex", model: "codex-model" },
       });
       expect(response.statusCode).toBe(200);
-      if (chatKind === "failed chat") {
+      if (!directAgent) {
+        const failed = chatKind === "failed chat";
         await vi.waitFor(() => expect(sendChatCompleted).toHaveBeenCalledOnce());
         expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
-          level: "error", sessionId: session.id, includeToast: true, link: `/chat?sessionId=${session.id}`,
+          kind: "completion", sessionId: session.id, includeToast: true,
+          level: failed ? "error" : "success",
+          body: failed ? "Open the chat to review the error." : "New reply in chat.",
+          link: `/chat?sessionId=${session.id}`,
         }));
+        if (!failed) expect(provider.startSession).toHaveBeenCalledOnce();
         expect(JSON.stringify(sendChatCompleted.mock.calls)).not.toContain("Private provider failure");
         return;
       }
@@ -1798,13 +1803,10 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     expect(surfaceRegistry.getBySession(session.id).map((s) => s.type)).toEqual(personal ? [] : ["remote-filesystem"]);
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("OS: Windows");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Shell: PowerShell");
-    await vi.waitFor(() => expect(ws.publishChatNotification).toHaveBeenCalledWith(
-      user.id, expect.objectContaining({ kind: "completion", sessionId: session.id }),
-    ));
-    expect(provider.startSession).toHaveBeenCalledTimes(2);
-    expect(provider.startSession).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      workingDirectory: personal ? "." : root, mcpServers: [],
+    expect(ws.publishChatNotification).toHaveBeenCalledExactlyOnceWith(user.id, expect.objectContaining({
+      sessionId: session.id, includeToast: true, level: "success", body: "New reply in chat.",
     }));
+    expect(provider.startSession).toHaveBeenCalledOnce();
     expect(gatewayProvider.startSession).not.toHaveBeenCalled();
     if (personal) {
       const headers = { authorization: `Bearer ${token}` };

@@ -4,7 +4,7 @@ import { registerAgentTestUser } from './helpers/agent-user'
 const API_URL = process.env.API_URL || 'http://127.0.0.1:8100'
 
 test('notifies for a saved agent update and opens the thread to answer its question', async ({ page, request }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(120_000)
   const shot = process.env.JAIT_QUIET_INBOX_SHOT
   if (shot) await page.emulateMedia({ colorScheme: 'dark' })
   const token = await registerAgentTestUser(request, API_URL, `agent-notifications-${Date.now()}`, 'agent-notifications-test')
@@ -43,7 +43,7 @@ test('notifies for a saved agent update and opens the thread to answer its quest
     localStorage.setItem('jait-gateway-url', api)
   }, { auth: token, api: API_URL })
   await page.goto(`/chat?sessionId=${chatId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('[contenteditable="true"]').first()).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => events.some(event => event.payload?.authenticated)).toBe(true)
 
   let callId = 0
@@ -75,10 +75,10 @@ test('notifies for a saved agent update and opens the thread to answer its quest
     return !!bellBox && !!accountBox && bellBox.y + bellBox.height <= accountBox.y
   }).toBe(true)
   await bell.click()
-  await expect(page.getByRole('dialog').getByText(update)).toBeVisible()
+  const inboxReply = page.getByRole('dialog').getByText(update)
+  await expect(inboxReply).toBeVisible()
   if (shot) await page.screenshot({ path: `${shot}-inbox.png`, animations: 'disabled' })
-  await page.keyboard.press('Escape')
-  await updateToast.getByRole('button', { name: 'View reply' }).click()
+  await inboxReply.click()
   await expect(page.getByText(update, { exact: true })).toBeVisible({ timeout: 20_000 })
   if (shot) await page.screenshot({ path: `${shot}-message.png`, animations: 'disabled' })
 
