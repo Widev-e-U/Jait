@@ -12,6 +12,21 @@ use std::{
 };
 
 const DISTRO: &str = "JaitWorker";
+const WORKER_USER: &str = "worker";
+const SETUP_SCRIPT: &str = r#"set -e
+if ! id -u worker >/dev/null 2>&1; then
+  useradd -m -s /bin/bash worker
+fi
+cat > /etc/wsl.conf <<'EOF'
+[automount]
+enabled=false
+[interop]
+enabled=false
+appendWindowsPath=false
+[user]
+default=worker
+EOF
+"#;
 const MAX_OUTPUT: usize = 32 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WORKER_CHECK: &str = r#"if [ "$(id -u)" -eq 0 ]; then
@@ -25,12 +40,13 @@ if grep -Eq ' - (9p|drvfs) [[:alpha:]]:' /proc/self/mountinfo ||
 fi
 "#;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ResourceWorker(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
     sharing: bool,
+    setting_up: bool,
     stop_failed: bool,
     job: Option<Job>,
 }
@@ -83,6 +99,134 @@ fn wsl() -> Result<Command, String> {
     Ok(command)
 }
 
+/// wsl.exe emits UTF-16LE when its output is captured on some builds.
+fn decode_output(bytes: &[u8]) -> String {
+    if bytes.contains(&0) {
+        String::from_utf16_lossy(
+            &bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+fn listing_has_worker(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        let mut fields = line
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .trim_start_matches('*')
+            .split_whitespace();
+        fields.next() == Some(DISTRO) && fields.last() == Some("2")
+    })
+}
+
+fn distro_installed() -> Result<bool, String> {
+    let list = wsl()?
+        .args(["--list", "--verbose"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !list.status.success() {
+        let tail = decode_output(&list.stderr);
+        let tail = tail.trim();
+        return Err(if tail.is_empty() {
+            "WSL is unavailable. Run `wsl --status` in PowerShell to check your WSL 2 installation."
+                .into()
+        } else {
+            format!("WSL is unavailable:\n\n{tail}")
+        });
+    }
+    Ok(listing_has_worker(&decode_output(&list.stdout)))
+}
+
+fn tail_text(text: &str) -> String {
+    let text = text.trim();
+    let start = text.len().saturating_sub(500);
+    let start = (start..text.len())
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(text.len());
+    text[start..].to_string()
+}
+
+/// Runs on a background thread while `setting_up` is set: installs Ubuntu as
+/// the dedicated distro, provisions the unprivileged default user, disables
+/// Windows drive mounts/interop, then verifies the worker checks pass.
+fn install_and_configure() -> Result<(), String> {
+    let install = wsl()?
+        .args(["--install", "Ubuntu", "--name", DISTRO, "--no-launch"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !install.status.success() || !distro_installed().unwrap_or(false) {
+        let mut tail = tail_text(&decode_output(&install.stderr));
+        if tail.is_empty() {
+            tail = tail_text(&decode_output(&install.stdout));
+        }
+        return Err(format!(
+            "Jait could not install the {DISTRO} Linux environment.\n\n{tail}\n\n\
+             Make sure WSL 2 works by running `wsl --status` in PowerShell, \
+             then click Share with Jait again."
+        ));
+    }
+    let configure = wsl()?
+        .args([
+            "--distribution",
+            DISTRO,
+            "--user",
+            "root",
+            "--exec",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            SETUP_SCRIPT,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !configure.status.success() {
+        return Err(format!(
+            "Jait installed {DISTRO} but could not configure its worker user.\n\n{}\n\n\
+             Click Share with Jait again to retry setup.",
+            tail_text(&decode_output(&configure.stderr))
+        ));
+    }
+    let _ = wsl()?
+        .args(["--terminate", DISTRO])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let verify_script = format!("{WORKER_CHECK}\nid -un");
+    let verify = wsl()?
+        .args([
+            "--distribution",
+            DISTRO,
+            "--exec",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            &verify_script,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let user = decode_output(&verify.stdout);
+    if !verify.status.success() || user.trim() != WORKER_USER {
+        return Err(format!(
+            "Jait installed {DISTRO} but verification failed (default user: '{}').\n\n{}\n\n\
+             Click Share with Jait again to retry setup.",
+            user.trim(),
+            tail_text(&decode_output(&verify.stderr))
+        ));
+    }
+    Ok(())
+}
+
 fn collect(mut stream: impl Read + Send + 'static, output: Arc<Mutex<VecDeque<u8>>>) {
     std::thread::spawn(move || {
         let mut buf = [0; 4096];
@@ -96,47 +240,55 @@ fn collect(mut stream: impl Read + Send + 'static, output: Arc<Mutex<VecDeque<u8
 }
 
 impl ResourceWorker {
-    pub(super) fn share(&self) -> Result<(), String> {
-        let mut state = self.0.lock();
-        if state.stop_failed {
-            return Err("Stop sharing again to finish stopping the previous worker.".into());
+    /// Fast path for the tray's Share click. Returns `Ok(false)` when the
+    /// distro already exists and sharing is now on, `Ok(true)` when setup
+    /// must run on a background thread via [`Self::finish_setup`].
+    pub(super) fn share(&self) -> Result<bool, String> {
+        {
+            let state = self.0.lock();
+            if state.stop_failed {
+                return Err("Stop sharing again to finish stopping the previous worker.".into());
+            }
+            if state.sharing {
+                return Ok(false);
+            }
+            if state.setting_up {
+                return Err("JaitWorker setup is already running.".into());
+            }
         }
-        let list = wsl()?
-            .args(["--list", "--verbose"])
-            .output()
-            .map_err(|e| e.to_string())?;
-        let listing = if list.stdout.contains(&0) {
-            String::from_utf16_lossy(
-                &list
-                    .stdout
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect::<Vec<_>>(),
-            )
+        if distro_installed()? {
+            self.0.lock().sharing = true;
+            Ok(false)
         } else {
-            String::from_utf8_lossy(&list.stdout).into_owned()
-        };
-        let installed = listing.lines().any(|line| {
-            let mut fields = line
-                .trim_start_matches('\u{feff}')
-                .trim()
-                .trim_start_matches('*')
-                .split_whitespace();
-            fields.next() == Some(DISTRO) && fields.last() == Some("2")
-        });
-        if !list.status.success() || !installed {
-            return Err(format!(
-                "Set up the dedicated {DISTRO} WSL 2 distribution before sharing this PC.\n\n\
-                 In PowerShell, run: wsl --install Ubuntu --name {DISTRO}\n\n\
-                 Finish the Linux user setup and configure the worker as described in the Jait setup guide."
-            ));
+            self.0.lock().setting_up = true;
+            Ok(true)
         }
-        state.sharing = true;
-        Ok(())
+    }
+
+    /// Background half of setup, spawned by the tray. Never holds the state
+    /// lock while WSL installs, so status stays readable throughout.
+    pub(super) fn finish_setup(&self) -> Result<(), String> {
+        let result = install_and_configure();
+        let mut state = self.0.lock();
+        state.setting_up = false;
+        if result.is_ok() {
+            state.sharing = true;
+        }
+        result
+    }
+
+    pub(super) fn stop_failed(&self) -> bool {
+        self.0.lock().stop_failed
     }
 
     pub(super) fn stop(&self) -> Result<(), String> {
         let mut state = self.0.lock();
+        if state.setting_up {
+            return Err(
+                "JaitWorker setup is still running. Wait for it to finish, then stop sharing."
+                    .into(),
+            );
+        }
         let should_terminate = state.sharing || state.stop_failed;
         state.sharing = false;
         if !should_terminate {
@@ -195,12 +347,16 @@ impl ResourceWorker {
             Some("status") => {
                 let message = if state.stop_failed {
                     "This PC is unavailable. The previous worker could not be stopped."
+                } else if state.setting_up {
+                    "Setting up the JaitWorker Linux environment. Sharing turns on when setup finishes."
                 } else if state.sharing {
                     "This PC is sharing its resources with Jait."
                 } else {
                     "The owner is using this PC. Resource sharing is off."
                 };
-                Ok(json!({"ok": true, "message": message, "data": {"sharing": state.sharing}}))
+                Ok(
+                    json!({"ok": true, "message": message, "data": {"sharing": state.sharing, "settingUp": state.setting_up}}),
+                )
             }
             Some("result") => {
                 let job = state
@@ -292,5 +448,37 @@ impl ResourceWorker {
             }
             _ => Err("Unsupported resource worker action.".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_output, listing_has_worker, tail_text};
+
+    #[test]
+    fn listing_detects_worker_v2_only() {
+        assert!(listing_has_worker("  JaitWorker    Stopped    2\n"));
+        assert!(listing_has_worker("* JaitWorker    Running    2\n"));
+        assert!(!listing_has_worker("  JaitWorker    Stopped    1\n"));
+        assert!(!listing_has_worker("  Ubuntu    Running    2\n"));
+        assert!(!listing_has_worker(""));
+    }
+
+    #[test]
+    fn decode_handles_utf16_and_utf8() {
+        let utf16: Vec<u8> = "JaitWorker 2"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(decode_output(&utf16), "JaitWorker 2");
+        assert_eq!(decode_output(b"JaitWorker 2"), "JaitWorker 2");
+    }
+
+    #[test]
+    fn tail_keeps_end_on_char_boundary() {
+        let text = "é".repeat(400);
+        let tail = tail_text(&text);
+        assert!(tail.chars().count() <= 251);
+        assert!(text.ends_with(&tail));
     }
 }

@@ -438,30 +438,113 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
             #[cfg(windows)]
             id @ ("tray-worker-share" | "tray-worker-stop") => {
                 let worker = app.state::<ResourceWorker>();
-                let sharing = id == "tray-worker-share";
-                let result = if sharing { worker.share() } else { worker.stop() };
-                let sharing = sharing && result.is_ok();
-                let _ = worker_share.set_enabled(!sharing && (id == "tray-worker-share" || result.is_ok()));
-                let _ = worker_stop.set_enabled(sharing || (id == "tray-worker-stop" && result.is_err()));
-                if let Some(tray) = app.tray_by_id("jait-tray") {
-                    let label = match &result {
-                        Err(error) => error.as_str(),
-                        Ok(()) if sharing => "Jait Desktop · Sharing PC resources",
-                        Ok(()) => "Jait Desktop · Resource sharing off",
-                    };
-                    let _ = tray.set_tooltip(Some(label));
-                    let icon = if sharing { &active_worker_icon } else { &idle_worker_icon };
-                    let _ = tray.set_icon(Some(icon.clone()));
+                if id == "tray-worker-share" {
+                    match worker.share() {
+                        Ok(false) => {
+                            let _ = worker_share.set_enabled(false);
+                            let _ = worker_stop.set_enabled(true);
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ =
+                                    tray.set_tooltip(Some("Jait Desktop · Sharing PC resources"));
+                                let _ = tray.set_icon(Some(active_worker_icon.clone()));
+                            }
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                        }
+                        Ok(true) => {
+                            // First share: install + configure JaitWorker on a
+                            // background thread so the tray stays responsive.
+                            let _ = worker_share.set_enabled(false);
+                            let _ = worker_stop.set_enabled(false);
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ =
+                                    tray.set_tooltip(Some("Jait Desktop · Setting up JaitWorker…"));
+                            }
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                            let worker_thread = (*worker).clone();
+                            let app_thread = app.clone();
+                            let share_item = worker_share.clone();
+                            let stop_item = worker_stop.clone();
+                            let active_icon = active_worker_icon.clone();
+                            let idle_icon = idle_worker_icon.clone();
+                            std::thread::spawn(move || {
+                                let result = worker_thread.finish_setup();
+                                let sharing = result.is_ok();
+                                let _ = share_item.set_enabled(!sharing);
+                                let _ = stop_item.set_enabled(sharing);
+                                if let Some(tray) = app_thread.tray_by_id("jait-tray") {
+                                    let label = match &result {
+                                        Err(error) => {
+                                            error.lines().next().unwrap_or(error.as_str())
+                                        }
+                                        Ok(()) => "Jait Desktop · Sharing PC resources",
+                                    };
+                                    let _ = tray.set_tooltip(Some(label));
+                                    let icon = if sharing { &active_icon } else { &idle_icon };
+                                    let _ = tray.set_icon(Some(icon.clone()));
+                                }
+                                if let Err(error) = &result {
+                                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                                    app_thread
+                                        .dialog()
+                                        .message(error.as_str())
+                                        .title("Jait PC resource sharing")
+                                        .kind(MessageDialogKind::Warning)
+                                        .show(|_| {});
+                                }
+                                let _ = app_thread.emit(
+                                    "gateway:event",
+                                    json!({"type": "resource.worker-changed"}),
+                                );
+                            });
+                        }
+                        Err(error) => {
+                            let _ = worker_share.set_enabled(true);
+                            let _ = worker_stop.set_enabled(worker.stop_failed());
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ = tray.set_tooltip(Some(
+                                    error.lines().next().unwrap_or(error.as_str()),
+                                ));
+                            }
+                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                            app.dialog()
+                                .message(error.as_str())
+                                .title("Jait PC resource sharing")
+                                .kind(MessageDialogKind::Warning)
+                                .show(|_| {});
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                        }
+                    }
+                } else {
+                    let result = worker.stop();
+                    let stopped = result.is_ok();
+                    let _ = worker_share.set_enabled(stopped);
+                    let _ = worker_stop.set_enabled(!stopped);
+                    if let Some(tray) = app.tray_by_id("jait-tray") {
+                        let label = match &result {
+                            Err(error) => error.lines().next().unwrap_or(error.as_str()),
+                            Ok(()) => "Jait Desktop · Resource sharing off",
+                        };
+                        let _ = tray.set_tooltip(Some(label));
+                        let icon = if stopped {
+                            &idle_worker_icon
+                        } else {
+                            &active_worker_icon
+                        };
+                        let _ = tray.set_icon(Some(icon.clone()));
+                    }
+                    if let Err(error) = &result {
+                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                        app.dialog()
+                            .message(error.as_str())
+                            .title("Jait PC resource sharing")
+                            .kind(MessageDialogKind::Warning)
+                            .show(|_| {});
+                    }
+                    let _ = app.emit("gateway:event", json!({"type": "resource.worker-changed"}));
                 }
-                if let Err(error) = &result {
-                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                    app.dialog()
-                        .message(error.as_str())
-                        .title("Jait PC resource sharing")
-                        .kind(MessageDialogKind::Warning)
-                        .show(|_| {});
-                }
-                let _ = app.emit("gateway:event", json!({"type": "resource.worker-changed"}));
             }
             "tray-quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
