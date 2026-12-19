@@ -124,7 +124,18 @@ fn listing_has_worker(listing: &str) -> bool {
     })
 }
 
-fn distro_installed() -> Result<bool, String> {
+fn listing_running(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        let mut fields = line
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .trim_start_matches('*')
+            .split_whitespace();
+        fields.next() == Some(DISTRO) && fields.next() == Some("Running")
+    })
+}
+
+fn wsl_list() -> Result<String, String> {
     let list = wsl()?
         .args(["--list", "--verbose"])
         .output()
@@ -139,38 +150,56 @@ fn distro_installed() -> Result<bool, String> {
             format!("WSL is unavailable:\n\n{tail}")
         });
     }
-    Ok(listing_has_worker(&decode_output(&list.stdout)))
+    Ok(decode_output(&list.stdout))
+}
+
+fn distro_installed() -> Result<bool, String> {
+    Ok(listing_has_worker(&wsl_list()?))
+}
+
+fn distro_running() -> bool {
+    wsl_list()
+        .map(|listing| listing_running(&listing))
+        .unwrap_or(false)
+}
+
+/// Terminate the distro and wait until WSL reports it stopped. `--terminate`
+/// returns before the VM has finished tearing down, and a launch issued in
+/// that window can join the still-running VM — which started before
+/// `/etc/wsl.conf` was written, so it keeps Windows mounts/interop enabled
+/// and may run under the pre-configuration default user.
+fn terminate_and_wait() {
+    if let Ok(mut command) = wsl() {
+        let _ = command
+            .args(["--terminate", DISTRO])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while distro_running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 fn tail_text(text: &str) -> String {
+    tail_chars(text, 500)
+}
+
+fn tail_chars(text: &str, max: usize) -> String {
     let text = text.trim();
-    let start = text.len().saturating_sub(500);
+    let start = text.len().saturating_sub(max);
     let start = (start..text.len())
         .find(|&i| text.is_char_boundary(i))
         .unwrap_or(text.len());
     text[start..].to_string()
 }
 
-/// Runs on a background thread while `setting_up` is set: installs Ubuntu as
-/// the dedicated distro, provisions the unprivileged default user, disables
-/// Windows drive mounts/interop, then verifies the worker checks pass.
-fn install_and_configure() -> Result<(), String> {
-    let install = wsl()?
-        .args(["--install", "Ubuntu", "--name", DISTRO, "--no-launch"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !install.status.success() || !distro_installed().unwrap_or(false) {
-        let mut tail = tail_text(&decode_output(&install.stderr));
-        if tail.is_empty() {
-            tail = tail_text(&decode_output(&install.stdout));
-        }
-        return Err(format!(
-            "Jait could not install the {DISTRO} Linux environment.\n\n{tail}\n\n\
-             Make sure WSL 2 works by running `wsl --status` in PowerShell, \
-             then click Share with Jait again."
-        ));
-    }
+/// Provisions the unprivileged default user and writes `/etc/wsl.conf`
+/// disabling Windows drive mounts/interop. Idempotent: safe to re-run on an
+/// already-configured distro (the user exists, the file is rewritten).
+fn configure_worker() -> Result<(), String> {
     let configure = wsl()?
         .args([
             "--distribution",
@@ -194,13 +223,29 @@ fn install_and_configure() -> Result<(), String> {
             tail_text(&decode_output(&configure.stderr))
         ));
     }
-    let _ = wsl()?
-        .args(["--terminate", DISTRO])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let verify_script = format!("{WORKER_CHECK}\nid -un");
+    Ok(())
+}
+
+/// Runs the worker checks as the distro's default user. On failure the error
+/// carries the evidence the check saw (effective user, `/etc/wsl.conf`, the
+/// mount lines that matched, `/mnt` contents, interop state) instead of only
+/// the generic remediation line, so a failed setup is diagnosable from the
+/// dialog alone.
+fn verify_worker() -> Result<(), String> {
+    let verify_script = format!(
+        "check_rc=0\n({WORKER_CHECK}) || check_rc=$?\n\
+         if [ \"$check_rc\" -ne 0 ]; then\n\
+         {{\n\
+         echo \"check failed (rc=$check_rc), user: $(id -un) uid: $(id -u)\";\n\
+         echo '--- /etc/wsl.conf ---'; cat /etc/wsl.conf 2>/dev/null;\n\
+         echo '--- matching mounts ---'; grep -E ' - (9p|drvfs) [[:alpha:]]:' /proc/self/mountinfo;\n\
+         echo '--- /mnt ---'; ls /mnt 2>/dev/null;\n\
+         echo '--- interop ---'; cat /proc/sys/fs/binfmt_misc/WSLInterop 2>/dev/null;\n\
+         }} >&2;\n\
+         exit \"$check_rc\";\n\
+         fi\n\
+         id -un"
+    );
     let verify = wsl()?
         .args([
             "--distribution",
@@ -221,10 +266,49 @@ fn install_and_configure() -> Result<(), String> {
             "Jait installed {DISTRO} but verification failed (default user: '{}').\n\n{}\n\n\
              Click Share with Jait again to retry setup.",
             user.trim(),
-            tail_text(&decode_output(&verify.stderr))
+            tail_chars(&decode_output(&verify.stderr), 1800)
         ));
     }
     Ok(())
+}
+
+/// Runs on a background thread while `setting_up` is set: installs Ubuntu as
+/// the dedicated distro when missing, verifies an existing distro as-is,
+/// otherwise provisions the unprivileged default user, disables Windows
+/// drive mounts/interop, restarts the distro cold, and re-verifies.
+///
+/// Configure runs twice with a waited cold restart in between: the first
+/// launch lets Ubuntu finish first-boot initialization (which runs during
+/// that session and can rewrite `/etc/wsl.conf`), and `terminate_and_wait`
+/// ensures each following launch reads the written config from a fresh VM
+/// instead of joining the pre-configuration one.
+fn setup_worker() -> Result<(), String> {
+    if !distro_installed().unwrap_or(false) {
+        let install = wsl()?
+            .args(["--install", "Ubuntu", "--name", DISTRO, "--no-launch"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !install.status.success() || !distro_installed().unwrap_or(false) {
+            let mut tail = tail_text(&decode_output(&install.stderr));
+            if tail.is_empty() {
+                tail = tail_text(&decode_output(&install.stdout));
+            }
+            return Err(format!(
+                "Jait could not install the {DISTRO} Linux environment.\n\n{tail}\n\n\
+                 Make sure WSL 2 works by running `wsl --status` in PowerShell, \
+                 then click Share with Jait again."
+            ));
+        }
+    }
+    if verify_worker().is_ok() {
+        return Ok(());
+    }
+    configure_worker()?;
+    terminate_and_wait();
+    configure_worker()?;
+    terminate_and_wait();
+    verify_worker()
 }
 
 fn collect(mut stream: impl Read + Send + 'static, output: Arc<Mutex<VecDeque<u8>>>) {
@@ -240,9 +324,13 @@ fn collect(mut stream: impl Read + Send + 'static, output: Arc<Mutex<VecDeque<u8
 }
 
 impl ResourceWorker {
-    /// Fast path for the tray's Share click. Returns `Ok(false)` when the
-    /// distro already exists and sharing is now on, `Ok(true)` when setup
-    /// must run on a background thread via [`Self::finish_setup`].
+    /// Entry point for the tray's Share click. Always defers to the
+    /// background thread (`Ok(true)`, see [`Self::finish_setup`]): an existing
+    /// distro is verified first and only reconfigured when verification
+    /// fails, so a half-configured distro left behind by a failed first
+    /// setup is repaired by clicking Share again instead of being trusted
+    /// blindly. The preliminary `distro_installed` call only surfaces a
+    /// broken WSL installation immediately, on the tray thread.
     pub(super) fn share(&self) -> Result<bool, String> {
         {
             let state = self.0.lock();
@@ -256,19 +344,15 @@ impl ResourceWorker {
                 return Err("JaitWorker setup is already running.".into());
             }
         }
-        if distro_installed()? {
-            self.0.lock().sharing = true;
-            Ok(false)
-        } else {
-            self.0.lock().setting_up = true;
-            Ok(true)
-        }
+        let _ = distro_installed()?;
+        self.0.lock().setting_up = true;
+        Ok(true)
     }
 
     /// Background half of setup, spawned by the tray. Never holds the state
     /// lock while WSL installs, so status stays readable throughout.
     pub(super) fn finish_setup(&self) -> Result<(), String> {
-        let result = install_and_configure();
+        let result = setup_worker();
         let mut state = self.0.lock();
         state.setting_up = false;
         if result.is_ok() {
@@ -453,7 +537,7 @@ impl ResourceWorker {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_output, listing_has_worker, tail_text};
+    use super::{decode_output, listing_has_worker, listing_running, tail_chars, tail_text};
 
     #[test]
     fn listing_detects_worker_v2_only() {
@@ -475,10 +559,28 @@ mod tests {
     }
 
     #[test]
+    fn listing_detects_running_worker() {
+        assert!(listing_running("  JaitWorker    Running    2\n"));
+        assert!(listing_running("* JaitWorker    Running    2\n"));
+        assert!(!listing_running("  JaitWorker    Stopped    2\n"));
+        assert!(!listing_running("  Ubuntu    Running    2\n"));
+        assert!(!listing_running(""));
+    }
+
+    #[test]
     fn tail_keeps_end_on_char_boundary() {
         let text = "é".repeat(400);
         let tail = tail_text(&text);
         assert!(tail.chars().count() <= 251);
         assert!(text.ends_with(&tail));
+    }
+
+    #[test]
+    fn tail_chars_respects_limit() {
+        let text = "é".repeat(400);
+        let tail = tail_chars(&text, 100);
+        assert!(tail.chars().count() <= 51);
+        assert!(text.ends_with(&tail));
+        assert_eq!(tail_chars("short", 100), "short");
     }
 }
