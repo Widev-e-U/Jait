@@ -58,6 +58,7 @@ test('desktop update spins, reports progress, and can be retried after installat
   await expect(ring).toHaveText('42%')
   await expect(ring.locator('svg')).not.toHaveCSS('animation-name', 'spin')
 
+
   if (process.env.JAIT_CAPTURE_DESKTOP_UPDATE === '1') {
     const shots = path.resolve(__dirname, '../../.jait/shots')
     await mkdir(shots, { recursive: true })

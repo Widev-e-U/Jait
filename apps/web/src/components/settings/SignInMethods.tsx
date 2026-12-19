@@ -74,7 +74,7 @@ export function SignInMethods({ token }: { token: string | null }) {
         <div className="flex flex-wrap items-end gap-2">
           <div className="space-y-2">
             <Label htmlFor={`${fieldId}-passkey`}>Passkey name</Label>
-            <Input id={`${fieldId}-passkey`} placeholder="This device" maxLength={80} value={label}
+            <Input ignorePasswordManagers id={`${fieldId}-passkey`} placeholder="This device" maxLength={80} value={label}
               onChange={event => setLabel(event.target.value)} />
           </div>
           <Button type="button" variant="outline" disabled={!password || busy || !account} onClick={() => void update(async () => {

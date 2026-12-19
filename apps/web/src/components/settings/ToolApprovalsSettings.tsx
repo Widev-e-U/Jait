@@ -126,7 +126,7 @@ export function ToolApprovalsSettings({ token }: { token: string | null }) {
               <DialogTitle>Approve a tool forever</DialogTitle>
               <DialogDescription>Future calls to this tool can run without asking for your approval.</DialogDescription>
             </DialogHeader>
-            <Input aria-label="Search tools" placeholder="Search tools" value={query} disabled={saving}
+            <Input ignorePasswordManagers aria-label="Search tools" placeholder="Search tools" value={query} disabled={saving}
               onChange={event => { setQuery(event.target.value); setSelectedTool('') }} />
             <fieldset className="max-h-60 overflow-y-auto rounded-lg border p-1" disabled={saving}>
               <legend className="sr-only">Tool to approve</legend>

@@ -152,6 +152,7 @@ function InstalledPlugins({ token }: { token: string | null }) {
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            ignorePasswordManagers
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter extensions..."

@@ -59,7 +59,7 @@ export function BrowserSettings() {
       </div>
       <p className="text-sm text-muted-foreground">Each Chromium profile keeps its own sign-ins, bookmarks and extensions on the gateway. Open the Chrome Web Store to install Bitwarden or another trusted extension.</p>
       <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); if (!busy && name.trim()) void load(editing ? 'rename' : 'create', { id: editing || undefined, name }) }}>
-        <Input aria-label="Profile name" className="min-w-32 flex-1" value={name} disabled={busy} maxLength={64} onChange={event => setName(event.target.value)} placeholder="Profile name" />
+        <Input ignorePasswordManagers aria-label="Profile name" className="min-w-32 flex-1" value={name} disabled={busy} maxLength={64} onChange={event => setName(event.target.value)} placeholder="Profile name" />
         <Button disabled={!data || busy || !name.trim()} type="submit">{editing ? 'Save name' : 'Create profile'}</Button>
         {editing && <Button type="button" variant="outline" onClick={() => { setEditing(''); setName('') }}>Cancel</Button>}
       </form>

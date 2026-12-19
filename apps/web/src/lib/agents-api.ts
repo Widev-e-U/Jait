@@ -5,6 +5,7 @@
 import type { GitStepResult } from './git-api'
 import { getAuthToken } from './auth-token'
 import { getApiUrl } from '@/lib/gateway-url'
+import { getApiErrorMessage } from '@/lib/api-fetch'
 import type { UserMessageSegment } from '@/lib/user-message-segments'
 import type { JaitTodoWorkAction } from '@jait/shared'
 import type { PersonaAgentDraft } from '@/lib/persona-agents'
@@ -293,7 +294,7 @@ export class AgentsApi {
 
   async listProviderAccounts(): Promise<{ accounts: ProviderAccount[]; providerTypes: ProviderAccountType[] }> {
     const res = await fetch(`${API_URL}/api/provider-accounts`, { headers: this.getHeaders() })
-    if (!res.ok) throw new Error(`Failed to list provider accounts: ${res.statusText}`)
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Failed to list provider accounts'))
     return res.json() as Promise<{ accounts: ProviderAccount[]; providerTypes: ProviderAccountType[] }>
   }
 
@@ -303,8 +304,9 @@ export class AgentsApi {
       headers: this.getHeaders(true),
       body: JSON.stringify({ providerType, label, nodeId }),
     })
-    const data = await res.json().catch(() => null) as { account?: ProviderAccount; error?: string } | null
-    if (!res.ok || !data?.account) throw new Error(data?.error ?? `Failed to create provider account: ${res.statusText}`)
+    if (!res.ok) throw new Error(await getApiErrorMessage(res, 'Failed to create provider account'))
+    const data = await res.json().catch(() => null) as { account?: ProviderAccount } | null
+    if (!data?.account) throw new Error('Failed to create provider account: the gateway returned an invalid response')
     this._providersInflight = null
     return data.account
   }

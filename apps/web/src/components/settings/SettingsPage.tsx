@@ -11,6 +11,7 @@ import { AccountInvitations } from "./AccountInvitations"
 import { DesktopGatewaySetup } from '@/components/onboarding/DesktopGatewaySetup'
 import { OpenCodeGoConnection } from './opencode-go-connection'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { Eye, EyeOff, Key, CheckCircle2, AlertCircle, Loader2, Download, ArrowUpCircle, Home, Search, ArchiveRestore, Folder, ChevronRight, ExternalLink, LogIn, LogOut, Plus, RefreshCw, Trash2, Copy, Watch, Network, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -48,6 +49,7 @@ import { AndroidPermissionsDialog } from './AndroidPermissionsDialog'
 import { hasAndroidPermissions } from '@/lib/android-permissions'
 import { getGatewayProviderAccounts, shouldShowProviderLoginAction } from './provider-account-actions'
 import { getVsCodeThemeSearchTerms } from '@/lib/vscode-theme'
+import { scrollBehavior } from '@/lib/motion'
 import { importVsCodeThemeFromText, removeVsCodeTheme, setActiveVsCodeTheme, useVsCodeThemeStore } from '@/lib/vscode-theme-store'
 import { agentsApi, type ProviderAccount, type ProviderAccountType, type ProviderId } from '@/lib/agents-api'
 import { ProviderLoginDialog, type ProviderLoginDialogState } from '@/components/terminal/provider-login-dialog'
@@ -407,6 +409,12 @@ function isSecretField(field: string): boolean {
   return field.endsWith('_KEY') || field.endsWith('_URL')
 }
 
+export function settingsSaveErrorMessage(error: unknown): string {
+  const reason = error instanceof Error ? error.message.trim() : ''
+  if (!reason) return 'Could not save API settings. Check the gateway connection and try again. Your edits are preserved.'
+  return `Could not save API settings. ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Your edits are preserved.`
+}
+
 const API_URL = getApiUrl()
 
 export interface UpdateInfo {
@@ -572,6 +580,8 @@ export function SettingsPage({
   )
   const [backendTestingId, setBackendTestingId] = useState<string | null>(null)
   const [backendTestResults, setBackendTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
+  const backendInstanceRefs = useRef(new Map<string, HTMLDivElement>())
+  const pendingBackendInstanceId = useRef<string | null>(null)
   const [clearing, setClearing] = useState(false)
   const [clearingProjects, setClearingProjects] = useState(false)
   const [archivedProjects, setArchivedProjects] = useState<ProjectRecord[]>([])
@@ -598,6 +608,8 @@ export function SettingsPage({
   const [providerAccountMutationBusy, setProviderAccountMutationBusy] = useState(false)
   const [providerAccountsLoading, setProviderAccountsLoading] = useState(false)
   const [providerAccountsError, setProviderAccountsError] = useState<string | null>(null)
+  const providerAccountRefs = useRef(new Map<string, HTMLDivElement>())
+  const pendingProviderAccountId = useRef<string | null>(null)
   const [omniRouteTesting, setOmniRouteTesting] = useState(false)
   const [omniRouteResult, setOmniRouteResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [providerLogoutBusy, setProviderLogoutBusy] = useState<ProviderId | null>(null)
@@ -630,6 +642,22 @@ export function SettingsPage({
   }, [])
   const settingsRootRef = useRef<HTMLDivElement | null>(null)
   const tabsListRef = useRef<HTMLDivElement | null>(null)
+  const [desktopTitlebar, setDesktopTitlebar] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (platform !== 'desktop' || typeof document === 'undefined') {
+      setDesktopTitlebar(null)
+      return
+    }
+    const updateTitlebar = () => {
+      const next = document.querySelector<HTMLElement>('[data-desktop-titlebar]')
+      setDesktopTitlebar((current) => current === next ? current : next)
+    }
+    updateTitlebar()
+    const observer = new MutationObserver(updateTitlebar)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [platform])
+  const desktopHeaderTarget = platform === 'desktop' ? desktopTitlebar : null
   useEffect(() => {
     const list = tabsListRef.current
     const selected = list?.querySelector('[aria-selected="true"]')
@@ -766,12 +794,17 @@ export function SettingsPage({
   const maxRoundsDirty = (maxRoundsDraft.trim()) !== (apiKeys['JAIT_MAX_ROUNDS'] ?? '')
   const handleSaveMaxRounds = async () => {
     setSavingMaxRounds(true)
+    setError(null)
+    setStatus(null)
     try {
       const next = { ...apiKeys }
       const trimmed = maxRoundsDraft.trim()
       if (trimmed) next['JAIT_MAX_ROUNDS'] = trimmed
       else delete next['JAIT_MAX_ROUNDS']
       await onSaveApiKeys(next)
+      setStatus('Agent checkpoint interval saved.')
+    } catch (err) {
+      setError(settingsSaveErrorMessage(err))
     } finally {
       setSavingMaxRounds(false)
     }
@@ -855,6 +888,7 @@ export function SettingsPage({
   }
   const handleAddBackendInstance = () => {
     const id = globalThis.crypto?.randomUUID?.() ?? `backend-${Date.now()}`
+    pendingBackendInstanceId.current = id
     setBackendInstancesDraft((instances) => [
       ...instances,
       {
@@ -887,6 +921,17 @@ export function SettingsPage({
     }))
   }
 
+  useEffect(() => {
+    const id = pendingBackendInstanceId.current
+    if (!id) return
+    const element = backendInstanceRefs.current.get(id)
+    if (!element) return
+    pendingBackendInstanceId.current = null
+    element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+    const field = element.querySelector<HTMLElement>('[data-backend-instance-type]')
+    (field ?? element).focus({ preventScroll: true })
+  }, [backendInstancesDraft])
+
   const isDirty = API_KEY_FIELDS.some((field) => (draft[field] ?? '') !== (apiKeys[field] ?? '')) || backendInstancesDirty
 
   const loadProviderAccounts = useCallback(async () => {
@@ -913,6 +958,16 @@ export function SettingsPage({
   }, [refreshProviderSnapshot, token])
 
   useEffect(() => {
+    const id = pendingProviderAccountId.current
+    if (!id) return
+    const element = providerAccountRefs.current.get(id)
+    if (!element) return
+    pendingProviderAccountId.current = null
+    element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+    element.focus({ preventScroll: true })
+  }, [providerAccounts, remoteProviderNodes])
+
+  useEffect(() => {
     void loadProviderAccounts()
   }, [loadProviderAccounts])
 
@@ -932,8 +987,10 @@ export function SettingsPage({
     if (!label || !accountType) return
     setProviderAccountMutationBusy(true)
     setError(null)
+    setStatus(null)
     try {
-      await agentsApi.createProviderAccount(accountType.providerType, label, newProviderAccountNodeId)
+      const account = await agentsApi.createProviderAccount(accountType.providerType, label, newProviderAccountNodeId)
+      pendingProviderAccountId.current = account.id
       setNewProviderAccountLabel('')
       const targetName = newProviderAccountNodeId === "gateway"
         ? "Gateway"
@@ -1117,9 +1174,12 @@ export function SettingsPage({
 
   const handleDiscard = useCallback(() => {
     setDraft(apiKeys)
+    setMaxRoundsDraft(apiKeys['JAIT_MAX_ROUNDS'] ?? '')
+    setBackendInstancesDraft(getBackendInstanceDrafts(apiKeys, jaitBackend))
+    setBackendTestResults({})
     setStatus(null)
     setError(null)
-  }, [apiKeys])
+  }, [apiKeys, jaitBackend])
 
   // Fetch which fields have env values on mount
   useEffect(() => {
@@ -1236,7 +1296,7 @@ export function SettingsPage({
       await onSaveApiKeys(next)
       setStatus('Settings saved.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save settings')
+      setError(settingsSaveErrorMessage(err))
     } finally {
       setSaving(false)
     }
@@ -1496,6 +1556,7 @@ const providerAccountsCard = (
         </SelectContent>
       </Select>
       <Input
+        ignorePasswordManagers
         value={newProviderAccountLabel}
         onChange={(event) => setNewProviderAccountLabel(event.target.value)}
         aria-label="Account label"
@@ -1544,7 +1605,16 @@ const providerAccountsCard = (
         const configuredAccount = configuredProviderAccounts.find((account) => account.id === providerId)
         const isOpenCode = configuredAccount?.providerType === 'opencode'
         return (
-          <div key={provider.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+          <div
+            key={provider.id}
+            ref={(element) => {
+              if (element) providerAccountRefs.current.set(provider.id, element)
+              else providerAccountRefs.current.delete(provider.id)
+            }}
+            data-provider-account-id={provider.id}
+            tabIndex={-1}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3 focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <div className="min-w-0 flex-[1_1_15rem] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium">{provider.name || formatProviderLabel(provider.providerType ?? providerId)}</p>
@@ -1596,7 +1666,7 @@ const providerAccountsCard = (
                   )}
                   {loginInstructions.requiresCodeInput && (
                     <div className="flex gap-2">
-                      <Input value={providerLoginCode} onChange={(event) => setProviderLoginCode(event.target.value)} placeholder="Authorization code" onKeyDown={(event) => { if (event.key === 'Enter') void handleProviderLoginCode(providerId) }} />
+                      <Input ignorePasswordManagers value={providerLoginCode} onChange={(event) => setProviderLoginCode(event.target.value)} placeholder="Authorization code" onKeyDown={(event) => { if (event.key === 'Enter') void handleProviderLoginCode(providerId) }} />
                       <Button variant="outline" size="sm" onClick={() => { void handleProviderLoginCode(providerId) }} disabled={!providerLoginCode.trim() || busy}>Submit</Button>
                     </div>
                   )}
@@ -1646,7 +1716,16 @@ const providerAccountsCard = (
         const busy = loginBusy || logoutBusy
         const loginInstructions = providerLoginInstructions?.providerId === provider.id ? providerLoginInstructions : null
         return (
-          <div key={`${node.nodeId}:${provider.id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+          <div
+            key={`${node.nodeId}:${provider.id}`}
+            ref={(element) => {
+              if (element) providerAccountRefs.current.set(provider.id, element)
+              else providerAccountRefs.current.delete(provider.id)
+            }}
+            data-provider-account-id={provider.id}
+            tabIndex={-1}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3 focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <div className="min-w-0 flex-[1_1_15rem] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium">{provider.name ?? formatProviderLabel(provider.providerType ?? provider.id)}</p>
@@ -1669,7 +1748,7 @@ const providerAccountsCard = (
                   )}
                   {loginInstructions.requiresCodeInput && (
                     <div className="flex gap-2">
-                      <Input value={providerLoginCode} onChange={(event) => setProviderLoginCode(event.target.value)} placeholder="Authorization code" onKeyDown={(event) => { if (event.key === "Enter") void handleProviderLoginCode(provider.id) }} />
+                      <Input ignorePasswordManagers value={providerLoginCode} onChange={(event) => setProviderLoginCode(event.target.value)} placeholder="Authorization code" onKeyDown={(event) => { if (event.key === "Enter") void handleProviderLoginCode(provider.id) }} />
                       <Button variant="outline" size="sm" onClick={() => { void handleProviderLoginCode(provider.id) }} disabled={!providerLoginCode.trim() || busy}>Submit</Button>
                     </div>
                   )}
@@ -1713,30 +1792,53 @@ const providerAccountsCard = (
     </Card>
   )
 
+  const showApiFooter = activeTab === 'api' && (
+    filteredApiFields.length > 0 || showJaitBackendSection || isDirty || Boolean(status) || Boolean(error)
+  )
+  const searchField = (className: string) => (
+    <div className={cn('relative', className)}>
+      <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-muted-foreground" />
+      <Input
+        ignorePasswordManagers
+        type="search"
+        aria-label="Search settings"
+        value={search}
+        onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
+        placeholder="Search settings..."
+        className="pl-9 sm:h-8"
+      />
+    </div>
+  )
+  const settingsIdentity = (className?: string) => (
+    <div className={cn('min-w-0 flex-wrap items-center gap-x-3 gap-y-1', className)}>
+      <h1 className="ui-workspace-heading">Settings</h1>
+      <p className="ui-meta min-w-0 [overflow-wrap:anywhere]">
+        Signed in as <span className="font-medium text-foreground">{username}</span>
+      </p>
+    </div>
+  )
+
   return (
     <div ref={settingsRootRef} className="flex min-h-full w-full flex-col">
+      {desktopHeaderTarget && createPortal(
+        <div
+          data-settings-desktop-header
+          className="order-first mr-auto flex min-w-0 flex-1 items-center justify-end gap-3 px-4"
+        >
+          {settingsIdentity('hidden lg:flex')}
+          {searchField('w-56 max-w-full shrink-0')}
+        </div>,
+        desktopHeaderTarget,
+      )}
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as SettingsTab)} className="flex min-h-full flex-1 flex-col">
-        <header className="ui-workspace-header">
-          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="ui-workspace-heading">Settings</h1>
-              <p className="ui-meta min-w-0 [overflow-wrap:anywhere]">
-                Signed in as <span className="font-medium text-foreground">{username}</span>
-              </p>
+        {!desktopHeaderTarget && (
+          <header data-settings-local-header className="ui-workspace-header">
+            <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
+              {settingsIdentity('flex')}
+              {searchField('w-full sm:max-w-xs')}
             </div>
-            <div className="relative w-full sm:max-w-xs">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                aria-label="Search settings"
-                value={search}
-                onChange={(event) => { linkedTabRef.current = null; setSearch(event.target.value) }}
-                placeholder="Search settings..."
-                className="pl-9 sm:h-8"
-              />
-            </div>
-          </div>
-        </header>
+          </header>
+        )}
 
         <nav
           data-settings-header
@@ -2302,24 +2404,33 @@ const providerAccountsCard = (
                   <div>
                     <Label>Backend instances</Label>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Add any backend type more than once. Each instance contributes its models and keeps its own URL, key, and defaults.
+                      Add any backend type more than once. Each instance contributes its models and keeps its own URL, key, and defaults. New rows are revealed and focused so you can choose a type and enter its path.
                     </p>
                   </div>
                   <Button variant="outline" size="sm" onClick={handleAddBackendInstance}>
                     <Plus className="mr-1.5 h-3.5 w-3.5" />
-                    Add
+                    Add backend
                   </Button>
                 </div>
                 <div className="space-y-3">
                   {backendInstancesDraft.map((instance) => (
-                    <div key={instance.id} className="space-y-3 rounded-md border p-3">
+                    <div
+                      key={instance.id}
+                      ref={(element) => {
+                        if (element) backendInstanceRefs.current.set(instance.id, element)
+                        else backendInstanceRefs.current.delete(instance.id)
+                      }}
+                      data-backend-instance-id={instance.id}
+                      tabIndex={-1}
+                      className="space-y-3 rounded-md border p-3 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
                       <div className="flex items-start gap-2">
                         <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
                           <Select
                             value={instance.type}
                             onValueChange={(value) => updateBackendInstance(instance.id, { type: value as JaitBackend })}
                           >
-                            <SelectTrigger aria-label="Backend type">
+                            <SelectTrigger aria-label="Backend type" data-backend-instance-type>
                               <SelectValue placeholder="Select backend type" />
                             </SelectTrigger>
                             <SelectContent>
@@ -2334,6 +2445,7 @@ const providerAccountsCard = (
                             </SelectContent>
                           </Select>
                           <Input
+                            ignorePasswordManagers
                             aria-label="Backend instance name"
                             placeholder="Instance name"
                             value={instance.name}
@@ -2352,20 +2464,22 @@ const providerAccountsCard = (
                       </div>
                       <div className="grid gap-2 lg:grid-cols-2">
                         <Input
+                          ignorePasswordManagers
                           aria-label="Backend base URL"
                           placeholder={instance.type ? JAIT_BACKEND_DEFAULT_URLS[instance.type] : 'https://your-backend.example.com/v1'}
                           value={instance.baseUrl}
                           onChange={(event) => updateBackendInstance(instance.id, { baseUrl: event.target.value })}
                         />
                         <Input
+                          ignorePasswordManagers
                           aria-label="Backend API key"
                           type="password"
-                          autoComplete="off"
                           placeholder={instance.type === 'ollama' ? 'API key (optional)' : 'API key'}
                           value={instance.apiKey}
                           onChange={(event) => updateBackendInstance(instance.id, { apiKey: event.target.value })}
                         />
                         <Input
+                          ignorePasswordManagers
                           aria-label="Default model"
                           placeholder="Default model (optional)"
                           value={instance.model}
@@ -2373,6 +2487,7 @@ const providerAccountsCard = (
                         />
                         {instance.type === 'ollama' && (
                           <Input
+                            ignorePasswordManagers
                             aria-label="Ollama context window"
                             type="number"
                             min={2048}
@@ -2418,6 +2533,7 @@ const providerAccountsCard = (
                 <Label htmlFor="jait-max-rounds" className="mb-1.5 block">Agent checkpoint interval</Label>
                 <div className="flex items-center gap-2">
                   <Input
+                    ignorePasswordManagers
                     id="jait-max-rounds"
                     type="number"
                     min={1}
@@ -2474,6 +2590,7 @@ const providerAccountsCard = (
                           </div>
                           <div className="relative">
                             <Input
+                              ignorePasswordManagers
                               id={`api-${field}`}
                               type={secret && !shown ? 'password' : 'text'}
                               value={draft[field] ?? ''}
@@ -2684,7 +2801,7 @@ const providerAccountsCard = (
           )}
         </TabsContent>
         </div>
-        {activeTab === 'api' && filteredApiFields.length > 0 && (
+        {showApiFooter && (
           <div
             data-settings-api-footer
             className="sticky bottom-0 z-30 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
@@ -2699,12 +2816,12 @@ const providerAccountsCard = (
               {saveBlockedByJaitModels && (
                 <span className="text-sm text-amber-600 dark:text-amber-500">
                   {systemOneInvalid
-                    ? 'Finish the System One Model first'
-                    : 'Finish the System Two Model first'}
+                    ? 'Finish System One: add a base URL or API key.'
+                    : 'Finish each backend: choose a type and enter a name and base URL.'}
                 </span>
               )}
-              {status && <span className="text-sm text-muted-foreground">{status}</span>}
-              {error && <span className="text-sm text-destructive">{error}</span>}
+              {status && <span role="status" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{status}</span>}
+              {error && <span role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{error}</span>}
             </div>
           </div>
         )}

@@ -24,7 +24,7 @@ export function AccountInvitations({ token }: { token: string | null }) {
     <div className="font-medium">Invite another account</div>
     <p className="text-sm text-muted-foreground">The gateway owner can create a code for one account. It expires after 24 hours. Share it with someone you trust to use this gateway.</p>
     <Button variant="outline" onClick={() => void create()} disabled={busy || !token}>{busy ? 'Creating…' : 'Create invitation'}</Button>
-    {invitation && <Input aria-label="Invitation code" readOnly value={invitation} onFocus={(event) => event.target.select()} />}
+    {invitation && <Input ignorePasswordManagers aria-label="Invitation code" readOnly value={invitation} onFocus={(event) => event.target.select()} />}
     {error && <p className="text-sm text-destructive">{error}</p>}
   </Card>
 }

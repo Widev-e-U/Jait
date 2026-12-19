@@ -13,6 +13,9 @@ import '@/index.css'
 setAuthToken('e2e-test-token')
 localStorage.setItem('jait.settings.activeTab', 'api')
 document.documentElement.classList.add('dark')
+const fixtureOptions = new URLSearchParams(window.location.search)
+const desktopHeader = fixtureOptions.get('desktopHeader') === '1'
+const failSave = fixtureOptions.get('failSave') === '1'
 
 function Fixture() {
   const [keys, setKeys] = useState<Record<string, string>>({})
@@ -25,7 +28,9 @@ function Fixture() {
   return (
     <AuthProvider>
       <TooltipProvider>
-        <div className="flex h-dvh w-screen overflow-hidden bg-background text-foreground">
+        <div className={desktopHeader ? 'flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground' : 'flex h-dvh w-screen overflow-hidden bg-background text-foreground'}>
+        {desktopHeader && <header data-desktop-titlebar className="flex h-12 shrink-0 items-center justify-end border-b px-4 text-xs text-muted-foreground">Desktop titlebar</header>}
+        <div className={desktopHeader ? 'flex min-h-0 flex-1' : 'contents'}>
         <AppNavigationSidebar
           account={{
             username: 'tester',
@@ -48,7 +53,10 @@ function Fixture() {
             username="tester"
             token="e2e-test-token"
             apiKeys={keys}
-            onSaveApiKeys={async (next) => { setKeys(next) }}
+            onSaveApiKeys={async (next) => {
+              if (failSave) throw new Error('database is locked')
+              setKeys(next)
+            }}
             sttProvider={sttProvider}
             onSttProviderChange={async (provider) => { setSttProvider(provider) }}
             wakeWordEnabled={wakeWord}
@@ -76,8 +84,9 @@ function Fixture() {
             releases={null}
             releasesLoading={false}
             onCheckChangelog={() => {}}
-            platform="web"
+            platform={desktopHeader ? 'desktop' : 'web'}
           /></ConfirmDialogProvider>
+        </div>
         </div>
       </div>
       </TooltipProvider>

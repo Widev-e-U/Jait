@@ -51,12 +51,12 @@ export function UpdateButton({ appPlatform, updateInfo, releases, updateApplying
           <>
             <span className="flex w-[37px] shrink-0 items-center justify-center">
               {showPercentRing ? (
-                <span data-testid="sidebar-update-progress-ring" aria-hidden="true" className="relative size-9 shrink-0 p-[5px]">
-                  <svg className="block h-full w-full" viewBox="0 0 32 32" aria-hidden="true">
+                <span data-testid="sidebar-update-progress-ring" aria-hidden="true" className="relative size-8 shrink-0 p-[3px]">
+                  <svg className="block h-full w-full" style={{ width: '100%', height: '100%' }} viewBox="0 0 32 32" aria-hidden="true">
                     <circle cx="16" cy="16" r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth="3" opacity="0.25" />
                     <circle cx="16" cy="16" r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeDasharray={RING_CIRCUMFERENCE} strokeDashoffset={RING_CIRCUMFERENCE * (1 - (percent ?? 0) / 100)} transform="rotate(-90 16 16)" className="transition-[stroke-dashoffset] duration-200 ease-out motion-reduce:transition-none" />
-                    <text x="16" y="16" textAnchor="middle" dominantBaseline="central" fontSize={percent === 100 ? '7.5' : '9'} fontWeight="600" fill="currentColor" className="tabular-nums">{percent}%</text>
                   </svg>
+                  <span className={`absolute inset-[3px] flex translate-y-[0.5px] items-center justify-center px-0.5 font-semibold leading-none tabular-nums ${percent === 100 ? 'text-[5.5px]' : 'text-[6.5px]'}`}>{percent}%</span>
                 </span>
               ) : busy ? <SpinnerIcon className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
             </span>

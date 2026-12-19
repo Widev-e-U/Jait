@@ -180,6 +180,7 @@ export function EmailSettings({ token }: { token: string | null }) {
               <div className="space-y-1.5">
                 <Label htmlFor={`email-client-id-${provider}`} className="text-xs">Client ID</Label>
                 <Input
+                  ignorePasswordManagers
                   id={`email-client-id-${provider}`}
                   type={d.visible.clientId ? 'text' : 'password'}
                   value={d.clientId}
@@ -192,6 +193,7 @@ export function EmailSettings({ token }: { token: string | null }) {
                 <Label htmlFor={`email-secret-${provider}`} className="text-xs">Client Secret</Label>
                 <div className="relative">
                   <Input
+                    ignorePasswordManagers
                     id={`email-secret-${provider}`}
                     type={d.visible.clientSecret ? 'text' : 'password'}
                     value={d.clientSecret}

@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { shouldShowProviderLoginAction } from './provider-account-actions'
-import { getBackendInstanceDrafts, getJaitProviderModelRequirements, mergeApiSettingsDraft } from './SettingsPage'
+import { getBackendInstanceDrafts, getJaitProviderModelRequirements, mergeApiSettingsDraft, settingsSaveErrorMessage } from './SettingsPage'
 import { highlightSearchMatchHtml } from './settings-search-highlight'
+import { Input } from '@/components/ui/input'
 
 describe('highlightSearchMatch', () => {
   it('wraps matching settings search text in mark tags', () => {
@@ -135,5 +136,41 @@ describe('shouldShowProviderLoginAction', () => {
       deviceCode: false,
       authenticated: false,
     })).toBe(true)
+  })
+})
+
+describe('settings input password-manager safeguards', () => {
+  it('opts in to the major password-manager ignore attributes', () => {
+    const markup = renderToStaticMarkup(createElement(Input, { ignorePasswordManagers: true }))
+
+    expect(markup).toMatch(/autocomplete="off"/i)
+    expect(markup).toContain('data-lpignore="true"')
+    expect(markup).toContain('data-1p-ignore="true"')
+    expect(markup).toContain('data-bwignore="true"')
+    expect(markup).toContain('data-form-type="other"')
+  })
+
+  it('keeps intentional autocomplete values and leaves other inputs unchanged', () => {
+    const intentional = renderToStaticMarkup(createElement(Input, {
+      ignorePasswordManagers: true,
+      autoComplete: 'current-password',
+    }))
+    const ordinary = renderToStaticMarkup(createElement(Input, {}))
+
+    expect(intentional).toMatch(/autocomplete="current-password"/i)
+    expect(ordinary).not.toContain('data-bwignore')
+    expect(ordinary).not.toMatch(/autocomplete=/i)
+  })
+})
+
+describe('settingsSaveErrorMessage', () => {
+  it('keeps the gateway reason and tells the user their edits are preserved', () => {
+    expect(settingsSaveErrorMessage(new Error('HTTP 500: database is locked'))).toBe(
+      'Could not save API settings. HTTP 500: database is locked. Your edits are preserved.',
+    )
+  })
+
+  it('offers a useful fallback when no reason is available', () => {
+    expect(settingsSaveErrorMessage(null)).toContain('Check the gateway connection and try again')
   })
 })

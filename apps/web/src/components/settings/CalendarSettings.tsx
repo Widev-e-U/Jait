@@ -180,12 +180,12 @@ export function CalendarSettings({ token }: { token: string | null }) {
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="calendar-client-id" className="text-xs">Client ID</Label>
-            <Input id="calendar-client-id" value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Google OAuth client ID" />
+            <Input ignorePasswordManagers id="calendar-client-id" value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Google OAuth client ID" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="calendar-client-secret" className="text-xs">Client Secret</Label>
             <div className="relative">
-              <Input id="calendar-client-secret" type={showSecret ? 'text' : 'password'} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder="Google OAuth client secret" className="pr-9" />
+              <Input ignorePasswordManagers id="calendar-client-secret" type={showSecret ? 'text' : 'password'} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder="Google OAuth client secret" className="pr-9" />
               <button type="button" onClick={() => setShowSecret((value) => !value)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label={showSecret ? 'Hide value' : 'Show value'}>
                 {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>

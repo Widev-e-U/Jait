@@ -102,9 +102,9 @@ export function VoiceSettings({
       <div key={key} className="space-y-1.5">
         <Label htmlFor={key}>{label}</Label>
         <Input
+          ignorePasswordManagers
           id={key}
           type={secret ? 'password' : 'text'}
-          autoComplete={secret ? 'new-password' : 'off'}
           value={value(key)}
           disabled={saving}
           placeholder={envSet[key] ? 'Set on gateway' : placeholder}

@@ -41,7 +41,7 @@ function AccountEditor({ account, onSaved, focus }: { account: EmailAccount; onS
   return (
     <section ref={section} tabIndex={-1} className={cn("space-y-3 rounded-xl border p-4", focus && "border-primary")} aria-label={`Settings for ${account.email}`}>
       <div className="flex flex-wrap items-center gap-2"><Mail className="h-4 w-4" /><strong className="min-w-0 break-all text-sm">{account.email}</strong><span className="text-xs text-muted-foreground">{account.provider === 'imap' ? 'IMAP / SMTP' : account.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span><CopyDestinationLink href={jaitDestinationHref('email.account', { accountId: account.id })} label="Copy account settings link" /></div>
-      <Label className="block space-y-1"><span>Sender name</span><Input value={name} onChange={event => setName(event.target.value)} maxLength={200} /></Label>
+      <Label className="block space-y-1"><span>Sender name</span><Input ignorePasswordManagers value={name} onChange={event => setName(event.target.value)} maxLength={200} /></Label>
       <Label className="block space-y-1"><span>Signature for {account.email}</span><Textarea ref={signatureField} value={signature} onChange={event => setSignature(event.target.value)} rows={4} maxLength={10000} placeholder="Your name, role, phone, website…" /></Label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />Automatically include this signature</label>
       <p className="text-xs text-muted-foreground">Applies to new messages and replies from this account, including messages sent through chat.</p>
@@ -95,15 +95,15 @@ function ConnectMailboxForm({ onConnected }: { onConnected: () => Promise<void> 
       <Label className="block space-y-1"><span>Email address</span><Input type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /></Label>
       <Button type="button" size="sm" variant="outline" disabled={!email.includes('@') || busy !== null} onClick={() => { void detect() }}>{busy === 'detect' ? 'Looking up settings…' : 'Find server settings'}</Button>
       <p className="text-xs text-muted-foreground">Automatic setup sends only the email domain to Thunderbird’s provider database.</p>
-      <Label className="block space-y-1"><span>Sender name</span><Input value={name} onChange={event => setName(event.target.value)} /></Label>
+      <Label className="block space-y-1"><span>Sender name</span><Input ignorePasswordManagers value={name} onChange={event => setName(event.target.value)} /></Label>
       <Label className="block space-y-1"><span>Password or app password</span><Input type="password" required autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></Label>
       <div className="grid gap-4 sm:grid-cols-2">
         {(['imap', 'smtp'] as const).map(kind => (
           <fieldset key={kind} className="min-w-0 space-y-2"><legend className="text-sm font-medium">{kind.toUpperCase()}</legend>
-            <Label className="block space-y-1"><span>Server hostname</span><Input required value={settings[kind].host} placeholder={kind + '.example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], host: event.target.value } }))} /></Label>
-            <Label className="block space-y-1"><span>Port</span><Input type="number" required min={1} max={65535} value={settings[kind].port} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], port: Number(event.target.value) } }))} /></Label>
+            <Label className="block space-y-1"><span>Server hostname</span><Input ignorePasswordManagers required value={settings[kind].host} placeholder={kind + '.example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], host: event.target.value } }))} /></Label>
+            <Label className="block space-y-1"><span>Port</span><Input ignorePasswordManagers type="number" required min={1} max={65535} value={settings[kind].port} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], port: Number(event.target.value) } }))} /></Label>
             <Label className="block space-y-1"><span>Encryption</span><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={settings[kind].secure ? 'tls' : 'starttls'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], secure: event.target.value === 'tls' } }))}><option value="tls">TLS</option><option value="starttls">STARTTLS (required)</option></select></Label>
-            <Label className="block space-y-1"><span>Username</span><Input value={settings[kind].user} placeholder={email || 'you@example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], user: event.target.value } }))} /></Label>
+            <Label className="block space-y-1"><span>Username</span><Input ignorePasswordManagers value={settings[kind].user} placeholder={email || 'you@example.com'} onChange={event => setSettings(previous => ({ ...previous, [kind]: { ...previous[kind], user: event.target.value } }))} /></Label>
           </fieldset>
         ))}
       </div>

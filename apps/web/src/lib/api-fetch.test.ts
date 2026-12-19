@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAuthToken, setAuthToken } from './auth-token'
-import { apiFetch } from './api-fetch'
+import { apiFetch, getApiErrorMessage } from './api-fetch'
 
 describe('apiFetch', () => {
   const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
@@ -135,5 +135,29 @@ describe('apiFetch', () => {
 
     const [, init] = fetchMock.mock.calls[0]!
     expect(init?.credentials).toBeUndefined()
+  })
+})
+
+describe('getApiErrorMessage', () => {
+  it('reads detail, error, and message response shapes', async () => {
+    for (const [body, reason] of [
+      [{ detail: 'Invalid API key' }, 'Invalid API key'],
+      [{ error: 'Database is locked' }, 'Database is locked'],
+      [{ message: 'Gateway unavailable' }, 'Gateway unavailable'],
+      [{ error: 'Internal Server Error', message: 'database is locked' }, 'database is locked'],
+    ] as const) {
+      const response = new Response(JSON.stringify(body), { status: 400, statusText: 'Bad Request' })
+      expect(await getApiErrorMessage(response, 'Failed to save')).toBe(`Failed to save (HTTP 400 Bad Request): ${reason}`)
+    }
+  })
+
+  it('uses text failures and includes a useful status fallback', async () => {
+    const text = new Response('upstream timed out', { status: 502 })
+    expect(await getApiErrorMessage(text, 'Failed to save')).toBe('Failed to save (HTTP 502): upstream timed out')
+
+    const empty = new Response(null, { status: 503 })
+    expect(await getApiErrorMessage(empty, 'Failed to save')).toBe(
+      'Failed to save (HTTP 503). Check the gateway connection and try again.',
+    )
   })
 })

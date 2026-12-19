@@ -2,8 +2,12 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
-  ({ className, type, ...props }, ref) => {
+type InputProps = React.ComponentProps<"input"> & {
+  ignorePasswordManagers?: boolean
+}
+
+const Input = React.forwardRef<HTMLInputElement, InputProps>(
+  ({ className, type, ignorePasswordManagers = false, ...props }, ref) => {
     return (
       <input
         type={type}
@@ -12,6 +16,13 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
           className
         )}
         ref={ref}
+        {...(ignorePasswordManagers ? {
+          autoComplete: "off",
+          "data-lpignore": "true",
+          "data-1p-ignore": "true",
+          "data-bwignore": "true",
+          "data-form-type": "other",
+        } : {})}
         {...props}
       />
     )

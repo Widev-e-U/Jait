@@ -70,7 +70,7 @@ export function MeetingRecordingSettings() {
         <div className="grid gap-4 md:grid-cols-2">
           {fields.map(({ name, label, placeholder }) => <div className="space-y-1.5" key={name}>
             <Label htmlFor={`meeting-${name}`}>{label}</Label>
-            <Input id={`meeting-${name}`} value={draft[name]} placeholder={placeholder} autoComplete="off"
+            <Input ignorePasswordManagers id={`meeting-${name}`} value={draft[name]} placeholder={placeholder} autoComplete="off"
               list={name === 'nemotronModel' && models.length ? 'meeting-summary-models' : undefined}
               onChange={event => {
                 const value = event.target.value

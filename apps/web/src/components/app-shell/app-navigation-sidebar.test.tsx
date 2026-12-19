@@ -57,11 +57,11 @@ describe('AppNavigationSidebar', () => {
     const collapsedMarkup = renderWithAuth(<UpdateButton {...busyProps} collapsed />)
     expect(collapsedMarkup).toContain('aria-label="Downloading 42%"')
     expect(collapsedMarkup).toContain('data-testid="sidebar-update-progress-ring"')
-    expect(collapsedMarkup).toContain('>42%</text>')
-    // Ring is padded inside its cell, and the percent is centered in the SVG viewBox.
-    expect(collapsedMarkup).toContain('size-9 shrink-0 p-[5px]')
-    expect(collapsedMarkup).toContain('text-anchor="middle"')
-    expect(collapsedMarkup).toContain('dominant-baseline="central"')
+    expect(collapsedMarkup).toContain('>42%</span>')
+    // Ring is padded inside its cell, and the percent is centered in the ring's padded box.
+    expect(collapsedMarkup).toContain('size-8 shrink-0 p-[3px]')
+    expect(collapsedMarkup).toContain('absolute inset-[3px] flex')
+    expect(collapsedMarkup).toContain('items-center justify-center px-0.5')
 
     const expandedMarkup = renderWithAuth(<UpdateButton {...busyProps} collapsed={false} />)
     expect(expandedMarkup).not.toContain('data-testid="sidebar-update-progress-ring"')

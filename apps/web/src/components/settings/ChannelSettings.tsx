@@ -365,14 +365,14 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
               <div>
                 <label className="mb-1 block text-xs text-muted-foreground">Name (first answer)</label>
                 <div className="flex items-center gap-2">
-                  <Input readOnly value={setup.suggestedName} className="h-8 font-mono text-xs" />
+                  <Input ignorePasswordManagers readOnly value={setup.suggestedName} className="h-8 font-mono text-xs" />
                   <CopyButton value={setup.suggestedName} label="bot name" />
                 </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs text-muted-foreground">Username (second answer)</label>
                 <div className="flex items-center gap-2">
-                  <Input readOnly value={setup.suggestedUsername} className="h-8 font-mono text-xs" />
+                  <Input ignorePasswordManagers readOnly value={setup.suggestedUsername} className="h-8 font-mono text-xs" />
                   <CopyButton value={setup.suggestedUsername} label="bot username" />
                 </div>
               </div>
@@ -393,6 +393,7 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
             {tokenSet ? 'Bot token' : '2. Paste BotFather’s reply'}
           </label>
           <Input
+            ignorePasswordManagers
             type={tokenSet ? 'password' : 'text'}
             value={tokenInput}
             onChange={(e) => onTokenInput(e.target.value)}
@@ -476,6 +477,7 @@ function ChannelCard({ token, channel, onChanged, focused }: { token: string | n
         <div>
           <label className="mb-1 block text-sm font-medium">Allowed senders</label>
           <Input
+            ignorePasswordManagers
             value={allowed}
             onChange={(e) => setAllowed(e.target.value)}
             placeholder={needsToken

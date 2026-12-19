@@ -3,6 +3,7 @@ import { clearAuthToken, getAuthToken, setAuthToken, initAuthToken, clearAuthCoo
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 import { signInRequest } from '@/lib/sign-in-methods'
 import { getApiUrl } from '@/lib/gateway-url'
+import { getApiErrorMessage } from '@/lib/api-fetch'
 import type { JaitBackend, RuntimeMode } from '@jait/shared'
 import type { ModelFavorite, ModelRecent } from '@/components/chat/model-favorites'
 
@@ -238,8 +239,7 @@ function useAuthState() {
       body: JSON.stringify(patch),
     })
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to update settings' }))
-      throw new Error(error.detail ?? 'Failed to update settings')
+      throw new Error(await getApiErrorMessage(response, 'Failed to update settings'))
     }
     const settings = await response.json() as UserSettings
     setState((prev) => prev.token === state.token ? { ...prev, settings } : prev)

@@ -13,6 +13,32 @@ import { Capacitor } from '@capacitor/core'
 import { getApiUrl } from './gateway-url'
 import { getAuthToken } from './auth-token'
 
+function apiErrorReason(body: unknown): string {
+  if (typeof body === 'string') return body.trim()
+  if (!body || typeof body !== 'object') return ''
+  const record = body as Record<string, unknown>
+  for (const key of ['detail', 'message', 'error']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+/** Preserve the gateway's actionable reason instead of reducing every failure to a generic toast. */
+export async function getApiErrorMessage(response: Response, fallback: string): Promise<string> {
+  const text = await response.text()
+  let reason = ''
+  try {
+    reason = apiErrorReason(JSON.parse(text))
+  } catch {
+    reason = text.trim()
+  }
+  const status = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`
+  return reason
+    ? `${fallback} (${status}): ${reason}`
+    : `${fallback} (${status}). Check the gateway connection and try again.`
+}
+
 function isNativeApp(): boolean {
   if (typeof window === 'undefined') return false
   // Capacitor.isNativePlatform(), not truthiness of window.Capacitor: @capacitor/core
