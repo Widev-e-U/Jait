@@ -31,7 +31,7 @@ import type { UserService } from "../services/users.js";
 import { REFRESHABLE_USAGE_PROVIDERS, type ProviderAccountService } from "../services/provider-accounts.js";
 import type { ProviderUsageService, ProviderUsageSnapshot } from "../services/provider-usage.js";
 import { fetchOllamaUsage, type OllamaCloudAccount } from "../services/provider-quota-fetchers.js";
-import { backendUsageRefresher } from "../services/backend-usage.js";
+import { backendUsageRefresher, type OpenRouterKeyUsage } from "../services/backend-usage.js";
 import { getOllamaUsageSetup } from "../services/ollama-usage-setup.js";
 import { summarizeProviderUsage } from "../services/usage-summary.js";
 import type { SqliteDatabase } from "../db/sqlite-shim.js";
@@ -196,12 +196,25 @@ export function registerProviderRoutes(
       goBackends.push({ id: "opencode-go", type: "opencode-go", name: "OpenCode Go", baseUrl: JAIT_BACKEND_DEFAULT_URLS["opencode-go"], apiKey: apiKeys["OPENCODE_GO_API_KEY"] });
     }
 
+    const openRouterBackends = instances.filter(instance => instance.type === "openrouter");
+    if (instances.length === 0 && apiKeys.OPENROUTER_API_KEY?.trim()) {
+      openRouterBackends.push({ id: "openrouter", type: "openrouter", name: "OpenRouter",
+        baseUrl: JAIT_BACKEND_DEFAULT_URLS.openrouter, apiKey: apiKeys.OPENROUTER_API_KEY });
+    }
+    const scopedOpenRouterBackends = openRouterBackends.filter(backend => matchesProfile(`jait-backend:${userId}:${backend.id}`));
+    const openRouterUsage = new Map<string, OpenRouterKeyUsage>();
     const scopedOllamaBackends = ollamaBackends.filter(backend => matchesProfile(`jait-backend:${userId}:${backend.id}`));
     const scopedGoBackends = goBackends.filter(backend => matchesProfile(`jait-backend:${userId}:${backend.id}`));
 
     if (refresh) await Promise.all([
       accounts.length > 0 && deps.providerAccountService?.refreshUsage(userId, profileId === undefined ? { force } : { force, profileId })
         .then((errors) => { Object.assign(quotaErrors, errors); }),
+      ...scopedOpenRouterBackends.map(async backend => {
+        const id = `jait-backend:${userId}:${backend.id}`;
+        const result = await backendUsage.openRouter(id, backend.apiKey?.trim() || apiKeys.OPENROUTER_API_KEY?.trim(), force);
+        if (result.openRouterKeyUsage) openRouterUsage.set(id, result.openRouterKeyUsage);
+        if (result.error) quotaErrors[id] = result.error.message;
+      }),
       ...scopedOllamaBackends.map(async (backend) => {
         const id = `jait-backend:${userId}:${backend.id}`;
         const result = await backendUsage.ollama(id, backend, apiKeys, force);
@@ -237,7 +250,10 @@ export function registerProviderRoutes(
       providerTypeLabels,
       providerTypeIcons,
       usageSupportedTypes: REFRESHABLE_USAGE_PROVIDERS,
-      jaitBackendProfiles: [...scopedGoBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...scopedOllamaBackends.map((backend) => {
+      jaitBackendProfiles: [...scopedOpenRouterBackends.map(backend => {
+        const id = `jait-backend:${userId}:${backend.id}`;
+        return { id, quotaAccountId: id, providerType: "openrouter", providerLabel: "OpenRouter", profileLabel: backend.name };
+      }), ...scopedGoBackends.map(backend => ({ id: `jait-backend:${userId}:${backend.id}`, quotaAccountId: `jait-backend:${userId}:${backend.id}`, providerType: "opencode-go", providerLabel: "OpenCode Go", profileLabel: backend.name, planType: "Go" })), ...scopedOllamaBackends.map((backend) => {
         const quotaAccountIdValue = `jait-backend:${userId}:${backend.id}`;
         const account = ollamaAccounts.get(quotaAccountIdValue);
         const cached = quotas.find(
@@ -255,6 +271,7 @@ export function registerProviderRoutes(
       })],
     });
     await Promise.all(summary.profiles.map(async (profile) => {
+      profile.openRouterKeyUsage = openRouterUsage.get(profile.id);
       const backend = scopedOllamaBackends.find((item) => profile.id === `jait-backend:${userId}:${item.id}`);
       if (refresh && backend && (profile.error || profile.quotas.length === 0)) {
         profile.ollamaSetup = await getOllamaUsageSetup(backend.baseUrl);
@@ -301,7 +318,7 @@ export function registerProviderRoutes(
     const keys = settings?.apiKeys ?? {};
     const fingerprint = createHash("sha256").update(JSON.stringify([
       deps.providerAccountService?.list(authUser.id), settings?.jaitBackend,
-      ...["JAIT_BACKEND_INSTANCES", "OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_SESSION_COOKIE", "OPENCODE_GO_API_KEY"]
+      ...["JAIT_BACKEND_INSTANCES", "OLLAMA_URL", "OLLAMA_API_KEY", "OLLAMA_SESSION_COOKIE", "OPENCODE_GO_API_KEY", "OPENROUTER_API_KEY"]
         .map(key => keys[key]),
     ])).digest("hex");
     const cacheKey = `${authUser.id}:${fingerprint}`;
@@ -329,6 +346,7 @@ export function registerProviderRoutes(
         // provider rejected the call, whereas a cached row simply has no error.
         error: cached ? cached.error : profile.error,
         ollamaSetup: cached?.ollamaSetup,
+        openRouterKeyUsage: cached?.openRouterKeyUsage,
       };
     }) };
   });
@@ -668,10 +686,13 @@ export function registerProviderRoutes(
     const check = async () => {
       const provider = resolveProvider(id, userId);
       if (!provider?.getAuthStatus) { controller.abort(); return; }
-      let authenticated = false;
-      try { authenticated = (await provider.getAuthStatus()).authenticated === true; } catch { /* Retry during the login window. */ }
+      let finished = false;
+      try {
+        const status = await provider.getAuthStatus();
+        finished = status.authenticated === true || Boolean(status.loginError);
+      } catch { /* Retry during the login window. */ }
       if (signal.aborted) return;
-      if (authenticated) {
+      if (finished) {
         snapshotCache.invalidate();
         ws.broadcastToUser(userId, {
           type: "provider.auth.changed", sessionId: "", timestamp: new Date().toISOString(), payload: { providerId: id },

@@ -266,6 +266,36 @@ describe("ConsentAwareExecutor command policy", () => {
   });
 });
 
+describe("ConsentAwareExecutor SSH terminal targets", () => {
+  it("shows the remote target and does not inherit a local terminal approval", async () => {
+    const execute = vi.fn(async (): Promise<ToolResult> => ({ ok: true, message: "ran" }));
+    const { consentManager, executor, sessionApprovals } = createExecutor([
+      createMockTool("terminal.run", execute),
+    ]);
+    sessionApprovals.add("terminal.run");
+    const input = {
+      command: "systemctl status nginx",
+      ssh: { host: "server.local", username: "alice", port: 22 },
+    };
+
+    const pending = executor.execute("terminal.run", input, context);
+
+    expect(consentManager.pendingCount).toBe(1);
+    expect(execute).not.toHaveBeenCalled();
+    const request = consentManager.listPending()[0]!;
+    expect(request.summary).toContain("alice@server.local:22");
+    expect(request.summary).toContain("systemctl status nginx");
+    expect(request.preview).toMatchObject({
+      command: "systemctl status nginx",
+      ssh: { host: "server.local", username: "alice", port: 22 },
+    });
+
+    consentManager.approve(request.id, "click");
+    expect((await pending).ok).toBe(true);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+});
+
 describe("ConsentAwareExecutor full-access mode", () => {
   it("auto-executes without prompting for approval when runtimeMode is full-access", async () => {
     const toolRegistry = new ToolRegistry();

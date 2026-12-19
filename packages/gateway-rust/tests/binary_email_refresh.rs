@@ -457,6 +457,10 @@ async fn mail_tools_require_exact_account_and_individual_change_approval() {
             "email_draft",
             json!({"html":true,"body":"one<br><script>hidden</script>"}),
         ),
+        (
+            "email_view",
+            json!({"action":"compose","body":"one line"}),
+        ),
         ("email_draft", json!({"accountId":false,"body":body})),
         (
             "email_send",

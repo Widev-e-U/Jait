@@ -240,7 +240,7 @@ export function loadConfig(): AppConfig {
       parseInt(process.env["JAIT_VOICE_ESCALATION_ASYNC_MS"] ?? "0", 10) || 12_000,
     voiceEscalationFillerMs:
       parseInt(process.env["JAIT_VOICE_ESCALATION_FILLER_MS"] ?? "0", 10) || 2_500,
-    sttPrompt: sttPrompt ?? "Jait (the assistant's name, pronounced like 'jate'), Hey Jait",
+    sttPrompt: sttPrompt ?? "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')",
     // A built-in hint can turn ambient audio into the hinted phrase. Only
     // send a Realtime prompt when the operator or user configures one.
     realtimeSttPrompt: sttPrompt || undefined,

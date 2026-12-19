@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { mergeAttachmentsIntoSegments } from '@/lib/message-segment-builders'
 import { userMessageTextFromSegments, type UserMessageSegment } from '@/lib/user-message-segments'
 import { editQueuedChatMessage } from '@/hooks/useChat'
+import { normalizeMessageSegments } from '@/lib/stream-segments'
 import '@/index.css'
 
 const image = { name: 'first.png', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF9sAAAAASUVORK5CYII=' }
@@ -53,6 +54,20 @@ function Harness() {
       <section data-testid="queue"><MessageQueue items={items} iconOnly
         onEdit={(id, content, attachments, displaySegments) => setItems(prev => prev.map(item => item.id === id
           ? editQueuedChatMessage(item, content, attachments, displaySegments) : item))} /></section>
+      {new URLSearchParams(window.location.search).has('steering') && (
+        <section data-testid="steered">
+          <Message role="assistant" messageId="regression-steered" content=""
+            segments={normalizeMessageSegments([{
+              type: 'steering', content: 'Use Planning chat and notes.md',
+              displaySegments: [
+                { type: 'text', text: 'Use ' },
+                { type: 'chat', sessionId: 'planning-chat', name: 'Planning chat' },
+                { type: 'text', text: ' and ' },
+                { type: 'file', path: 'notes.md', name: 'notes.md', kind: 'file' },
+              ],
+            }])} />
+        </section>
+      )}
       <pre data-testid="queue-state" className="hidden">{JSON.stringify(items)}</pre>
     </main>
   </ConfirmDialogProvider></TooltipProvider>

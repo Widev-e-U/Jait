@@ -154,7 +154,12 @@ impl TurnTools for SavedLoopTools {
     ) -> BoxFuture<'a, Result<ToolResult, String>> {
         if !matches!(
             name,
-            "loop.status" | "loop.check" | "loop.goal" | "loop.resume" | "loop.progress"
+            "loop.status"
+                | "loop.check"
+                | "loop.goal"
+                | "loop.pause"
+                | "loop.resume"
+                | "loop.progress"
         ) {
             return TurnTools::execute(self.project.as_ref(), name, input, context);
         }
@@ -1094,7 +1099,12 @@ fn mounted_loop_tools(
             let name = definition["name"].as_str()?;
             (matches!(
                 name,
-                "loop.status" | "loop.check" | "loop.goal" | "loop.resume" | "loop.progress"
+                "loop.status"
+                    | "loop.check"
+                    | "loop.goal"
+                    | "loop.pause"
+                    | "loop.resume"
+                    | "loop.progress"
             ) && allowed_tools.is_none_or(|allowed| allowed.contains(name))
                 && !is_tool_disabled(name, disabled_tools))
             .then(|| super::chat_tools::turn_tool(definition, name))
@@ -1120,6 +1130,7 @@ mod tests {
             vec![
                 "loop.check",
                 "loop.goal",
+                "loop.pause",
                 "loop.progress",
                 "loop.resume",
                 "loop.status"
@@ -1136,7 +1147,7 @@ mod tests {
             .into_iter()
             .map(|tool| tool.name)
             .collect();
-        assert_eq!(enabled.len(), 3);
+        assert_eq!(enabled.len(), all.len() - 1);
         assert!(!enabled.iter().any(|name| name == "loop.resume"));
     }
 

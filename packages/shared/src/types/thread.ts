@@ -177,6 +177,7 @@ export interface ProviderAuthInfo extends ProviderAuthCapabilities {
 
 export interface ProviderAuthStatus extends ProviderAuthCapabilities {
   authenticated: boolean | null;
+  loginError?: string;
   detail?: string;
   username?: string;
 }

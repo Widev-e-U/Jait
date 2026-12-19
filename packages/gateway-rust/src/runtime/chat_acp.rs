@@ -916,7 +916,7 @@ impl TurnProvider for AcpModel {
                     transport,
                     events,
                     acp_session,
-                    steering_mode,
+                    mut steering_mode,
                     mcp_lease,
                     reused,
                     pool_identity,
@@ -1236,6 +1236,9 @@ impl TurnProvider for AcpModel {
                     }
                     failure(e)
                 })?;
+                if let Some(mode) = settled.steering_mode {
+                    steering_mode = mode;
+                }
                 if interrupted {
                     if let (Some(pool), Some(id)) = (reusable_pool, pool_identity.as_ref()) {
                         pool.discard(&self.session_id, id);

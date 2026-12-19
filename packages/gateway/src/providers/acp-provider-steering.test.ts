@@ -74,18 +74,182 @@ describe("ACP steering negotiation", () => {
     } finally { await provider.dispose(); }
   });
 
-  it("does not send concurrent prompts to an unrecognized busy ACP agent", async () => {
-    const provider = new AcpProvider({ id: "custom", name: "Custom", description: "Test", command: process.execPath, args: ["-e", agentScript(false, "unknown")] });
+  it("probes an unadvertised agent once, then falls back for a busy-rejecting agent", async () => {
+    // Models mistral-vibe / muse-code-acp 0.1.x: no steering advertisement,
+    // and a concurrent prompt is rejected while a turn is running.
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let attempts = 0;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentInfo: { name: "vibe-acp", version: "3.2.4" }, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === "session/prompt") {
+          attempts += 1;
+          token("attempts:" + attempts);
+          write({ id: request.id, error: { code: -31010, message: "A prompt is already running in this session. Wait for it to finish or cancel it, then send your message again." } });
+          setTimeout(() => send(original, { stopReason: "end_turn" }), 30);
+        } else if (request.method === "session/cancel") {
+          if (original !== undefined) send(original, { stopReason: "cancelled" });
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({ id: "mistral-vibe", name: "Mistral Vibe", description: "Test", command: process.execPath, args: ["-e", script] });
     try {
-      const session = await provider.startSession({ threadId: "unsupported-steering", workingDirectory: process.cwd() });
-      const ready = new Promise<void>(resolve => {
-        provider.onEvent(event => { if (event.type === "token") resolve(); });
+      const session = await provider.startSession({ threadId: "busy-steering", workingDirectory: process.cwd() });
+      const tokens: string[] = [];
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          tokens.push(event.content);
+          if (event.content === "ready") ready();
+        }
       });
       const turn = provider.sendTurn(session.id, "original message");
-      await ready;
-      expect(await provider.steerTurn(session.id, "steer message")).toBe(false);
-      await provider.interruptTurn(session.id);
+      await started;
+      await expect(provider.steerTurn(session.id, "steer message")).rejects.toThrow(/already running/i);
+      // Downgraded: later steers take the follow-up path without re-probing.
+      expect(await provider.steerTurn(session.id, "second steer")).toBe(false);
       await turn;
+      expect(tokens).toEqual(["ready", "attempts:1"]);
+    } finally { await provider.dispose(); }
+  });
+
+  it("replays a late busy rejection once on the owned connection", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      let originalSettled = false;
+      let steerAttempts = 0;
+      const settleOriginal = () => {
+        if (originalSettled || original === undefined) return;
+        originalSettled = true;
+        send(original, { stopReason: "end_turn" });
+      };
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentInfo: { name: "vibe-acp", version: "3.2.4" }, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt" && request.params.prompt[0].text === "original message") {
+          original = request.id;
+          token("ready");
+        } else if (request.method === "session/prompt") {
+          steerAttempts += 1;
+          token("steer:" + steerAttempts);
+          if (steerAttempts === 1) {
+            // The acknowledgment window is 50ms. Reject after it with only the
+            // busy code, so message-based classification cannot hide a regression.
+            setTimeout(() => write({ id: request.id, error: { code: -31010, message: "Request rejected" } }), 100);
+            setTimeout(settleOriginal, 140);
+          } else {
+            send(request.id, { stopReason: "end_turn" });
+            settleOriginal();
+          }
+        } else if (request.method === "session/cancel") {
+          if (original !== undefined) send(original, { stopReason: "cancelled" });
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({ id: "mistral-vibe", name: "Mistral Vibe", description: "Test", command: process.execPath, args: ["-e", script] });
+    const tokens: string[] = [];
+    let unsubscribe = () => {};
+    try {
+      const session = await provider.startSession({ threadId: "late-busy-steering", workingDirectory: process.cwd() });
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      unsubscribe = provider.onEvent(event => {
+        if (event.type === "token") {
+          tokens.push(event.content);
+          if (event.content === "ready") ready();
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      expect(await provider.steerTurn(session.id, "steer message")).toBe(true);
+      await turn;
+      expect(tokens).toEqual(["ready", "steer:1", "steer:2"]);
+    } finally {
+      unsubscribe();
+      await provider.dispose();
+    }
+  });
+
+  it("steers an unadvertised queueing agent (native muse acp) via a concurrent prompt", async () => {
+    const script = `
+      const readline = require("node:readline");
+      const write = (value) => console.log(JSON.stringify({ jsonrpc: "2.0", ...value }));
+      const send = (id, result) => write({ id, result });
+      const token = (text) => write({ method: "session/update", params: {
+        sessionId: "fake-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      } });
+      let original;
+      readline.createInterface({ input: process.stdin }).on("line", line => {
+        const request = JSON.parse(line);
+        if (request.method === "initialize") {
+          send(request.id, { protocolVersion: 1, agentInfo: { name: "muse", version: "1.5.0" }, agentCapabilities: {}, authMethods: [] });
+        } else if (request.method === "session/new") {
+          send(request.id, { sessionId: "fake-session" });
+        } else if (request.method === "session/prompt") {
+          const text = request.params.prompt[0].text;
+          if (text === "original message") {
+            original = request.id;
+            token("ready");
+          } else {
+            token("saw:" + text);
+            setTimeout(() => {
+              send(original, { stopReason: "end_turn" });
+              send(request.id, { stopReason: "end_turn" });
+            }, 80);
+          }
+        } else { send(request.id, {}); }
+      });
+    `;
+    const provider = new AcpProvider({
+      id: "muse-code-1",
+      providerType: "muse-code",
+      name: "Muse Code",
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", script],
+    });
+    try {
+      const session = await provider.startSession({ threadId: "queueing-steer", workingDirectory: process.cwd() });
+      const events: string[] = [];
+      let ready!: () => void;
+      const started = new Promise<void>(resolve => { ready = resolve; });
+      provider.onEvent(event => {
+        if (event.type === "token") {
+          events.push(event.content);
+          if (event.content === "ready") ready();
+        } else if (event.type === "turn.completed") {
+          events.push(event.type);
+        }
+      });
+      const turn = provider.sendTurn(session.id, "original message");
+      await started;
+      expect(await provider.steerTurn(session.id, "steer message")).toBe(true);
+      expect(events).not.toContain("turn.completed");
+      await turn;
+      expect(events).toEqual(["ready", "saw:steer message", "turn.completed"]);
     } finally { await provider.dispose(); }
   });
 

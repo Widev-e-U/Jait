@@ -15,7 +15,7 @@
 
 import { runSandboxBackgroundTerminal } from "./sandbox-background-terminal.js";
 import { escapeRegExp } from "../lib/small-utils.js";
-import type { ToolDefinition, ToolContext, ToolResult } from "./contracts.js";
+import type { ToolDefinition, ToolContext, ToolResult, ToolPropertySchema } from "./contracts.js";
 import type { SurfaceRegistry } from "../surfaces/registry.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import type { TerminalSurface } from "../surfaces/terminal.js";
@@ -24,6 +24,12 @@ import { SandboxManager, type SandboxMountMode } from "../security/sandbox-manag
 import type { WsControlPlane } from "../ws.js";
 import { TERMINAL_EXECUTION_HISTORY_LIMIT, type TerminalExecutionPayload } from "@jait/shared";
 import type { SecretInputService } from "../services/secret-input.js";
+import type { UserSecretService } from "../services/user-secrets.js";
+import {
+  createSshRunTool,
+  type SshPtyFactory,
+  type SshRunInput,
+} from "./ssh-tools.js";
 import { backgroundCommandMonitor, extractCompletionOutput } from "../services/background-command-monitor.js";
 import { backgroundWaitKey, sessionWaits, terminalWaitKey } from "../services/session-waits.js";
 import { isShellPromptLine } from "./shell-prompt.js";
@@ -34,7 +40,7 @@ import {
 import { commandSyntaxError } from "../lib/command-syntax.js";
 import { resolveCommandYieldMs } from "../lib/command-wait.js";
 import { resolveCommandTimeoutMs } from "../lib/command-timeout.js";
-import { writeFileSync, unlinkSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, writeFileSync, unlinkSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { platform } from "node:os";
 import { runWindowsElevatedCommand } from "./windows-elevation.js";
@@ -224,6 +230,26 @@ const PAGER_PROMPT_PATTERNS = [
 const SECRET_INPUT_PROMPT_PATTERNS = INTERACTIVE_PROMPT_PATTERNS.filter(
   (pattern) => !pattern.source.includes("press\\s+enter"),
 );
+
+/**
+ * Bound on interactive secret requests per command execution. sudo and
+ * OpenSSH both allow three attempts before failing on their own, so a
+ * mistyped password gets retried while a wedged prompt cannot spin forever.
+ */
+const MAX_SECRET_ATTEMPTS = 3;
+
+/**
+ * Output phrases indicating a secret was rejected and the program re-asked
+ * (sudo's "Sorry, try again.", OpenSSH's "Permission denied, please try
+ * again.", PAM's "Authentication failure", Windows logon errors). Used to
+ * word the retry dialog; detection itself only needs the re-appeared prompt.
+ */
+const SECRET_RETRY_HINT_PATTERNS = [
+  /try again/i,
+  /authentication (?:failure|failed)/i,
+  /(?:incorrect|wrong|invalid|bad)\s+(?:password|passphrase|pin|credentials)/i,
+  /logon failure/i,
+];
 
 // ── Session → terminal mapping ───────────────────────────────────
 
@@ -969,7 +995,7 @@ export function executeInTerminal(
   projectRoot: string,
   onChunk?: (chunk: string) => void,
   signal?: AbortSignal,
-  requestInteractiveSecret?: (prompt: string) => Promise<string | null>,
+  requestInteractiveSecret?: (prompt: string, meta: { attempt: number; retry: boolean }) => Promise<string | null>,
   onWaitTimeout?: (state: { raw: string; completionToken?: string; cleanup: () => void }) => boolean,
   workflowStop?: WorkflowCommandStop,
 ): Promise<{ output: string; exitCode: number | null; timedOut: boolean; interactionRequired?: boolean; pagerEscaped?: boolean; outputFilter?: string | null }> {
@@ -978,7 +1004,13 @@ export function executeInTerminal(
     let raw = "";
     let settled = false;
     let promptRequestInFlight = false;
-    let promptAnswered = false;
+    // Secret prompts can re-appear after a rejected answer (sudo's "Sorry,
+    // try again.", OpenSSH's "Permission denied, please try again."). Only
+    // output received after the last detected prompt is scanned for the next
+    // one, and attempts are bounded by MAX_SECRET_ATTEMPTS, so a mistyped
+    // password is retried instead of hanging until the timeout.
+    let promptScanOffset = 0;
+    let secretAttempts = 0;
     // VS Code parity: when the remote shell has OSC 633 integration (a B
     // prompt-end marker was observed), completion is detected via D+B exactly
     // like local terminals — no sentinel command is appended, so no odd
@@ -1096,15 +1128,19 @@ export function executeInTerminal(
 
       if (settled) return;
 
-      if (requestInteractiveSecret && !promptRequestInFlight && !promptAnswered) {
-        const prompt = getInteractivePromptLabel(raw);
+      if (requestInteractiveSecret && !promptRequestInFlight && secretAttempts < MAX_SECRET_ATTEMPTS) {
+        const fresh = raw.slice(promptScanOffset);
+        const prompt = getInteractivePromptLabel(fresh);
         if (prompt) {
           promptRequestInFlight = true;
+          promptScanOffset = raw.length;
+          secretAttempts += 1;
+          const attempt = secretAttempts;
+          const retry = attempt > 1 && SECRET_RETRY_HINT_PATTERNS.some((pattern) => pattern.test(fresh));
           if (timer) clearTimeout(timer);
-          void requestInteractiveSecret(prompt).then((secret) => {
+          void requestInteractiveSecret(prompt, { attempt, retry }).then((secret) => {
             if (settled) return;
             promptRequestInFlight = false;
-            promptAnswered = true;
             if (!secret) {
               surface.write("\x03\r");
               setTimeout(() => finish(false, null), 500);
@@ -1301,6 +1337,36 @@ export function executeInTerminal(
 
 // ── Tool definitions ─────────────────────────────────────────────
 
+export interface TerminalSshTarget {
+  host: string;
+  username: string;
+  port?: number;
+  authMethod?: "password" | "key";
+  strictHostKeyChecking?: boolean;
+  sudoUser?: string;
+}
+
+export interface TerminalSshDependencies {
+  userSecrets?: UserSecretService;
+  ptyFactory?: SshPtyFactory;
+  /** Test seam; production uses the same executor as legacy ssh.run calls. */
+  run?: (input: SshRunInput, context: ToolContext) => Promise<ToolResult>;
+}
+
+export const sshTargetParameter: ToolPropertySchema = {
+  type: "object",
+  description: "Run on a remote Linux host over SSH in the foreground. elevated:true uses remote sudo. Cannot be combined with nodeId, sandbox, terminalId, isBackground, or yieldTimeMs.",
+  properties: {
+    host: { type: "string", description: "Remote host or IP address" },
+    username: { type: "string", description: "Remote SSH username" },
+    port: { type: "number", description: "SSH port, default 22" },
+    authMethod: { type: "string", enum: ["password", "key"], description: "Authentication method. Defaults to key. Password uses a user-only secret prompt." },
+    strictHostKeyChecking: { type: "boolean", description: "Whether OpenSSH should enforce known_hosts checking, default true" },
+    sudoUser: { type: "string", description: "Optional target user for remote sudo (sudo -u). Defaults to root." },
+  },
+  required: ["host", "username"],
+};
+
 interface TerminalRunInput {
   command: string;
   sessionId?: string;
@@ -1312,6 +1378,8 @@ interface TerminalRunInput {
   sandboxMountMode?: SandboxMountMode;
   /** Run on another connected device instead of the project's machine. */
   nodeId?: string;
+  /** Run on a remote Linux host over SSH instead of a local/device terminal. */
+  ssh?: TerminalSshTarget;
   /** Run with elevated privileges (sudo on POSIX, UAC or credentials on Windows). */
   elevated?: boolean;
   /** Windows only: administrator account for credential-based elevation. */
@@ -1350,10 +1418,15 @@ function buildSudoCommand(command: string): string {
   return `sudo -k -p '[sudo] password for %p: ' -- sh -lc ${shellSingleQuote(command)}`;
 }
 
-function elevatedPasswordPrompt(reason: string | undefined, prompt: string): string {
+function elevatedPasswordPrompt(reason: string | undefined, prompt: string, retry = false): string {
   const trimmed = reason?.trim();
-  return trimmed ? `Password to run an elevated command: ${trimmed}` : prompt;
+  const base = trimmed ? `Password to run an elevated command: ${trimmed}` : prompt;
+  return retry ? `That password was not accepted — try again. ${base}` : base;
 }
+
+/** Windows credential errors that mean the password itself was rejected. */
+const WINDOWS_LOGON_FAILURE_PATTERN =
+  /user name or password is incorrect|logon failure|unknown user name or bad password/i;
 
 /** Windows cannot elevate a persistent PTY shell, so it uses a one-shot UAC/credential wrapper. */
 async function runElevatedOnWindows(
@@ -1364,42 +1437,54 @@ async function runElevatedOnWindows(
 ): Promise<ToolResult> {
   const command = input.command.trim();
   const username = input.username?.trim() || undefined;
-  let password: string | null = null;
-  if (username) {
-    if (!secretInput) return { ok: false, message: "Secret input service is unavailable" };
-    const reason = input.reason?.trim();
-    password = await secretInput.requestSecret({
-      sessionId: context.sessionId,
-      userId: context.userId,
-      title: "Administrator password",
-      prompt: reason
-        ? `Password for ${username} to run an elevated command: ${reason}`
-        : `Password for ${username} to run an elevated command`,
-      requestedBy: "terminal.run",
-      command,
-      timeoutMs: 120_000,
-    });
-    if (!password) return { ok: false, message: "Administrator password was not provided" };
-  }
   const cwd = context.projectRoot;
-  const result = await runWindowsElevatedCommand({ command, cwd, timeoutMs, username, password }, context);
-  const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
-  return {
-    ok: !result.timedOut && result.exitCode === 0,
-    message: result.timedOut
-      ? `Elevated command timed out after ${timeoutMs}ms`
-      : `Elevated command exited with code ${result.exitCode ?? "unknown"}`,
-    data: {
-      output: output || "(no output)",
-      stdout: result.stdout,
-      stderr: result.stderr,
-      exitCode: result.exitCode,
-      signal: result.signal,
-      timedOut: result.timedOut,
-      cwd,
-      elevated: true,
-    },
-  };
+  // Without a username the native UAC dialog collects (and retries) the
+  // credentials itself. With a username the password comes from the secret
+  // prompt, so a rejected password is re-asked here, bounded like sudo.
+  let password: string | null = null;
+  for (let attempt = 1; attempt <= MAX_SECRET_ATTEMPTS; attempt += 1) {
+    if (username) {
+      if (!secretInput) return { ok: false, message: "Secret input service is unavailable" };
+      const reason = input.reason?.trim();
+      const base = reason
+        ? `Password for ${username} to run an elevated command: ${reason}`
+        : `Password for ${username} to run an elevated command`;
+      password = await secretInput.requestSecret({
+        sessionId: context.sessionId,
+        userId: context.userId,
+        title: "Administrator password",
+        prompt: attempt > 1 ? `That password was not accepted — try again. ${base}` : base,
+        requestedBy: "terminal.run",
+        command,
+        timeoutMs: 120_000,
+      });
+      if (!password) return { ok: false, message: "Administrator password was not provided" };
+    }
+    const result = await runWindowsElevatedCommand({ command, cwd, timeoutMs, username, password }, context);
+    const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+    const logonFailed = Boolean(username) && WINDOWS_LOGON_FAILURE_PATTERN.test(output);
+    if (!logonFailed || attempt === MAX_SECRET_ATTEMPTS) {
+      return {
+        ok: !result.timedOut && result.exitCode === 0,
+        message: result.timedOut
+          ? `Elevated command timed out after ${timeoutMs}ms`
+          : logonFailed
+            ? "Elevated command failed: the administrator password was not accepted"
+            : `Elevated command exited with code ${result.exitCode ?? "unknown"}`,
+        data: {
+          output: output || "(no output)",
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+          signal: result.signal,
+          timedOut: result.timedOut,
+          cwd,
+          elevated: true,
+        },
+      };
+    }
+  }
+  return { ok: false, message: "Administrator password was not provided" };
 }
 
 export type DefaultSandboxResolver = (userId?: string) => boolean;
@@ -1424,6 +1509,7 @@ export function createTerminalRunTool(
   secretInput?: SecretInputService,
   resolveAgentEnv?: AgentEnvResolver,
   resolveDefaultSandbox?: DefaultSandboxResolver,
+  sshDeps: TerminalSshDependencies = {},
 ): ToolDefinition<TerminalRunInput> {
   return {
     name: "terminal.run",
@@ -1437,6 +1523,7 @@ export function createTerminalRunTool(
       "if a pager still appears (e.g. `less -S` typed explicitly), it is detected and dismissed with `q` automatically without affecting the user's own keystrokes. " +
       "Set nodeId to run the command on another connected device (for example a Windows PC) instead of the machine that hosts the project; the command then runs with that device's working directory. " +
       "nodeId \"gateway\" forces execution on the gateway itself. Only terminal and filesystem tools accept a nodeId target. " +
+      "Set ssh to run on a remote Linux host over SSH in the foreground; elevated:true then uses remote sudo. ssh cannot be combined with nodeId, sandbox, terminalId, isBackground, or yieldTimeMs. " +
       "Set elevated:true to run the command with administrator privileges (sudo on Linux/macOS, UAC on Windows, or credentials when username is given); this always asks the user for approval. " +
       "Passwords are collected through a user-only secret prompt and are never sent to the LLM or included in tool arguments.",
     tier: "standard",
@@ -1447,6 +1534,7 @@ export function createTerminalRunTool(
       properties: {
         command: { type: "string", description: "The shell command to execute" },
         nodeId: { type: "string", description: "Run on this connected device instead of the project's machine (e.g. a Windows PC). Use computer.targets to discover device ids; \"gateway\" forces the gateway itself." },
+        ssh: sshTargetParameter,
         terminalId: { type: "string", description: "Reuse a specific terminal (omit to auto-select or create)" },
         timeout: { type: "number", description: "Execution deadline in ms: default 3600000, maximum 86400000. Expiry stops the execution. This is separate from yieldTimeMs; 0 or negative uses the default." },
         yieldTimeMs: { type: "number", description: "Initial wait in ms before returning a running execution: default 10000, maximum 30000. Zero yields immediately. The process continues until completion, cancellation, or timeout." },
@@ -1460,6 +1548,46 @@ export function createTerminalRunTool(
       required: ["command"],
     },
     async execute(input: TerminalRunInput, context: ToolContext): Promise<ToolResult> {
+      if (input.ssh) {
+        if (context.signal?.aborted) return { ok: false, message: "Cancelled" };
+        if (input.nodeId !== undefined) {
+          return { ok: false, message: "ssh cannot be combined with nodeId; choose one execution target" };
+        }
+        if (input.sandbox) {
+          return { ok: false, message: "ssh cannot be combined with sandbox" };
+        }
+        if (input.terminalId !== undefined || input.isBackground || input.yieldTimeMs !== undefined) {
+          return {
+            ok: false,
+            message: "SSH targets currently support foreground execution only; omit terminalId, isBackground, and yieldTimeMs",
+          };
+        }
+        if (input.username !== undefined) {
+          return { ok: false, message: "Use ssh.username for SSH; top-level username is only for Windows elevation" };
+        }
+        if (!input.command?.trim()) return { ok: false, message: "command is required" };
+        const runSsh: NonNullable<TerminalSshDependencies["run"]> = sshDeps.run ?? ((sshInput, sshContext) =>
+          createSshRunTool(secretInput, sshDeps.ptyFactory, sshDeps.userSecrets, "terminal.run")
+            .execute(sshInput, sshContext));
+        const sshContext = {
+          ...context,
+          executionNodeId: undefined,
+          projectRoot: existsSync(context.projectRoot) ? context.projectRoot : process.cwd(),
+        };
+        return runSsh({
+          host: input.ssh.host,
+          username: input.ssh.username,
+          command: input.command,
+          port: input.ssh.port,
+          timeoutMs: input.timeout === undefined ? 30_000 : resolveCommandTimeoutMs(input.timeout),
+          authMethod: input.ssh.authMethod,
+          strictHostKeyChecking: input.ssh.strictHostKeyChecking,
+          sudo: input.elevated,
+          sudoUser: input.ssh.sudoUser,
+          reason: input.reason,
+        }, sshContext);
+      }
+
       // Every tool wait has a finite budget; live PTY commands can outlive it.
       // Agents may lift the 1-hour default up to a 24-hour cap, but
       // timeout: 0 / negative / non-numeric never disable the guard.
@@ -1701,13 +1829,15 @@ export function createTerminalRunTool(
             context.onOutputChunk,
             context.signal,
             secretInput
-              ? (prompt) => secretInput.requestSecret({
+              ? (prompt, meta) => secretInput.requestSecret({
                   sessionId: context.sessionId,
                   userId: context.userId,
                   title: input.elevated && /\[sudo\]/i.test(prompt)
                     ? "Administrator password"
                     : isSshSecretPrompt(command, prompt) ? "SSH password" : "Terminal input required",
-                  prompt: input.elevated ? elevatedPasswordPrompt(input.reason, prompt) : prompt,
+                  prompt: input.elevated
+                    ? elevatedPasswordPrompt(input.reason, prompt, meta.retry)
+                    : meta.retry ? `Not accepted — try again. ${prompt}` : prompt,
                   requestedBy: "terminal.run",
                   command: input.command,
                   timeoutMs: 120_000,
@@ -1915,8 +2045,9 @@ export function createJaitTerminalTool(
   secretInput?: SecretInputService,
   resolveAgentEnv?: AgentEnvResolver,
   resolveDefaultSandbox?: DefaultSandboxResolver,
+  sshDeps: TerminalSshDependencies = {},
 ): ToolDefinition<TerminalRunInput> {
-  const base = createTerminalRunTool(registry, sandboxManager, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox);
+  const base = createTerminalRunTool(registry, sandboxManager, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox, sshDeps);
   return {
     ...base,
     name: "jait.terminal",
@@ -1930,7 +2061,8 @@ export function createJaitTerminalTool(
       "Set isBackground: true for a startup snapshot, useful for servers, " +
       "watchers, and daemons. Background calls return a startup output snapshot after a brief idle wait; Jait notifies you when they finish. Continue independent work or end your turn to await completion; do not send another command to a busy terminal. " +
       "Agent commands are automatically hardened against pagers/editors (PAGER=cat, GIT_EDITOR=true, …), so `git log`, man pages, and commit/rebase editors can never wedge the call. " +
-      "Set nodeId to run on another connected device such as a Windows PC (see computer.targets for ids); \"gateway\" forces the gateway itself.",
+      "Set nodeId to run on another connected device such as a Windows PC (see computer.targets for ids); \"gateway\" forces the gateway itself. " +
+      "Set ssh to run on a remote Linux host over SSH in the foreground; elevated:true then uses remote sudo. ssh cannot be combined with nodeId or background/terminal-reuse options.",
   };
 }
 

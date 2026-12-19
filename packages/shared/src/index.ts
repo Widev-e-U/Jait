@@ -42,3 +42,5 @@ export * from "./browser-workflows.js";
 export * from "./meeting-recording.js";
 
 export * from "./jait-destinations.js";
+
+export type * from "./user-display-segment.js";

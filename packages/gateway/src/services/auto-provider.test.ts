@@ -97,6 +97,36 @@ describe("Auto provider", () => {
       await expect(routeAuto(request)).rejects.toThrow("reached their provider usage limits");
     } finally { sqlite.close(); }
   });
+  it("routes to subscription headroom and skips OpenRouter's paid models without a verified balance", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    try {
+      const registry = new ProviderRegistry();
+      registry.register(provider("jait", []));
+      registry.register(provider("subscription", ["claude-sonnet-4"]));
+      registry.register(provider("unreported", ["unknown-quota"]));
+      const providerUsageService = new ProviderUsageService(db);
+      providerUsageService.recordClaudeRateLimit("subscription", "claude-code", {
+        utilization: 0.3, status: "allowed", rateLimitType: "five_hour",
+        resetsAt: Math.floor(Date.now() / 1000) + 60,
+      });
+      const fetcher = vi.fn(async (url: string) => {
+        if (url === "https://openrouter.ai/api/v1/models") return Response.json({ data: [{ id: "vendor/paid" }] });
+        throw new Error("Unexpected request");
+      });
+      vi.stubGlobal("fetch", fetcher);
+      const request = { ...base, registry, providerUsageService, apiKeys: {
+        JEV_API_KEY: "openrouter-quota", OPENROUTER_API_KEY: "inference-key",
+        JAIT_BACKEND_INSTANCES: JSON.stringify([{ id: "router", type: "openrouter", name: "OpenRouter",
+          baseUrl: "https://openrouter.ai/api/v1", apiKey: "inference-key" }]),
+      } };
+      expect(await routeAuto(request)).toMatchObject({ providerId: "subscription", model: "claude-sonnet-4" });
+      const routerOnly = new ProviderRegistry();
+      routerOnly.register(provider("jait", []));
+      await expect(routeAuto({ ...request, registry: routerOnly })).rejects.toThrow("verified balance");
+      expect(fetcher.mock.calls.some(([url]) => url.endsWith("/key"))).toBe(false);
+    } finally { sqlite.close(); }
+  });
   it("ranks the whole catalog by capability and price before one System One request", async () => {
     const registry = new ProviderRegistry();
     const catalogue = provider("many", []);

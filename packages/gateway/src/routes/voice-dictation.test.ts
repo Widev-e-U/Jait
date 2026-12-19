@@ -132,6 +132,24 @@ describe("chat dictation", () => {
     }
   });
 
+  it("returns the provider transcript with Jait mishearings corrected", async () => {
+    const { app, send, voice } = await setup("http://localhost:18170");
+    voice.transcribeViaWhisper.mockResolvedValue("Hey Jade, C-H-A-I-T J.A.T. mach das, Brief von J. gestern");
+    try {
+      // Guest dictation goes through Whisper; the corrected text must be
+      // what the route returns, not only what transcribe() saw internally.
+      // The mid-sentence initial "J." is not an address and stays untouched.
+      expect((await send("guest")).json()).toEqual({ text: "Hey Jait, Jait Jait mach das, Brief von J. gestern" });
+      // Owner Parakeet dictation is corrected the same way.
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+        segments: [{ start: 0, text: "Hey Jade, schau dir das an." }],
+      })));
+      expect((await send("owner")).json()).toEqual({ text: "Hey Jait, schau dir das an." });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("reports Parakeet failure without forwarding the recording to a second provider", async () => {
     const { app, send, voice } = await setup("http://localhost:18170");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))

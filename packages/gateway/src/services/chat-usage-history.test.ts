@@ -150,3 +150,35 @@ it("ignores malformed dates in the current usage window", async () => {
     expect(getChatUsageHistory(db, "owner", "week", new Date("2025-03-01T12:00:00Z")).trackedReplies).toBe(0);
   } finally { sqlite.close(); }
 });
+
+it("applies exact custom datetime bounds and reads all-time history", async () => {
+  const { db, sqlite } = await openDatabase(":memory:");
+  try {
+    migrateDatabase(sqlite);
+    sqlite.exec(`INSERT INTO sessions (id, user_id, created_at, last_active_at)
+      VALUES ('mine', 'u1', '2024-01-01', '2025-12-08')`);
+    const add = sqlite.prepare(`INSERT INTO chat_usage
+      (message_id, session_id, created_at, provider, model, reported, estimated)
+      VALUES (?, 'mine', ?, 'test', 'model', ?, 0)`);
+    add.run("older", "2024-01-15T10:00:00.000Z", 32);
+    add.run("before", "2025-11-30T23:59:59.999Z", 100);
+    add.run("before-start", "2025-12-01T11:59:59.999Z", 200);
+    add.run("at-start", "2025-12-01T12:00:00.000Z", 4);
+    add.run("at-end", "2025-12-08T12:00:00.000Z", 8);
+    add.run("after-end", "2025-12-08T12:00:00.001Z", 16);
+    const now = new Date("2025-12-08T12:00:00.000Z");
+
+    const custom = getChatUsageHistory(db, "u1", "month", now, { start: "2025-12-01T12:00:00.000Z" });
+    expect(custom.buckets).toHaveLength(8);
+    expect(custom.buckets[0]).toEqual({ date: "2025-12-01", reportedTokens: 4, estimatedTokens: 0 });
+    expect(custom.buckets.at(-1)).toEqual({ date: "2025-12-08", reportedTokens: 8, estimatedTokens: 0 });
+    expect(custom.trackedReplies).toBe(2);
+
+    const all = getChatUsageHistory(db, "u1", "year", new Date("2025-12-08T12:00:00.001Z"), { all: true });
+    expect(all.buckets).toHaveLength(24);
+    expect(all.buckets[0]?.date).toBe("2024-01-01");
+    expect(all.buckets.at(-1)?.date).toBe("2025-12-01");
+    expect(all.trackedReplies).toBe(6);
+    expect(all.buckets.reduce((sum, bucket) => sum + bucket.reportedTokens, 0)).toBe(360);
+  } finally { sqlite.close(); }
+});

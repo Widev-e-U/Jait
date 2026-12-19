@@ -1,6 +1,7 @@
 /** Provider-account subscription usage shown by the avatar Usage modal. */
 
 import type { OllamaUsageSetup } from "@jait/shared";
+import type { OpenRouterKeyUsage } from "./backend-usage.js";
 import type { ProviderUsageSnapshot } from "./provider-usage.js";
 
 export interface UsageProfile {
@@ -24,6 +25,7 @@ export interface UsageProfile {
    */
   usageSupported?: boolean;
   ollamaSetup?: OllamaUsageSetup;
+  openRouterKeyUsage?: OpenRouterKeyUsage;
   quotas: ProviderUsageSnapshot[];
   error: string | null;
 }

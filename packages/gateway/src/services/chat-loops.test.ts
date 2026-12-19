@@ -109,7 +109,7 @@ describe("persistent chat goal loops", () => {
     inspect.mockReturnValueOnce({ terminalId: "terminal", executionId: "run", status: "completed", exitCode: 0, output: "ok", durationMs: 1 });
     const result = await loops.checkMonitored(sessionId, input);
     expect(result.executionEvidence).toEqual([{ criterion: 0, terminalId: "terminal", executionId: "run", status: "completed", exitCode: 0 }]);
-    expect(result.status).toBe("running");
+    expect(result.status).toBe("completed");
   });
 
   it("persists the measured turn duration", () => {
@@ -217,9 +217,9 @@ describe("persistent chat goal loops", () => {
     const goal = loops.goal(sessionId, "Fix", ["Regression passes", "Build passes"]);
     expect(() => loops.check(sessionId, { revision: goal.revision, outcome: "complete", summary: "Done", evidence: ["Regression passes"] })).toThrow(/per acceptance criterion/);
     expect(loops.get(sessionId)?.status).toBe("running");
-    expect(loops.check(sessionId, { revision: goal.revision, outcome: "complete", summary: "Verified", evidence: ["Test command exit 0", "Build command exit 0"] }).status).toBe("running");
-    expect(loops.running()).toHaveLength(1);
-    expect(loops.get(sessionId)?.nextMessage).toContain("user.ask");
+    expect(loops.check(sessionId, { revision: goal.revision, outcome: "complete", summary: "Verified", evidence: ["Test command exit 0", "Build command exit 0"] }).status).toBe("completed");
+    expect(loops.running()).toHaveLength(0);
+    expect(loops.get(sessionId)?.nextMessage).toBe("");
   });
 
   it("pause, replacement and resume invalidate stale agent checks", () => {
@@ -307,7 +307,8 @@ describe("persistent chat goal loops", () => {
     expect(chatLoopInstructions(resumed)).toContain("Before ending each turn");
     expect(chatLoopInstructions(resumed)).toContain("even in the middle of a turn");
     loops.check(sessionId, { revision: resumed.revision, outcome: "complete", summary: "Verified", evidence: ["All checks passed"] });
-    expect(chatLoopInstructions(loops.get(sessionId))).toContain("user.ask");
+    expect(loops.get(sessionId)?.status).toBe("completed");
+    expect(chatLoopInstructions(loops.get(sessionId))).toContain("automatic continuation is inactive");
   });
 
   it("collects submitted structured answers before continuing and preserves explicit pauses", () => {
@@ -328,10 +329,20 @@ describe("persistent chat goal loops", () => {
     expect(loops.get(user.id)?.status).toBe("running");
   });
 
-  it("does not expose a model-facing pause tool while preserving user controls", () => {
-    expect(createLoopTools(loops).some(tool => tool.name === "loop.pause")).toBe(false);
-    loops.goal(sessionId, "Fix", ["Pass"]);
-    expect(loops.control(sessionId, "pause")?.status).toBe("paused");
+  it("lets the chat agent pause only the current running revision", async () => {
+    const userId = "owner";
+    const chat = sessions.create({ userId, name: "Agent pause" });
+    const goal = loops.goal(chat.id, "Fix", ["Pass"], userId);
+    const pause = createLoopTools(loops).find(tool => tool.name === "loop.pause")!;
+    const context = { sessionId: chat.id, userId, actionId: "test", projectRoot: ".", requestedBy: "test" };
+    const stale = await pause.execute({ revision: goal.revision - 1 }, context);
+    expect(stale.ok).toBe(false);
+    expect(stale.message).toContain("Read loop.status before pausing");
+    expect(loops.get(chat.id)?.status).toBe("running");
+    expect(await pause.execute({ revision: goal.revision }, context)).toMatchObject({ ok: true, data: { status: "paused" } });
+    expect(loops.running()).toHaveLength(0);
+    expect((await pause.execute({ revision: loops.get(chat.id)!.revision }, context)).ok).toBe(false);
+    expect(loops.control(chat.id, "resume", userId).status).toBe("running");
   });
 
   it("tools reject unauthenticated and worker contexts", async () => {
@@ -372,7 +383,7 @@ describe("persistent chat goal loops", () => {
     expect(rejected.nextMessage).toContain("criteria 1");
     evaluate.mockResolvedValue(verdict());
     const completed = await loops.checkMonitored(sessionId, { ...input, revision: rejected.revision }, undefined, keys);
-    expect(completed).toMatchObject({ status: "running", monitor: { status: "accepted", model: "monitor-test" } });
+    expect(completed).toMatchObject({ status: "completed", monitor: { status: "accepted", model: "monitor-test" } });
     expect(evaluate.mock.calls[0][1]).toContain("Regression test exit 0");
     expect(evaluate.mock.calls[0][1]).not.toContain("test-key");
   });
@@ -475,7 +486,7 @@ describe("persistent chat goal loops", () => {
     const tool = createLoopTools(loops).find(t => t.name === "loop.check")!;
     const result = await tool.execute({ revision: goal.revision, outcome: "complete", summary: "Tested", evidence: ["exit 0"] },
       { sessionId: user.id, userId: "owner", actionId: "test", projectRoot: ".", requestedBy: "test" });
-    expect(result).toMatchObject({ ok: true, data: { status: "running", monitor: { status: "disabled" } } });
+    expect(result).toMatchObject({ ok: true, data: { status: "completed", monitor: { status: "disabled" } } });
     const waiting = loops.goal(sessionId, "Fix", ["Pass"]);
     sessionWaits.raise({ key: "question:test", kind: "question", sessionId });
     expect(await loops.checkMonitored(sessionId, { revision: waiting.revision, outcome: "waiting", summary: "Need user answer" }, undefined, keys)).toMatchObject({ status: "waiting" });
@@ -580,8 +591,9 @@ describe("persistent chat goal loops", () => {
     vi.mocked(systemOne.evaluateDecision).mockResolvedValue(verdict(true, false));
     const goal = loops.get(sessionId)!;
     const completed = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Verified", evidence: ["Test exit 0"] }, undefined, keys);
-    expect(completed.status).toBe("running");
-    expect(loops.finishTurn(sessionId)?.status).toBe("running");
+    expect(completed.status).toBe("completed");
+    expect(loops.finishTurn(sessionId)).toEqual(completed);
+    expect(loops.running()).toHaveLength(0);
   });
 
   it("routes configured tool checks through System One and waits for the verdict", async () => {

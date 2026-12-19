@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { VoiceService } from "../voice/service.js";
+import { VoiceService } from "../voice/service.js";
 import type { ConsentManager } from "../security/consent-manager.js";
 import type { AppConfig } from "../config.js";
 import type { UserService } from "../services/users.js";
@@ -130,7 +130,7 @@ export function registerVoiceRoutes(
             request.log.warn("Could not update the dictation voice profile");
           }
         }
-        return { text: segments.map(({ text }) => text).join(" ") };
+        return { text: VoiceService.normalizeTranscript(segments.map(({ text }) => text).join(" ")) };
       } catch {
         if (signal.aborted) return;
         return reply.status(502).send({ error: "TRANSCRIPTION_FAILED", details: "Parakeet could not transcribe this dictation" });
@@ -158,7 +158,7 @@ export function registerVoiceRoutes(
         }
 
         voice.transcribe({ sessionId, transcript: text });
-        return { text };
+        return { text: VoiceService.normalizeTranscript(text) };
       } catch (err) {
         if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
@@ -186,7 +186,7 @@ export function registerVoiceRoutes(
         }
 
         voice.transcribe({ sessionId, transcript: text });
-        return { text };
+        return { text: VoiceService.normalizeTranscript(text) };
       } catch (err) {
         if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
@@ -215,7 +215,7 @@ export function registerVoiceRoutes(
         }
 
         voice.transcribe({ sessionId, transcript: text });
-        return { text };
+        return { text: VoiceService.normalizeTranscript(text) };
       } catch (err) {
         if (signal.aborted) return;
         const msg = err instanceof Error ? err.message : "Unknown error";
@@ -247,7 +247,7 @@ export function registerVoiceRoutes(
       }
 
       voice.transcribe({ sessionId, transcript: text });
-      return { text };
+      return { text: VoiceService.normalizeTranscript(text) };
     } catch (err) {
       if (signal.aborted) return;
       const msg = err instanceof Error ? err.message : "Unknown error";

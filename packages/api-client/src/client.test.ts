@@ -263,17 +263,27 @@ describe("@jait/api-client", () => {
   });
 });
 
-it("encodes chat usage filters, omits empty values and forwards cancellation", async () => {
+it("encodes chat usage filters, range bounds, all-time and cancellation", async () => {
   const request = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ buckets: [] }))
     .mockResolvedValueOnce(Response.json({ buckets: [] }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   try {
     const client = makeClient();
     const signal = new AbortController().signal;
-    await expect(client.getChatUsageHistory("week", signal, { model: "a/b & c", provider: "" }))
-      .resolves.toEqual({ buckets: [] });
-    expect(request).toHaveBeenCalledWith("http://localhost:8000/api/chat/usage?period=week&model=a%2Fb+%26+c",
+    await expect(client.getChatUsageHistory("week", signal, {
+      model: "a/b & c",
+      provider: "",
+      start: "2025-11-01T00:00:00.000Z",
+      end: "2025-11-07T23:59:59.999Z",
+    })).resolves.toEqual({ buckets: [] });
+    expect(request).toHaveBeenNthCalledWith(1,
+      "http://localhost:8000/api/chat/usage?period=week&model=a%2Fb+%26+c&start=2025-11-01T00%3A00%3A00.000Z&end=2025-11-07T23%3A59%3A59.999Z",
       expect.objectContaining({ signal, credentials: "include" }));
+    await expect(client.getChatUsageHistory("year", undefined, { all: true })).resolves.toEqual({ buckets: [] });
+    expect(request).toHaveBeenNthCalledWith(2,
+      "http://localhost:8000/api/chat/usage?period=year&all=1",
+      expect.objectContaining({ credentials: "include" }));
     await expect(client.getChatUsageHistory("month")).rejects.toThrow("Failed to load chat usage (503)");
   } finally { request.mockRestore(); }
 });

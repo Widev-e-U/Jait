@@ -128,7 +128,12 @@ pub(crate) fn validate(name: &str, input: &Value) -> Result<(), String> {
             "open" => {
                 checked_id(input, "messageId")?;
             }
-            "compose" | "navigate" | "refresh" => {}
+            "compose" => {
+                if let Some(body) = string(input, "body") {
+                    format::check(body, false)?;
+                }
+            }
+            "navigate" | "refresh" => {}
             _ => return Err("Invalid email view action".into()),
         }
     }
@@ -228,7 +233,7 @@ pub fn metadata(has_ui: bool) -> Value {
         (
             "email_view",
             "low",
-            "Display an email as a rendered card with action=open and messageId. Use navigate to open the Email page, compose for a draft, or refresh to reload it.",
+            "Display an email as a rendered card with action=open and messageId. Use navigate to open the Email page, compose for a formatted draft (the body must meet the formatting in its parameter and is rejected otherwise), or refresh to reload it.",
             json!({"action":{"type":"string","enum":["navigate","open","compose","refresh"]},"accountId":{"type":"string"},"folder":{"type":"string"},"messageId":{"type":"string"},"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"},"replyToMessageId":{"type":"string"}}),
             vec!["action"],
         ),
@@ -239,6 +244,10 @@ pub fn metadata(has_ui: bool) -> Value {
         let mut params = json!({"type":"object","properties":properties});
         if matches!(name, "email_send" | "email_draft") {
             params["properties"]["body"]["description"] = json!(format::GUIDANCE);
+        }
+        if name == "email_view" {
+            params["properties"]["body"]["description"] =
+                json!(format!("For compose: draft body. {}", format::PLAIN_GUIDANCE));
         }
         if !required.is_empty() {
             params["required"] = json!(required);
@@ -466,6 +475,11 @@ impl EmailTools {
                         json!({"ok":true,"message":format!("Email: {} — {}",message.summary.subject,message.summary.from),"data":{"accountId":a.id,"message":message}}),
                     );
                 }
+                if action == "compose"
+                    && let Some(body) = string(input, "body")
+                {
+                    format::check(body, false)?;
+                }
                 if let Some(account) = account
                     && self.email.get_account(user, account).await?.is_none()
                 {
@@ -491,5 +505,45 @@ impl EmailTools {
             }
             _ => Err("Unknown email tool".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compose_requires_a_formatted_body() {
+        for body in ["Draft for review", "Hello,\\nplease review."] {
+            let error = validate(
+                "email_view",
+                &json!({"action":"compose","body":body}),
+            )
+            .expect_err("single-line compose body must be rejected");
+            assert!(error.contains("at least two lines"), "{error}");
+        }
+        for input in [
+            json!({"action":"compose","body":"Hello,\n\nDraft for review."}),
+            json!({"action":"compose","body":""}),
+            json!({"action":"compose","subject":"No body yet"}),
+            json!({"action":"navigate","folder":"inbox"}),
+        ] {
+            assert!(validate("email_view", &input).is_ok(), "{input}");
+        }
+    }
+
+    #[test]
+    fn compose_advertises_the_formatting_guidance() {
+        let tools = metadata(true);
+        let view = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "email_view")
+            .unwrap();
+        let description = view["parameters"]["properties"]["body"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains("actual newline"), "{description}");
     }
 }

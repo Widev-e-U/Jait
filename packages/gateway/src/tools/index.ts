@@ -463,9 +463,10 @@ export function createToolRegistry(
   const resolveDefaultSandbox = deps.userService
     ? (userId?: string) => Boolean(userId && deps.userService!.getSettings(userId).defaultAgentSandbox)
     : undefined;
+  const terminalSshDeps = { userSecrets: deps.userSecretService };
   tools.register(createReadTool(surfaceRegistry));
   tools.register(createEditTool(surfaceRegistry));
-  tools.register(createExecuteTool(surfaceRegistry, deps.secretInputService, deps.ws, agentGithubEnv, resolveDefaultSandbox));
+  tools.register(createExecuteTool(surfaceRegistry, deps.secretInputService, deps.ws, agentGithubEnv, resolveDefaultSandbox, terminalSshDeps));
   tools.register(createSearchTool(surfaceRegistry));
   tools.register(createWebTool());
   tools.register(createTodoTool());
@@ -488,8 +489,8 @@ export function createToolRegistry(
 
   // Terminal tools (underlying implementations for core "execute")
   tools.register(createTerminalExecutionTool());
-  tools.register(createTerminalRunTool(surfaceRegistry, undefined, deps.ws, deps.secretInputService, agentGithubEnv, resolveDefaultSandbox));
-  tools.register(createJaitTerminalTool(surfaceRegistry, undefined, deps.ws, deps.secretInputService, agentGithubEnv, resolveDefaultSandbox));
+  tools.register(createTerminalRunTool(surfaceRegistry, undefined, deps.ws, deps.secretInputService, agentGithubEnv, resolveDefaultSandbox, terminalSshDeps));
+  tools.register(createJaitTerminalTool(surfaceRegistry, undefined, deps.ws, deps.secretInputService, agentGithubEnv, resolveDefaultSandbox, terminalSshDeps));
   tools.register(createTerminalStreamTool(surfaceRegistry));
 
   // File tools (underlying implementations for core "read"/"edit")
@@ -683,6 +684,8 @@ export function createToolRegistry(
       userService: deps.userService,
       config: deps.config,
       getApp: deps.getApp,
+      providerRegistry: deps.providerRegistry,
+      ws: deps.ws,
     }));
     tools.register(
       createProjectMessageTool({
@@ -808,7 +811,7 @@ export function createToolRegistry(
   tools.register(createNetworkScanTool());
   for (const tool of createSecurityTools()) tools.register(tool);
   for (const tool of createSecurityWorkbenchTools(deps.scheduler)) tools.register(tool);
-  tools.register(createSshRunTool(deps.secretInputService, undefined, deps.userSecretService));
+  tools.registerCompatibility(createSshRunTool(deps.secretInputService, undefined, deps.userSecretService));
 
   // Architecture and code graph tools
   tools.register(createDiagramTool());

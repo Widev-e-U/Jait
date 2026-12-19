@@ -28,6 +28,22 @@ import { agentOutgoingAction } from "./agent-outgoing.js";
 const COMMAND_TOOL_NAMES = new Set(["terminal.run", "terminal.stream", "execute", "jait.terminal"]);
 const ACTION_APPROVAL_TOOLS = new Set([SETTINGS_UPDATE, "email_send", "browser.eval"]);
 
+function sshTargetLabel(value: unknown): string {
+  const target = value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+  const username = typeof target?.username === "string" && target.username.trim()
+    ? target.username
+    : "(unknown user)";
+  const host = typeof target?.host === "string" && target.host.trim()
+    ? target.host
+    : "(unknown host)";
+  const port = typeof target?.port === "number" && Number.isFinite(target.port)
+    ? target.port
+    : 22;
+  return `${username}@${host}:${port}`;
+}
+
 export function supportsPermanentToolApproval(toolName: string): boolean {
   return !ACTION_APPROVAL_TOOLS.has(toolName);
 }
@@ -195,6 +211,12 @@ export class ConsentAwareExecutor {
       if (args.elevated === true) {
         irreversibleReason ??= "Runs with elevated privileges (sudo / UAC)";
       }
+      if (args.ssh !== undefined) {
+        const sshReason = `Runs on remote SSH target ${sshTargetLabel(args.ssh)}`;
+        irreversibleReason = irreversibleReason
+          ? `${irreversibleReason}; ${sshReason}`
+          : sshReason;
+      }
     }
 
     const needsConsent = requiresConsent(permission, trustLevel, this.sessionApprovals) || !!irreversibleReason;
@@ -344,7 +366,9 @@ export class ConsentAwareExecutor {
       case "terminal.run":
       case "execute":
       case "jait.terminal":
-        return `Run command: ${inp?.command ?? "(unknown)"}`;
+        return inp?.ssh !== undefined
+          ? `Run command on ${sshTargetLabel(inp.ssh)}: ${inp?.command ?? "(unknown)"}`
+          : `Run command: ${inp?.command ?? "(unknown)"}`;
       case "terminal.stream":
         return "Open a new terminal session";
       case "file.write":
@@ -390,7 +414,14 @@ export class ConsentAwareExecutor {
       case "terminal.run":
       case "execute":
       case "jait.terminal":
-        return { command: inp?.command, timeout: inp?.timeout };
+        return {
+          command: inp?.command,
+          timeout: inp?.timeout,
+          ...(inp?.ssh !== undefined ? {
+            ssh: inp.ssh,
+            ...(inp?.elevated !== undefined ? { elevated: inp.elevated } : {}),
+          } : {}),
+        };
       case "file.write":
         return {
           path: inp?.path,

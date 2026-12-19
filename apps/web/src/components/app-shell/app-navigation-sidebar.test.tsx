@@ -43,4 +43,31 @@ describe('AppNavigationSidebar', () => {
     expect(markup).not.toContain('aria-label="Settings"')
     expect(markup).toContain('Collapse sidebar')
   })
+  it('shows the download percent inside the circular ring in the collapsed sidebar', () => {
+    const busyProps = {
+      appPlatform: 'desktop' as const,
+      updateInfo: { currentVersion: '1.0.0', latestVersion: '2.0.0', hasUpdate: true },
+      releases: [],
+      updateApplying: true,
+      desktopUpdateLabel: 'Downloading 42%',
+      desktopUpdatePercent: 42,
+      updateAwaitingRestart: false,
+      onApplyUpdate: async () => {},
+    }
+    const collapsedMarkup = renderWithAuth(<UpdateButton {...busyProps} collapsed />)
+    expect(collapsedMarkup).toContain('aria-label="Downloading 42%"')
+    expect(collapsedMarkup).toContain('data-testid="sidebar-update-progress-ring"')
+    expect(collapsedMarkup).toContain('>42%</text>')
+    // Ring is padded inside its cell, and the percent is centered in the SVG viewBox.
+    expect(collapsedMarkup).toContain('size-9 shrink-0 p-[5px]')
+    expect(collapsedMarkup).toContain('text-anchor="middle"')
+    expect(collapsedMarkup).toContain('dominant-baseline="central"')
+
+    const expandedMarkup = renderWithAuth(<UpdateButton {...busyProps} collapsed={false} />)
+    expect(expandedMarkup).not.toContain('data-testid="sidebar-update-progress-ring"')
+    expect(expandedMarkup).toContain('>Downloading 42%</span>')
+
+    const noPercentMarkup = renderWithAuth(<UpdateButton {...busyProps} desktopUpdatePercent={null} desktopUpdateLabel="Downloading update…" collapsed />)
+    expect(noPercentMarkup).not.toContain('data-testid="sidebar-update-progress-ring"')
+  })
 })

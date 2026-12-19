@@ -1,5 +1,6 @@
 import { MEETING_LIVE_DRAFT_MAX_LENGTH, type MeetingTranscriptReview } from '@jait/shared'
-import { audioBase64, meetingRecordingApi } from './meeting-recording'
+import { blobToBase64 } from './blob-to-base64'
+import { meetingRecordingApi } from './meeting-recording'
 import type { MeetingPreviewClip } from './meeting-live-audio'
 
 export interface LiveMeetingLine {
@@ -108,7 +109,7 @@ export class LiveMeetingTranscript {
         if (!clip) break
         if (!clip.final) this.pendingPartial = undefined
         try {
-          const audio = await audioBase64(clip.audio)
+          const audio = await blobToBase64(clip.audio)
           if (!this.active || !this.owns()) return
           const speech = await meetingRecordingApi.preview(audio, clip.mimeType, clip.final)
           if (!this.active || !this.owns()) return

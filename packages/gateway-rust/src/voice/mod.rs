@@ -163,17 +163,60 @@ impl VoiceService {
     }
 }
 use crate::text::js_trim;
+/// Correct speech-to-text mishearings of "Jait" (spelled J-A-I-T): "Jade"/
+/// "Jate", a spoken "J-A-I-T" heard as "C-H-A-I-T", the dropped-I "J.A.T.",
+/// and a truncated address "J.". Ambiguous short forms are only rewritten at
+/// the start or after a greeting. Mirrors `VoiceService.normalizeTranscript`
+/// in the TypeScript gateway.
 pub fn normalize_transcript(text: &str) -> String {
-    regex::Regex::new(r"(?i)(?-u:\b)(jade|jaid|jate|jayd)(?-u:\b)")
-        .expect("static regex")
-        .replace_all(text, |c: &regex::Captures<'_>| {
-            if c[0] == c[0].to_uppercase() {
-                "JAIT"
-            } else {
-                "Jait"
-            }
-        })
-        .into_owned()
+    let preserve_case = |matched: &str| {
+        if matched == matched.to_uppercase() {
+            "JAIT"
+        } else {
+            "Jait"
+        }
+    };
+    // The regex crate has no look-around, so the character after a spelled
+    // form is captured and preserved instead of asserted. Dotted forms run
+    // first so their trailing dot is consumed like in the TS version.
+    let dotted_with_dot = regex::Regex::new(
+        r"(?i)(?-u:\b)(?:j\.a\.i\.t\.|c\.h\.a\.i\.t\.|j\.a\.t\.)([^\p{L}\p{N}]|$)",
+    )
+    .expect("static regex")
+    .replace_all(text, "Jait$1")
+    .into_owned();
+    let spelled = regex::Regex::new(
+        r"(?i)(?-u:\b)(?:j\.a\.i\.t|c\.h\.a\.i\.t|j\.a\.t|j[\s-]+a[\s-]+i[\s-]+t|c[\s-]+h[\s-]+a[\s-]+i[\s-]+t|j[\s-]+a[\s-]+t)([^\p{L}\p{N}]|$)",
+    )
+    .expect("static regex")
+    .replace_all(&dotted_with_dot, "Jait$1")
+    .into_owned();
+    let lone_j =
+        regex::Regex::new(r"(?i)^\s*j\s*$").expect("static regex");
+    let lone_j = lone_j.replace(&spelled, "Jait").into_owned();
+    let greeting_j_dot = regex::Regex::new(
+        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(\s|$)",
+    )
+    .expect("static regex");
+    let greeting_j_dot = greeting_j_dot
+        .replace(&lone_j, "${1}Jait$2")
+        .into_owned();
+    let greeting_j = regex::Regex::new(
+        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)[Jj]([^\p{L}\p{N}]|$)",
+    )
+    .expect("static regex");
+    let greeting_j = greeting_j.replace(&greeting_j_dot, "${1}Jait$2").into_owned();
+    let greeting_jit = regex::Regex::new(
+        r"(?i)^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)jit(?-u:\b)",
+    )
+    .expect("static regex");
+    let greeting_jit = greeting_jit.replace(&greeting_j, "${1}Jait").into_owned();
+    regex::Regex::new(
+        r"(?i)(?-u:\b)(jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)(?-u:\b)",
+    )
+    .expect("static regex")
+    .replace_all(&greeting_jit, |c: &regex::Captures<'_>| preserve_case(&c[0]))
+    .into_owned()
 }
 /// Node Buffer.from(base64) accepts URL alphabet, whitespace and missing padding.
 pub fn decode_node_base64(raw: &str) -> Result<Vec<u8>, String> {
@@ -425,6 +468,36 @@ mod tests {
         assert!(voice.state("a").unwrap().listening);
         assert!(voice.state("b").is_err());
         assert_eq!(decode_node_base64("aGk").unwrap(), b"hi");
+    }
+    #[test]
+    fn normalization_corrects_spelled_and_abbreviated_jait() {
+        assert_eq!(
+            normalize_transcript("hey J-A-I-T run the tests"),
+            "hey Jait run the tests"
+        );
+        assert_eq!(
+            normalize_transcript("hey C-H-A-I-T run the tests"),
+            "hey Jait run the tests"
+        );
+        assert_eq!(
+            normalize_transcript("J.A.T. mach das bitte"),
+            "Jait mach das bitte"
+        );
+        assert_eq!(
+            normalize_transcript("J. mach das bitte"),
+            "Jait mach das bitte"
+        );
+        assert_eq!(normalize_transcript("Hey J. run the tests"), "Hey Jait run the tests");
+        assert_eq!(normalize_transcript("J"), "Jait");
+        // A mid-sentence initial is not an address and stays untouched.
+        assert_eq!(
+            normalize_transcript("der Brief kam von J. gestern"),
+            "der Brief kam von J. gestern"
+        );
+        assert_eq!(
+            normalize_transcript("jaded view, der Chat ist offen"),
+            "jaded view, der Chat ist offen"
+        );
     }
     #[test]
     fn transcription_prompt_uses_javascript_whitespace_rules() {

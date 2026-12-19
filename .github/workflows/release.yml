@@ -207,7 +207,7 @@ jobs:
           JAIT_HOSTING_TEST_RESOURCES: ${{ github.workspace }}/apps/desktop/src-tauri/gateway
           JAIT_GRAPHIFY_COMMAND: __jait_smoke_no_optional_python__
         run: |
-          bun install --frozen-lockfile
+          bun run install:desktop
           bun run --filter @jait/shared build
           bun run --filter @jait/screen-share build
           bun run --filter @jait/api-client build
@@ -237,6 +237,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.1'
       - name: Prepare release asset directory
         run: mkdir -p "$RELEASE_ASSET_DIR"
       - name: Stamp desktop version with release version
@@ -258,7 +261,7 @@ jobs:
           echo "desktop_release_version=$REL_VERSION" >> $GITHUB_ENV
       - name: Build Tauri frontend
         run: |
-          bun install --frozen-lockfile
+          bun run install:desktop
           bun run --filter @jait/shared build
           bun run --filter @jait/api-client build
           bun run --filter @jait/ui-shared build
@@ -587,7 +590,7 @@ jobs:
           JAIT_HOSTING_TEST_RESOURCES: ${{ github.workspace }}/apps/desktop/src-tauri/gateway
           JAIT_GRAPHIFY_COMMAND: __jait_smoke_no_optional_python__
         run: |
-          bun install --frozen-lockfile
+          bun run install:desktop
           bun run --filter @jait/shared build
           bun run --filter @jait/screen-share build
           bun run --filter @jait/api-client build

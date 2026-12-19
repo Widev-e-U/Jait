@@ -7,9 +7,10 @@ import type { ChatPersona } from '@/lib/chat-persona'
 import { AttachmentList, collectAttachments } from './attachment-list'
 import { MessageAgentActivity } from './message-agent-activity'
 import { PersonaProviderChip } from './persona-provider-chip'
-import { UserMessageImages, UserMessageImageReference } from './user-message-images'
+import { UserMessageImages } from './user-message-images'
+import { UserMessageDisplaySegments } from './user-message-display-segments'
 import { memo, useMemo, useEffect, useRef, useState, useCallback, type ReactNode, type ReactElement, type ComponentProps, type MouseEvent as ReactMouseEvent } from 'react'
-import { ArrowRight, BookOpen, Brain, Check, Copy, Eye, Folder, Loader2, MessageSquare, MessagesSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, Brain, Check, Copy, Eye, Loader2, MessageSquare, MoreVertical, Pencil, RotateCcw, X } from 'lucide-react'
 import { AssistantMarkdown } from './assistant-markdown'
 import {
   Message as AIMessage,
@@ -29,7 +30,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import type { SessionReasoningEffort } from '@/lib/session-chat-selection'
-import { FileIcon } from '@/components/icons/file-icons'
 import { Reasoning } from './reasoning'
 import { createUserMessageEditSubmission } from './message-edit'
 import { PromptInput, type PromptInputHandle } from './prompt-input'
@@ -57,7 +57,6 @@ import { shouldStartUserMessageEdit } from './message-bubble-click'
 import {
   JAIT_REF_MIME,
   buildFallbackUserMessageSegments,
-  formatLineRange,
   parseLegacyReferencedFilesBlock,
   userMessageTextFromSegments,
   userReferencedFilesFromSegments,
@@ -1120,83 +1119,7 @@ function MessageInner({
                         <AttachmentList attachments={userAttachments.filter(item => !item.mimeType.startsWith('image/'))} />
                         <div className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]" onCopy={handleUserSegmentsCopy}>
                           {(optimisticUserDisplaySegments ?? userDisplaySegments).length > 0
-                            ? (optimisticUserDisplaySegments ?? userDisplaySegments).map((segment, index) =>
-                                <span key={`segment-${index}`} data-user-segment={index} className="contents">{
-                                segment.type === 'text' ? (
-                                  <span key={`text-${index}`}><MessageText>{segment.text}</MessageText></span>
-                                ) : segment.type === 'image' ? (
-                                  <UserMessageImageReference key={`image-${index}`} image={segment} number={userImages.findIndex(image => image.name === segment.name && image.mimeType === segment.mimeType && image.data === segment.data) + 1} />
-                                ) : segment.type === 'file' ? (
-                                  <TooltipHint key={`${segment.path}-${index}`} content={segment.path}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    <FileIcon filename={segment.name} className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="max-w-[180px] truncate">{segment.lineRange ? `${segment.name}:${formatLineRange(segment.lineRange).replace(/^lines? /, '')}` : segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : segment.type === 'project' ? (
-                                  <TooltipHint key={`${segment.path}-${index}`} content={segment.path}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                    <span className="max-w-[180px] truncate">{segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : segment.type === 'terminal' ? (
-                                  <TooltipHint key={`${segment.terminalId}-${index}`} content={segment.projectRoot ? `${segment.terminalId} · ${segment.projectRoot}` : segment.terminalId}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-muted-foreground/15 text-2xs font-bold uppercase text-muted-foreground">T</span>
-                                    <span className="max-w-[180px] truncate">{segment.lineRange ? `${segment.name}:${formatLineRange(segment.lineRange).replace(/^lines? /, '')}` : segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : segment.type === 'skill' ? (
-                                  <TooltipHint key={`${segment.id}-${index}`} content={'/' + segment.id}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    <BookOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                    <span className="max-w-[180px] truncate">/{segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : segment.type === 'team' ? (
-                                  <TooltipHint key={`team-${segment.roomId}-${index}`} content={`Team chat: ${segment.roomId}`}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    {segment.avatars?.length ? (
-                                      <span className="inline-flex shrink-0">
-                                        {segment.avatars.slice(0, 4).map((avatar, avatarIndex) => (
-                                          <span key={avatarIndex} className={avatarIndex ? '-ml-2 inline-block shrink-0' : 'inline-block shrink-0'}>
-                                            <AgentAvatar avatar={avatar} className="h-5 w-5 shrink-0" stateBadge={false} />
-                                          </span>
-                                        ))}
-                                      </span>
-                                    ) : (
-                                      <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                    )}
-                                    <span className="max-w-[180px] truncate">{segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : segment.type === 'chat' ? (
-                                  <TooltipHint key={`chat-${segment.sessionId}-${index}`} content={`Chat: ${segment.sessionId}`}>
-                                  <span
-                                    className="mx-[2px] inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-1 text-xs font-medium leading-normal text-foreground align-middle select-none"
-                                  >
-                                    {segment.avatar ? (
-                                      <AgentAvatar avatar={segment.avatar} className="h-5 w-5 shrink-0" stateBadge={false} />
-                                    ) : (
-                                      <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                    )}
-                                    <span className="max-w-[180px] truncate">{segment.name}</span>
-                                  </span>
-                                  </TooltipHint>
-                                ) : null
-                                }</span>,
-                              )
+                            ? <UserMessageDisplaySegments segments={optimisticUserDisplaySegments ?? userDisplaySegments} userImages={userImages} />
                             : <MessageText>{optimisticUserDisplayText ?? userDisplayText}</MessageText>}
                         </div>
                         {messenger?.attachment}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SttProvider } from '@/hooks/useAuth'
+import { blobToBase64 } from '@/lib/blob-to-base64'
 import { getApiUrl } from '@/lib/gateway-url'
 import { hasAndroidPermissions, requestAndroidMicrophone } from '@/lib/android-permissions'
 import {
@@ -8,7 +9,7 @@ import {
   createSilentVoiceLevels,
   measureVoiceLevel,
 } from '@/lib/voice-levels'
-import { appendTranscript, normalizeTranscript } from '@/lib/transcript-merge'
+import { appendTranscript, normalizeJaitTranscript, normalizeTranscript } from '@/lib/transcript-merge'
 import { cleanDictation } from '@/lib/clean-dictation'
 
 const API_URL = getApiUrl()
@@ -253,10 +254,8 @@ export function useVoiceRecording({
         await audioCtx.close()
       }
       if (!isCurrent()) return
-      const bytes = new Uint8Array(await wavBlob.arrayBuffer())
+      const audioBase64 = await blobToBase64(wavBlob)
       if (!isCurrent()) return
-      let binary = ''
-      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
 
       const res = await fetch(`${API_URL}/api/voice/transcribe-audio`, {
         method: 'POST',
@@ -266,7 +265,7 @@ export function useVoiceRecording({
         },
         signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
         body: JSON.stringify({
-          audioBase64: btoa(binary),
+          audioBase64,
           sessionId: activeSessionId ?? 'voice-input',
           provider: sttProvider,
           ...(chatDictationScope !== undefined && { chatDictation: true }),
@@ -276,7 +275,7 @@ export function useVoiceRecording({
       if (!res.ok) throw new Error(data.details ?? data.error ?? 'Transcription failed')
       if (!isCurrent()) return
 
-      const transcript = chatDictationScope !== undefined ? cleanDictation(data.text ?? '') : normalizeTranscript(data.text ?? '')
+      const transcript = chatDictationScope !== undefined ? cleanDictation(data.text ?? '') : normalizeJaitTranscript(normalizeTranscript(data.text ?? ''))
       if (!transcript) {
         onTranscriptionError?.('No speech detected. Check that the right microphone is selected in your browser or device settings, then try again.')
       } else if (target) {

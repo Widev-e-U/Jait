@@ -142,12 +142,8 @@ const PROJECT_CHAT_STATUSES = [
 type ProjectChatStatus = (typeof PROJECT_CHAT_STATUSES)[number][0]
 
 /** Order chats by their most recent activity. */
-export function sortSessionsByActivity<T extends { createdAt: string; lastActiveAt: string }>(sessions: T[]): T[] {
+export function sortSessionsByActivity<T extends { createdAt: string; lastActiveAt: string }>(sessions: readonly T[]): T[] {
   return [...sessions].sort((a, b) => Date.parse(b.lastActiveAt || b.createdAt) - Date.parse(a.lastActiveAt || a.createdAt))
-}
-
-function newestChatFirst(a: ProjectSession, b: ProjectSession): number {
-  return Date.parse(b.createdAt) - Date.parse(a.createdAt)
 }
 
 function getProjectReorderPosition(
@@ -360,7 +356,7 @@ export function SessionSelector({
   // a project is complete only once its full record is loaded in `projects`.
   const sessionOrderCompleteRef = useRef(new Set<string>())
   // A chat known to its container but missing from the order ids is a priority
-  // chat (running, awaiting an answer, or unread), which already floats to the top on its own.
+  // chat (Q&A/attention, unread, running, or error), which already floats above read chats.
   const isKnownSession = (sessionId: string, projectId: string | null) => {
     const container = projectId === null
       ? personalSessions
@@ -811,7 +807,7 @@ export function SessionSelector({
   }
 
   const orderedPersonalSessions = useMemo(
-    () => orderSidebarItems([...personalSessions].sort(newestChatFirst), manualOrder['sessions:personal']),
+    () => orderSidebarItems(sortSessionsByActivity(personalSessions), manualOrder['sessions:personal']),
     [personalSessions, manualOrder['sessions:personal']],
   )
   const expandedProject = showProjects
@@ -823,29 +819,25 @@ export function SessionSelector({
     getProjectRepository(expandedProject, repositories)?.name,
     nodes.find((node) => node.id === expandedProject.nodeId)?.name,
   ].some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
-  const [heldSessionId, setHeldSessionId] = useState<string | null>(null)
-  const activeChat = (fullExpandedProject ?? expandedProject)?.sessions.find((session) => session.id === activeSessionId)
-    ?? personalSessions.find((session) => session.id === activeSessionId)
-  const hasPriority = (session: ProjectSession) => isRunning(session) || isSessionUnread(session)
-  // A read receipt can arrive while the user is still in the chat. Keep its
-  // position until they leave, without promoting a chat that was already read.
-  const holdActiveChat = activeSessionId === heldSessionId || (activeChat && hasPriority(activeChat))
-  const nextHeldSessionId = holdActiveChat ? activeSessionId ?? null : null
-  if (nextHeldSessionId !== heldSessionId) setHeldSessionId(nextHeldSessionId)
   const chatPriority = useCallback((session: ProjectSession) => {
-    if (isRunning(session)) return { rank: 3, time: session.createdAt }
     const time = session.lastActiveAt || session.createdAt
-    if (questionSessionIds?.has(session.id)) return { rank: 2, time }
-    if (session.id === nextHeldSessionId || isSessionUnread(session)) return { rank: 1, time }
+    const loopStatus = readChatLoop(session.metadata)?.status
+    // Q&A/attention, unread, running, error, then read and idle chats.
+    if (approvalSessionIds?.has(session.id) || questionSessionIds?.has(session.id) || loopStatus === 'waiting') {
+      return { rank: 5, time }
+    }
+    if (isSessionUnread(session)) return { rank: 4, time }
+    if (isRunning(session)) return { rank: 3, time }
+    if (parseSessionChatError(session.metadata) || loopStatus === 'error') return { rank: 2, time }
     return null
-  }, [isRunning, nextHeldSessionId, questionSessionIds])
+  }, [approvalSessionIds, isRunning, questionSessionIds])
 
   const personalOrderIds = useMemo(
     () => orderedPersonalSessions.filter((session) => chatPriority(session) === null).map((session) => session.id),
     [orderedPersonalSessions, chatPriority],
   )
   const filteredPersonalSessions = useMemo(() => {
-    const sessions = normalizedSearchQuery ? [...displayedPersonalSessions].sort(newestChatFirst) : orderedPersonalSessions
+    const sessions = normalizedSearchQuery ? sortSessionsByActivity(displayedPersonalSessions) : orderedPersonalSessions
     return sessions.filter((session) => matchesStatus(session) && (
       !normalizedSearchQuery || !!onSearch || [session.name, session.projectPath]
         .some((term) => term?.toLowerCase().includes(normalizedSearchQuery))
@@ -869,7 +861,7 @@ export function SessionSelector({
   const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions
     ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
   const orderedProjectSessions = useMemo(
-    () => orderSidebarItems([...expandedProjectSessions].sort(newestChatFirst), projectSessionOrder),
+    () => orderSidebarItems(sortSessionsByActivity(expandedProjectSessions), projectSessionOrder),
     [expandedProjectSessions, projectSessionOrder],
   )
   const orderedProjectSessionIds = useMemo(
@@ -884,7 +876,7 @@ export function SessionSelector({
     if (fullProjectSessions === expandedProjectSessions && fullProjectSessionOrder === projectSessionOrder) {
       return orderedProjectSessionIds
     }
-    return orderSidebarItems([...fullProjectSessions].sort(newestChatFirst), fullProjectSessionOrder)
+    return orderSidebarItems(sortSessionsByActivity(fullProjectSessions), fullProjectSessionOrder)
       .filter((session) => chatPriority(session) === null).map((session) => session.id)
   }, [fullProjectSessions, expandedProjectSessions, fullProjectSessionOrder, projectSessionOrder, orderedProjectSessionIds, chatPriority])
   if (expandedProject) {

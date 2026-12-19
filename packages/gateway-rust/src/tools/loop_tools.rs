@@ -47,6 +47,7 @@ pub fn describe_loop(tool: &str, state: Option<&ChatLoop>) -> String {
     let action = match tool {
         "loop.goal" => "Loop goal set. ",
         "loop.check" => "Loop checked. ",
+        "loop.pause" => "Loop paused. ",
         "loop.resume" => "Loop resumed. ",
         _ => "",
     };
@@ -222,6 +223,7 @@ pub fn execute(
                 }
                 service.check_unmonitored(id, input, user).map(Some)
             }
+            "loop.pause" => service.pause(id, input, user).map(Some),
             "loop.resume" => service
                 .control_saved(
                     id,

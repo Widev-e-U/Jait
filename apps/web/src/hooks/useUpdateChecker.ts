@@ -324,12 +324,16 @@ export function useUpdateChecker({ token, isDesktop, appPlatform, apiUrl }: UseU
       ? 'Downloading update…'
       : `Downloading ${desktopUpdate.percent}%`
   }
+  const desktopUpdatePercent = desktopUpdate && desktopUpdate !== 'installing' && desktopUpdate.percent !== undefined
+    ? desktopUpdate.percent
+    : null
 
   return {
     updateInfo,
     updateChecking,
     updateApplying: updateApplying || desktopUpdate !== null,
     desktopUpdateLabel,
+    desktopUpdatePercent,
     updateAwaitingRestart,
     releases,
     releasesLoading,

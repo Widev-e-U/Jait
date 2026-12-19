@@ -98,4 +98,38 @@ describe("VoiceService.normalizeTranscript", () => {
   it("leaves an already-correct 'Jait' untouched", () => {
     expect(VoiceService.normalizeTranscript("hey Jait")).toBe("hey Jait");
   });
+
+  it("corrects spelled-out J-A-I-T and its C-H-A-I-T mishearing", () => {
+    expect(VoiceService.normalizeTranscript("hey J-A-I-T run the tests")).toBe("hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("hey j-a-i-t run the tests")).toBe("hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("J A I T, hilf mir")).toBe("Jait, hilf mir");
+    expect(VoiceService.normalizeTranscript("hey C-H-A-I-T run the tests")).toBe("hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("sag c-h-a-i-t Bescheid")).toBe("sag Jait Bescheid");
+  });
+
+  it("corrects the dropped-I abbreviation J.A.T.", () => {
+    expect(VoiceService.normalizeTranscript("J.A.T. mach das bitte")).toBe("Jait mach das bitte");
+    expect(VoiceService.normalizeTranscript("hey J.A.I.T. run the tests")).toBe("hey Jait run the tests");
+  });
+
+  it("corrects a truncated address 'J.' only in address position", () => {
+    expect(VoiceService.normalizeTranscript("J. mach das bitte")).toBe("Jait mach das bitte");
+    expect(VoiceService.normalizeTranscript("Hey J. run the tests")).toBe("Hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("J")).toBe("Jait");
+    expect(VoiceService.normalizeTranscript("Hey J run the tests")).toBe("Hey Jait run the tests");
+    // A standalone initial mid-sentence is not an address: leave it alone.
+    expect(VoiceService.normalizeTranscript("der Brief kam von J. gestern")).toBe("der Brief kam von J. gestern");
+  });
+
+  it("corrects the wider mishearing variants the wake word already knows", () => {
+    expect(VoiceService.normalizeTranscript("hey jayit run the tests")).toBe("hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("hej tschait, hilf mir")).toBe("hej Jait, hilf mir");
+    expect(VoiceService.normalizeTranscript("Hey jit run the tests")).toBe("Hey Jait run the tests");
+    expect(VoiceService.normalizeTranscript("ich sagte Chait Bescheid")).toBe("ich sagte Jait Bescheid");
+  });
+
+  it("does not touch unrelated words or letter sequences", () => {
+    expect(VoiceService.normalizeTranscript("jaded view, chat with jait")).toBe("jaded view, chat with jait");
+    expect(VoiceService.normalizeTranscript("der Chat ist offen")).toBe("der Chat ist offen");
+  });
 });

@@ -36,13 +36,9 @@ describe("chat loop automatic continuation", () => {
   let sessions: SessionService;
   let userId: string;
 
-  const checkpointAndAsk = (input: Parameters<ChatLoopService["check"]>[1]) => {
+  const checkpoint = (input: Parameters<ChatLoopService["check"]>[1]) => {
     if (input.outcome === "waiting") sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
-    const checked = loops.check(sessionId, input);
-    if (input.outcome !== "complete") return checked;
-    // Simulate the agent presenting the verified result through the Q&A tool.
-    sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
-    return loops.check(sessionId, { revision: checked.revision, outcome: "waiting", summary: "Result verified. What next?" });
+    return loops.check(sessionId, input);
   };
 
   beforeEach(async () => {
@@ -109,24 +105,20 @@ describe("chat loop automatic continuation", () => {
     closeDb();
   });
 
-  it("continues after verified completion until an actual Q&A request", async () => {
+  it("stops after verified completion without another turn", async () => {
     onTurn = () => {
       const loop = loops.get(sessionId)!;
-      if (calls.length === 3) {
-        sessionWaits.raise({ key: "question:fixture", kind: "question", sessionId });
-        return;
-      }
       loops.check(sessionId, calls.length === 1
         ? { revision: loop.revision, outcome: "continue", summary: "Fix prepared", nextMessage: "Run the regression test" }
         : { revision: loop.revision, outcome: "complete", summary: "Verified", evidence: ["Regression command exited 0"] });
     };
     loops.goal(sessionId, "Fix the bug", ["Regression passes"]);
-    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", iteration: 3 }), { timeout: 10000 });
-    expect(calls).toHaveLength(3);
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(calls).toHaveLength(2);
     expect(JSON.stringify(calls[1])).toContain("Run the regression test");
-    expect(JSON.stringify(calls[2])).toContain("Do not invent additional work");
     expect(readMessages().filter(message => message.role === "user")).toHaveLength(0);
-    expect(readMessages().filter(message => message.role === "assistant")).toHaveLength(3);
+    expect(readMessages().filter(message => message.role === "assistant")).toHaveLength(2);
     expect(publish).not.toHaveBeenCalled();
   });
 
@@ -186,12 +178,7 @@ describe("chat loop automatic continuation", () => {
       trailingReply = loops.checkMonitored(sessionId, {
         revision: loop.revision, outcome: "complete", summary: "Claimed verified",
         evidence: [loop.iteration === 0 ? "Initial report" : "New report"],
-      }, userId).then(result => {
-        if (result.monitor?.status === "accepted") {
-          checkpointAndAsk({ revision: result.revision, outcome: "waiting", summary: "Verified. What next?" });
-        }
-        return result.summary;
-      });
+      }, userId).then(result => result.summary);
     };
     loops.goal(sessionId, "Verify migration", ["Regression passes"], userId, [], undefined, { workspaceRoot: "/fixture" });
     await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "paused", iteration: 3 }), { timeout: 5000 });
@@ -201,7 +188,7 @@ describe("chat loop automatic continuation", () => {
 
     evaluate.mockResolvedValue(verdict("passed"));
     loops.control(sessionId, "resume", userId);
-    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", completedMilestones: 1 }), { timeout: 5000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "completed", completedMilestones: 1 }), { timeout: 5000 });
     expect(calls).toHaveLength(4);
   });
 
@@ -222,7 +209,7 @@ describe("chat loop automatic continuation", () => {
       } else if (loop.iteration === 1) {
         loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Independent work reviewed", nextMessage: "Verify build", waitForExecution: execution });
       } else {
-        checkpointAndAsk({ revision: loop.revision, outcome: "waiting", summary: "Build received" });
+        checkpoint({ revision: loop.revision, outcome: "waiting", summary: "Build received" });
       }
     };
     loops.goal(sessionId, "Finish build", ["Verification"], userId);
@@ -269,10 +256,10 @@ describe("chat loop automatic continuation", () => {
   it("restores a running loop after gateway startup without an open browser", async () => {
     loops.goal(sessionId, "Finish saved work", ["Check passes"]);
     await app.close();
-    onTurn = () => checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
+    onTurn = () => checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
     app = await reopen();
     await app.ready();
-    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("waiting"), { timeout: 10000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
     expect(calls).toHaveLength(1);
     expect(publish).not.toHaveBeenCalled();
   });
@@ -283,9 +270,9 @@ describe("chat loop automatic continuation", () => {
       provider: "stale-marker-provider",
       sessionId: "another-chat", _systemNotification: "Wrong hidden task",
     } });
-    onTurn = () => checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
+    onTurn = () => checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
     loops.goal(sessionId, "Fix the authorized target", ["Pass"]);
-    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("waiting"), { timeout: 10000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
     expect(calls[0]?.model).toBe("fixture-model");
     expect(JSON.stringify(calls[0])).toContain("Fix the authorized target");
     expect(JSON.stringify(calls[0])).not.toContain("Wrong hidden task");
@@ -294,13 +281,12 @@ describe("chat loop automatic continuation", () => {
   it("notifies for a manual reply while leaving the loop paused", async () => {
     onTurn = () => {
       const loop = loops.get(sessionId)!;
-      if (loop.status === "running") checkpointAndAsk({ revision: loop.revision, outcome: "complete", summary: "Verified", evidence: ["Passed"] });
+      if (loop.status === "running") checkpoint({ revision: loop.revision, outcome: "continue", summary: "Progress recorded", nextMessage: "Wait for the user" });
     };
     loops.goal(sessionId, "Fix", ["Pass"]);
     await vi.waitFor(() => expect(loops.get(sessionId)?.iteration).toBe(1), { timeout: 10000 });
     expect(publish).not.toHaveBeenCalled();
     loops.control(sessionId, "pause");
-    sessionWaits.clear("question:fixture");
     const reply = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Explain the result" } });
     expect(reply.statusCode).toBe(200);
     expect(reply.body).toContain('"type":"done"');
@@ -327,12 +313,12 @@ describe("chat loop automatic continuation", () => {
 
   it("blocks on pending human input and wakes when the wait is cleared", async () => {
     sessionWaits.raise({ key: "loop-question", sessionId, kind: "question" });
-    onTurn = () => checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
+    onTurn = () => checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passed"] });
     loops.goal(sessionId, "Fix", ["Pass"]);
     await new Promise(resolve => setTimeout(resolve, 350));
     expect(calls).toHaveLength(0);
     sessionWaits.clear("loop-question");
-    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("waiting"), { timeout: 10000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
     expect(calls).toHaveLength(1);
   });
 
@@ -414,24 +400,24 @@ describe("chat loop automatic continuation", () => {
         // Model follows the explicit user request through the same service as
         // loop.resume. Its checkpoint must restart automatic continuation.
         const resumed = loops.control(sessionId, "resume");
-        checkpointAndAsk({ revision: resumed.revision, outcome: "continue", summary: "Recovered", nextMessage: "Run the remaining regression" });
+        checkpoint({ revision: resumed.revision, outcome: "continue", summary: "Recovered", nextMessage: "Run the remaining regression" });
       } else {
         expect(JSON.stringify(calls.at(-1))).toContain("Run the remaining regression");
-        checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Regression passes"] });
+        checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Regression passes"] });
       }
     };
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Continue the saved migration goal" } });
-    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", iteration: 3 }), { timeout: 10000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
     expect(calls).toHaveLength(3);
   });
 
   it("continues a goal created mid-turn even when the model omits its check", async () => {
     onTurn = () => {
       if (calls.length === 1) loops.goal(sessionId, "Finish work", ["Check passes"]);
-      if (calls.length === 3) checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passes"] });
+      if (calls.length === 3) checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Check passes"] });
     };
     await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Work until the check passes" } });
-    await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ status: "waiting", iteration: 3 }), { timeout: 10000 });
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"), { timeout: 10000 });
     expect(calls).toHaveLength(3);
     // New goals leave the process to the agent: a skipped check gets a neutral nudge, not a review script.
     expect(JSON.stringify(calls[1])).toContain("Earlier actions may already have run");
@@ -451,23 +437,22 @@ describe("chat loop automatic continuation", () => {
 
   it("a direct answer resumes a waiting goal and validates owner access", async () => {
     const goal = loops.goal(sessionId, "Fix", ["Pass"]);
-    checkpointAndAsk({ revision: goal.revision, outcome: "waiting", summary: "Which target?" });
+    checkpoint({ revision: goal.revision, outcome: "waiting", summary: "Which target?" });
     expect((await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/loop`, headers: otherHeaders })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/loop`, headers: otherHeaders, payload: { action: "resume" } })).statusCode).toBe(404);
     onTurn = () => {
       expect(loops.get(sessionId)?.status).toBe("running");
-      checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Regression passed"] });
+      checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "complete", summary: "Verified", evidence: ["Regression passed"] });
     };
     sessionWaits.clear("question:fixture");
     const response = await app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId, content: "Use the authorized lab target" } });
     expect(response.statusCode).toBe(200);
-    await vi.waitFor(() => expect(loops.get(sessionId)?.iteration).toBe(1));
-    expect(loops.get(sessionId)?.status).toBe("waiting");
+    await vi.waitFor(() => expect(loops.get(sessionId)?.status).toBe("completed"));
     expect(calls).toHaveLength(1);
   });
 
   it("waits for Q&A without duplicating the question notification", async () => {
-    onTurn = () => checkpointAndAsk({ revision: loops.get(sessionId)!.revision, outcome: "waiting", summary: "Which network is authorized?" });
+    onTurn = () => checkpoint({ revision: loops.get(sessionId)!.revision, outcome: "waiting", summary: "Which network is authorized?" });
     loops.goal(sessionId, "Check the authorized network", ["Authorized checks pass"]);
     await vi.waitFor(() => expect(loops.get(sessionId)?.iteration).toBe(1), { timeout: 10000 });
     expect(calls).toHaveLength(1);

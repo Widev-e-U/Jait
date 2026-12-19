@@ -138,11 +138,12 @@ function Details({ initial, children, loop, progress, onControl, gutter }: Detai
   </Popover>
 }
 
-export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onControl, railHost }: {
+export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onControl, railHost, historyControl }: {
   loop: ChatLoop
   mobile: boolean
   gutter?: boolean
   railHost?: HTMLDivElement | null
+  historyControl?: ReactNode
   approval?: boolean
   onControl?: Control
 }) {
@@ -157,6 +158,7 @@ export function ChatLoopProgress({ loop, mobile, gutter = false, approval, onCon
   return <div role="region" aria-label="Chat loop goal" data-testid="loop-goal-card"
     className="loop-focus pointer-events-auto min-w-0 flex-1 text-xs tabular-nums"
     data-layout={gutter ? 'gutter' : mobile ? 'phone' : sideRail ? 'strip' : 'side'} data-status={status}>
+    {historyControl && <div className="loop-history shrink-0">{historyControl}</div>}
     <Details key={loop.id + '-plan'} initial="Milestones" {...details}>
       <button type="button" className="loop-plan" aria-label={`Review milestones, ${count} done. ${status}. ${current}. ${reading ?? ''}`} title="Review milestones">
         <span className="loop-heading"><span className="truncate">Milestones</span> {count} <ChevronDown className="size-3 shrink-0" /></span>

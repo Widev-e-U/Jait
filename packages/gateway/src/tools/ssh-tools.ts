@@ -6,7 +6,7 @@ import { uuidv7 } from "../db/uuidv7.js";
 
 const require = createRequire(import.meta.url);
 
-interface SshRunInput {
+export interface SshRunInput {
   host: string;
   username: string;
   command: string;
@@ -16,6 +16,7 @@ interface SshRunInput {
   strictHostKeyChecking?: boolean;
   sudo?: boolean;
   sudoUser?: string;
+  reason?: string;
 }
 
 interface SshSessionStartInput {
@@ -438,7 +439,12 @@ function runSshInPty(input: {
   });
 }
 
-export function createSshRunTool(secretInput?: SecretInputService, ptyFactory?: SshPtyFactory, userSecrets?: UserSecretService): ToolDefinition<SshRunInput> {
+export function createSshRunTool(
+  secretInput?: SecretInputService,
+  ptyFactory?: SshPtyFactory,
+  userSecrets?: UserSecretService,
+  requestedBy = "ssh.run",
+): ToolDefinition<SshRunInput> {
   return {
     name: "ssh.run",
     description:
@@ -482,7 +488,7 @@ export function createSshRunTool(secretInput?: SecretInputService, ptyFactory?: 
             userId: context.userId,
             title: "SSH password",
             prompt: `Password for ${input.username}@${input.host}`,
-            requestedBy: "ssh.run",
+            requestedBy,
             command: input.command,
             rememberable: true,
             rememberLabel: `SSH password for ${input.username}@${input.host}`,
@@ -508,8 +514,10 @@ export function createSshRunTool(secretInput?: SecretInputService, ptyFactory?: 
             sessionId: context.sessionId,
             userId: context.userId,
             title: "sudo password",
-            prompt: `sudo password for ${input.username}@${input.host}`,
-            requestedBy: "ssh.run",
+            prompt: input.reason?.trim()
+              ? `sudo password for ${input.username}@${input.host}: ${input.reason.trim()}`
+              : `sudo password for ${input.username}@${input.host}`,
+            requestedBy,
             command: input.command,
             rememberable: true,
             rememberLabel: `sudo password for ${input.username}@${input.host}`,

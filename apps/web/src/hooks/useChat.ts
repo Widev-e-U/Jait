@@ -368,6 +368,7 @@ export type MessageSegment =
       type: 'steering'
       content: string
       displayContent?: string
+      displaySegments?: UserMessageSegment[]
       /** Images sent with the steer, so the marker still shows them after a reload. */
       attachments?: Array<{ name: string; mimeType: string; data: string }>
       /** Id of the queued steer this marker consumed (absent on replays). */
@@ -1394,9 +1395,10 @@ export function useChat(
         // model and the trajectory log, but must stay out of the transcript.
         const steerHidden = data.hidden === true
         const steerAttachments = Array.isArray(data.attachments) ? data.attachments as ChatAttachment[] : undefined
+        const steerSegments = parseUserMessageSegments(data.displaySegments)
         if (isReplay || !steerId) {
           if (!steerHidden) {
-            recordSteeredMessage(steerContent, typeof data.displayContent === 'string' ? data.displayContent : undefined, steerAttachments)
+            recordSteeredMessage(steerContent, typeof data.displayContent === 'string' ? data.displayContent : undefined, steerAttachments, steerSegments)
           }
         } else {
           resolveSteeredMessage(
@@ -1405,6 +1407,7 @@ export function useChat(
             typeof data.displayContent === 'string' ? data.displayContent : undefined,
             steerHidden,
             steerAttachments,
+            steerSegments,
           )
         }
       } else if (data.type === 'content_rollback') {
@@ -2186,12 +2189,12 @@ export function useChat(
    * than always being appended after the whole conversation (which made it look
    * permanently stuck at the bottom while the assistant kept streaming above it).
    */
-  const recordSteeredMessage = useCallback((content: string, displayContent?: string, attachments?: ChatAttachment[]) => {
+  const recordSteeredMessage = useCallback((content: string, displayContent?: string, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
     const images = attachments?.filter(item => item.mimeType.startsWith('image/'))
       .map(({ name, mimeType, data }) => ({ name, mimeType, data }))
     const active = activeStreamRef.current
     if (active?.isCurrent() && active.getAssistantId()) {
-      active.getWriter().pushSteering(content, displayContent, undefined, undefined, images)
+      active.getWriter().pushSteering(content, displayContent, undefined, undefined, images, displaySegments)
       active.flush()
       return
     }
@@ -2201,6 +2204,7 @@ export function useChat(
       content,
       displayContent: displayContent ?? content,
       ...(attachments?.length ? { attachments } : {}),
+      ...(displaySegments?.length ? { displaySegments } : {}),
       steered: true,
     }
     setState(prev => ({ ...prev, messages: [...prev.messages, steeredMessage] }))
@@ -2232,7 +2236,7 @@ export function useChat(
    * splice the marker into the transcript at its real position. Falls back to
    * the pending entry's own content when the event omits it.
    */
-  const resolveSteeredMessage = useCallback((steerId: string, content?: string, displayContent?: string, hidden?: boolean, attachments?: ChatAttachment[]) => {
+  const resolveSteeredMessage = useCallback((steerId: string, content?: string, displayContent?: string, hidden?: boolean, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
     const pending = messageQueueRef.current.find(entry => entry.steerQueuedMessageId === steerId)
     updateQueue(prev => prev.filter(entry => entry.steerQueuedMessageId !== steerId))
     // An internal (hidden) steer must still clear its queue entry, but it never
@@ -2241,7 +2245,8 @@ export function useChat(
     const body = content ?? pending?.content
     const steerAttachments = attachments?.length ? attachments : pending?.attachments
     if (!body && !steerAttachments?.length) return
-    recordSteeredMessage(body ?? '', displayContent ?? pending?.displayContent, steerAttachments)
+    const segments = displaySegments?.length ? displaySegments : pending?.displaySegments?.filter(segment => segment.type !== 'image' && segment.type !== 'attachment')
+    recordSteeredMessage(body ?? '', displayContent ?? pending?.displayContent, steerAttachments, segments)
   }, [recordSteeredMessage, updateQueue])
 
   /**

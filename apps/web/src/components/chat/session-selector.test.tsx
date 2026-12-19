@@ -96,7 +96,7 @@ describe('SessionSelector', () => {
     expect(markup).not.toContain('data-dnd-key="session:')
   })
 
-  it('sorts the chat waiting on a question directly below the running chat', () => {
+  it('sorts the chat waiting on a question above the running chat', () => {
     const markup = renderToStaticMarkup(
       <SessionSelector
         projects={[createProject()]}
@@ -110,9 +110,59 @@ describe('SessionSelector', () => {
     )
 
     const order = [...markup.matchAll(/data-dnd-key="session:([^"]+)"/g)].map((match) => match[1])
-    expect(order.slice(0, 2)).toEqual(['session-1', 'session-5'])
-    // Everything else keeps the newest-first order.
-    expect(order).toEqual(['session-1', 'session-5', 'session-2', 'session-3', 'session-4', 'session-6'])
+    expect(order.slice(0, 2)).toEqual(['session-5', 'session-1'])
+    // Everything else keeps the last-activity order.
+    expect(order).toEqual(['session-5', 'session-1', 'session-2', 'session-3', 'session-4', 'session-6'])
+  })
+
+  it('orders every chat group by last activity within the requested priority', () => {
+    const at = (day: number) => `2026-01-${String(day).padStart(2, '0')}T00:00:00.000Z`
+    type SessionOverrides = Partial<ProjectRecord['sessions'][number]>
+    const chat = (id: string, createdAt: string, lastActiveAt: string, overrides: SessionOverrides = {}) => ({
+      ...createProject().sessions[0]!,
+      id,
+      createdAt,
+      lastActiveAt,
+      viewedAt: lastActiveAt,
+      ...overrides,
+    })
+    // Creation order is the reverse of activity order within every pair.
+    const oldChat = (id: string, overrides: SessionOverrides = {}) => chat(id, at(5), at(6), overrides)
+    const newChat = (id: string, overrides: SessionOverrides = {}) => chat(id, at(1), at(10), overrides)
+    const error = JSON.stringify({ chat: { lastError: 'The last reply failed' } })
+    const project = createProject({ sessions: [
+      oldChat('read-old'),
+      oldChat('running-old'),
+      oldChat('waiting-old'),
+      oldChat('unread-old', { viewedAt: at(1) }),
+      oldChat('error-old', { metadata: error }),
+      newChat('read-new'),
+      newChat('running-new'),
+      newChat('waiting-new'),
+      newChat('unread-new', { viewedAt: at(1) }),
+      newChat('error-new', { metadata: error }),
+    ] })
+    const markup = renderToStaticMarkup(
+      <SessionSelector
+        projects={[project]}
+        activeProjectId="project-1"
+        streamingSessionIds={new Set(['running-old', 'running-new'])}
+        questionSessionIds={new Set(['waiting-old'])}
+        approvalSessionIds={new Set(['waiting-new'])}
+        onCreateProject={() => {}}
+        onRemoveProject={() => {}}
+        onChangeDirectory={() => {}}
+      />,
+    )
+
+    const order = [...markup.matchAll(/data-dnd-key="session:([^"]+)"/g)].map((match) => match[1])
+    expect(order).toEqual([
+      'waiting-new', 'waiting-old',
+      'unread-new', 'unread-old',
+      'running-new', 'running-old',
+      'error-new', 'error-old',
+      'read-new', 'read-old',
+    ])
   })
 
   it('renders projects and root chats in one combined list', () => {

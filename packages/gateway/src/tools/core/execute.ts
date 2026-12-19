@@ -13,7 +13,14 @@
 
 import type { ToolDefinition, ToolResult, ToolContext } from "../contracts.js";
 import type { SurfaceRegistry } from "../../surfaces/registry.js";
-import { createTerminalRunTool, type AgentEnvResolver, type DefaultSandboxResolver } from "../terminal-tools.js";
+import {
+  createTerminalRunTool,
+  sshTargetParameter,
+  type AgentEnvResolver,
+  type DefaultSandboxResolver,
+  type TerminalSshDependencies,
+  type TerminalSshTarget,
+} from "../terminal-tools.js";
 import type { SecretInputService } from "../../services/secret-input.js";
 import type { WsControlPlane } from "../../ws.js";
 
@@ -43,6 +50,14 @@ interface ExecuteInput {
   sandboxMountMode?: "none" | "read-only" | "read-write";
   /** Run on another connected device instead of this chat's machine */
   nodeId?: string;
+  /** Run on a remote Linux host over SSH instead of a local/device terminal */
+  ssh?: TerminalSshTarget;
+  /** Use sudo locally, or remote sudo when ssh is set */
+  elevated?: boolean;
+  /** Windows only: administrator account for credential-based elevation */
+  username?: string;
+  /** Short human-readable reason shown in the password prompt */
+  reason?: string;
 }
 
 export function createExecuteTool(
@@ -51,9 +66,10 @@ export function createExecuteTool(
   ws?: WsControlPlane,
   resolveAgentEnv?: AgentEnvResolver,
   resolveDefaultSandbox?: DefaultSandboxResolver,
+  sshDeps: TerminalSshDependencies = {},
 ): ToolDefinition<ExecuteInput> {
   // Delegate to the existing terminal.run implementation
-  const inner = createTerminalRunTool(registry, undefined, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox);
+  const inner = createTerminalRunTool(registry, undefined, ws, secretInput, resolveAgentEnv, resolveDefaultSandbox, sshDeps);
 
   return {
     name: "execute",
@@ -62,7 +78,8 @@ export function createExecuteTool(
       "Commands yield after a short initial wait with partial output, terminalId and executionId; completion resumes you automatically. Inspect progress or cancel with terminal.execution; do not rerun a running command. " +
       "Every command is bounded by a finite timeout — 1 hour by default; you may raise `timeout` (up to 24 hours), but the guard can never be disabled. " +
       "Set isBackground: true for an earlier startup snapshot, useful for servers and watchers. " +
-      "By default commands run on the machine that owns this chat's project. Pass nodeId to run on another connected device (for example a Windows PC); use computer.targets to list node ids, and nodeId \"gateway\" to force execution on the gateway host.",
+      "By default commands run on the machine that owns this chat's project. Pass nodeId to run on another connected device (for example a Windows PC); use computer.targets to list node ids, and nodeId \"gateway\" to force execution on the gateway host. " +
+      "Set ssh to run on a remote Linux host over SSH in the foreground; elevated:true then uses remote sudo. ssh cannot be combined with nodeId, sandbox, terminalId, isBackground, or yieldTimeMs.",
     tier: "core",
     category: "terminal",
     source: "builtin",
@@ -111,6 +128,19 @@ export function createExecuteTool(
           type: "string",
           description: "Run on another connected device by node id (see computer.targets). \"gateway\" forces the gateway host, which is the default here.",
         },
+        ssh: sshTargetParameter,
+        elevated: {
+          type: "boolean",
+          description: "Run with administrator privileges. With ssh, this uses remote sudo; otherwise it uses local sudo/UAC. Always requires approval.",
+        },
+        username: {
+          type: "string",
+          description: "Windows only, with elevated:true: administrator account username. Use ssh.username for SSH.",
+        },
+        reason: {
+          type: "string",
+          description: "With elevated:true: short human-readable reason shown in the password prompt.",
+        },
       },
       required: ["command", "explanation"],
     },
@@ -119,6 +149,11 @@ export function createExecuteTool(
       return inner.execute(
         {
           command: input.command,
+          nodeId: input.nodeId,
+          ssh: input.ssh,
+          elevated: input.elevated,
+          username: input.username,
+          reason: input.reason,
           terminalId: input.terminalId,
           timeout: input.timeout,
           yieldTimeMs: input.yieldTimeMs,

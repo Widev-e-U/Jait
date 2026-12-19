@@ -27,8 +27,10 @@ the differences are bindings and tooling on top of it.
   ([loop tools](../../packages/gateway/src/tools/loop-tools.ts),
   [ChatLoopService](../../packages/gateway/src/services/chat-loops.ts)): goal
   metadata on the session plus gateway-dispatched continuation turns
-  (loop.goal/status/check/resume/progress). The loop itself decides the next message;
-  the gateway only re-enters the normal chat turn.
+  (loop.goal/status/check/pause/resume/progress). Accepted completion marks the loop
+  completed and stops continuation; loop.pause preserves an unfinished goal for an
+  explicit later resume. The loop itself decides the next message; the gateway only
+  re-enters the normal chat turn.
 - **Agent** - a saved persona profile (Agents page: provider/model, skills,
   tools, reporting line). An agent chat is the session bound to that profile.
   Agents are loops by behaviour - they make their own decisions - so they do

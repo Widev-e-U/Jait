@@ -1011,8 +1011,6 @@ enum LoopWrite {
 const CHECKS_UNSUPPORTED: &str =
     "This goal requires verification checks that the Rust gateway cannot run";
 
-const COMPLETION_NEXT_MESSAGE: &str = "The acceptance criteria are verified. Present the result and use user.ask to ask the user for the next instruction. Do not invent additional work or stop the loop yourself.";
-
 fn covered_criteria(doc: &JsonDocument, criteria: usize) -> Vec<bool> {
     let mut covered = vec![false; criteria];
     let Some(loop_id) = doc.field(doc.root, "loop") else {
@@ -1853,6 +1851,20 @@ impl<'a> ChatLoopService<'a> {
             self.save(id, state, user, LoopWrite::Pause)
         }
     }
+
+    /// Pause only the running revision named by the authenticated tool call.
+    pub fn pause(&self, id: &str, input: &Value, user: Option<&str>) -> Result<ChatLoop, String> {
+        let changed = "Loop changed or is stopped. Read loop.status before pausing again.";
+        let owner = user.filter(|owner| !owner.is_empty()).ok_or(changed)?;
+        let revision = input["revision"].as_f64().ok_or(changed)?;
+        let Some(mut state) = self.running_continuation(id, revision, owner)? else {
+            return Err(changed.into());
+        };
+        state.status = "paused".into();
+        state.checked_iteration = -1.0;
+        self.save(id, state, Some(owner), LoopWrite::Pause)
+    }
+
     pub(crate) fn stop_continuation(
         &self,
         id: &str,
@@ -2288,6 +2300,7 @@ impl<'a> ChatLoopService<'a> {
         let reviewed = reviewed.map(|commit| commit.monitor);
         let monitored = mode != LoopCheckMode::Direct;
         let outcome = input["outcome"].as_str().unwrap_or_default();
+        let mut completion_accepted = outcome == "complete" && !monitored;
         let summary = crate::text::js_trim(input["summary"].as_str().unwrap_or_default());
         let next = crate::text::js_trim(input["nextMessage"].as_str().unwrap_or_default());
         if outcome != "complete" && completed_milestones.is_some() {
@@ -2353,6 +2366,7 @@ impl<'a> ChatLoopService<'a> {
             };
             let accepted =
                 outcome == "complete" && matches!(monitor.status.as_str(), "accepted" | "disabled");
+            completion_accepted = accepted;
             if let LoopWrite::Checkpoint { check_results, .. } = &mut write
                 && let Some(gate) = &gate
             {
@@ -2360,6 +2374,7 @@ impl<'a> ChatLoopService<'a> {
             }
             let stopped = !accepted && stalled >= 3.0;
             let rejected = monitor.status == "rejected";
+            let unconfirmed = outcome == "complete" && monitor.status == "unavailable";
             let pause_reason = String::from_utf16_lossy(&monitor.reason.0);
             let missing = monitor
                 .criteria_passed
@@ -2404,40 +2419,34 @@ impl<'a> ChatLoopService<'a> {
                 state.evidence = evidence;
                 return self.save(id, state, user, write);
             }
+            if unconfirmed {
+                state.status = "running".into();
+                state.checked_iteration = state.iteration;
+                state.summary = Utf16Text::from(summary);
+                state.next_message = Utf16Text::from(
+                    "System One review was unavailable, so completion is not confirmed. Re-verify the criteria and call loop.check with outcome=complete again.",
+                );
+                state.evidence = evidence;
+                return self.save(id, state, user, write);
+            }
         }
-        if outcome == "complete" {
+        if outcome == "complete" && completion_accepted {
             state.completed_milestones = Some(state.milestone_count());
             state.measurement = state.measurement.filter(|m| m.milestone.is_none());
         }
         state.status = match outcome {
-            "complete" => "completed",
+            "complete" if completion_accepted => "completed",
             "waiting" => "waiting",
             _ => "running",
         }
         .into();
         state.checked_iteration = state.iteration;
         state.summary = Utf16Text::from(summary);
-        state.next_message = Utf16Text::from(
-            if outcome == "complete"
-                && let Some(gate) = &gate
-                && gate.passed
-            {
-                format!(
-                    "{COMPLETION_NEXT_MESSAGE} Gateway checks passed on attempt {}, after {} turn(s){}.",
-                    ryu_js::Buffer::new().format(gate.attempt),
-                    ryu_js::Buffer::new().format(gate.turns_used),
-                    match state.max_turns {
-                        Some(max_turns) => format!(
-                            " of a {}-turn budget",
-                            ryu_js::Buffer::new().format(max_turns)
-                        ),
-                        None => String::new(),
-                    }
-                )
-            } else {
-                next.to_owned()
-            },
-        );
+        state.next_message = if completion_accepted {
+            Utf16Text(vec![])
+        } else {
+            Utf16Text::from(next)
+        };
         state.evidence = evidence;
         self.save(id, state, user, write)
     }
@@ -2453,7 +2462,7 @@ impl<'a> ChatLoopService<'a> {
         let Some(mut state) = self.get(id, None)? else {
             return Ok(None);
         };
-        if state.status == "stopped" {
+        if matches!(state.status.as_str(), "stopped" | "completed") {
             return Ok(Some(state));
         }
         // `chat-loops.ts:487` evaluates the waiting rule against the status the
@@ -2604,7 +2613,7 @@ fn free_process_instructions(s: &ChatLoop) -> Utf16Text {
         "When the next step depends on a running tracked command and no independent work remains, use loop.check with outcome=continue and waitForExecution. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
     ));
     lines.push(Utf16Text::from(
-        "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when you believe the goal is done, or outcome=waiting only while a user.ask question is pending. A completed goal stays open: present the result and ask the user for the next instruction with user.ask. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
+        "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when every criterion is verified, or outcome=waiting only while a user.ask question is pending. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent additional work. To stop before completion, call loop.pause with the current revision. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
     ));
     join_lines(lines)
 }
@@ -2666,7 +2675,7 @@ pub fn chat_loop_instructions(state: Option<&ChatLoop>) -> Option<Utf16Text> {
     lines.push(Utf16Text::from(
         "A tracked background terminal can run alongside independent work. If the next checkpoint depends on its result and no independent work remains, use loop.check with outcome=continue and waitForExecution set to its terminalId and executionId.",
     ));
-    lines.push(Utf16Text::from("Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. This records verified progress and keeps the loop active: present the result and ask the user what to do next with user.ask. Do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. Never pause the loop merely because you want to stop. The user controls Stop/Pause in the UI; no model-facing pause tool is exposed. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them."));
+    lines.push(Utf16Text::from("Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. To stop before verified completion, call loop.pause with the current revision; stale or non-running loops are rejected. The user also controls Stop/Pause in the UI. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them."));
     Some(Utf16Text(
         lines.into_iter().map(|s| s.0).collect::<Vec<_>>().join(&10),
     ))
@@ -3551,12 +3560,7 @@ mod gate_plan_tests {
 
         let committed = service.commit_review(prepared).unwrap();
         assert_eq!(committed.status, "completed");
-        let next = String::from_utf16_lossy(&committed.next_message.0);
-        assert!(next.contains(COMPLETION_NEXT_MESSAGE), "{next}");
-        assert!(
-            next.contains("Gateway checks passed on attempt 1"),
-            "{next}"
-        );
+        assert!(committed.next_message.0.is_empty());
         let results = persisted_results(&db);
         assert_eq!(results["passed"], true);
         assert_eq!(results["attempt"], 1);
@@ -4096,12 +4100,14 @@ mod loop_budget_tests {
         );
         assert!(
             text.contains(
-                "The user controls Stop/Pause in the UI; no model-facing pause tool is exposed."
+                "To stop before verified completion, call loop.pause with the current revision"
             ),
             "{text}"
         );
         assert!(
-            text.contains("This records verified progress and keeps the loop active"),
+            text.contains(
+                "Accepted completion marks the loop completed and stops automatic continuation"
+            ),
             "{text}"
         );
         assert!(!text.contains("describe the question"), "{text}");
@@ -4430,6 +4436,75 @@ mod loop_budget_tests {
         let stored = service.get("chat", Some("owner")).unwrap().unwrap();
         assert_eq!(stored.revision, paused.revision);
         assert!(stored.continuation.is_none());
+    }
+
+    #[test]
+    fn agent_pause_requires_the_current_running_revision() {
+        let db = budget_db(40.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let goal = service.get("chat", Some("owner")).unwrap().unwrap();
+        let changed = "Loop changed or is stopped. Read loop.status before pausing again.";
+        assert_eq!(
+            service
+                .pause(
+                    "chat",
+                    &json!({"revision": goal.revision - 1.0}),
+                    Some("owner")
+                )
+                .unwrap_err(),
+            changed
+        );
+        assert_eq!(
+            service.get("chat", Some("owner")).unwrap().unwrap().status,
+            "running"
+        );
+        let paused = service
+            .pause("chat", &json!({"revision": goal.revision}), Some("owner"))
+            .unwrap();
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.checked_iteration, -1.0);
+        assert!(
+            service
+                .pause("chat", &json!({"revision": paused.revision}), Some("owner"))
+                .is_err()
+        );
+        assert!(service.running().unwrap().is_empty());
+    }
+
+    #[test]
+    fn accepted_completion_is_terminal_at_the_turn_boundary() {
+        let db = budget_db(40.0);
+        let service = ChatLoopService::new(&db, Default::default());
+        let goal = service.get("chat", Some("owner")).unwrap().unwrap();
+        let completed = service
+            .check_unmonitored(
+                "chat",
+                &json!({
+                    "revision": goal.revision,
+                    "outcome": "complete",
+                    "summary": "Verified",
+                    "evidence": ["Check passed"]
+                }),
+                Some("owner"),
+            )
+            .unwrap();
+        assert_eq!(completed.status, "completed");
+        assert!(completed.next_message.0.is_empty());
+        let finished = service
+            .finish_turn(
+                "chat",
+                Some("late provider error"),
+                true,
+                Some(10.0),
+                Some("late reply"),
+                true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(finished.status, "completed");
+        assert_eq!(finished.revision, completed.revision);
+        assert_eq!(finished.iteration, completed.iteration);
+        assert!(service.running().unwrap().is_empty());
     }
 
     #[test]

@@ -51,15 +51,18 @@ test('desktop update spins, reports progress, and can be retried after installat
   await expect(progress).toHaveText('Downloading 42%')
   await expect(progress).toHaveCSS('opacity', '1')
 
+  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect(progress).toBeInViewport()
+  const ring = progress.getByTestId('sidebar-update-progress-ring')
+  await expect(ring).toBeVisible()
+  await expect(ring).toHaveText('42%')
+  await expect(ring.locator('svg')).not.toHaveCSS('animation-name', 'spin')
+
   if (process.env.JAIT_CAPTURE_DESKTOP_UPDATE === '1') {
     const shots = path.resolve(__dirname, '../../.jait/shots')
     await mkdir(shots, { recursive: true })
     await sidebar.screenshot({ path: path.join(shots, 'desktop-update-progress.png') })
   }
-
-  await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click()
-  await expect(progress).toBeInViewport()
-  await expect(progress.locator('svg')).toHaveCSS('animation-name', 'spin')
   await page.evaluate(() => window.dispatchEvent(new Event('updater:finish-download')))
   const installing = sidebar.getByRole('button', { name: 'Installing update…' })
   await expect(installing).toBeDisabled()

@@ -191,3 +191,16 @@ for (const action of ['click', 'enter'] as const) {
     })
   }
 }
+
+
+test('steered messages render saved chat and file references', async ({ page }) => {
+  await loadFrontend(page, async () => {
+    await page.goto('/src/e2e-fixtures/index.html?steering=1', { waitUntil: 'domcontentloaded' })
+    await page.evaluate(() => import('/src/e2e-fixtures/message-attachment-regressions.tsx'))
+  }, page.getByTestId('steered'))
+  const steer = page.getByTestId('steered')
+  await expect(steer.getByText('Steered into running turn')).toBeVisible()
+  await expect(steer.getByText('Planning chat', { exact: true })).toBeVisible()
+  await expect(steer.getByText('notes.md', { exact: true })).toBeVisible()
+  await steer.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/steered-message-references.png') })
+})

@@ -446,7 +446,7 @@ fn port_or<L: Fn(&str) -> Option<String>>(lookup: &L, key: &str, default: u16) -
 
 /// Default `JAIT_STT_PROMPT` hint for the speech-to-text layer.
 pub const DEFAULT_STT_PROMPT: &str =
-    "Jait (the assistant's name, pronounced like 'jate'), Hey Jait";
+    "Hey Jait, Jait (the assistant's name, spelled J-A-I-T, pronounced like 'jate')";
 
 /// The port of `loadConfig()`, driven by an injectable environment lookup.
 ///

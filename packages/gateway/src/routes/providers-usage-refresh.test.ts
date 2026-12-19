@@ -67,6 +67,25 @@ async function setup(
 }
 
 describe("subscription usage summary refresh", () => {
+  it("reports OpenRouter key spend and its remaining limit without exposing credentials", async () => {
+    const { app, request } = await setup([], "codex", "gateway", { OPENROUTER_API_KEY: "router-fixture-key" });
+    const fetch = vi.fn(async () => Response.json({ data: { usage: 4.25, limit_remaining: 0 } }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const id = "jait-backend:user-1:openrouter";
+      expect((await request("0")).json().profiles).toContainEqual(expect.objectContaining({ id }));
+      expect(fetch).not.toHaveBeenCalled();
+      const response = await request("1");
+      expect(response.statusCode).toBe(200);
+      expect(response.json().profiles).toContainEqual(expect.objectContaining({
+        id, openRouterKeyUsage: { usage: 4.25, limitRemaining: 0 }, error: null,
+      }));
+      expect(response.body).not.toContain("router-fixture-key");
+      expect(fetch).toHaveBeenCalledExactlyOnceWith("https://openrouter.ai/api/v1/key", expect.objectContaining({
+        headers: { Authorization: "Bearer router-fixture-key" }, redirect: "error",
+      }));
+    } finally { await app.close(); }
+  });
   it("refreshes only the requested owned profile", async () => {
     const { app, request, refreshUsage } = await setup([[quota({ utilization: 0.63 })]], "codex", "gateway", {
       OPENCODE_GO_API_KEY: "test-key",

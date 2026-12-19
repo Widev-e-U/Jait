@@ -31430,42 +31430,29 @@
     },
     {
       "path": "packages/gateway/src/services/chat-loops.ts",
-      "fingerprint": "dd472186346cbad6",
+      "fingerprint": "5f33f07ce2cec5ee",
       "migration_owner": "R01-runtime-and-shared",
       "status": "pending",
       "required_test_ids": [],
       "gap": "Workstream owner only; individual assignee and exact behavioral Rust test IDs/branch coverage pending. Static test imports are not evidence.",
       "interface_ids": [
-        "packages/gateway/src/services/chat-loops.ts#dependency:0",
-        "packages/gateway/src/services/chat-loops.ts#dependency:54",
-        "packages/gateway/src/services/chat-loops.ts#ws_event:24782",
-        "packages/gateway/src/services/chat-loops.ts#ws_event:25350",
-        "packages/gateway/src/services/chat-loops.ts#ws_event:26113",
-        "packages/gateway/src/services/chat-loops.ts#ws_event:37995",
-        "packages/gateway/src/services/chat-loops.ts#ws_event:7260"
+        "packages/gateway/src/services/chat-loops.ts#dependency:125",
+        "packages/gateway/src/services/chat-loops.ts#dependency:71",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:27441",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:28009",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:28772",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:40485",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:7341",
+        "packages/gateway/src/services/chat-loops.ts#ws_event:9327"
       ],
-      "claims_fingerprint": "8215c9c062ea3c1b",
+      "claims_fingerprint": "2e7a675d7cf8be0d",
       "claims": [
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#dependency:0",
-          "kind": "dependency",
-          "name": "node:crypto",
-          "start": 0,
-          "end": 53,
-          "fingerprint": "63cf8095ce7f30be",
-          "details": {
-            "resolution": "static import; runtime/optional/type-only classification pending"
-          },
-          "status": "pending",
-          "required_test_ids": [],
-          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
-        },
-        {
-          "id": "packages/gateway/src/services/chat-loops.ts#dependency:54",
+          "id": "packages/gateway/src/services/chat-loops.ts#dependency:125",
           "kind": "dependency",
           "name": "@jait/shared",
-          "start": 54,
-          "end": 229,
+          "start": 125,
+          "end": 300,
           "fingerprint": "b744bcc7eaaeac18",
           "details": {
             "resolution": "static import; runtime/optional/type-only classification pending"
@@ -31475,11 +31462,25 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:24782",
+          "id": "packages/gateway/src/services/chat-loops.ts#dependency:71",
+          "kind": "dependency",
+          "name": "node:crypto",
+          "start": 71,
+          "end": 124,
+          "fingerprint": "63cf8095ce7f30be",
+          "details": {
+            "resolution": "static import; runtime/optional/type-only classification pending"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:27441",
           "kind": "ws_event",
           "name": "choice",
-          "start": 24782,
-          "end": 24796,
+          "start": 27441,
+          "end": 27455,
           "fingerprint": "d0ad8a05c0503ce2",
           "details": {
             "expression": "\"choice\"",
@@ -31490,11 +31491,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:25350",
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:28009",
           "kind": "ws_event",
           "name": "choice",
-          "start": 25350,
-          "end": 25364,
+          "start": 28009,
+          "end": 28023,
           "fingerprint": "d0ad8a05c0503ce2",
           "details": {
             "expression": "\"choice\"",
@@ -31505,11 +31506,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:26113",
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:28772",
           "kind": "ws_event",
           "name": "choice",
-          "start": 26113,
-          "end": 26127,
+          "start": 28772,
+          "end": 28786,
           "fingerprint": "d0ad8a05c0503ce2",
           "details": {
             "expression": "\"choice\"",
@@ -31520,11 +31521,11 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:37995",
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:40485",
           "kind": "ws_event",
           "name": "choice",
-          "start": 37995,
-          "end": 38009,
+          "start": 40485,
+          "end": 40499,
           "fingerprint": "d0ad8a05c0503ce2",
           "details": {
             "expression": "\"choice\"",
@@ -31535,11 +31536,26 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:7260",
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:7341",
           "kind": "ws_event",
           "name": "chat.updated",
-          "start": 7260,
-          "end": 7280,
+          "start": 7341,
+          "end": 7361,
+          "fingerprint": "b36b842c6b5c2436",
+          "details": {
+            "expression": "\"chat.updated\"",
+            "resolution": "event/discriminant candidate; transport unresolved"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/services/chat-loops.ts#ws_event:9327",
+          "kind": "ws_event",
+          "name": "chat.updated",
+          "start": 9327,
+          "end": 9347,
           "fingerprint": "b36b842c6b5c2436",
           "details": {
             "expression": "\"chat.updated\"",
@@ -47730,7 +47746,7 @@
     },
     {
       "path": "packages/gateway/src/tools/loop-tools.ts",
-      "fingerprint": "88d037cf30617dd9",
+      "fingerprint": "5ae4119beed016c4",
       "migration_owner": "R06-execution",
       "status": "pending",
       "required_test_ids": [],
@@ -47738,12 +47754,14 @@
       "interface_ids": [
         "packages/gateway/src/tools/loop-tools.ts#dependency:0",
         "packages/gateway/src/tools/loop-tools.ts#dependency:53",
-        "packages/gateway/src/tools/loop-tools.ts#tool:12531",
-        "packages/gateway/src/tools/loop-tools.ts#tool:4996",
-        "packages/gateway/src/tools/loop-tools.ts#tool:8008",
-        "packages/gateway/src/tools/loop-tools.ts#tool:8391"
+        "packages/gateway/src/tools/loop-tools.ts#tool:14099",
+        "packages/gateway/src/tools/loop-tools.ts#tool:14703",
+        "packages/gateway/src/tools/loop-tools.ts#tool:5609",
+        "packages/gateway/src/tools/loop-tools.ts#tool:8710",
+        "packages/gateway/src/tools/loop-tools.ts#tool:9451",
+        "packages/gateway/src/tools/loop-tools.ts#tool:9834"
       ],
-      "claims_fingerprint": "ad20c88d77ae23d0",
+      "claims_fingerprint": "dc9d3352d35926a3",
       "claims": [
         {
           "id": "packages/gateway/src/tools/loop-tools.ts#dependency:0",
@@ -47774,11 +47792,26 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/loop-tools.ts#tool:12531",
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:14099",
+          "kind": "tool",
+          "name": "loop.pause",
+          "start": 14099,
+          "end": 14697,
+          "fingerprint": "01de7c3cb326f8dd",
+          "details": {
+            "name_expression": "\"loop.pause\"",
+            "schema": "{ type: \"object\", properties: { revision: { type: \"number\" } }, required: [\"revision\"] }"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:14703",
           "kind": "tool",
           "name": "loop.resume",
-          "start": 12531,
-          "end": 13055,
+          "start": 14703,
+          "end": 15227,
           "fingerprint": "515059f1145c5845",
           "details": {
             "name_expression": "\"loop.resume\"",
@@ -47789,26 +47822,41 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/loop-tools.ts#tool:4996",
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:5609",
           "kind": "tool",
           "name": "loop.goal",
-          "start": 4996,
-          "end": 8002,
-          "fingerprint": "8f339930f851a58e",
+          "start": 5609,
+          "end": 8704,
+          "fingerprint": "420445ddfb50370c",
           "details": {
             "name_expression": "\"loop.goal\"",
-            "schema": "{ type: \"object\", properties: {\n        goal: { type: \"string\", minLength: 1, maxLength: 8000 },\n        criteria: { type: \"array\", minItems: 1, maxItems: 20, items: { type: \"string\", minLength: 1, maxLength: 2000 } },\n        milestones: { type: \"array\", minItems: 1, maxItems: 20, description: \"Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.\", items: { type: \"string\", minLength: 1, maxLength: 2000 } },\n        executionCriteria: { type: \"array\", maxItems: 20, description: \"Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Prefer checks, which the gateway runs itself.\", items: { type: \"number\" } },\n        checks: { type: \"array\", maxItems: 20, description: \"Preferred for any criterion a command can verify (tests, typecheck, lint, a script). The gateway runs these itself, in the project directory, when completion is claimed; completion is accepted only if they all exit 0 and existing test files are unchanged. Use the project's real test commands; don't write checks that cannot fail.\", items: { type: \"object\", required: [\"command\"], properties: {\n          command: { type: \"string\", minLength: 1, maxLength: 2000 },\n          criterion: { type: \"integer\", description: \"Zero-based index of the acceptance criterion this check verifies.\" },\n          timeoutSeconds: { type: \"integer\", description: \"Seconds, 1 to 3600. Default 600.\" },\n        } } },\n        maxTurns: { type: \"integer\", description: \"Optional turn budget, 1 to 1000. The loop pauses when it is spent; the user can resume it.\" },\n        steering: { type: \"string\", enum: [\"off\", \"review\"], description: \"Default off: you choose your own process. review: a small model inserts follow/verify/reassess guidance after every turn. Use review only if the user asks for it.\" },\n      }, required: [\"goal\", \"criteria\"] }"
+            "schema": "{ type: \"object\", properties: {\n        progressSource,\n        goal: { type: \"string\", minLength: 1, maxLength: 8000 },\n        criteria: { type: \"array\", minItems: 1, maxItems: 20, items: { type: \"string\", minLength: 1, maxLength: 2000 } },\n        milestones: { type: \"array\", minItems: 1, maxItems: 20, description: \"Ordered checkpoints for tracking progress. Use short, concrete milestones. If omitted, the acceptance criteria become the milestones.\", items: { type: \"string\", minLength: 1, maxLength: 2000 } },\n        executionCriteria: { type: \"array\", maxItems: 20, description: \"Zero-based indices of criteria requiring a successful tracked terminal execution at completion. Prefer checks, which the gateway runs itself.\", items: { type: \"number\" } },\n        checks: { type: \"array\", maxItems: 20, description: \"Preferred for any criterion a command can verify (tests, typecheck, lint, a script). The gateway runs these itself, in the project directory, when completion is claimed; completion is accepted only if they all exit 0 and existing test files are unchanged. Use the project's real test commands; don't write checks that cannot fail.\", items: { type: \"object\", required: [\"command\"], properties: {\n          command: { type: \"string\", minLength: 1, maxLength: 2000 },\n          criterion: { type: \"integer\", description: \"Zero-based index of the acceptance criterion this check verifies.\" },\n          timeoutSeconds: { type: \"integer\", description: \"Seconds, 1 to 3600. Default 600.\" },\n        } } },\n        maxTurns: { type: \"integer\", description: \"Optional turn budget, 1 to 1000. The loop pauses when it is spent; the user can resume it.\" },\n        steering: { type: \"string\", enum: [\"off\", \"review\"], description: \"Default off: you choose your own process. review: a small model inserts follow/verify/reassess guidance after every turn. Use review only if the user asks for it.\" },\n      }, required: [\"goal\", \"criteria\"] }"
           },
           "status": "pending",
           "required_test_ids": [],
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/loop-tools.ts#tool:8008",
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:8710",
+          "kind": "tool",
+          "name": "loop.progress",
+          "start": 8710,
+          "end": 9445,
+          "fingerprint": "92f48ae0387c73f6",
+          "details": {
+            "name_expression": "\"loop.progress\"",
+            "schema": "{ type: \"object\", properties: { revision: { type: \"number\" }, progressSource: { ...progressSource, type: [\"object\", \"null\"] } }, required: [\"revision\", \"progressSource\"] }"
+          },
+          "status": "pending",
+          "required_test_ids": [],
+          "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
+        },
+        {
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:9451",
           "kind": "tool",
           "name": "loop.status",
-          "start": 8008,
-          "end": 8385,
+          "start": 9451,
+          "end": 9828,
           "fingerprint": "289d0b08718c8dfa",
           "details": {
             "name_expression": "\"loop.status\"",
@@ -47819,12 +47867,12 @@
           "gap": "AST candidate only; resolve aliases, activation, payload/schema semantics and add exact Rust contract test IDs after review."
         },
         {
-          "id": "packages/gateway/src/tools/loop-tools.ts#tool:8391",
+          "id": "packages/gateway/src/tools/loop-tools.ts#tool:9834",
           "kind": "tool",
           "name": "loop.check",
-          "start": 8391,
-          "end": 12525,
-          "fingerprint": "6d120dd4ef074c77",
+          "start": 9834,
+          "end": 14093,
+          "fingerprint": "df981ffaaffc41eb",
           "details": {
             "name_expression": "\"loop.check\"",
             "schema": "{ type: \"object\", properties: {\n        waitForExecution: { type: \"object\", description: \"With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.\", required: [\"terminalId\", \"executionId\"], properties: {\n          terminalId: { type: \"string\", minLength: 1, maxLength: 200 }, executionId: { type: \"string\", minLength: 1, maxLength: 200 },\n        } },\n        executionRefs: { type: \"array\", maxItems: 20, description: \"Optional tracked terminal executions supporting criteria; criterion is the zero-based criterion index. Completion rejects missing or unsuccessful executions. A successful exit does not establish relevance or workspace freshness.\", items: { type: \"object\", required: [\"criterion\", \"terminalId\", \"executionId\"], properties: { criterion: { type: \"number\" }, terminalId: { type: \"string\" }, executionId: { type: \"string\" } } } },\n        measurement: {\n          description: \"For a known workload, report measurement on loop.check at real checkpoints. Use a stable workId, short unit, observed completed count and known total. Prefer whole-loop counts; include zero-based milestone only for the current step. Never estimate from time or milestones. Send null to clear obsolete counts. A full count does not verify completion.\",\n          type: [\"object\", \"null\"], properties: {\n            workId: { type: \"string\", minLength: 1, maxLength: 64 },\n            unit: { type: \"string\", minLength: 1, maxLength: 32 },\n            completed: { type: \"integer\", description: \"Observed nonnegative count up to total\" },\n            total: { type: \"integer\", description: \"Known positive total\" },\n            milestone: { type: \"integer\", description: \"Current zero-based step index, omitted for whole-loop work\" },\n          }, required: [\"workId\", \"unit\", \"completed\", \"total\"],\n        },\n        completedMilestones: { type: \"integer\", description: \"Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check.\" },\n        revision: { type: \"number\" }, outcome: { type: \"string\", enum: [\"continue\", \"complete\", \"waiting\"] },\n        summary: { type: \"string\", minLength: 1, maxLength: 8000 },\n        nextMessage: { type: \"string\", maxLength: 8000 },\n        evidence: { type: \"array\", maxItems: 20, items: { type: \"string\", minLength: 1, maxLength: 2000 } },\n      }, required: [\"revision\", \"outcome\", \"summary\"] }"

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '@/lib/api-fetch'
 import { getApiUrl } from '@/lib/gateway-url'
 import { matchWakeTranscript } from '@/lib/wake-word'
+import { normalizeJaitTranscript } from '@/lib/transcript-merge'
 
 export interface UseWakeWordOptions {
   enabled: boolean
@@ -97,7 +98,7 @@ export function useWakeWord({ enabled, token, lang, wakePhrases, onActivate }: U
       if (disposed || activated) return
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i]
-        const transcript = result[0]?.transcript?.trim() ?? ''
+        const transcript = normalizeJaitTranscript(result[0]?.transcript?.trim() ?? '')
         const match = matchWakeTranscript(transcript, wakePhrases)
         if (awaitingFollowup) {
           if (!transcript) continue

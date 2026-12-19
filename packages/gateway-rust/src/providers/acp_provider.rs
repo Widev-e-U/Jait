@@ -2609,6 +2609,8 @@ pub struct AcpTurnSettlement {
     pub turn_id: String,
     pub result: Result<Value, String>,
     pub reusable: Option<ReusableAcpTransport>,
+    /// Effective mode after any concurrent-prompt downgrade, for session reuse.
+    pub steering_mode: Option<AcpSteeringMode>,
 }
 
 #[derive(Debug)]
@@ -2642,7 +2644,7 @@ impl AcpSteeringMode {
     pub fn from_initialize(
         initialized: &Value,
         concurrent_prompt: Option<bool>,
-        provider_type: &str,
+        _provider_type: &str,
     ) -> Self {
         if initialized
             .pointer("/_meta/steering/supported")
@@ -2650,10 +2652,14 @@ impl AcpSteeringMode {
             == Some(true)
         {
             Self::Extension
-        } else if concurrent_prompt.unwrap_or(
-            initialized["agentInfo"]["name"] == "Antigravity ACP Server"
-                || provider_type == "antigravity-acp",
-        ) {
+        } else if concurrent_prompt != Some(false) {
+            // Agents that accept a concurrent `session/prompt` without
+            // advertising the steering extension (Antigravity injects it
+            // into the running turn; native `muse acp` queues it server-side
+            // and runs it right after the turn) steer through a second
+            // prompt. Probe optimistically: busy-rejecting agents (e.g.
+            // mistral-vibe) error inside the ack window, and the delivery
+            // loop falls back to the queued follow-up for that message.
             Self::ConcurrentPrompt
         } else {
             Self::FollowUp
@@ -2701,6 +2707,20 @@ impl AcpSteeringMode {
     }
 }
 
+/// Whether the agent rejected a concurrent prompt because its turn is busy.
+fn is_busy_steering_rejection(error: &TransportError) -> bool {
+    let TransportError::Rpc(rpc) = error else {
+        return false;
+    };
+    if rpc.code == -31010 {
+        return true;
+    }
+    regex::Regex::new(
+        r"(?i)already[^\n]*(?:prompt|running|processing|active|busy|in flight)|session busy|prompt (?:is )?already|wait for it to finish",
+    )
+    .is_ok_and(|pattern| pattern.is_match(&rpc.message))
+}
+
 fn steering_prompt(text: String, images: impl IntoIterator<Item = Value>) -> Vec<Value> {
     std::iter::once(json!({"type": "text", "text": text}))
         .chain(images)
@@ -2734,12 +2754,12 @@ impl AcpSteeringDelivery<'_> {
         Ok(())
     }
 
-    fn acknowledge(&self, receipt: Value) -> Result<(), String> {
+    fn acknowledge(&self, receipt: &Value) -> Result<(), String> {
         self.check_live()?;
         self.events
             .try_send(AcpOwnedEvent {
                 turn_id: self.turn_id.to_owned(),
-                event: AcpOwnerEvent::Steering(receipt),
+                event: AcpOwnerEvent::Steering(receipt.clone()),
             })
             .map_err(|_| "ACP owner event capacity exceeded or receiver closed".to_string())
     }
@@ -2750,10 +2770,14 @@ impl AcpSteeringDelivery<'_> {
         input: &mut mpsc::Receiver<AcpSteeringMessage>,
         mut prompt_finished: oneshot::Receiver<bool>,
         started: &mut bool,
-    ) -> Result<(), String> {
-        let mut active_concurrent: Vec<tokio::task::JoinHandle<Result<Value, TransportError>>> =
-            Vec::new();
-        let (follow_up, mut first) = loop {
+    ) -> Result<AcpSteeringMode, String> {
+        let mut effective_mode = mode;
+        let mut active_concurrent: Vec<(
+            AcpSteeringMessage,
+            tokio::task::JoinHandle<Result<Value, TransportError>>,
+        )> = Vec::new();
+        let mut late_follow_ups = Vec::new();
+        let (mut follow_up, mut first) = loop {
             let message = tokio::select! {
                 biased;
                 status = &mut prompt_finished => break (status.unwrap_or(false), None),
@@ -2782,7 +2806,11 @@ impl AcpSteeringDelivery<'_> {
                         if result["stopReason"] != "cancelled"
                             && read_acp_session_failure(&result["_meta"]).is_none() =>
                     {
-                        self.acknowledge(message.receipt)?;
+                        self.acknowledge(&message.receipt)?;
+                    }
+                    Some(Ok(Err(error))) if is_busy_steering_rejection(&error) => {
+                        effective_mode = AcpSteeringMode::FollowUp;
+                        break (prompt_finished.await.unwrap_or(false), Some(message));
                     }
                     Some(_) => {
                         break (prompt_finished.await.unwrap_or(false), Some(message));
@@ -2791,8 +2819,8 @@ impl AcpSteeringDelivery<'_> {
                         // Concurrent `session/prompt` stays open until the turn finishes.
                         // Acknowledge immediately so the UI promotes the steer and allows
                         // additional steers, while still awaiting settlement before turn end.
-                        active_concurrent.push(handle);
-                        self.acknowledge(message.receipt)?;
+                        self.acknowledge(&message.receipt)?;
+                        active_concurrent.push((message, handle));
                     }
                 }
                 continue;
@@ -2800,38 +2828,57 @@ impl AcpSteeringDelivery<'_> {
             if !mode.deliver(self.writer, self.session, &message).await {
                 break (prompt_finished.await.unwrap_or(false), Some(message));
             }
-            self.acknowledge(message.receipt)?;
+            self.acknowledge(&message.receipt)?;
         };
-        for handle in active_concurrent {
-            if let Ok(Ok(result)) = handle.await
-                && let Some(error) = read_acp_session_failure(&result["_meta"])
-            {
-                return Err(error);
+        for (message, handle) in active_concurrent {
+            match handle.await {
+                Ok(Ok(result)) => {
+                    if let Some(error) = read_acp_session_failure(&result["_meta"]) {
+                        return Err(error);
+                    }
+                }
+                Ok(Err(error)) if is_busy_steering_rejection(&error) => {
+                    // The optimistic receipt was already emitted. Replay the
+                    // message without acknowledging it a second time.
+                    effective_mode = AcpSteeringMode::FollowUp;
+                    late_follow_ups.push(message);
+                    follow_up = true;
+                }
+                Ok(Err(error)) => return Err(error.to_string()),
+                Err(error) => return Err(format!("ACP steering prompt task failed: {error}")),
             }
         }
         if !follow_up {
             input.close();
-            return Ok(());
+            return Ok(effective_mode);
         }
 
         loop {
             self.check_live()?;
-            if first.is_none() && input.is_empty() {
+            if first.is_none() && input.is_empty() && late_follow_ups.is_empty() {
                 // Close only at settlement. A send racing with close either enters this final
                 // batch or receives a conflict, so no accepted message is stranded.
                 input.close();
                 first = input.recv().await;
             }
             // Take one bounded batch. Guidance submitted during this prompt stays queued
-            // for the next prompt on the same connection.
-            let batch = first
-                .take()
-                .into_iter()
-                .chain((0..input.len()).filter_map(|_| input.try_recv().ok()));
+            // for the next prompt on the same connection. Late replays retain their
+            // original acknowledgment and therefore must not emit another receipt.
+            let batch = late_follow_ups
+                .drain(..)
+                .map(|message| (message, false))
+                .chain(first.take().into_iter().map(|message| (message, true)))
+                .chain(
+                    (0..input.len())
+                        .filter_map(|_| input.try_recv().ok())
+                        .map(|message| (message, true)),
+                );
             let mut text = Vec::new();
             let mut images = Vec::new();
-            for message in batch {
-                self.acknowledge(message.receipt)?;
+            for (message, needs_ack) in batch {
+                if needs_ack {
+                    self.acknowledge(&message.receipt)?;
+                }
                 text.push(format!("[STEERING] {}", message.text));
                 images.extend(message.images);
             }
@@ -2856,7 +2903,7 @@ impl AcpSteeringDelivery<'_> {
                 break;
             }
         }
-        Ok(())
+        Ok(effective_mode)
     }
 }
 
@@ -2980,10 +3027,11 @@ impl AcpSessionOwner {
                             let _ = finished.send(result["stopReason"] != "cancelled");
                             Ok(result)
                         };
-                        let (result, ()) = tokio::try_join!(
+                        let (result, settled_mode) = tokio::try_join!(
                             main,
                             delivery.run(*mode, input, wait_finished, &mut steering_started),
                         )?;
+                        *mode = settled_mode;
                         Ok(result)
                     };
                     tokio::pin!(prompt_request);
@@ -3188,6 +3236,7 @@ impl AcpSessionOwner {
                 turn_id,
                 result,
                 reusable,
+                steering_mode: steering.as_ref().map(|(mode, _)| *mode),
             }
         });
         Ok((
@@ -4323,19 +4372,47 @@ while IFS= read -r line; do :; done"#;
     }
 
     #[test]
-    fn steering_mode_matches_antigravity_by_provider_type_or_agent_name() {
+    fn busy_steering_rejection_accepts_rpc_codes_and_vendor_messages() {
+        let coded = TransportError::Rpc(AcpRpcError {
+            code: -31010,
+            message: "Request rejected".into(),
+            data: None,
+        });
+        assert!(is_busy_steering_rejection(&coded));
+        let worded = TransportError::Rpc(AcpRpcError {
+            code: -32603,
+            message: "Session is already processing a prompt".into(),
+            data: None,
+        });
+        assert!(is_busy_steering_rejection(&worded));
+        let other = TransportError::Rpc(AcpRpcError {
+            code: -32603,
+            message: "Model failed".into(),
+            data: None,
+        });
+        assert!(!is_busy_steering_rejection(&other));
+    }
+
+    #[test]
+    fn steering_mode_probes_concurrent_prompts_by_default() {
         let unnamed = json!({"agentInfo": {"name": "other agent"}});
         assert_eq!(
             AcpSteeringMode::from_initialize(&unnamed, None, "antigravity-acp"),
             AcpSteeringMode::ConcurrentPrompt
         );
+        // Unadvertised agents are probed with a concurrent prompt; a busy
+        // rejection inside the ack window falls back to a queued follow-up.
         assert_eq!(
             AcpSteeringMode::from_initialize(&unnamed, None, "codex"),
-            AcpSteeringMode::FollowUp
+            AcpSteeringMode::ConcurrentPrompt
         );
-        // An explicit config choice still wins over both identity matches.
+        // An explicit config opt-out still wins.
         assert_eq!(
             AcpSteeringMode::from_initialize(&unnamed, Some(false), "antigravity-acp"),
+            AcpSteeringMode::FollowUp
+        );
+        assert_eq!(
+            AcpSteeringMode::from_initialize(&unnamed, Some(false), "codex"),
             AcpSteeringMode::FollowUp
         );
         let named = json!({"agentInfo": {"name": "Antigravity ACP Server"}});
@@ -4348,6 +4425,73 @@ while IFS= read -r line; do :; done"#;
             AcpSteeringMode::from_initialize(&advertised, None, "codex"),
             AcpSteeringMode::Extension
         );
+    }
+
+    #[tokio::test]
+    async fn late_busy_steering_replays_once_without_duplicate_receipt() {
+        let script = r#"
+            IFS= read -r main
+            IFS= read -r steer
+            sleep 0.1
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-31010,"message":"Request rejected"}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}'
+            IFS= read -r followup
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agent","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"followup"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            while IFS= read -r line; do :; done
+        "#;
+        let config = AcpProviderConfig {
+            id: "test".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            provider_type: "test".into(),
+            execution_node_id: None,
+        };
+        let (transport, updates, _) = AcpTransport::spawn(&config, ".", &BTreeMap::new()).unwrap();
+        let (steering_tx, steering_rx) = mpsc::channel(1);
+        let (owner, mut events) = AcpSessionOwner::start_with_options(
+            transport,
+            updates,
+            "gateway".into(),
+            "agent".into(),
+            "turn".into(),
+            json!([]),
+            AcpTurnOptions {
+                cancellation: ProcessCancellation::default(),
+                steering: Some((AcpSteeringMode::ConcurrentPrompt, steering_rx)),
+                keep_alive: false,
+            },
+        )
+        .unwrap();
+        steering_tx
+            .send(AcpSteeringMessage {
+                text: "steer".into(),
+                images: Vec::new(),
+                receipt: json!({"type":"steering","queuedMessageId":"q1"}),
+            })
+            .await
+            .unwrap();
+        drop(steering_tx);
+
+        let settled = tokio::time::timeout(Duration::from_secs(3), owner.settle())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(settled.result.is_ok(), "{:?}", settled.result);
+        assert_eq!(settled.steering_mode, Some(AcpSteeringMode::FollowUp));
+        let mut receipts = 0;
+        let mut saw_followup = false;
+        while let Some(event) = events.recv().await {
+            match event.event {
+                AcpOwnerEvent::Steering(_) => receipts += 1,
+                AcpOwnerEvent::Update(AcpEvent::Provider(ProviderEvent::Token {
+                    content, ..
+                })) if content == "followup" => saw_followup = true,
+                _ => {}
+            }
+        }
+        assert!(saw_followup, "late busy steer was not replayed");
+        assert_eq!(receipts, 1, "late replay duplicated its steering receipt");
     }
 
     #[tokio::test]

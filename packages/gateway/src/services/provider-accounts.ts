@@ -25,7 +25,7 @@ import { UsageRefreshCache } from "./usage-refresh-cache.js";
  * empty quotas mean "not reported yet" or "this provider exposes no quota".
  */
 export const REFRESHABLE_USAGE_PROVIDERS = new Set([
-  "codex", "claude-code", "opencode", "antigravity-acp", "muse", "muse-code",
+  "codex", "claude-code", "opencode", "antigravity-acp", "muse", "muse-code", "mistral-vibe",
 ]);
 
 export interface ProviderAccountRecord {
@@ -150,6 +150,10 @@ export class ProviderAccountService {
             if (key) usage.recordOpenCodeGoUsage(id, await fetchOpenCodeGoUsage(key));
           } else if (providerType === "muse" || providerType === "muse-code") {
             usage.recordMuseUsage(id, await fetchMuseUsage(this.accountHome(id)));
+          } else if (providerType === "mistral-vibe") {
+            const provider = this.registry.get(id);
+            if (!(provider instanceof AcpProvider)) throw new Error("Mistral Vibe provider is unavailable");
+            usage.recordVibeUsage(id, await provider.readVibeUsage(this.accountHome(id)));
           } else {
             usage.recordAntigravityUsage(id, await fetchAntigravityUsage(this.accountHome(id)));
           }

@@ -20,7 +20,7 @@ const noop = () => {}
 function Harness() {
   const [value, setValue] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(mobile && !params.has('no-voice'))
-  const [provider, setProvider] = useState('codex-1')
+  const [provider, setProvider] = useState(params.get('provider') ?? 'codex-1')
   const [model, setModel] = useState<string | null>('first')
   const [effort, setEffort] = useState<SessionReasoningEffort | null>(null)
   return <TooltipProvider><div data-testid="panel" style={{ width: mobile ? '100%' : 900 }} className={mobile ? 'p-2' : undefined}>
@@ -38,7 +38,7 @@ function Harness() {
         sendTarget="agent" onSendTargetChange={noop} disableSendTargetSelector={false} onToggleDebug={noop}
         remainingPrompts={null} repositories={[]} selectedThreadRepo={null} threadRepoPickerDisabled={false}
         onAddRepository={noop} onStartNewChat={noop} onSelectRepo={noop} />
-    ) : <div data-testid="panel-footer"><ProviderUsageBadge provider="codex-1" model={model} /></div>}
+    ) : <div data-testid="panel-footer"><ProviderUsageBadge provider={provider} model={model} /></div>}
   </div></TooltipProvider>
 }
 const mount = document.createElement('div')

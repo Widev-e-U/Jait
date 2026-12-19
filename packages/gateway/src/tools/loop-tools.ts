@@ -5,7 +5,7 @@ import type { ChatLoopService } from "../services/chat-loops.js";
 import { publicLoopView } from "../services/loop-checks.js";
 
 /** The whole loop-tool surface. Agent chats never discover or execute these (core hierarchy in docs/map/chat-sessions-threads.md). */
-export const LOOP_TOOL_NAMES = ["loop.goal", "loop.progress", "loop.status", "loop.check", "loop.resume"] as const;
+export const LOOP_TOOL_NAMES = ["loop.goal", "loop.progress", "loop.status", "loop.check", "loop.pause", "loop.resume"] as const;
 
 const ACTIONS: Record<string, string> = { "loop.goal": "Loop goal set.", "loop.check": "Loop checked.", "loop.pause": "Loop paused.", "loop.resume": "Loop resumed." };
 const clip = (text: string, max = 240) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -59,7 +59,7 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
   return [
     {
       ...base, name: "loop.goal", displayName: "Chat loop goal",
-      description: "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until a real user.ask Q&A request, an explicit user stop, a provider error, or repeated unverified completion evidence. Verified completion prompts a Q&A handoff instead of stopping automatically. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
+      description: "Turn this chat into a persistent goal loop, only when the user requests autonomous continuation. Replaces the previous goal. Continues across chat completions until accepted completion, a real user.ask Q&A request, an explicit pause or stop, a provider error, or repeated unverified completion evidence. Accepted completion marks the loop completed and stops automatic continuation. For criteria that can be verified by a terminal command, set executionCriteria to their zero-based indices; completion then requires successful session-tracked execution references. Preserves existing tool consent and security scope. Routine completion notifications are muted.",
       parameters: { type: "object", properties: {
         progressSource,
         goal: { type: "string", minLength: 1, maxLength: 8000 },
@@ -94,7 +94,7 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
     },
     {
       ...base, name: "loop.check", displayName: "Check loop goal",
-      description: "Evaluate the active goal before ending each turn. Also call this during a turn as soon as you verify a new milestone and before moving on, with outcome=continue and the updated completedMilestones count. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion and then hand off through user.ask. Completion alone does not stop the loop. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
+      description: "Evaluate the active goal before ending each turn. Also call this during a turn as soon as you verify a new milestone and before moving on, with outcome=continue and the updated completedMilestones count. On continuation, report concrete new progress and supporting evidence, including integrated code, a passing focused regression, or a resolved blocker even if overall completion counts are unchanged. Distinguish provider capacity failures from work blockers. Continue with a concrete next message, wait for user input, or report verified completion with one evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; rejected or unconfirmed completion keeps it running. To stop before completion, use loop.pause with the current revision. The waiting outcome requires a pending user.ask request; the gateway can also choose a brief automatic wait between turns. Pass the revision from loop.status; stale checks cannot restart a paused or changed goal. The gateway uses configured System One to review reported evidence, may reject completion, and pauses automatic retries after two unsuccessful attempts on the same local source and evidence. Inspect the returned status and monitor.",
       parameters: { type: "object", properties: {
         waitForExecution: { type: "object", description: "With outcome=continue, wait for this tracked execution to settle before the next loop turn. Use only once independent work is exhausted.", required: ["terminalId", "executionId"], properties: {
           terminalId: { type: "string", minLength: 1, maxLength: 200 }, executionId: { type: "string", minLength: 1, maxLength: 200 },
@@ -117,6 +117,12 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
         evidence: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000 } },
       }, required: ["revision", "outcome", "summary"] },
       execute: execute("loop.check", (input, ctx) => service.checkMonitored(ctx.sessionId, input, ctx.userId, ctx.apiKeys, ctx.signal, { runtimeMode: ctx.runtimeMode, projectRoot: ctx.projectRoot, executionNodeId: ctx.executionNodeId })),
+    },
+    {
+      ...base, name: "loop.pause", displayName: "Pause chat loop",
+      description: "Stop automatic continuation while preserving the goal and progress for an explicit later resume. Pass the current revision from loop.status; stale revisions and loops that are not running are rejected. When every criterion is verified, use loop.check with outcome=complete instead.",
+      parameters: { type: "object", properties: { revision: { type: "number" } }, required: ["revision"] },
+      execute: execute("loop.pause", (input, ctx) => service.pause(ctx.sessionId, input.revision, ctx.userId)),
     },
     {
       ...base, name: "loop.resume", displayName: "Resume chat loop",

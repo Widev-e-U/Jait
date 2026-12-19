@@ -2281,8 +2281,13 @@ assert main["method"] == "session/prompt"
 token("Initial response. ")
 note("steering-request-1.json", main)
 if outcome == "unsupported":
+    # The gateway probes with a concurrent prompt; this agent busy-rejects it
+    # (mistral-vibe style), so the steer must arrive as a follow-up prompt.
+    steer = request()
+    assert steer["method"] == "session/prompt"
+    note("steering-probe.json", steer)
+    print(json.dumps({"jsonrpc":"2.0","id":steer["id"],"error":{"code":-31010,"message":"A prompt is already running in this session. Wait for it to finish or cancel it, then send your message again."}}), flush=True)
     wait_for_release("release-steering")
-    assert not select.select([sys.stdin], [], [], 0.05)[0], "Unexpected input while main is pending"
     respond(main, {"stopReason":"end_turn"})
     followup = request()
     assert followup["method"] == "session/prompt"

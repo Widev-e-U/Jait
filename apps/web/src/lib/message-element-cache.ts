@@ -69,6 +69,7 @@ export function segmentsFingerprint(segments: unknown): string {
     parts.push([
       segment.type,
       Array.isArray(segment.callIds) ? segment.callIds.join(',') : '',
+      isSteering && Array.isArray(segment.displaySegments) ? hashStringPart(JSON.stringify(segment.displaySegments)) : '',
       isSteering
         ? hashStringPart((typeof segment.content === 'string' ? segment.content : '') + (typeof segment.displayContent === 'string' ? segment.displayContent : ''))
         : typeof segment.content === 'string' ? segment.content.length : '',

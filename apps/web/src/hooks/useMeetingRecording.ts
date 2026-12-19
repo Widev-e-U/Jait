@@ -1,7 +1,8 @@
 import { registerPlugin, Capacitor } from '@capacitor/core'
 import { MEETING_ASK_TRANSCRIPT_MAX_LENGTH, MEETING_ATTACHMENTS_MAX_BYTES, MEETING_ATTACHMENTS_MAX_COUNT, MEETING_ATTACHMENT_MAX_BYTES, MEETING_MAX_BYTES, MEETING_MAX_SECONDS, MEETING_UPLOAD_CHUNK, type MeetingAttachment, type MeetingAttachmentInput, type MeetingChatMessage, type MeetingJob, type MeetingSetup } from '@jait/shared'
 import { createContext, useCallback, useEffect, useRef, useState } from 'react'
-import { audioBase64, meetingAudioStore, meetingRecordingApi, type LocalMeetingAudio } from '@/lib/meeting-recording'
+import { blobToBase64 } from '@/lib/blob-to-base64'
+import { meetingAudioStore, meetingRecordingApi, type LocalMeetingAudio } from '@/lib/meeting-recording'
 import { mixWindowsMeetingPlayback } from '@/lib/meeting-playback'
 import { updateMeetingSpeakers, useMeetingSpeakers } from '@/lib/meeting-speakers'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -60,7 +61,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
 
   const storeAudio = useCallback((recording: LocalMeetingAudio): PendingAudio => ({
     id: recording.id, startedAt: recording.startedAt, size: recording.audio.size, mimeType: recording.audio.type,
-    read: offset => audioBase64(recording.audio.slice(offset, offset + MEETING_UPLOAD_CHUNK)),
+    read: offset => blobToBase64(recording.audio.slice(offset, offset + MEETING_UPLOAD_CHUNK)),
     cleanup: () => meetingAudioStore(owner, 'delete'),
   }), [owner])
 

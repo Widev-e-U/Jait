@@ -1,0 +1,29 @@
+@media (prefers-reduced-motion: no-preference) {
+  .chat-usage-bar {
+    transform-origin: bottom;
+    animation: chat-usage-bar-enter var(--motion-overlay) var(--motion-ease-out);
+  }
+
+  .chat-usage-counts[data-state='open'] {
+    animation: chat-usage-counts-open var(--motion-overlay) var(--motion-ease-out);
+  }
+
+  .chat-usage-counts[data-state='closed'] {
+    animation: chat-usage-counts-close var(--motion-exit) var(--motion-ease-out);
+  }
+}
+
+@keyframes chat-usage-bar-enter {
+  from { opacity: 0; transform: scaleY(0.9); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes chat-usage-counts-open {
+  from { height: 0; }
+  to { height: var(--radix-collapsible-content-height); }
+}
+
+@keyframes chat-usage-counts-close {
+  from { height: var(--radix-collapsible-content-height); }
+  to { height: 0; }
+}

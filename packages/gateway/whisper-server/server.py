@@ -47,23 +47,51 @@ def load_model(model_size: str, device: str, compute_type: str):
     return model
 
 
+def _extract_audio_and_prompt():
+    """Accept raw WAV bodies and the gateway's multipart form.
+
+    The gateway sends multipart with fields ``audio`` (the WAV file) and
+    optionally ``prompt``; older clients send the raw WAV body. The prompt
+    biases recognition toward the assistant's name "Jait" (spelled
+    J-A-I-T) instead of mishearings such as "Jade" or "J.".
+    """
+    prompt = (
+        request.form.get("prompt")
+        or request.headers.get("X-STT-Prompt")
+        or os.environ.get("WHISPER_PROMPT")
+        or "Jait, Hey Jait"
+    )
+    if request.files and "audio" in request.files:
+        audio_data = request.files["audio"].read()
+    else:
+        audio_data = request.get_data()
+    return audio_data, prompt
+
+
 @app.route("/transcribe", methods=["POST"])
 def transcribe():
     if _model is None:
         return jsonify({"error": "Model not loaded"}), 503
 
-    audio_data = request.get_data()
+    audio_data, prompt = _extract_audio_and_prompt()
     if not audio_data:
         return jsonify({"error": "No audio data provided"}), 400
 
     try:
         audio_file = io.BytesIO(audio_data)
-        segments, info = _model.transcribe(
-            audio_file,
+        kwargs = dict(
             language=_language,
             beam_size=5,
             vad_filter=True,
+            initial_prompt=prompt,
         )
+        try:
+            segments, info = _model.transcribe(audio_file, hotwords="Jait", **kwargs)
+        except TypeError:
+            # faster-whisper without hotword support: the initial prompt
+            # alone still biases recognition toward "Jait".
+            audio_file.seek(0)
+            segments, info = _model.transcribe(audio_file, **kwargs)
         text = " ".join(seg.text.strip() for seg in segments).strip()
         return jsonify({"text": text, "language": info.language, "duration": round(info.duration, 2)})
     except Exception as e:

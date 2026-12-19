@@ -238,7 +238,7 @@ for (const width of [320, 390, 768, 900, 1440]) {
   })
 }
 
-test('loop history stays below the file diff while reviewing milestones', async ({ page }) => {
+test('the loop card is docked with its history below the file diff', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 850 })
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await page.route('**/api/**', route => route.fulfill({ json: {} }))
@@ -248,14 +248,18 @@ test('loop history stays below the file diff while reviewing milestones', async 
   } }))
   await page.goto('/src/e2e-fixtures/queue-edit-workspace.html?goal=with-diff')
   const diff = page.getByRole('button', { name: '1 changed file. Open source control.' })
-  const history = page.getByRole('button', { name: 'Loop history' })
   const card = page.getByTestId('loop-goal-card')
+  const history = card.getByRole('button', { name: 'Loop history' })
   await expect(diff).toBeVisible()
+  await expect(history).toBeVisible()
   const diffBox = (await diff.boundingBox())!
+  const cardBox = (await card.boundingBox())!
   const historyBox = (await history.boundingBox())!
   expect(historyBox.x).toBe(diffBox.x)
-  const diffToHistoryGap = historyBox.y - (diffBox.y + diffBox.height)
-  expect(diffToHistoryGap).toBeGreaterThan(0)
+  expect(cardBox.y).toBeCloseTo(diffBox.y + diffBox.height + 4, 0)
+  const milestones = card.getByText('Milestones', { exact: true })
+  const headingBox = (await milestones.boundingBox())!
+  expect(headingBox.y + headingBox.height / 2).toBeCloseTo(historyBox.y + historyBox.height / 2, 0)
   await card.getByRole('button', { name: /Review milestones/ }).click()
   await expect(page.getByRole('dialog')).toContainText('1 of 4 done')
   await page.keyboard.press('Escape')

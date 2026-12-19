@@ -578,6 +578,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
     updateChecking,
     updateApplying,
     desktopUpdateLabel,
+    desktopUpdatePercent,
     updateAwaitingRestart,
     releases,
     releasesLoading,
@@ -5664,7 +5665,7 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
   /> : null
   const sidebarAccount: SidebarAccount = {
     agentControl: renderAgentControl,
-    updateControl: (collapsed) => <UpdateButton desktopUpdateLabel={desktopUpdateLabel} appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
+    updateControl: (collapsed) => <UpdateButton desktopUpdateLabel={desktopUpdateLabel} desktopUpdatePercent={desktopUpdatePercent} appPlatform={appPlatform} updateInfo={updateInfo} releases={releases} updateApplying={updateApplying} updateAwaitingRestart={updateAwaitingRestart} onApplyUpdate={handleApplyUpdate} collapsed={collapsed} />,
     username: isAuthenticated ? user?.username ?? null : null,
     initial: userInitial,
     loading: authLoading,

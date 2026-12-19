@@ -1,6 +1,7 @@
 import { compactProviderContext, type ProviderContextState } from "./context-control.js";
 import { isRecord } from "../lib/small-utils.js";
 import { parseAcpUsage } from "./usage.js";
+import { openVibeUsageJournal, type VibeUsageJournal } from "./vibe-usage.js";
 import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, waitForProviderRetry } from "./provider-retry.js";
 import { cliSessionIdle } from "./session-idle.js";
 import { resolveAgentSpawnSpec, stopAgentScope } from "./provider-isolation.js";
@@ -45,6 +46,7 @@ import {
   parseJaitMcpToolReference,
   readJaitMcpToolWrapper,
   type JaitMcpToolReference,
+  type ModelUsage,
 } from "@jait/shared";
 import { uuidv7 } from "../db/uuidv7.js";
 import { AcpTerminal } from "./acp-terminal.js";
@@ -297,17 +299,33 @@ const CONCURRENT_PROMPT_STEERING_ACK_MS = 50;
 function resolveAcpSteeringTransport(
   initialized: InitializeResponse,
   concurrentPromptSteering?: boolean,
-  providerType?: string,
+  _providerType?: string,
 ): AcpSteeringTransport | undefined {
   const capability = initialized._meta?.["steering"] as { supported?: boolean } | undefined;
   if (capability?.supported === true) return "extension";
+  if (concurrentPromptSteering === false) return undefined;
 
-  // Compatibility for agy acp, which supports concurrent prompts but does not
-  // advertise steering. Match both the wire identity and provider type so
-  // existing account aliases and newer agy builds work.
-  const supportsConcurrentPrompt = concurrentPromptSteering
-    ?? (initialized.agentInfo?.name === "Antigravity ACP Server" || providerType === "antigravity-acp");
-  return supportsConcurrentPrompt ? "concurrent-prompt" : undefined;
+  // Agents that accept a concurrent `session/prompt` without advertising the
+  // steering extension (Antigravity injects it into the running turn; native
+  // `muse acp` queues it server-side and runs it right after the turn) steer
+  // through a second prompt. Probe optimistically: busy-rejecting agents
+  // (e.g. mistral-vibe) error immediately, and deliverSteering downgrades
+  // the session to the queued follow-up path instead of re-probing.
+  return "concurrent-prompt";
+}
+
+/** A concurrent-prompt rejection that only means "a turn is already running". */
+function isBusySteeringRejection(error: unknown): boolean {
+  if (isRecord(error)) {
+    const code = error.code ?? (isRecord(error.data) ? error.data.code : undefined);
+    if (Number(code) === -31010) return true;
+  }
+  const message = error instanceof Error
+    ? error.message
+    : isRecord(error) && typeof error.message === "string"
+      ? error.message
+      : String(error ?? "");
+  return /already[^\n]*(?:prompt|running|processing|active|busy|in flight)|session busy|prompt (?:is )?already|wait for it to finish/i.test(message);
 }
 
 interface AcpSessionState {
@@ -329,11 +347,17 @@ interface AcpSessionState {
   promptTurn?: object;
   acceptingSteering?: boolean;
   steeringTransport?: AcpSteeringTransport;
+  /** Busy-rejecting agent: concurrent-prompt probing already failed for this session. */
+  steeringDowngraded?: boolean;
   pendingSteering?: Promise<boolean>;
   /** Concurrent steering prompts still running after acknowledgment; sendTurn awaits them all. */
   activeSteeringPrompts: Set<Promise<unknown>>;
+  /** Optimistically acknowledged prompts whose late busy rejection must be replayed once. */
+  lateSteeringFallbacks?: ContentBlock[][];
   turnInterrupted?: boolean;
   pendingCompaction?: Promise<unknown>;
+  vibeUsageJournal: VibeUsageJournal | null;
+  vibeFallbackUsage: ModelUsage[];
   approvals: Map<string, PendingApproval>;
   /**
    * Accumulated raw tool-call objects keyed by toolCallId. ACP lets agents send
@@ -563,6 +587,7 @@ export class AcpProvider implements CliProviderAdapter {
   private activeLoginAuthProbeInFlight: Promise<ProviderAuthStatus> | null = null;
   private authenticatedHint: boolean | null = null;
   private acpStartupError: string | undefined;
+  private loginError: string | undefined;
 
   constructor(
     config: AcpProviderConfig,
@@ -685,6 +710,40 @@ export class AcpProvider implements CliProviderAdapter {
     return args.map((arg, i) => (i === index ? `${arg}@latest` : arg));
   }
 
+  /** Read the monthly allowance through Vibe so it owns credential refresh. */
+  async readVibeUsage(cwd: string): Promise<{
+    usedPercent: number;
+    resetsAt: string | null;
+    paygEnabled: boolean;
+    planType: string | null;
+  }> {
+    const { child, connection } = await this.probeAcpAuth();
+    // Vibe can log during session startup. Keep the stderr pipe drained.
+    child.stderr?.resume();
+    try {
+      const { sessionId } = await withTimeout(connection.newSession({ cwd, mcpServers: [] }), ACP_PROBE_TIMEOUT_MS);
+      const account = await withTimeout(connection.extMethod("_account/read", { sessionId }), ACP_PROBE_TIMEOUT_MS);
+      if (account.status === "missing_key" || account.status === "unauthorized") {
+        throw new Error("Sign in to Mistral Vibe to refresh its usage");
+      }
+      const budget = account.budget;
+      if (account.status !== "ready" || !isRecord(budget) || typeof budget.usagePercentage !== "number"
+        || !Number.isFinite(budget.usagePercentage) || budget.usagePercentage < 0) {
+        throw new Error("Mistral Vibe did not report a monthly allowance");
+      }
+      const resetTime = typeof budget.resetAt === "string" ? Date.parse(budget.resetAt) : NaN;
+      const plan = isRecord(account.plan) ? account.plan : null;
+      return {
+        usedPercent: budget.usagePercentage,
+        resetsAt: Number.isFinite(resetTime) ? new Date(resetTime).toISOString() : null,
+        paygEnabled: budget.paygEnabled === true,
+        planType: typeof plan?.title === "string" ? plan.title : null,
+      };
+    } finally {
+      child.kill();
+    }
+  }
+
   async listModels(): Promise<ProviderModelInfo[]> {
     // An empty result is never cached: it would pin the picker to "no models"
     // until the gateway restarts, even after a successful login.
@@ -803,6 +862,9 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   async getAuthStatus(): Promise<ProviderAuthStatus> {
+    if (this.loginError) {
+      return { login: true, logout: false, deviceCode: false, authenticated: null, loginError: this.loginError };
+    }
     if (this.providerType === "opencode" && hasOpenCodeGoCredential(this.config.env)) {
       return {login: true, logout: true, deviceCode: false, authenticated: true, detail: "OpenCode Go API key configured."};
     }
@@ -879,10 +941,18 @@ export class AcpProvider implements CliProviderAdapter {
     this.info.unavailableReason = this.acpStartupError;
     const login = this.isMuse || (probe?.authMethods.length ?? 0) > 0;
     const acpLogout = Boolean(probe?.initialized.agentCapabilities?.auth?.logout);
-    probe?.child.kill();
-    const authenticated = this.providerType === "codex"
+    let authenticated = this.providerType === "codex"
       ? await this.checkProviderAuthenticated()
       : providerCliAuthenticated ?? await this.checkProviderAuthenticated() ?? this.authenticatedHint;
+    // Providers without a CLI credential check (e.g. mistral-vibe) leave
+    // `authenticated` null even when logged in, which made the picker show a
+    // login button for signed-in accounts. When the ACP handshake succeeded,
+    // settle the state with a disposable session: agents that require login
+    // reject session creation with an authentication error.
+    if (authenticated === null && probe) {
+      authenticated = await this.probeSessionAuth(probe.connection);
+    }
+    probe?.child.kill();
     // Only offer logout when authenticated via a revocable credential.
     const logout = this.providerType === "codex"
       ? (providerCliAuthenticated === true || this.hasCodexAuthFile())
@@ -905,11 +975,41 @@ export class AcpProvider implements CliProviderAdapter {
     return result;
   }
 
+  /**
+   * Determine auth state by opening a disposable session on an already-
+   * initialized ACP connection. Agents that need login reject `session/new`
+   * with an authentication error; a session that opens means credentials are
+   * in place. Non-auth failures leave the state unknown (null).
+   */
+  private async probeSessionAuth(connection: ClientSideConnection): Promise<boolean | null> {
+    let sessionId: string | null = null;
+    try {
+      const session = await withTimeout(
+        connection.newSession({ cwd: process.cwd(), mcpServers: [] }),
+        ACP_PROBE_TIMEOUT_MS,
+      );
+      sessionId = session.sessionId;
+      return true;
+    } catch (error) {
+      const message = extractErrorMessage(error, "");
+      if (isAuthenticationRequiredMessage(message)) return false;
+      return null;
+    } finally {
+      if (sessionId && connection.closeSession) {
+        await withTimeout(
+          connection.closeSession({ sessionId }),
+          ACP_PROBE_CLOSE_TIMEOUT_MS,
+        ).catch(() => {});
+      }
+    }
+  }
+
   async startLogin(): Promise<ProviderLoginResult> {
     if (!this.authKind) return unsupportedLogin(this.id, "Auth is managed by the ACP agent.");
 
     this.cachedAuthStatus = null;
     this.activeLoginAuthProbeInFlight = null;
+    this.loginError = undefined;
     if (this.authLoginProcess) {
       killAuthChildTree(this.authLoginProcess);
       this.authLoginProcess = null;
@@ -928,6 +1028,13 @@ export class AcpProvider implements CliProviderAdapter {
     }
 
     const probe = await this.probeAcpAuth();
+    if (this.providerType === "mistral-vibe") {
+      if (probe.authMethods.some(({ id }) => id === VIBE_BROWSER_AUTH_METHOD)) {
+        return this.startVibeLogin(probe);
+      }
+      probe.child.kill();
+      return unsupportedLogin(this.id, "This version of Mistral Vibe cannot hand off browser sign-in to Jait.");
+    }
     const method = chooseAcpAuthMethod(probe.authMethods);
     if (!method) {
       probe.child.kill();
@@ -989,6 +1096,59 @@ export class AcpProvider implements CliProviderAdapter {
       providerId: this.id,
       message: `${method.name} login started through ACP.`,
     };
+  }
+
+  private async startVibeLogin({ child, connection }: Awaited<ReturnType<AcpProvider["probeAcpAuth"]>>): Promise<ProviderLoginResult> {
+    this.authLoginProcess = child;
+    try {
+      const methodId = VIBE_BROWSER_AUTH_METHOD;
+      const response = await withTimeout(
+        connection.authenticate({ methodId, _meta: { action: "start" } }),
+        this.probeTimeoutMs(),
+      );
+      const attempt = response?._meta?.[methodId] as Partial<Record<
+        "attemptId" | "expiresAt" | "signInUrl" | "userCode" | "verificationUriComplete", unknown
+      >> | undefined;
+      if (this.authLoginProcess !== child) throw new Error("Sign-in was superseded");
+      const url = attempt?.verificationUriComplete ?? attempt?.signInUrl;
+      const verificationUri = typeof url === "string" ? URL.parse(url) : null;
+      if (!attempt || typeof attempt.attemptId !== "string" || !attempt.attemptId
+        || verificationUri?.protocol !== "https:" || verificationUri.username || verificationUri.password) {
+        throw new Error("Invalid browser sign-in details");
+      }
+      const expiresAt = typeof attempt.expiresAt === "string" ? Date.parse(attempt.expiresAt) : NaN;
+      const timeout = Math.min(9 * 60_000, Number.isFinite(expiresAt) ? expiresAt - Date.now() : 5 * 60_000);
+      if (timeout <= 0) throw new Error("Sign-in expired");
+
+      // Vibe keeps the pending attempt in this process until the user signs in.
+      const complete = { methodId, _meta: { action: "complete", attemptId: attempt.attemptId } };
+      void withTimeout(connection.authenticate(complete), timeout).then((result) => {
+        const completion = result?._meta?.[methodId] as { status?: unknown } | undefined;
+        if (completion?.status !== "completed") throw new Error("Sign-in did not complete");
+        if (this.authLoginProcess === child) this.authenticatedHint = true;
+      }).catch(() => {
+        if (this.authLoginProcess === child) this.loginError = "Mistral Vibe sign-in did not complete. Choose Log in to try again.";
+      }).finally(() => {
+        child.kill();
+        if (this.authLoginProcess !== child) return;
+        this.authLoginProcess = null;
+        this.cachedModels = null;
+        this.cachedAuthStatus = null;
+      });
+
+      return {
+        ok: true,
+        status: "started",
+        providerId: this.id,
+        message: "Finish signing in to Mistral Vibe in your browser.",
+        verificationUri: verificationUri.href,
+        userCode: typeof attempt.userCode === "string" ? attempt.userCode : undefined,
+      };
+    } catch {
+      child.kill();
+      if (this.authLoginProcess === child) this.authLoginProcess = null;
+      return { ok: false, status: "error", providerId: this.id, message: "Could not start Mistral Vibe browser sign-in. Choose Log in to try again." };
+    }
   }
 
   private startOpenCodeLogin(spec: TerminalAuthSpec, methodId: string, version?: string): ProviderLoginResult {
@@ -1172,6 +1332,7 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   async logout(): Promise<ProviderLogoutResult> {
+    this.loginError = undefined;
     this.loginTerminal?.close();
     this.loginTerminal = null;
     if (this.providerType === "opencode" && hasOpenCodeGoCredential(this.config.env)) {
@@ -1471,8 +1632,13 @@ export class AcpProvider implements CliProviderAdapter {
     }
 
     session.status = "running";
+    const vibeUsageJournal = this.providerType === "mistral-vibe"
+      ? openVibeUsageJournal(env["HOME"], newSession.sessionId, env["VIBE_HOME"]) ?? null
+      : null;
     const state: AcpSessionState = {
       session,
+      vibeUsageJournal,
+      vibeFallbackUsage: [],
       child,
       scopeUnit: spawnSpec.scopeUnit,
       connection,
@@ -1483,6 +1649,7 @@ export class AcpProvider implements CliProviderAdapter {
       approvals,
       steeringTransport: resolveAcpSteeringTransport(initialized, this.config.concurrentPromptSteering, this.providerType),
       activeSteeringPrompts: new Set(),
+      lateSteeringFallbacks: [],
       toolCalls: new Map(),
       piProvisionCleanup,
     };
@@ -1503,6 +1670,8 @@ export class AcpProvider implements CliProviderAdapter {
     state.turnInterrupted = false;
     state.session.error = undefined;
     state.session.status = "running";
+    state.vibeFallbackUsage = [];
+    state.vibeUsageJournal?.beginTurn();
     const promptTurn = {};
     state.promptTurn = promptTurn;
     state.promptInFlight = true;
@@ -1513,6 +1682,12 @@ export class AcpProvider implements CliProviderAdapter {
         state.promptTurn = undefined;
         state.promptInFlight = false;
       }
+    };
+    let vibeUsageFinished = false;
+    const finishTurnUsage = () => {
+      if (vibeUsageFinished) return;
+      vibeUsageFinished = true;
+      this.finishVibeUsage(state, sessionId);
     };
     const prompt = [
       { type: "text" as const, text: message },
@@ -1553,8 +1728,7 @@ export class AcpProvider implements CliProviderAdapter {
               }
               throw error;
             }
-            const usage = parseAcpUsage(result.usage, uuidv7());
-            if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+            this.captureAcpUsage(state, sessionId, result.usage);
             if (state.quotaError) throw state.quotaError;
             const failure = state.turnError ?? readAcpSessionFailure(result._meta);
             if (failure || result.stopReason === "cancelled") throw new Error(failure ?? "Context compaction cancelled");
@@ -1588,8 +1762,7 @@ export class AcpProvider implements CliProviderAdapter {
           let result: Awaited<typeof primaryPrompt>;
           try {
             result = await primaryPrompt;
-            const usage = parseAcpUsage(result.usage, uuidv7());
-            if (usage) this.emitEvent({ type: "usage", sessionId, usage });
+            this.captureAcpUsage(state, sessionId, result.usage);
           } finally {
             state.acceptingSteering = false;
             // A steer can still be awaiting acknowledgment or streaming updates
@@ -1599,14 +1772,19 @@ export class AcpProvider implements CliProviderAdapter {
               await Promise.allSettled([...state.activeSteeringPrompts]);
             }
           }
+          // A concurrent prompt can reject after its optimistic acknowledgment.
+          // Replay only those known-busy rejections, once, before closing the turn.
+          await this.flushLateSteeringFallbacks(state);
           if (state.quotaError) throw state.quotaError;
           const failure = state.turnError ?? readAcpSessionFailure(result._meta);
           if (failure) throw new Error(failure);
           if (result.stopReason === "cancelled") {
+            finishTurnUsage();
             releasePromptTurn();
             this.emitEvent({ type: "session.error", sessionId, error: "Turn cancelled" });
           }
           await this.trackDanglingTerminals(state);
+          finishTurnUsage();
           // Release before emitting (as in JaitProvider): a handler may start the
           // next turn synchronously from turn.completed, and this turn's finally
           // must not then clear the newer turn's in-flight marker.
@@ -1638,16 +1816,53 @@ export class AcpProvider implements CliProviderAdapter {
         }
       }
     } catch (error) {
+      // Preserve the original failure, but do not strand an already acknowledged
+      // steer if the primary prompt failed before the normal flush above.
+      await this.flushLateSteeringFallbacks(state).catch(() => undefined);
       const turnError = state.quotaError ?? error;
       const messageText = turnError instanceof Error ? turnError.message : "ACP prompt failed";
       state.session.status = "error";
       state.session.error = messageText;
+      finishTurnUsage();
       releasePromptTurn();
       this.emitEvent({ type: "session.error", sessionId, error: messageText });
       throw turnError;
     } finally {
       releasePromptTurn();
+      finishTurnUsage();
     }
+  }
+
+  /** Replay late busy rejections on the owned connection, at most once per prompt. */
+  private async flushLateSteeringFallbacks(state: AcpSessionState): Promise<void> {
+    const fallbacks = state.lateSteeringFallbacks?.splice(0) ?? [];
+    for (const prompt of fallbacks) {
+      if (state.turnInterrupted) return;
+      const result = await state.connection.prompt({ sessionId: state.acpSessionId, prompt });
+      this.captureAcpUsage(state, state.session.id, result.usage);
+      const failure = state.turnError ?? readAcpSessionFailure(result._meta);
+      if (failure) throw new Error(failure);
+      if (result.stopReason === "cancelled") throw new Error("Turn cancelled");
+    }
+  }
+
+  private captureAcpUsage(state: AcpSessionState, sessionId: string, value: unknown): void {
+    const usage = parseAcpUsage(value, uuidv7());
+    if (!usage) return;
+    if (state.vibeUsageJournal) {
+      state.vibeFallbackUsage.push(usage);
+      return;
+    }
+    this.emitEvent({ type: "usage", sessionId, usage });
+  }
+
+  private finishVibeUsage(state: AcpSessionState, sessionId: string): void {
+    if (!state.vibeUsageJournal) return;
+    const reported = state.vibeUsageJournal.readTurnUsage();
+    // Protocol-reported prompt totals win when present; the journal covers Vibe versions that omit them.
+    const usage = state.vibeFallbackUsage.length > 0 ? state.vibeFallbackUsage : reported;
+    for (const item of usage) this.emitEvent({ type: "usage", sessionId, usage: item });
+    state.vibeFallbackUsage = [];
   }
 
   /**
@@ -1680,7 +1895,7 @@ export class AcpProvider implements CliProviderAdapter {
   async steerTurn(sessionId: string, message: string, _expectedTurnId?: string, attachments?: ProviderTurnAttachment[]): Promise<boolean> {
     const state = this.getSession(sessionId);
     const transport = state.steeringTransport;
-    if (!transport || !state.acceptingSteering || state.turnInterrupted || state.pendingSteering) return false;
+    if (!transport || state.steeringDowngraded || !state.acceptingSteering || state.turnInterrupted || state.pendingSteering) return false;
     const prompt = [
       { type: "text" as const, text: message },
       ...(attachments ?? []).flatMap((attachment) => typeof attachment === "string" ? [] : [{
@@ -1708,16 +1923,21 @@ export class AcpProvider implements CliProviderAdapter {
       let accepted = false;
       const tracked = steeringPrompt.then(
         (result) => {
-          const usage = parseAcpUsage(result.usage, uuidv7());
-          if (usage) this.emitEvent({ type: "usage", sessionId: state.session.id, usage });
+          this.captureAcpUsage(state, state.session.id, result.usage);
           state.turnError ??= readAcpSessionFailure(result._meta);
         },
         (error) => {
-          // Only record failures that happen after acknowledgment; immediate
-          // rejections propagate out of steerTurn so the dispatcher falls back
-          // to a post-turn follow-up without poisoning the active turn.
+          // Immediate rejections propagate out of steerTurn so the dispatcher
+          // retains the message for its normal follow-up path. Once acknowledged,
+          // a busy rejection means the provider did not accept the prompt; replay
+          // it once on the owned connection instead of silently losing it.
           if (accepted && !state.turnInterrupted) {
-            state.turnError ??= extractErrorMessage(error, "ACP steering prompt failed");
+            if (isBusySteeringRejection(error)) {
+              state.steeringDowngraded = true;
+              (state.lateSteeringFallbacks ??= []).push(prompt);
+            } else {
+              state.turnError ??= extractErrorMessage(error, "ACP steering prompt failed");
+            }
           }
         },
       ).finally(() => {
@@ -1735,7 +1955,12 @@ export class AcpProvider implements CliProviderAdapter {
         | { kind: "rejected"; error: unknown }
         | { kind: "accepted" }
       >((resolve) => {
-        const timer = setTimeout(() => resolve({ kind: "accepted" }), CONCURRENT_PROMPT_STEERING_ACK_MS);
+        const timer = setTimeout(() => {
+          // Mark acceptance when the timer wins, closing the rejection race
+          // between the timer callback and this async continuation.
+          accepted = true;
+          resolve({ kind: "accepted" });
+        }, CONCURRENT_PROMPT_STEERING_ACK_MS);
         timer.unref?.();
         void steeringPrompt.then(
           (result) => {
@@ -1750,6 +1975,10 @@ export class AcpProvider implements CliProviderAdapter {
       });
 
       if (outcome.kind === "rejected") {
+        // Busy-rejecting agents (mistral-vibe, muse-code-acp 0.1.x) reject
+        // every concurrent prompt; remember that so later steers in this
+        // session take the follow-up path without re-probing.
+        if (isBusySteeringRejection(outcome.error)) state.steeringDowngraded = true;
         throw outcome.error;
       }
       if (outcome.kind === "settled") {
@@ -1757,7 +1986,6 @@ export class AcpProvider implements CliProviderAdapter {
         return outcome.result.stopReason !== "cancelled" && !state.turnInterrupted && !failure;
       }
       if (state.turnInterrupted) return false;
-      accepted = true;
       return true;
     }
 
@@ -2081,6 +2309,7 @@ export class AcpProvider implements CliProviderAdapter {
           protocolVersion: PROTOCOL_VERSION,
           clientInfo: { name: "Jait", version: "0.1" },
           clientCapabilities: {
+            ...(this.providerType === "mistral-vibe" ? { _meta: { [VIBE_BROWSER_AUTH_METHOD]: true } } : {}),
             auth: { terminal: true },
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
@@ -2185,6 +2414,8 @@ function resolveTerminalAuthSpec(method: AuthMethod): TerminalAuthSpec | null {
   }
   return readTerminalAuthMeta(method);
 }
+
+const VIBE_BROWSER_AUTH_METHOD = "browser-auth-delegated";
 
 function chooseAcpAuthMethod(methods: AuthMethod[]): AuthMethod | null {
   return (

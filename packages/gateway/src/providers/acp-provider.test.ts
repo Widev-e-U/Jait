@@ -1504,6 +1504,50 @@ describe("AcpProvider auth", () => {
     });
   });
 
+  it.each(["completed", "failed"])("handles Vibe browser sign-in that %s", async (outcome) => {
+    const home = mkdtempSync(join(tmpdir(), "jait-vibe-account-"));
+    const agent = join(home, "vibe.cjs");
+    writeFileSync(agent, `
+      const readline = require("node:readline");
+      const method = "browser-auth-delegated";
+      const outcome = ${JSON.stringify(outcome)};
+      readline.createInterface({ input: process.stdin }).on("line", (line) => {
+        const { id, method: rpc, params } = JSON.parse(line);
+        const reply = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+        if (rpc === "initialize") {
+          const authMethods = [{ id: "browser-auth", name: "Browser" }];
+          if (params.clientCapabilities._meta?.[method]) authMethods.push({ id: method, name: "Delegated browser" });
+          reply({ protocolVersion: 1, authMethods });
+        } else if (rpc === "authenticate" && params.methodId === method) {
+          if (params._meta?.action === "start") {
+            reply({ _meta: { [method]: { attemptId: "vibe-attempt", signInUrl: "https://example.com/device", userCode: "VIBE-1234" } } });
+          } else if (params._meta?.action === "complete" && params._meta.attemptId === "vibe-attempt") {
+            reply({ _meta: { [method]: { status: outcome } } });
+          } else {
+            process.exit(1);
+          }
+        } else {
+          process.exit(1);
+        }
+      });
+    `);
+    const provider = new AcpProvider({
+      id: "vibe-test-account", providerType: "mistral-vibe", name: "Mistral Vibe",
+      description: "Test browser sign-in", command: process.execPath, args: [agent], env: { HOME: home },
+    });
+    try {
+      await expect(provider.startLogin()).resolves.toMatchObject({
+        ok: true, status: "started", verificationUri: "https://example.com/device", userCode: "VIBE-1234",
+      });
+      await expect.poll(() => provider.getAuthStatus()).toMatchObject(outcome === "completed"
+        ? { authenticated: true }
+        : { loginError: expect.stringContaining("Mistral Vibe sign-in did not complete") });
+    } finally {
+      await provider.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform === "win32").each(["muse", "muse-code"])("uses device login and isolated credentials for %s", async (providerType) => {
     const home = mkdtempSync(join(tmpdir(), "jait-muse-account-"));
     const command = join(home, "muse cli");
@@ -2036,6 +2080,100 @@ esac
       deviceCode: false,
     });
   });
+
+  it("detects authenticated state via session probe for providers without CLI credential checks", async () => {
+    // Agent that advertises auth methods but accepts session creation,
+    // simulating a provider (e.g. mistral-vibe) that is already logged in.
+    const agent = `
+      process.stdin.setEncoding("utf8");
+      let buffer = "";
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let index;
+        while ((index = buffer.indexOf("\\n")) >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (!line) continue;
+          const request = JSON.parse(line);
+          if (request.method === "initialize") {
+            process.stdout.write(JSON.stringify({
+              jsonrpc: "2.0", id: request.id,
+              result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: "browser-auth", name: "Browser" }] }
+            }) + "\\n");
+          } else if (request.method === "session/new") {
+            process.stdout.write(JSON.stringify({
+              jsonrpc: "2.0", id: request.id,
+              result: { sessionId: "session-1" }
+            }) + "\\n");
+          } else if (request.method === "session/close") {
+            process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }) + "\\n");
+          }
+        }
+      });
+    `;
+    const provider = new AcpProvider({
+      id: "vibe-logged-in",
+      providerType: "mistral-vibe",
+      name: "Mistral Vibe",
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", agent],
+    });
+    try {
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({
+        login: true,
+        authenticated: true,
+      });
+    } finally {
+      await provider.dispose();
+    }
+  });
+
+  it("detects unauthenticated state via session probe when agent rejects session creation", async () => {
+    // Agent that advertises auth methods and rejects session creation with
+    // an authentication error, simulating a provider that is not logged in.
+    const agent = `
+      process.stdin.setEncoding("utf8");
+      let buffer = "";
+      process.stdin.on("data", (chunk) => {
+        buffer += chunk;
+        let index;
+        while ((index = buffer.indexOf("\\n")) >= 0) {
+          const line = buffer.slice(0, index).trim();
+          buffer = buffer.slice(index + 1);
+          if (!line) continue;
+          const request = JSON.parse(line);
+          if (request.method === "initialize") {
+            process.stdout.write(JSON.stringify({
+              jsonrpc: "2.0", id: request.id,
+              result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: "browser-auth", name: "Browser" }] }
+            }) + "\\n");
+          } else if (request.method === "session/new") {
+            process.stdout.write(JSON.stringify({
+              jsonrpc: "2.0", id: request.id,
+              error: { code: -32000, message: "Authentication required" }
+            }) + "\\n");
+          }
+        }
+      });
+    `;
+    const provider = new AcpProvider({
+      id: "vibe-logged-out",
+      providerType: "mistral-vibe",
+      name: "Mistral Vibe",
+      description: "Test",
+      command: process.execPath,
+      args: ["-e", agent],
+    });
+    try {
+      await expect(provider.getAuthStatus()).resolves.toMatchObject({
+        login: true,
+        authenticated: false,
+      });
+    } finally {
+      await provider.dispose();
+    }
+  });
 });
 
 const fakeAcpBackgroundTerminalScript = `
@@ -2443,5 +2581,132 @@ describe("ACP child environment", () => {
       expect.arrayContaining(["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"]),
     );
     expect(acpInheritedEnvToStrip({ providerType: "acp", id: "claude" })).toEqual([]);
+  });
+});
+
+describe("Mistral Vibe usage", () => {
+  function agentScript(journalPath: string, sessionId: string): string {
+    return `
+const fs = require("node:fs");
+const path = require("node:path");
+const journal = ${JSON.stringify(journalPath)};
+let prompts = 0;
+fs.mkdirSync(path.dirname(journal), { recursive: true });
+fs.writeFileSync(journal, "");
+process.stdin.setEncoding("utf8");
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const request = JSON.parse(line);
+    const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+    if (request.method === "initialize") {
+      reply({ protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+    } else if (request.method === "session/new") {
+      reply({ sessionId: ${JSON.stringify(sessionId)} });
+    } else if (request.method === "session/prompt") {
+      prompts += 1;
+      if (prompts === 1) {
+        const record = {
+          type: "action_result",
+          payload: {
+            action_id: "action-1",
+            result: {
+              action_id: "action-1",
+              result: { usage: { input_tokens: 100, output_tokens: 20, cached_input_tokens: 40, total_tokens: 120 } }
+            }
+          }
+        };
+        fs.appendFileSync(journal, JSON.stringify(record) + "\\n");
+        reply({ stopReason: "end_turn" });
+      } else if (prompts === 2) {
+        reply({ stopReason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, total_tokens: 10 } });
+      } else {
+        const record = {
+          type: "action_result",
+          payload: {
+            action_id: "action-3",
+            result: {
+              action_id: "action-3",
+              result: { usage: { input_tokens: 50, output_tokens: 5, total_tokens: 55 } }
+            }
+          }
+        };
+        fs.appendFileSync(journal, JSON.stringify(record) + "\\n");
+        reply({ stopReason: "end_turn", usage: { input_tokens: 999, output_tokens: 99, total_tokens: 1098 } });
+      }
+    } else {
+      reply({});
+    }
+  }
+});
+`;
+  }
+
+  it("emits usage before a completion handler starts the next turn", { timeout: 10_000 }, async () => {
+    const home = mkdtempSync(join(tmpdir(), "jait-vibe-acp-usage-"));
+    const sessionId = "123e4567-e89b-42d3-a456-426614174000";
+    const journalPath = join(home, ".vibe", "logs", "session", "unified", sessionId, "journal", "0000000000000001.jsonl");
+    const provider = new AcpProvider({
+      id: "vibe-test-account",
+      providerType: "mistral-vibe",
+      name: "Mistral Vibe",
+      description: "Test usage",
+      command: process.execPath,
+      args: ["-e", agentScript(journalPath, sessionId)],
+      env: { HOME: home },
+    });
+    const events: ProviderEvent[] = [];
+    let unsubscribe = () => {};
+    try {
+      const session = await provider.startSession({
+        threadId: "thread-1",
+        workingDirectory: home,
+        mode: "full-access",
+      });
+      let secondTurn: Promise<void> | undefined;
+      unsubscribe = provider.onEvent((event) => {
+        events.push(event);
+        if (event.type === "turn.completed" && !secondTurn) {
+          secondTurn = provider.sendTurn(session.id, "second");
+        }
+      });
+      await provider.sendTurn(session.id, "first");
+      await secondTurn;
+      await provider.sendTurn(session.id, "third");
+
+      const usage = events.filter((event) => event.type === "usage");
+      expect(usage).toHaveLength(3);
+      expect(usage[0]).toMatchObject({
+        type: "usage",
+        sessionId: session.id,
+        usage: {
+          id: "vibe:action-1",
+          scope: "turn",
+          inputTokens: 100,
+          outputTokens: 20,
+          cachedInputTokens: 40,
+          totalTokens: 120,
+        },
+      });
+      expect(usage[1]).toMatchObject({
+        type: "usage",
+        sessionId: session.id,
+        usage: { scope: "turn", inputTokens: 7, outputTokens: 3, totalTokens: 10 },
+      });
+      expect(usage[2]).toMatchObject({
+        type: "usage",
+        sessionId: session.id,
+        usage: { scope: "turn", inputTokens: 999, outputTokens: 99, totalTokens: 1098 },
+      });
+    } finally {
+      unsubscribe();
+      await provider.dispose();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

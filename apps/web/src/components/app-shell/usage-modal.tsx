@@ -70,9 +70,14 @@ interface UsageProfile {
    */
   usageSupported?: boolean
   ollamaSetup?: OllamaUsageSetup
+  openRouterKeyUsage?: { usage: number; limitRemaining: number | null }
   quotas: UsageQuotaSnapshot[]
   error: string | null
 }
+
+const usd = new Intl.NumberFormat(undefined, {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 4,
+})
 
 export interface UsageSummary {
   generatedAt: string
@@ -288,7 +293,22 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
         </p>
       )}
 
-      {profile.quotas.length > 0 ? (
+      {profile.openRouterKeyUsage ? (
+        <div className="space-y-2 rounded-lg border p-4 text-sm">
+          <dl className="space-y-1">
+            <div className="flex justify-between gap-3">
+              <dt>API key spend</dt>
+              <dd className="tabular-nums">{usd.format(profile.openRouterKeyUsage.usage)}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt>Remaining key limit</dt>
+              <dd className="tabular-nums">{profile.openRouterKeyUsage.limitRemaining === null
+                ? 'No key limit set' : usd.format(profile.openRouterKeyUsage.limitRemaining)}</dd>
+            </div>
+          </dl>
+          <p className="text-muted-foreground">Account balance unavailable. Auto skips paid OpenRouter models.</p>
+        </div>
+      ) : profile.quotas.length > 0 ? (
         <div className="space-y-4 rounded-lg border p-4">
           {groupedQuotas ? (
             groupedQuotas.map((group, index) => (
@@ -322,7 +342,9 @@ function ProfileUsage({ profile, retry, busy, refreshing }: {
           {codexUnavailable ? 'Couldn’t reach Codex. Try refreshing in a moment.' : profile.error ?? (
             profile.usageSupported === false
               ? `${profile.providerLabel} does not report subscription usage to Jait, so there are no limits to show for this profile.`
-              : profile.providerType === 'claude-code'
+              : profile.providerType === 'openrouter'
+                ? 'Refresh to check OpenRouter API key usage.'
+                : profile.providerType === 'claude-code'
                 ? 'Claude has not reported subscription limits for this profile yet. Start a Claude chat once, then refresh.'
                 : 'This provider has not reported subscription usage for this profile yet. Start a chat with it once, then refresh.'
           )}
@@ -635,6 +657,7 @@ export function UsageModal({ open, onOpenChange }: { open: boolean; onOpenChange
           <TabsContent value="chat" className="-mx-1 mt-0 min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-1 data-[state=active]:flex">
             <ChatUsagePanel
               token={token}
+              profiles={profiles}
               refreshNonce={chatRefreshNonce}
               onLoadingChange={setChatLoading}
             />

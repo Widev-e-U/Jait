@@ -409,29 +409,44 @@ fn utf16_error_cut_and_no_check_recovery_preserve_history() {
     );
 }
 #[test]
-fn tool_metadata_identity_and_authentication_match_actual_factories() {
-    // Rust ships one extra tool (loop.pause) that the TS factory omits; the
-    // shared tools must match exactly. Contract failures therefore compare
-    // only the tools present in the TypeScript factory.
+fn tool_metadata_and_pause_match_actual_factories() {
+    // Both factories expose the same loop-tool surface and metadata.
     let typescript = reference(json!({"op":"nativechatloops.metadata"}));
-    let typescript_names: Vec<_> = typescript
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|tool| tool["name"].as_str())
-        .collect();
-    let rust_shared = loop_tools::metadata()
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|tool| {
-            tool["name"]
-                .as_str()
-                .is_some_and(|name| typescript_names.contains(&name))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(&rust_shared, typescript.as_array().unwrap());
+    assert_eq!(
+        loop_tools::metadata().as_array().unwrap(),
+        typescript.as_array().unwrap()
+    );
+    compare(json!({"steps":[
+        goal(),
+        {"op":"tool","name":"loop.pause","context":{"userId":"owner"},"input":{"revision":0}},
+        {"op":"tool","name":"loop.pause","context":{"userId":"owner"},"input":{"revision":1}},
+        {"op":"tool","name":"loop.pause","context":{"userId":"owner"},"input":{"revision":2}},
+        {"op":"tool","name":"loop.resume","context":{"userId":"owner"}},
+        {"op":"tool","name":"loop.pause","context":{"userId":"foreign"},"input":{"revision":3}},
+        {"op":"tool","name":"loop.pause","context":{"userId":"owner","threadId":"worker"},"input":{"revision":3}},
+        {"op":"get","user":"owner"}
+    ]}));
+}
+
+#[test]
+fn accepted_completion_stops_loop_match_actual_factories() {
+    let result = compare_native(json!({"steps":[
+        goal(),
+        {"op":"tool","name":"loop.check","context":{"userId":"owner"},"input":{"revision":1,"outcome":"complete","summary":"Verified","evidence":["first pass","second pass"]}},
+        {"op":"finish","error":"late provider error","cancelled":true},
+        {"op":"running"},
+        {"op":"get","user":"owner"}
+    ]}));
+    let completed = &result["results"][1]["value"]["data"];
+    assert_eq!(completed["status"], units("completed"));
+    assert_eq!(completed["nextMessage"], units(""));
+    assert_eq!(result["results"][2]["value"]["status"], units("completed"));
+    assert_eq!(result["results"][2]["value"]["revision"], completed["revision"]);
+    assert!(result["results"][3]["value"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn tool_authentication_matches_actual_factories() {
     let mut steps = vec![];
     for context in [
         json!({}),

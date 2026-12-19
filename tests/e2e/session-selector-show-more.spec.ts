@@ -681,7 +681,7 @@ test.describe('mobile status filters', () => {
 })
 
 
-test('prioritizes a running or unread fork with its parent and restores order after reading', async ({ page }) => {
+test('orders running and unread forks by activity and drops read forks below running chats', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 800, height: 600 })
   await page.goto('/src/e2e-fixtures/index.html?runningFirst=1')
@@ -691,49 +691,51 @@ test('prioritizes a running or unread fork with its parent and restores order af
   const parent = /Review the latest reply/
   const fork = /Run the browser checks/
   const other = /Verify the chat sidebar/
-  const originalOrder = [other, parent, fork]
-  const prioritizedOrder = [parent, fork, other]
+  const readOrder = [other, parent, fork]
+  const priorityOrder = [parent, fork, other]
   const personalChats = chats('Personal')
-  await expect(personalChats).toHaveText(originalOrder)
+  // The fork has the latest activity, so its branch leads the running group.
+  await expect(personalChats).toHaveText(priorityOrder)
   await openProject(page, 'Jait').click()
   const projectChats = chats('Project')
-  await expect(projectChats).toHaveText(originalOrder)
+  await expect(projectChats).toHaveText(priorityOrder)
   for (const rows of [personalChats, projectChats]) {
     await expect(rows.filter({ hasText: fork }).locator('.lucide-corner-down-right')).toBeVisible()
   }
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-before-finishing.png'), animations: 'disabled' })
 
   await page.getByRole('button', { name: 'Finish older run' }).click()
-  await expect(projectChats).toHaveText(prioritizedOrder)
+  await expect(projectChats).toHaveText(priorityOrder)
   const finishedProjectChat = projectChats.getByText('Run the browser checks')
   await expect(finishedProjectChat).toHaveClass(/font-bold/)
   const projectParent = projectChats.filter({ hasText: parent })
   await projectParent.getByRole('button', { name: 'Collapse subchats' }).click()
   await expect(finishedProjectChat).toHaveCount(0)
   await projectParent.getByRole('button', { name: 'Expand subchats' }).click()
-  await expect(projectChats).toHaveText(prioritizedOrder)
+  await expect(projectChats).toHaveText(priorityOrder)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-unread.png'), animations: 'disabled' })
 
   await finishedProjectChat.click()
   await page.getByRole('button', { name: 'View latest reply' }).click()
   await expect(finishedProjectChat).toHaveClass(/font-normal/)
-  await expect(projectChats).toHaveText(prioritizedOrder)
+  // Read chats fall below the still-running chat immediately.
+  await expect(projectChats).toHaveText(readOrder)
   await projectChats.getByText('Verify the chat sidebar').click()
-  await expect(projectChats).toHaveText(originalOrder)
+  await expect(projectChats).toHaveText(readOrder)
   await sidebar.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-finished-read.png'), animations: 'disabled' })
 
   await openProject(page, 'Jait').click()
-  await expect(personalChats).toHaveText(prioritizedOrder)
+  await expect(personalChats).toHaveText(priorityOrder)
   const finishedPersonalChat = personalChats.getByText('Run the browser checks')
   await finishedPersonalChat.click()
   await personalChats.getByText('Review the latest reply').click()
-  await expect(personalChats).toHaveText(prioritizedOrder)
+  await expect(personalChats).toHaveText(priorityOrder)
   await finishedPersonalChat.click()
   await page.getByRole('button', { name: 'View latest reply' }).click()
   await expect(finishedPersonalChat).toHaveClass(/font-normal/)
-  await expect(personalChats).toHaveText(prioritizedOrder)
+  await expect(personalChats).toHaveText(readOrder)
   await personalChats.getByText('Review the latest reply').click()
-  await expect(personalChats).toHaveText(originalOrder)
+  await expect(personalChats).toHaveText(readOrder)
 })
 
 test('forks appear below their parent in project and personal chats', async ({ page }) => {

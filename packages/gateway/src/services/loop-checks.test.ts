@@ -78,8 +78,9 @@ describe("gateway-run goal checks", () => {
     const goal = loops.goal(sessionId, "Make slugify produce URL slugs", ["slugify produces URL slugs"], "owner");
     const result = await loops.checkMonitored(sessionId, { revision: goal.revision, outcome: "complete", summary: "Done", evidence: ["node test/slug.test.mjs exit 0"] }, "owner");
     expect(result.monitor?.status).toBe("disabled");
+    expect(result.status).toBe("completed");
     expect(result.completedMilestones).toBe(1);
-    expect(result.nextMessage).toContain("verified");
+    expect(result.nextMessage).toBe("");
   });
 
   it("rejects a false claim because the gateway runs the check itself", async () => {
@@ -128,8 +129,9 @@ describe("gateway-run goal checks", () => {
     const result = await claim();
     expect(result.checkResults).toMatchObject({ passed: true, guard: { passed: true } });
     expect(result.monitor).toMatchObject({ status: "accepted", criteriaPassed: [true] });
+    expect(result.status).toBe("completed");
     expect(result.completedMilestones).toBe(1);
-    expect(result.nextMessage).toContain("Gateway checks passed on attempt 1");
+    expect(result.nextMessage).toBe("");
   });
 
   it("asks System One about special-casing only after checks pass, without hidden commands", async () => {
@@ -177,7 +179,7 @@ describe("gateway-run goal checks", () => {
     loops.control(sessionId, "resume", "owner");
     await writeFile(join(root, "src", "slug.mjs"), GENERAL);
     const result = await claim();
-    expect(result).toMatchObject({ status: "running", checkResults: { passed: true }, completedMilestones: 1 });
+    expect(result).toMatchObject({ status: "completed", checkResults: { passed: true }, completedMilestones: 1 });
     expect(result.completionRetry).toBeUndefined();
   });
 

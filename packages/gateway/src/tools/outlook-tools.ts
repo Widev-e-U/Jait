@@ -169,6 +169,9 @@ export function createOutlookTools(email: EmailService, refresh: RefreshMailbox,
         if (input.action === "forward" ? !input.to : input.to !== undefined) {
           throw new Error("Provide to for a forward. Outlook supplies recipients for replies.");
         }
+        if (!input.comment?.trim()) {
+          throw new Error("Provide a formatted comment for the conversation draft; without one only the quoted message would be saved.");
+        }
         assertEmailBodyFormatting(input.comment);
         return client.createConversationDraft(token, input.id, input.action, input.comment, input.to);
       }),

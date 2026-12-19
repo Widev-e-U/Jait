@@ -24,11 +24,11 @@ it('nests forks only when the parent belongs to the same project', () => {
 
 describe('session sidebar priority', () => {
   const session = (id: string) => ({ id, projectId: null, metadata: null })
-  const ranks = { running: 3, question: 2, unread: 1 } as const
+  const ranks = { running: 3, question: 5, unread: 4, error: 2 } as const
   const priorityFor = (byId: Record<string, { rank: number; time: string }>) =>
     (session: { id: string }) => byId[session.id] ?? null
 
-  it('places chats waiting on a question directly below running chats', () => {
+  it('places chats waiting on a question above unread and running chats', () => {
     const { rows } = sessionSidebarBranches(
       [session('newest'), session('unread'), session('question'), session('running'), session('older')],
       Infinity, undefined, undefined,
@@ -39,7 +39,7 @@ describe('session sidebar priority', () => {
       }),
     )
 
-    expect(rows.map((row) => row.session.id)).toEqual(['running', 'question', 'unread', 'newest', 'older'])
+    expect(rows.map((row) => row.session.id)).toEqual(['question', 'unread', 'running', 'newest', 'older'])
   })
 
   it('orders chats waiting on a question by recent activity', () => {
@@ -53,7 +53,20 @@ describe('session sidebar priority', () => {
       }),
     )
 
-    expect(rows.map((row) => row.session.id)).toEqual(['running', 'question-new', 'question-old', 'idle'])
+    expect(rows.map((row) => row.session.id)).toEqual(['question-new', 'question-old', 'running', 'idle'])
+  })
+
+  it('places error chats above read chats and orders them by activity', () => {
+    const { rows } = sessionSidebarBranches(
+      [session('read-new'), session('error-old'), session('read-old'), session('error-new')],
+      Infinity, undefined, undefined,
+      priorityFor({
+        'error-old': { rank: ranks.error, time: '2026-07-02T00:00:00.000Z' },
+        'error-new': { rank: ranks.error, time: '2026-07-06T00:00:00.000Z' },
+      }),
+    )
+
+    expect(rows.map((row) => row.session.id)).toEqual(['error-new', 'error-old', 'read-new', 'read-old'])
   })
 
   it('keeps a fork with its parent and promotes the group by the fork priority', () => {

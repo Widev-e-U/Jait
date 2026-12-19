@@ -538,7 +538,16 @@ export function ProviderModelSelector({
       if (stopped || !loginDialog) return
       try {
         const authStatus = await agentsApi.getProviderAuthStatus(loginDialog.providerId)
-        if (stopped || authStatus.authenticated !== true) return
+        if (stopped) return
+        const loginError = authStatus.loginError
+        if (loginError) {
+          stopped = true
+          setLoginDialog((previous) => previous && previous.providerId === loginDialog.providerId
+            ? { providerId: previous.providerId, label: previous.label, tone: 'error', message: loginError }
+            : previous)
+          return
+        }
+        if (authStatus.authenticated !== true) return
 
         stopped = true
         refreshProviders({ fresh: true, force: true })
@@ -555,6 +564,7 @@ export function ProviderModelSelector({
 
     const unsubscribe = subscribeGatewayRefresh(['provider.auth.changed'], checkAuthStatus, ({ payload }) =>
       (payload as { providerId?: string } | undefined)?.providerId === loginDialog.providerId)
+    void checkAuthStatus()
 
     return () => {
       unsubscribe()

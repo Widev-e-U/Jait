@@ -35,8 +35,8 @@ use crate::services::meeting_recordings::{DictationError, MeetingDictation};
 use crate::text::js_trim;
 use crate::voice::{
     ScopedTranscriptionHttp, StatePatch, SttProvider, TranscriptionRequest, VoiceConsent,
-    VoiceFuture, VoiceService, VoiceState, resolve_consent, transcribe_remote,
-    transcription_request,
+    VoiceFuture, VoiceService, VoiceState, normalize_transcript, resolve_consent,
+    transcribe_remote, transcription_request,
 };
 
 async fn voice_auth(
@@ -633,7 +633,9 @@ impl VoiceRoutes {
             match dictation.configuration(user.id.clone()).await {
                 Ok(Some(config)) => {
                     return match dictation.transcribe(user.id, config, &audio).await {
-                        Ok(text) => auth::response(200, json!({"text": text})),
+                        Ok(text) => {
+                            auth::response(200, json!({"text": normalize_transcript(&text)}))
+                        }
                         Err(DictationError::InvalidAudio) => auth::response(
                             400,
                             json!({
@@ -691,7 +693,7 @@ impl VoiceRoutes {
         let _ = self
             .lock_voice()
             .transcribe(&session, Some(&text), None, &now);
-        auth::response(200, json!({ "text": text }))
+        auth::response(200, json!({ "text": normalize_transcript(&text) }))
     }
 
     fn resolve_stt(

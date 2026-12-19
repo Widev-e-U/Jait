@@ -168,7 +168,12 @@ describe("server-side queued chat processing", () => {
     const invalid = await app.inject({ method: "POST", url: `/api/sessions/${session.id}/steer`, headers, payload: { message: " " } });
     expect(invalid.statusCode).toBe(400);
     expect(previewService.setSharedWithAgent).not.toHaveBeenCalled();
-    const steer = await app.inject({ method: "POST", url: `/api/sessions/${session.id}/steer`, headers, payload: { message: "continue" } });
+    const displaySegments = [
+      { type: "text", text: "Continue with " },
+      { type: "chat", sessionId: session.id, name: "Planning chat" },
+      { type: "file", path: "notes.md", name: "notes.md", kind: "file" },
+    ];
+    const steer = await app.inject({ method: "POST", url: `/api/sessions/${session.id}/steer`, headers, payload: { message: "continue with the planning chat and notes", displaySegments } });
     expect(steer.statusCode).toBe(200);
     expect(previewService.setSharedWithAgent).toHaveBeenCalledWith(session.id, true);
     previewService.setSharedWithAgent.mockClear();
@@ -176,7 +181,13 @@ describe("server-side queued chat processing", () => {
     expect(queued.statusCode).toBe(202);
     expect(previewService.setSharedWithAgent).toHaveBeenCalledWith(session.id, true);
     releaseSlowOllama?.();
-    await active;
+    const response = await active;
+    const events = response.body.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+    expect(events).toContainEqual(expect.objectContaining({ type: "steering", displaySegments }));
+    const snapshot = await app.inject({ method: "GET", url: `/api/sessions/${session.id}/messages`, headers });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.body).toContain("Planning chat");
+    expect(snapshot.body).toContain("notes.md");
   });
 
   it("stops the active turn and runs the selected queued message first, preserving attachments", async () => {

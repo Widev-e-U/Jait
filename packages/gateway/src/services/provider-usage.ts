@@ -378,6 +378,25 @@ export class ProviderUsageService {
     }
   }
 
+  recordVibeUsage(accountId: string, allowance: {
+    usedPercent: number;
+    resetsAt: string | null;
+    paygEnabled: boolean;
+    planType: string | null;
+  }): void {
+    const utilization = Math.min(1, allowance.usedPercent / 100);
+    this.recordSnapshot({
+      accountId,
+      rateLimitType: "monthly",
+      providerType: "mistral-vibe",
+      status: utilization >= 1 && !allowance.paygEnabled ? "rejected" : utilization >= WARNING_THRESHOLD ? "allowed_warning" : "allowed",
+      utilization,
+      resetsAt: allowance.resetsAt,
+      isUsingOverage: allowance.paygEnabled && allowance.usedPercent > 100,
+      raw: { planType: allowance.planType },
+    });
+  }
+
   recordMuseUsage(accountId: string, response: MuseUsageResponse): void {
     // A successful read describes the complete allowance as one set, so
     // replace it as a unit (a window Muse stops reporting must not survive).

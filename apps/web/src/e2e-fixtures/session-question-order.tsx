@@ -4,8 +4,8 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import type { ProjectRecord, ProjectSession } from '@/hooks/useProjects'
 import '@/index.css'
 
-// Sample data for the ordering check: while a chat runs, chats that stopped to
-// ask the user a question belong directly below it, ahead of unread and idle chats.
+// Sample data for the ordering check: chats waiting for the user come first,
+// followed by unread, running, error, and read/idle chats, each by last activity.
 function chat(
   id: string,
   projectId: string | null,

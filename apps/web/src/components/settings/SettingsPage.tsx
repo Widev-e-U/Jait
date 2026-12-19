@@ -1088,7 +1088,15 @@ export function SettingsPage({
     async function checkAuthStatus() {
       try {
         const authStatus = await agentsApi.getProviderAuthStatus(pendingLoginProviderId!)
-        if (stopped || authStatus.authenticated !== true) return
+        if (stopped) return
+        if (authStatus.loginError) {
+          stopped = true
+          window.clearTimeout(timeout)
+          setProviderLoginInstructions(null)
+          setError(authStatus.loginError)
+          return
+        }
+        if (authStatus.authenticated !== true) return
         stopped = true
         window.clearTimeout(timeout)
         setProviderLoginInstructions(null)
@@ -1099,6 +1107,7 @@ export function SettingsPage({
 
     const unsubscribe = subscribeGatewayRefresh(['provider.auth.changed'], checkAuthStatus, ({ payload }) =>
       (payload as { providerId?: string } | undefined)?.providerId === pendingLoginProviderId)
+    void checkAuthStatus()
     return () => {
       unsubscribe()
       stopped = true

@@ -203,6 +203,30 @@ describe("createRemoteToolExecutor", () => {
     expect(ws.proxyToolOp).not.toHaveBeenCalled();
   });
 
+  it("keeps SSH terminal targets on the gateway for a remote project", async () => {
+    const ws = createMockWs();
+    const localExecutor = vi.fn(async () => ({ ok: true, message: "ssh result" }));
+    const context = { ...createToolContext(), executionNodeId: remoteNode.id };
+    const execute = createRemoteToolExecutor({ ws, localExecutor }, remoteNode.id);
+    const input = {
+      command: "uptime",
+      ssh: { host: "server.local", username: "alice" },
+    };
+
+    await expect(execute("terminal.run", input, context)).resolves.toEqual({
+      ok: true,
+      message: "ssh result",
+    });
+    expect(localExecutor).toHaveBeenCalledWith(
+      "terminal.run",
+      input,
+      { ...context, executionNodeId: undefined },
+      undefined,
+    );
+    expect(ws.proxyToolOp).not.toHaveBeenCalled();
+    expect(ws.findNodeByDeviceId).not.toHaveBeenCalled();
+  });
+
   it("runs new/gateway-intrinsic tools locally by default (allow-list semantics)", async () => {
     // Every tool NOT in REMOTE_EXECUTABLE_TOOLS — including newly added ones
     // like the `jait` meta-tool, `web`, `agent`, `todo` — must run on the

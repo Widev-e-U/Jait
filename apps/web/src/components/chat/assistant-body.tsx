@@ -1,3 +1,4 @@
+import { UserMessageDisplaySegments } from './user-message-display-segments'
 import { HistoryToolGroup } from './history-tool-group'
 import { coalesceQuestionCalls } from './user-question-calls'
 import { formatTerminalCommandNotice } from './terminal-command-notice'
@@ -280,7 +281,9 @@ export function AssistantBody({
                 Steered into running turn
               </span>
               <div className="min-w-0 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-4 py-3 text-sm leading-relaxed break-words [overflow-wrap:anywhere]">
-                {(seg.displayContent ?? seg.content) || null}
+                {seg.displaySegments?.length ? (
+                  <UserMessageDisplaySegments segments={seg.displaySegments} />
+                ) : (seg.displayContent ?? seg.content) || null}
                 {seg.attachments?.length ? (
                   <div className="mt-2 flex flex-wrap justify-end gap-2 first:mt-0">
                     {seg.attachments.filter(item => item.mimeType.startsWith('image/')).map((item, index) => (

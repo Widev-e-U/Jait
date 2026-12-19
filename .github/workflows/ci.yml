@@ -35,8 +35,8 @@ jobs:
       - name: Desktop IPC regression tests
         run: node --test apps/desktop/src-tauri/guest-js/shim.test.mjs
 
-      - name: Local deployment guard tests
-        run: node --test scripts/local-deploy.test.mjs
+      - name: Local deployment and desktop install guard tests
+        run: node --test scripts/local-deploy.test.mjs scripts/install-desktop.test.mjs
 
       - name: Typecheck
         run: bun run typecheck

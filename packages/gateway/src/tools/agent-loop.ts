@@ -1,3 +1,4 @@
+import type { UserDisplaySegment } from "@jait/shared";
 import { cachedModelContextWindow } from "../providers/model-fetchers.js";
 import { sleepUntilAborted } from "../lib/small-utils.js";
 import { contextRejection, effectiveContextWindow, modelContextKey, observedModelContext, rememberModelContext } from "../services/model-context-limit.js";
@@ -103,7 +104,7 @@ export type MessageSegment =
   | { type: "toolGroup"; callIds: string[] }
   | { type: "error"; content: string }
   | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: ProviderRetryReason; detail?: string }
-  | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] };
+  | { type: "steering"; content: string; displayContent?: string; displaySegments?: UserDisplaySegment[]; attachments?: SteeringAttachment[] };
 
 /** OpenAI function-calling tool schema */
 export interface OpenAIToolSchema {
@@ -221,7 +222,7 @@ export type AgentLoopEvent =
   // `hidden` marks internal nudges (e.g. background-terminal notifications) that
   // the model must consume but the chat transcript must not show. They are still
   // emitted so the persisted trajectory log keeps them for debugging.
-  | { type: "steering"; message: string; displayContent?: string; attachments?: SteeringAttachment[]; queuedMessageId?: string; deferred?: boolean; hidden?: boolean }
+  | { type: "steering"; message: string; displayContent?: string; displaySegments?: UserDisplaySegment[]; attachments?: SteeringAttachment[]; queuedMessageId?: string; deferred?: boolean; hidden?: boolean }
   | { type: "plan_action"; action: PlannedAction }
   | { type: "plan_complete"; planId: string; summary: string; actions: PlannedAction[] }
   | { type: "mode_notice"; mode: ChatMode; message: string }
@@ -582,6 +583,7 @@ export interface SteeringMessageMeta {
   hidden?: boolean
   /** What the transcript should render (falls back to `message` when absent). */
   displayContent?: string
+  displaySegments?: UserDisplaySegment[]
   /** Client queue-entry id of the pending message that produced this steer. */
   queuedMessageId?: string
   /** Uploaded files/images that travel with the steer (images become multimodal parts). */
@@ -620,9 +622,9 @@ export function buildSteeringUserContent(message: string, attachments?: Steering
  * Image attachments of a steer, shaped for the transcript. Non-image files are
  * already inlined into the model text, so only images need a visible marker.
  */
-export function steeringTranscriptAttachments(attachments?: SteeringAttachment[]): { attachments: SteeringAttachment[] } | Record<string, never> {
+export function steeringTranscriptDisplay(attachments?: SteeringAttachment[], displaySegments?: UserDisplaySegment[]) {
   const images = attachments?.filter(att => att.mimeType.startsWith("image/")) ?? [];
-  return images.length ? { attachments: images } : {};
+  return { ...(images.length ? { attachments: images } : {}), ...(displaySegments?.length ? { displaySegments } : {}) };
 }
 
 /** A steering message together with the metadata that identifies it. */
@@ -661,6 +663,7 @@ export class SteeringController {
       ...(meta?.displayContent ? { displayContent: meta.displayContent } : {}),
       ...(meta?.queuedMessageId ? { queuedMessageId: meta.queuedMessageId } : {}),
       ...(meta?.attachments?.length ? { attachments: meta.attachments } : {}),
+      ...(meta?.displaySegments?.length ? { displaySegments: meta.displaySegments } : {}),
     });
     for (const listener of this.pendingListeners) listener();
   }
@@ -3727,14 +3730,14 @@ export async function runAgentLoop(
             type: "steering",
             content: msg,
             ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-            ...steeringTranscriptAttachments(pending.attachments),
+            ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
           });
         }
         onEvent?.({
           type: "steering",
           message: msg,
           ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-          ...steeringTranscriptAttachments(pending.attachments),
+          ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
           ...(pending.queuedMessageId ? { queuedMessageId: pending.queuedMessageId } : {}),
           ...(pending.hidden ? { hidden: true } : {}),
           deferred: true,
@@ -5574,14 +5577,14 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
             type: "steering",
             content: msg,
             ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-            ...steeringTranscriptAttachments(pending.attachments),
+            ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
           });
         }
         onEvent?.({
           type: "steering",
           message: msg,
           ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-          ...steeringTranscriptAttachments(pending.attachments),
+          ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
           ...(pending.queuedMessageId ? { queuedMessageId: pending.queuedMessageId } : {}),
           ...(pending.hidden ? { hidden: true } : {}),
           deferred: true,

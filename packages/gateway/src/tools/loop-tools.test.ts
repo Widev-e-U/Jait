@@ -9,6 +9,7 @@ function stubService() {
     get: vi.fn(() => null),
     history: vi.fn(() => []),
     control: vi.fn(() => null),
+    pause: vi.fn(() => null),
     goalWithGuard: vi.fn(() => null),
     checkMonitored: vi.fn(async () => null),
   };
@@ -54,5 +55,24 @@ describe("loop tools in agent chats (core hierarchy)", () => {
     const result = await status.execute({}, context({ threadId: "thread-1" }));
     expect(result.ok).toBe(false);
     expect(result.message).toContain("thread workers cannot start chat loops");
+  });
+
+  it("passes the current revision to loop.pause", async () => {
+    const service = stubService();
+    const tools = createLoopTools(service as unknown as ChatLoopService);
+    const pause = tools.find((tool) => tool.name === "loop.pause")!;
+    const result = await pause.execute({ revision: 7 }, context());
+    expect(result.ok).toBe(true);
+    expect(service.pause).toHaveBeenCalledWith("session-1", 7, "user-1");
+  });
+
+  it("rejects loop.pause in agent chats and thread workers without executing it", async () => {
+    const service = stubService();
+    const tools = createLoopTools(service as unknown as ChatLoopService);
+    const pause = tools.find((tool) => tool.name === "loop.pause")!;
+    for (const ctx of [context({ personaAgentId: "agent-1" }), context({ threadId: "thread-1" })]) {
+      expect((await pause.execute({ revision: 7 }, ctx)).ok).toBe(false);
+    }
+    expect(service.pause).not.toHaveBeenCalled();
   });
 });

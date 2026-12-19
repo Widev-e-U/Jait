@@ -6,7 +6,7 @@ import type { SurfaceRegistry } from "../surfaces/registry.js";
 import { createOutlookTools } from "./outlook-tools.js";
 import type { WsControlPlane } from "../ws.js";
 import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
-import { assertEmailBodyFormatting, emailBodyGuidance } from "./email-body-format.js";
+import { assertEmailBodyFormatting, emailBodyGuidance, plainEmailBodyGuidance } from "./email-body-format.js";
 import { ellipsizeText, formatEllipsedList } from "./list-preview.js";
 
 function userId(context: ToolContext): string | null {
@@ -305,7 +305,8 @@ export function createEmailViewTool(ws: WsControlPlane, email?: EmailService): T
     name: "email_view",
     description:
       "Display an email as a rendered card directly in this chat with action=open and messageId. " +
-      "Use navigate to open the Email page, compose to show a draft for review, or refresh to reload it. " +
+      "Use navigate to open the Email page, compose to show a formatted draft for review, or refresh to reload it. " +
+      "A compose body must meet the formatting in the body parameter and is rejected when it does not. " +
       "Always specify accountId when multiple mailboxes are connected (email_accounts lists them).",
     tier: "standard",
     category: "web",
@@ -324,7 +325,7 @@ export function createEmailViewTool(ws: WsControlPlane, email?: EmailService): T
         messageId: { type: "string", description: "For open: message id to display." },
         to: { type: "string", description: "For compose: recipient(s)." },
         subject: { type: "string", description: "For compose: subject." },
-        body: { type: "string", description: "For compose: draft body." },
+        body: { type: "string", description: "For compose: draft body. " + plainEmailBodyGuidance },
         replyToMessageId: { type: "string", description: "For compose: make it a reply to this message." },
       },
       required: ["action"],
@@ -337,6 +338,13 @@ export function createEmailViewTool(ws: WsControlPlane, email?: EmailService): T
           const message = await email.getMessage(userId(context), account.id, input.messageId);
           return { ok: true, message: `Email: ${message.subject} — ${message.from}`, data: { accountId: account.id, message } };
         } catch (error) { return { ok: false, message: error instanceof Error ? error.message : "Email unavailable" }; }
+      }
+      if (input.action === "compose") {
+        try {
+          assertEmailBodyFormatting(input.body);
+        } catch (error) {
+          return { ok: false, message: error instanceof Error ? error.message : "Email draft body is not formatted." };
+        }
       }
       controlEmailPage(ws, context, {
         action: input.action,

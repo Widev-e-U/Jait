@@ -1,3 +1,4 @@
+import { parseUserMessageSegments } from '@/lib/user-message-segments'
 /**
  * Segment accumulation for the resume/subscribe chat stream consumer.
  *
@@ -97,6 +98,7 @@ export function normalizeMessageSegments(raw: unknown): MessageSegment[] {
       const displayContent = (seg as { displayContent?: unknown }).displayContent
       const queuedMessageId = (seg as { queuedMessageId?: unknown }).queuedMessageId
       const deferred = (seg as { deferred?: unknown }).deferred
+      const displaySegments = parseUserMessageSegments((seg as { displaySegments?: unknown }).displaySegments)
       const rawAttachments = (seg as { attachments?: unknown }).attachments
       const attachments = Array.isArray(rawAttachments)
         ? rawAttachments.filter((item): item is { name: string; mimeType: string; data: string } => (
@@ -110,6 +112,7 @@ export function normalizeMessageSegments(raw: unknown): MessageSegment[] {
         type: 'steering',
         content: typeof content === 'string' ? content : String(content ?? ''),
         ...(typeof displayContent === 'string' ? { displayContent } : {}),
+        ...(displaySegments?.length ? { displaySegments } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(typeof queuedMessageId === 'string' && queuedMessageId ? { queuedMessageId } : {}),
         ...(deferred === true ? { deferred } : {}),

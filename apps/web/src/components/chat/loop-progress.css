@@ -88,6 +88,16 @@
   padding: 0 .5rem .75rem;
 }
 .loop-focus[data-layout="gutter"] .loop-flag { grid-column: 2; grid-row: 1; align-self: start; z-index: 1; }
+.loop-focus[data-layout="gutter"] .loop-history {
+  grid-column: 1;
+  grid-row: 1;
+  place-self: start;
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+  z-index: 1;
+}
+.loop-focus[data-layout="gutter"]:has(.loop-history) .loop-heading { padding-inline-start: 2.5rem; }
 .loop-focus[data-layout="gutter"] .loop-heading { display: flex; align-items: center; gap: .25rem; grid-column: span 2; padding-inline-end: 3.25rem; }
 .loop-overview {
   display: grid;

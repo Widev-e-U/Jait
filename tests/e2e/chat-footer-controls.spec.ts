@@ -1,5 +1,35 @@
 import { expect, test, type Page } from '@playwright/test'
 
+test('Muse shows its session allowance in the chat usage badge', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 844 })
+  await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {
+    providers: [{ id: 'muse-1', providerType: 'muse-code', name: 'Muse Code', available: true, modes: ['full-access'], nodeId: 'gateway' }], remoteProviders: [],
+  } }))
+  await page.route('**/api/providers/*/models*', route => route.fulfill({ json: { models: [{ id: 'first', name: 'Muse model', isDefault: true }] } }))
+  await page.route('**/api/provider-usage/summary*', route => route.fulfill({ json: {
+    profiles: [{ id: 'muse-1', providerType: 'muse-code', quotas: [
+      { rateLimitType: 'window', utilization: 0.42, windowDurationMins: null },
+      { rateLimitType: 'seven_day', utilization: 0.63, windowDurationMins: 10_080 },
+    ] }],
+  } }))
+  await page.route('**/api/auth/refresh', route => route.fulfill({ json: { access_token: 'footer-fixture-token' } }))
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'fixture', username: 'fixture' } }))
+  await page.route('**/api/settings', route => route.fulfill({ json: {} }))
+
+  await page.goto('/src/e2e-fixtures/index.html?provider=muse-1')
+  await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+  const usage = page.getByTestId('panel-footer').getByRole('button', { name: 'Provider usage: session 42% weekly 63%' })
+  await expect(usage).toContainText('S 42%')
+  await expect(usage).toContainText('W 63%')
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/src/e2e-fixtures/index.html?provider=muse-1&mobile')
+    await page.evaluate(() => import('/src/e2e-fixtures/chat-footer-controls.tsx'))
+    await expect(page.getByRole('button', { name: 'Provider usage: session 42% weekly 63%' })).toBeVisible()
+  }
+})
+
 test('panel footer shows account usage and the composer offers an independent desktop reasoning select', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 844 })
   await page.route(/\/api\/providers(?:\?|$)/, route => route.fulfill({ json: {

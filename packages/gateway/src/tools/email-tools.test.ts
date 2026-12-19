@@ -46,9 +46,9 @@ describe("email_view", () => {
     const service = { sendMessage: vi.fn() };
     const ws = { sendUICommand: vi.fn() };
     const tool = createEmailTools(service as unknown as EmailService, ws as unknown as WsControlPlane).find((tool) => tool.name === "email_view")!;
-    expect((await tool.execute({ action: "compose", to: "reviewer@example.test", body: "Draft for review" }, context)).ok).toBe(true);
+    expect((await tool.execute({ action: "compose", to: "reviewer@example.test", body: "Hello,\n\nDraft for review." }, context)).ok).toBe(true);
     expect(ws.sendUICommand).toHaveBeenCalledWith(expect.objectContaining({
-      command: "email.control", data: expect.objectContaining({ action: "compose", to: "reviewer@example.test", body: "Draft for review" }),
+      command: "email.control", data: expect.objectContaining({ action: "compose", to: "reviewer@example.test", body: "Hello,\n\nDraft for review." }),
     }), context.sessionId);
     expect(service.sendMessage).not.toHaveBeenCalled();
   });
@@ -86,6 +86,21 @@ describe("inline email display", () => {
 
 
 describe("email composition formatting", () => {
+  it("rejects unformatted compose bodies before opening the draft UI", async () => {
+    const service = { sendMessage: vi.fn() };
+    const ws = { sendUICommand: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService, ws as unknown as WsControlPlane).find(tool => tool.name === "email_view")!;
+    for (const body of ["Draft for review", "Hello,\\nplease review."]) {
+      expect(await tool.execute({ action: "compose", to: "reviewer@example.test", body }, context)).toMatchObject({
+        ok: false, message: expect.stringContaining("formatting requires at least two lines"),
+      });
+    }
+    expect(ws.sendUICommand).not.toHaveBeenCalled();
+    expect(service.sendMessage).not.toHaveBeenCalled();
+    // An empty compose body stays allowed, like an empty draft.
+    expect((await tool.execute({ action: "compose", to: "reviewer@example.test", body: "" }, context)).ok).toBe(true);
+  });
+
   it.each(["email_draft", "email_send"])("rejects single-line bodies before %s contacts a mailbox", async name => {
     const service = { createDraft: vi.fn(), sendMessage: vi.fn() };
     const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === name)!;
@@ -108,6 +123,41 @@ describe("email composition formatting", () => {
     for (const body of ["<p>Hello,</p><p>Please review.</p>", "Hello,<br>Please review.", ""]) {
       expect(await tool.execute({ body, html: true }, context)).toMatchObject({ ok: true });
       expect(service.createDraft).toHaveBeenLastCalledWith("owner-1", undefined, { body, html: true });
+    }
+  });
+
+  it("does not count quoted history or a signature as new text", async () => {
+    const service = { createDraft: vi.fn(), sendMessage: vi.fn() };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === "email_draft")!;
+    for (const body of [
+      "One new line.\nOn Tue, Sam wrote:\n> quoted\n> more quoted",
+      "> only quoted\n> history here",
+      "One new line.\n-- \nSignature\nSecond signature line",
+      "One new line.\n-----Original Message-----\nFrom: Sam\nMore history",
+    ]) {
+      expect(await tool.execute({ body }, context)).toMatchObject({
+        ok: false, message: expect.stringContaining("at least two lines of content in the new text"),
+      });
+    }
+    expect(await tool.execute({ body: "<p>One line</p><blockquote><p>quoted</p><p>more</p></blockquote>", html: true }, context)).toMatchObject({
+      ok: false, message: expect.stringContaining("at least two lines of content in the new text"),
+    });
+    expect(service.createDraft).not.toHaveBeenCalled();
+    service.createDraft.mockResolvedValue({ accountId: account.id });
+    expect(await tool.execute({ body: "Hello,\n\nThanks!\nOn Tue, Sam wrote:\n> quoted" }, context)).toMatchObject({ ok: true });
+  });
+
+  it("requires paragraph separation in longer bodies", async () => {
+    const service = { createDraft: vi.fn().mockResolvedValue({ accountId: account.id }) };
+    const tool = createEmailTools(service as unknown as EmailService).find(tool => tool.name === "email_draft")!;
+    for (const body of ["a\nb\nc\nd", "a\r\nb\r\nc\r\nd"]) {
+      expect(await tool.execute({ body }, context)).toMatchObject({
+        ok: false, message: expect.stringContaining("blank line between paragraphs"),
+      });
+    }
+    expect(service.createDraft).not.toHaveBeenCalled();
+    for (const body of ["a\nb\nc\n\nd", "a\n\nb\nc\nd"]) {
+      expect(await tool.execute({ body }, context)).toMatchObject({ ok: true });
     }
   });
 });

@@ -1,3 +1,4 @@
+import type { UserDisplayLineRange, UserDisplaySegment } from "@jait/shared";
 import { executionSessionsFor, MAX_RESTART_ATTEMPTS } from "../services/execution-sessions.js";
 import { sleep } from "../lib/small-utils.js";
 import { ChatSessionTurns, type DurableActiveTurn } from "../services/chat-session-turns.js";
@@ -86,7 +87,7 @@ import {
   type RoundMetrics,
   type SteeringMessageMeta,
   type SteeringAttachment,
-  steeringTranscriptAttachments,
+  steeringTranscriptDisplay,
 } from "../tools/agent-loop.js";
 import { serializeBoundedJson } from "../lib/bounded-json.js";
 import { contextBudgetFromJson } from "../services/context-budget.js";
@@ -1030,47 +1031,12 @@ interface QueuedChatMessage {
   reasoningEffort?: string | null;
   responseStyle?: ResponseStyle;
   attachments?: Array<{ name: string; mimeType: string; data: string }>;
-  displaySegments?: Array<
-    { type: "text"; text: string }
-    | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
-    | { type: "project"; path: string; name: string }
-    | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-    | { type: "chat"; sessionId: string; name: string; avatar?: string }
-    | { type: "team"; roomId: string; name: string; avatars?: string[] }
-    | { type: "skill"; id: string; name: string }
-    | { type: "image"; name: string; mimeType: string; data: string }
-    | { type: "attachment"; name: string; mimeType: string; data: string }
-  >;
+  displaySegments?: UserDisplaySegment[];
 }
 
-interface UserDisplayLineRange {
-  startLine: number;
-  endLine: number;
-}
-
-function parseUserDisplaySegments(raw: unknown): Array<
-  { type: "text"; text: string }
-  | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
-  | { type: "project"; path: string; name: string }
-  | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-  | { type: "chat"; sessionId: string; name: string; avatar?: string }
-  | { type: "team"; roomId: string; name: string; avatars?: string[] }
-  | { type: "skill"; id: string; name: string }
-  | { type: "image"; name: string; mimeType: string; data: string }
-  | { type: "attachment"; name: string; mimeType: string; data: string }
-> | undefined {
+function parseUserDisplaySegments(raw: unknown): UserDisplaySegment[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const segments: Array<
-    { type: "text"; text: string }
-    | { type: "file"; path: string; name: string; lineRange?: UserDisplayLineRange }
-    | { type: "project"; path: string; name: string }
-    | { type: "terminal"; terminalId: string; name: string; projectRoot?: string; lineRange?: UserDisplayLineRange; selectedText?: string }
-    | { type: "chat"; sessionId: string; name: string; avatar?: string }
-    | { type: "team"; roomId: string; name: string; avatars?: string[] }
-    | { type: "skill"; id: string; name: string }
-    | { type: "image"; name: string; mimeType: string; data: string }
-    | { type: "attachment"; name: string; mimeType: string; data: string }
-  > = [];
+  const segments: UserDisplaySegment[] = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as Record<string, unknown>;
@@ -1082,6 +1048,7 @@ function parseUserDisplaySegments(raw: unknown): Array<
       segments.push({
         type: "file",
         path: record.path,
+        ...(record.kind === "file" || record.kind === "dir" ? { kind: record.kind } : {}),
         name: typeof record.name === "string" ? record.name : record.path.split("/").pop() ?? record.path,
         ...(parseDisplayLineRange(record) ? { lineRange: parseDisplayLineRange(record)! } : {}),
       });
@@ -1310,7 +1277,7 @@ interface StreamingAccumulator {
     | { type: "text"; content: string }
     | { type: "thinking"; content: string }
     | { type: "toolGroup"; callIds: string[] }
-    | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] }
+    | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[]; displaySegments?: UserDisplaySegment[] }
     | { type: "error"; content: string }
     | { type: "terminal_notice"; content: string }
     | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
@@ -1584,13 +1551,13 @@ function accumulateThinking(sessionId: string, content: string): void {
 }
 
 /** Record user guidance at its live position so reload snapshots retain it. */
-function accumulateSteering(sessionId: string, content: string, displayContent?: string, attachments?: SteeringAttachment[]): void {
+function accumulateSteering(sessionId: string, content: string, displayContent?: string, attachments?: SteeringAttachment[], displaySegments?: UserDisplaySegment[]): void {
   const acc = getOrCreateAccumulator(sessionId);
   acc.segments.push({
     type: "steering",
     content,
     ...(displayContent ? { displayContent } : {}),
-    ...steeringTranscriptAttachments(attachments),
+    ...steeringTranscriptDisplay(attachments, displaySegments),
   });
   notifyStreamDirty(sessionId);
 }
@@ -5412,7 +5379,7 @@ export function registerChatRoutes(
           | { type: "text"; content: string }
           | { type: "toolGroup"; callIds: string[] }
           | { type: "error"; content: string }
-          | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[] }
+          | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[]; displaySegments?: UserDisplaySegment[] }
           | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
         > = [];
         /** Error message from a session.error event — persisted instead of normal content. */
@@ -5773,7 +5740,7 @@ export function registerChatRoutes(
               type: "steering",
               content: pending.message,
               ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-              ...steeringTranscriptAttachments(pending.attachments),
+              ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
             });
           }
           // Mirror the agent loop's consumption event so a client that had the
@@ -5782,7 +5749,7 @@ export function registerChatRoutes(
             type: "steering" as const,
             message: pending.message,
             ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-            ...steeringTranscriptAttachments(pending.attachments),
+            ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
             ...(pending.queuedMessageId ? { queuedMessageId: pending.queuedMessageId } : {}),
             ...(pending.hidden ? { hidden: true } : {}),
             deferred: true,
@@ -7087,23 +7054,46 @@ export function registerChatRoutes(
     const authUser = await requireAuth(request, reply, config.jwtSecret);
     if (!authUser) return;
     if (!db) return reply.status(503).send({ error: "DATABASE_UNAVAILABLE" });
-    const { period = "month", provider, model, end } = request.query as Record<string, string | undefined>;
+    const { period = "month", provider, model, start, end, all } = request.query as Record<string, string | undefined>;
     if (period !== "week" && period !== "month" && period !== "quarter" && period !== "year") {
       return reply.status(400).send({ error: "INVALID_PERIOD" });
     }
-    if ([provider, model, end].some(value => value !== undefined && typeof value !== "string")) {
+    if ([provider, model, start, end, all].some(value => value !== undefined && typeof value !== "string")) {
       return reply.status(400).send({ error: "INVALID_FILTER" });
     }
     const now = new Date();
+    const parseBoundary = (value: string, endOfDay: boolean): Date | null => {
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      const date = new Date(dateOnly ? `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z` : value);
+      if (!Number.isFinite(date.getTime())) return null;
+      if (dateOnly && date.toISOString().slice(0, 10) !== value) return null;
+      return date;
+    };
+    let since: Date | undefined;
+    if (start !== undefined) {
+      since = parseBoundary(start, false) ?? undefined;
+      if (!since) return reply.status(400).send({ error: "INVALID_START_DATE" });
+    }
     let until = now;
     if (end !== undefined) {
-      const date = new Date(`${end}T23:59:59.999Z`);
-      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== end || end > now.toISOString().slice(0, 10)) {
-        return reply.status(400).send({ error: "INVALID_END_DATE" });
-      }
+      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(end);
+      const date = parseBoundary(end, true);
+      const future = dateOnly ? end > now.toISOString().slice(0, 10) : !date || date > now;
+      if (!date || future) return reply.status(400).send({ error: "INVALID_END_DATE" });
       if (date < now) until = date;
     }
-    return reply.header("Cache-Control", "private, no-store").send(getChatUsageHistory(db, authUser.id, period, until, { provider, model }));
+    const allTime = all === "1" || all === "true";
+    if ((all !== undefined && !["0", "1", "false", "true"].includes(all))
+      || (allTime && (start !== undefined || end !== undefined))
+      || (since && since > until)) {
+      return reply.status(400).send({ error: "INVALID_RANGE" });
+    }
+    return reply.header("Cache-Control", "private, no-store").send(getChatUsageHistory(db, authUser.id, period, until, {
+      provider,
+      model,
+      ...(since ? { start: since.toISOString() } : {}),
+      ...(allTime ? { all: true } : {}),
+    }));
   });
 
   // Which of the user's sessions are currently generating a response — used
@@ -7865,7 +7855,9 @@ export function registerChatRoutes(
     // `steering` event emitted on loop consumption or provider acknowledgement.
     // The client supplies its own id (so it can render the pending entry
     // before the HTTP response lands); synthesize one for other callers.
-    const steerAttachments = parseChatAttachments(body["attachments"], parseUserDisplaySegments(body["displaySegments"]));
+    const parsedSegments = parseUserDisplaySegments(body["displaySegments"]);
+    const steerAttachments = parseChatAttachments(body["attachments"], parsedSegments);
+    const displaySegments = parsedSegments?.filter(segment => segment.type !== "image" && segment.type !== "attachment");
     const requestedSteerId = typeof body["queuedMessageId"] === "string" ? body["queuedMessageId"].trim() : "";
     const queuedMessageId = requestedSteerId || `steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -7893,12 +7885,13 @@ export function registerChatRoutes(
     const meta: SteeringMessageMeta = {
       ...(displayContent ? { displayContent } : {}),
       ...(steerAttachments.length ? { attachments: steerAttachments } : {}),
+      ...(displaySegments?.length ? { displaySegments } : {}),
       queuedMessageId,
     };
     cliSessionIdle.recordUserMessage(sessionId);
     previewService?.setSharedWithAgent(sessionId, true);
     controller.steer(message, meta);
-    accumulateSteering(sessionId, message, displayContent, steerAttachments);
+    accumulateSteering(sessionId, message, displayContent, steerAttachments, displaySegments);
     // `deferred` tells the client this is accepted-but-not-yet-injected: the
     // message must stay rendered as queued until the loop's `steering` event
     // arrives after loop consumption or provider acknowledgement.

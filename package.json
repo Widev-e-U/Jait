@@ -28,7 +28,9 @@
   "scripts": {
     "build:local": "bash scripts/build-local.sh",
     "deploy:local": "bash scripts/local-deploy.sh",
+    "install:desktop": "node scripts/install-desktop.mjs",
     "test:local-deploy": "node --test scripts/local-deploy.test.mjs",
+    "test:install-desktop": "node --test scripts/install-desktop.test.mjs",
     "build": "bun run --filter '!@jait/web' build",
     "dev": "bun run --filter '*' dev",
     "test": "vitest run",

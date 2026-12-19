@@ -97,6 +97,30 @@ describe("chat.control", () => {
     }
   });
 
+  it("saves an approved model selection for the target chat's next turn", async () => {
+    const env = await setup();
+    try {
+      env.sessionState.set(env.target.id, { "chat.cliModels": { jait: "openai/gpt-4o", codex: "remembered" } });
+      const model = "openai/gpt-4o-mini";
+      expect((await env.run({ action: "set_model", model: " " })).ok).toBe(false);
+      expect((await env.run({ action: "set_model", model, provider: "unknown" })).ok).toBe(false);
+      const selected = await env.run({ action: "set_model", model });
+      expect(selected.data).toMatchObject({ provider: "jait", model });
+      expect(env.sessionState.get(env.target.id)["chat.cliModels"]).toEqual({ jait: model, codex: "remembered" });
+      expect(JSON.parse(env.sessionService.getById(env.target.id, env.user.id)!.metadata!)).toMatchObject({ chat: { provider: "jait", model } });
+      expect(env.requests).toHaveLength(0);
+      const sent = await env.run({ action: "send", message: "Use the saved model" });
+      expect(sent.ok, sent.message).toBe(true);
+      await vi.waitFor(() => expect(JSON.parse(env.requests[0]!)).toMatchObject({ model }));
+      env.release();
+      await vi.waitFor(async () => expect((await env.run({ action: "status" })).data).toMatchObject({ running: false }));
+    } finally {
+      env.release();
+      await env.app.close();
+      env.sqlite.close();
+    }
+  });
+
   it("refuses the current chat, other users' chats, idle steering and chats without a provider", async () => {
     const env = await setup();
     try {

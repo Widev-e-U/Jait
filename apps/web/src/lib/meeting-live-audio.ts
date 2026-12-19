@@ -71,7 +71,10 @@ export async function startMeetingAudioPreview(stream: MediaStream, onClip: (cli
 }
 
 export function androidPreviewFrames(encoded: string, finished: boolean, previousDuration: number) {
-  const bytes = Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0))
+  const binary = atob(encoded)
+  const bytes = new Uint8Array(binary.length)
+  // Uint8Array.from(string) materializes the string iterator before mapping it.
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   let length = 0
   let duration = 0
   while (length + 7 <= bytes.length && duration < MEETING_PREVIEW_SECONDS) {

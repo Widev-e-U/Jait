@@ -226,16 +226,51 @@ export class VoiceService {
   }
 
   /**
-   * Correct common speech-to-text mishearings of the proper noun "Jait".
-   * Even with a transcription prompt, models sometimes emit "Jade", "Jaid",
-   * "Jate" etc. This normalises them so downstream wake-word detection and the
-   * LLM see the correct spelling.
+   * Correct common speech-to-text mishearings of the proper noun "Jait"
+   * (spelled J-A-I-T). Even with a transcription prompt, models emit "Jade",
+   * "Jate", "J.", "J.A.T." or hear a spoken "J-A-I-T" as "C-H-A-I-T". This
+   * normalises every one of those back to "Jait" so downstream wake-word
+   * detection and the LLM see the correct spelling.
+   *
+   * Deliberately conservative outside an address position: ambiguous
+   * single-letter or short forms ("J", "jit") are only rewritten at the
+   * start of a transcript or right after a greeting, where they can only be
+   * a truncated address. Unrelated words merely containing a variant
+   * ("jaded") are untouched.
    */
   static normalizeTranscript(text: string): string {
     if (!text) return text;
-    // Whole-word, case-insensitive replacements. Preserve leading capital.
-    return text.replace(/\b(jade|jaid|jate|jayd)\b/gi, (match) =>
-      match === match.toUpperCase() ? "JAIT" : "Jait",
+    const preserveCase = (match: string) =>
+      match === match.toUpperCase() ? "JAIT" : "Jait";
+    let out = text;
+    // Spelled-out forms spoken letter by letter: "J-A-I-T", "J A I T",
+    // "J.A.I.T.", the misheard "C-H-A-I-T", and "J.A.T." with the I dropped.
+    out = out.replace(
+      /\b(?:j\.a\.i\.t\.?|c\.h\.a\.i\.t\.?|j\.a\.t\.?|j[\s-]+a[\s-]+i[\s-]+t|c[\s-]+h[\s-]+a[\s-]+i[\s-]+t|j[\s-]+a[\s-]+t)(?![\p{L}\p{N}])/giu,
+      "Jait",
     );
+    // Truncated address: a lone "J" as the whole transcript, "J." at the
+    // start or after a greeting, and a bare "J" right after a greeting.
+    out = out.replace(/^\s*[Jj]\s*$/, "Jait");
+    out = out.replace(
+      /^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)?)[Jj]\.(?=\s|$)/iu,
+      "$1Jait",
+    );
+    out = out.replace(
+      /^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)[Jj](?=[\s,]|$)/iu,
+      "$1Jait",
+    );
+    // Address-position variants that are real words elsewhere ("jit"):
+    // only rewritten directly after a greeting.
+    out = out.replace(
+      /^(\s*(?:(?:hey|hi|hallo|hello|hej|okay|ok)[\s,]+)+)(?:jit)\b/iu,
+      "$1Jait",
+    );
+    // Whole-word mishearings anywhere in the sentence.
+    out = out.replace(
+      /\b(jade|jaid|jate|jayd|jayit|jayt|jayed|jayett|jeid|jäit|dschaid|tscheit|dscheit|tschait|tschäd|jäd|chait)\b/gi,
+      preserveCase,
+    );
+    return out;
   }
 }

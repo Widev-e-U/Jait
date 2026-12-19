@@ -45,10 +45,10 @@ The release workflow builds and validates this payload on a Windows runner, tran
 
 The desktop updater downloads the complete signed installer, including this runtime payload. Local hosting uses the Node runtime shipped with the app. External tools such as Git, provider CLIs, browsers, and optional Python-based graph tooling retain their own installation requirements. Desktop startup does not wait for graph-tool provisioning; failures are reported in its log while the core gateway remains available.
 
-For local packaging on the intended target OS, use Node 22 or newer:
+For local packaging on the intended target OS, use Node 22 or newer. `bun run install:desktop` removes only the root and direct workspace `node_modules` directories, installs the web graph without automatic peers, and then restores the gateway runtime peers in a second frozen-install phase. Stop development servers before running it; the separate `tests/e2e/node_modules` tree is not removed.
 
 ```sh
-bun install --frozen-lockfile
+bun run install:desktop
 bun run --filter @jait/shared build
 bun run --filter @jait/screen-share build
 bun run --filter @jait/api-client build

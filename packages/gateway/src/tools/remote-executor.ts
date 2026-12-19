@@ -72,6 +72,11 @@ const REMOTE_EXECUTABLE_TOOLS = new Set<string>([
 /** Subset of the allow-list that runs shell commands and honours `isBackground`. */
 const REMOTE_TERMINAL_TOOLS = new Set<string>(["execute", "terminal.run", "jait.terminal"]);
 
+export function hasSshTarget(input: unknown): boolean {
+  return Boolean(input && typeof input === "object" && !Array.isArray(input)
+    && (input as { ssh?: unknown }).ssh !== undefined);
+}
+
 /**
  * True when a tool is allowed to run on another connected node. Used to reject
  * per-call `nodeId` targets on gateway-only tools (memory, cron, …).
@@ -114,6 +119,14 @@ export function resolveCallNodeTarget(toolName: string, input: unknown): CallNod
     : undefined;
   const nodeId = typeof raw === "string" && raw.trim() ? raw.trim() : null;
   if (!nodeId) return { nodeId: null, forcesLocal: false, input };
+  if (hasSshTarget(input)) {
+    return {
+      nodeId: null,
+      forcesLocal: false,
+      input,
+      error: "ssh cannot be combined with nodeId; choose one execution target",
+    };
+  }
 
   const rest: Record<string, unknown> = { ...(input as Record<string, unknown>) };
   delete rest.nodeId;
@@ -247,6 +260,12 @@ export function createRemoteToolExecutor(
   const { ws, localExecutor } = options;
 
   return async (toolName, input, context, execOptions) => {
+    // SSH originates on the gateway, just like legacy ssh.run, even when the
+    // active project belongs to another device.
+    if (REMOTE_TERMINAL_TOOLS.has(toolName) && hasSshTarget(input)) {
+      return localExecutor(toolName, input, { ...context, executionNodeId: undefined }, execOptions);
+    }
+
     // Only proxy tools that genuinely operate on the project's filesystem.
     // Everything else (memory, cron, web, agent, todo, jait meta-tool, …)
     // is gateway-local and runs on the gateway regardless of project location.

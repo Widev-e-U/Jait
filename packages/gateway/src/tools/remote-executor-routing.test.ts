@@ -56,4 +56,16 @@ describe("resolveCallNodeTarget", () => {
       input,
     });
   });
+
+  it("rejects an SSH target combined with nodeId before stripping either field", () => {
+    const input = {
+      command: "uptime",
+      nodeId: "node-windows",
+      ssh: { host: "server.local", username: "alice" },
+    };
+    const resolved = resolveCallNodeTarget("terminal.run", input);
+    expect(resolved.error).toContain("ssh cannot be combined with nodeId");
+    expect(resolved.input).toBe(input);
+    expect(resolved.nodeId).toBeNull();
+  });
 });

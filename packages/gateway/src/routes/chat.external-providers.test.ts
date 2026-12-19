@@ -1712,6 +1712,65 @@ describe("chat external provider runtime mode selection", () => {
     await app.close();
     sqlite.close();
   });
+
+  it("captures reported cumulative usage as per-turn metrics", { timeout: 30_000 }, async () => {
+    const provider = new MockChatProvider();
+    let turn = 0;
+    provider.sendTurn.mockImplementation(async (sessionId: string) => {
+      turn += 1;
+      provider.emitForTest({
+        type: "usage",
+        sessionId,
+        usage: {
+          scope: "session",
+          inputTokens: turn === 1 ? 1000 : 1300,
+          outputTokens: turn === 1 ? 100 : 160,
+          cachedInputTokens: 400,
+        },
+      });
+      provider.emitForTest({ type: "token", sessionId, content: `ok ${turn}` });
+      provider.emitForTest({ type: "turn.completed", sessionId });
+    });
+    const providerRegistry = new ProviderRegistry();
+    providerRegistry.register(provider);
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const sessionService = new SessionService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("cli-reported-metrics-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "CLI Reported Metrics Chat" });
+    const token = await signAuthToken({ id: user.id, username: user.username }, testConfig.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    const app = await createServer(testConfig, { db, sqlite, providerRegistry, sessionService, userService });
+
+    try {
+      for (const content of ["first", "second"]) {
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/chat",
+          headers,
+          payload: { content, sessionId: session.id, provider: "codex", runtimeMode: "full-access" },
+        });
+        expect(response.statusCode).toBe(200);
+      }
+
+      const rows = sqlite.prepare(`SELECT context_flow FROM messages
+        WHERE session_id = ? AND role = 'assistant' ORDER BY created_at, id`).all(session.id) as Array<{ context_flow: string }>;
+      const metrics = rows.map((row) => (JSON.parse(row.context_flow) as {
+        rounds: Array<{ metrics?: Record<string, unknown> }>;
+      }).rounds[0]?.metrics);
+      expect(metrics).toHaveLength(2);
+      expect(metrics[0]).toMatchObject({
+        promptTokens: 1000, completionTokens: 100, totalTokens: 1100, tokenUsageEstimated: false,
+      });
+      expect(metrics[1]).toMatchObject({
+        promptTokens: 300, completionTokens: 60, totalTokens: 360, tokenUsageEstimated: false,
+      });
+    } finally {
+      await app.close();
+      sqlite.close();
+    }
+  });
 });
 
 it("marks replies completed after a reader leaves as new unread activity", async () => {

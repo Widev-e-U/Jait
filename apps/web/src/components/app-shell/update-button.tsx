@@ -11,17 +11,27 @@ interface UpdateButtonProps {
   releases: ReleaseNote[] | null | undefined
   updateApplying: boolean
   desktopUpdateLabel?: string | null
+  desktopUpdatePercent?: number | null
   updateAwaitingRestart: boolean
   onApplyUpdate: () => Promise<unknown>
   collapsed?: boolean
 }
 
-export function UpdateButton({ appPlatform, updateInfo, releases, updateApplying, desktopUpdateLabel, updateAwaitingRestart, onApplyUpdate, collapsed }: UpdateButtonProps) {
+const RING_RADIUS = 14
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+
+export function UpdateButton({ appPlatform, updateInfo, releases, updateApplying, desktopUpdateLabel, desktopUpdatePercent, updateAwaitingRestart, onApplyUpdate, collapsed }: UpdateButtonProps) {
   if (!updateInfo?.hasUpdate) return null
 
   const busy = updateApplying || (appPlatform === 'web' && updateAwaitingRestart)
   const busyLabel = desktopUpdateLabel ?? 'Updating...'
   const inSidebar = typeof collapsed === 'boolean'
+  const percent = busy && desktopUpdatePercent != null && Number.isFinite(desktopUpdatePercent)
+    ? Math.min(100, Math.max(0, Math.floor(desktopUpdatePercent)))
+    : null
+  // In the collapsed rail the "Downloading NN%" text is hidden, so carry the
+  // percent inside the circular progress ring that replaces the spinner.
+  const showPercentRing = inSidebar && collapsed && percent !== null
 
   return (
     <PatchNotesTooltip targetVersion={updateInfo.latestVersion} notes={releases} side="right">
@@ -40,7 +50,15 @@ export function UpdateButton({ appPlatform, updateInfo, releases, updateApplying
         {inSidebar ? (
           <>
             <span className="flex w-[37px] shrink-0 items-center justify-center">
-              {busy ? <SpinnerIcon className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
+              {showPercentRing ? (
+                <span data-testid="sidebar-update-progress-ring" aria-hidden="true" className="relative size-9 shrink-0 p-[5px]">
+                  <svg className="block h-full w-full" viewBox="0 0 32 32" aria-hidden="true">
+                    <circle cx="16" cy="16" r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+                    <circle cx="16" cy="16" r={RING_RADIUS} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeDasharray={RING_CIRCUMFERENCE} strokeDashoffset={RING_CIRCUMFERENCE * (1 - (percent ?? 0) / 100)} transform="rotate(-90 16 16)" className="transition-[stroke-dashoffset] duration-200 ease-out motion-reduce:transition-none" />
+                    <text x="16" y="16" textAnchor="middle" dominantBaseline="central" fontSize={percent === 100 ? '7.5' : '9'} fontWeight="600" fill="currentColor" className="tabular-nums">{percent}%</text>
+                  </svg>
+                </span>
+              ) : busy ? <SpinnerIcon className="h-3.5 w-3.5 motion-safe:animate-spin" /> : <ArrowUpCircle className="h-3.5 w-3.5" />}
             </span>
             <span aria-hidden={collapsed || undefined} className={cn('w-[168px] shrink-0 truncate pr-3 text-left transition-opacity duration-150 ease-out motion-reduce:transition-none', collapsed ? 'pointer-events-none opacity-0' : 'opacity-100')}>
               {busy ? busyLabel : `v${updateInfo.latestVersion}`}

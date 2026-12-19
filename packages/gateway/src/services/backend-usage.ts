@@ -15,7 +15,12 @@ export function isOllamaCloudUrl(raw: string): boolean {
   }
 }
 
-type Result = { account?: OllamaCloudAccount; error?: Error };
+export interface OpenRouterKeyUsage {
+  usage: number;
+  limitRemaining: number | null;
+}
+
+type Result = { openRouterKeyUsage?: OpenRouterKeyUsage; account?: OllamaCloudAccount; error?: Error };
 
 function createBackendUsageRefresher(usage?: ProviderUsageService) {
   const cache = new UsageRefreshCache<Result>();
@@ -63,6 +68,30 @@ function createBackendUsageRefresher(usage?: ProviderUsageService) {
         }
       });
     },
+    async openRouter(id: string, key: string | undefined, force = false): Promise<Result> {
+      if (!key) return { error: new Error("Connect an OpenRouter API key to load key usage.") };
+      return run(id, force, ["openrouter", key], async () => {
+        const response = await fetch("https://openrouter.ai/api/v1/key", {
+          headers: { Authorization: `Bearer ${key}` },
+          redirect: "error",
+          signal: AbortSignal.timeout(2_000),
+        });
+        if (response.status === 429) throw new UsageRateLimitError("OpenRouter", response.headers.get("Retry-After"));
+        if (!response.ok) throw new Error(`OpenRouter could not report key usage (HTTP ${response.status}).`);
+        const { data } = await response.json() as { data?: Record<string, unknown> };
+        if (!data || typeof data.usage !== "number" || !Number.isFinite(data.usage)
+          || (data.limit_remaining !== null && (typeof data.limit_remaining !== "number" || !Number.isFinite(data.limit_remaining)))) {
+          throw new Error("OpenRouter returned incomplete key usage.");
+        }
+        if (typeof data.expires_at === "string" && Date.parse(data.expires_at) <= Date.now()) {
+          throw new Error("This OpenRouter API key has expired.");
+        }
+        if (data.is_management_key === true || data.is_provisioning_key === true) {
+          throw new Error("OpenRouter inference requires a standard API key.");
+        }
+        return { openRouterKeyUsage: { usage: data.usage, limitRemaining: data.limit_remaining } };
+      });
+    },
     async openCodeGo(id: string, key: string | undefined, force = false): Promise<Result> {
       if (!key) return { error: new Error("Connect OpenCode Go in Settings to load subscription usage.") };
       return run(id, force, ["opencode-go", key], async () => {
@@ -76,8 +105,10 @@ function createBackendUsageRefresher(usage?: ProviderUsageService) {
 const refreshers = new WeakMap<ProviderUsageService, ReturnType<typeof createBackendUsageRefresher>>();
 
 // Settings and Auto share one refresh and backoff per configured account.
+const transientRefresher = createBackendUsageRefresher();
+
 export function backendUsageRefresher(usage?: ProviderUsageService) {
-  if (!usage) return createBackendUsageRefresher();
+  if (!usage) return transientRefresher;
   let refresher = refreshers.get(usage);
   if (!refresher) {
     refresher = createBackendUsageRefresher(usage);

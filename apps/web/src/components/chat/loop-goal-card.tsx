@@ -27,6 +27,7 @@ type GoalProps = {
   gutter?: boolean
   railHost?: HTMLDivElement | null
   approval?: boolean
+  historyControl?: ReactNode
 }
 
 export function LoopGoalCard(props: GoalProps) {
@@ -259,19 +260,20 @@ export function hasGoalGutter(panelWidth: number, mobile: boolean) {
   return !mobile && getChatTranscriptColumnLeft(panelWidth, false) >= 216
 }
 
-export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top }: {
+export function ChatLoopGoalPlacement({ children, mobile, panelWidth, top, docked = false }: {
   children: ReactNode
   mobile: boolean
   panelWidth: number
   top: number
+  docked?: boolean
 }) {
   const columnLeft = getChatTranscriptColumnLeft(panelWidth, mobile)
   const gutterWidth = columnLeft - 16
   const inGutter = hasGoalGutter(panelWidth, mobile)
   const panelContentWidth = Math.min(gutterWidth, 240)
-  const gutterLeft = Math.max(8, (columnLeft - panelContentWidth) / 2)
+  const gutterLeft = docked ? 8 : Math.max(8, (columnLeft - panelContentWidth) / 2)
   return <div data-testid="chat-goal-overlay"
-    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? 'absolute left-[var(--chat-goal-gutter-left)] justify-center' : 'relative mx-2 mb-2 shrink-0'}`}
+    className={`pointer-events-none z-40 flex min-h-0 flex-col ${inGutter ? `absolute left-[var(--chat-goal-gutter-left)] ${docked ? '' : 'justify-center'}` : 'relative mx-2 mb-2 shrink-0'}`}
     style={inGutter
       ? { containerType: 'size', width: panelContentWidth, '--chat-goal-gutter-left': `${gutterLeft}px`, top, bottom: 8 } as CSSProperties
       : { marginTop: top, maxHeight: '40%' }}>

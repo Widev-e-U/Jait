@@ -32,7 +32,6 @@ export type GoalOptions = {
 };
 /** Execution context of the turn that claims completion; checks inherit it. */
 export type CheckContext = { runtimeMode?: string; projectRoot?: string; executionNodeId?: string };
-const COMPLETION_NEXT_MESSAGE = "The acceptance criteria are verified. Present the result and use user.ask to ask the user for the next instruction. Do not invent additional work or stop the loop yourself.";
 /** The decision API's bounded state size. */
 const REVIEW_STATE_LIMIT = 24000;
 /** Largest output tail shared per cited execution; test totals print last. */
@@ -280,6 +279,15 @@ export class ChatLoopService {
       ...(action === "stop" ? { continuation: undefined, waitForExecution: undefined } : {}) }, userId);
   }
 
+  /** Pause the current running loop without allowing a stale tool call to stop a newer goal. */
+  pause(sessionId: string, revision: number, userId?: string): ChatLoop {
+    const loop = this.get(sessionId, userId);
+    if (!loop || loop.status !== "running" || loop.revision !== revision) {
+      throw new Error("Loop changed or is stopped. Read loop.status before pausing again.");
+    }
+    return this.control(sessionId, "pause", userId, loop.id);
+  }
+
   /**
    * Pause because the loop cannot continue without the user. Keeps the loop
    * resumable and records why, unlike an error status which reads as a fault.
@@ -349,9 +357,9 @@ export class ChatLoopService {
     if (input.outcome === "complete" && loop.checks?.length) throw new Error("Goals with checks complete only through gateway-run verification");
     const done = input.outcome === "complete" ? (loop.milestones ?? loop.criteria).length : input.completedMilestones ?? loop.completedMilestones;
     return this.save(sessionId, {
-      ...loop, status: input.outcome === "waiting" ? "waiting" : "running",
+      ...loop, status: input.outcome === "complete" ? "completed" : input.outcome === "waiting" ? "waiting" : "running",
       completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
-      waitForExecution: input.waitForExecution, checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? COMPLETION_NEXT_MESSAGE : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
+      waitForExecution: input.waitForExecution, checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? "" : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
     }, userId);
   }
 
@@ -510,9 +518,9 @@ export class ChatLoopService {
       waitForExecution: input.waitForExecution,
       completionRetry: input.outcome !== "complete" ? loop.completionRetry
         : fingerprint ? { fingerprint, ...(repeatedCompletion ? { paused: true as const } : {}) } : undefined,
-      status: repeatedCompletion ? "paused" : "running",
+      status: repeatedCompletion ? "paused" : completionAccepted ? "completed" : "running",
       summary: pauseReason ?? input.summary.trim(), evidence: input.evidence ?? [],
-      nextMessage: completionAccepted ? (gate ? `${COMPLETION_NEXT_MESSAGE} Gateway checks passed on attempt ${gate.attempt}, after ${gate.turnsUsed} turn(s)${loop.maxTurns ? ` of a ${loop.maxTurns}-turn budget` : ""}.` : COMPLETION_NEXT_MESSAGE)
+      nextMessage: completionAccepted ? ""
         : gate && !gate.passed ? `Completion was not accepted. ${monitor.reason} Fix the implementation, not the tests or checks, then call loop.check with outcome=complete again.`
         : rejected ? `System One did not accept completion. Recheck acceptance criteria ${monitor.criteriaPassed.flatMap((passed, i) => passed ? [] : [i + 1]).join(", ")}. ${monitor.reason} Inspect actual results, obtain missing verification, then call loop.check again.`
         : unconfirmed ? "System One review was unavailable, so completion is not confirmed. Re-verify the criteria and call loop.check with outcome=complete again." : input.nextMessage?.trim() ?? "",
@@ -560,7 +568,7 @@ export class ChatLoopService {
 
   finishTurn(sessionId: string, error?: string, cancelled = false, durationMs?: number, turnSummary?: string, errorSource?: ChatLoop["errorSource"]): ChatLoop | null {
     const loop = this.get(sessionId);
-    if (!loop || loop.status === "stopped") return loop;
+    if (!loop || loop.status === "stopped" || loop.status === "completed") return loop;
     const uncheckedTurns = loop.checkedIteration === loop.iteration ? 0 : (loop.uncheckedTurns ?? 0) + 1;
     const turnsUsed = loop.iteration + 1 - (loop.budgetStartIteration ?? 0);
     const budgetSpent = loop.status === "running" && loop.maxTurns !== undefined && turnsUsed >= loop.maxTurns;
@@ -628,7 +636,7 @@ function freeProcessInstructions(loop: ChatLoop): string {
     `Progress: ${JSON.stringify(loop.summary)}`,
     "You decide how to work: whether to plan, split the work, use worktrees or plan runs (or subagents, where the user authorized them), and when to verify. None of these is required.",
     "When the next step depends on a running tracked command and no independent work remains, use loop.check with outcome=continue and waitForExecution. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.",
-    "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when you believe the goal is done, or outcome=waiting only while a user.ask question is pending. A completed goal stays open: present the result and ask the user for the next instruction with user.ask. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
+    "Before ending each turn, call loop.check with the revision from loop.status: outcome=continue with a short summary and your own next message, outcome=complete when every criterion is verified, or outcome=waiting only while a user.ask question is pending. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent additional work. To stop before completion, call loop.pause with the current revision. Report failed verification as a blocker. Existing consent, assessment scopes, exclusions and tool limits still apply; missing approval is never permission. Do not start additional agents unless the user authorized them.",
   ].join("\n");
 }
 
@@ -654,6 +662,6 @@ export function chatLoopInstructions(loop: ChatLoop | null): string | undefined 
     `Progress: ${JSON.stringify(loop.summary)}`,
     `Gateway monitor: ${JSON.stringify(loop.monitor ?? null)}. System One reviews reported evidence when configured. Two unsuccessful completion attempts on the same local source and evidence pause automatic retries.`,
     "A tracked background terminal can run alongside independent work. If the next checkpoint depends on its result and no independent work remains, use loop.check with outcome=continue and waitForExecution set to its terminalId and executionId.",
-    "Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. This records verified progress and keeps the loop active: present the result and ask the user what to do next with user.ask. Do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. Never pause the loop merely because you want to stop. The user controls Stop/Pause in the UI; no model-facing pause tool is exposed. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them.",
+    "Before ending this turn, discover and call loop.check. Read loop.status for the current revision first. Report failed or incomplete verification as an explicit blocker and prioritize fixing it before relying on older passes. Cite tracked terminal executions using executionRefs when available; a successful exit alone does not establish a criterion or prove the current workspace is unchanged. Report concrete new progress and its evidence on continue checks, including integrated code, focused passing tests or resolved blockers; an unchanged overall completion count does not mean no progress. Distinguish provider or capacity failures from unresolved work, and do not present a plan or repeated claim as completed progress. Check every criterion against actual evidence; use outcome=complete only after all criteria have passed, supplying one verification evidence entry per criterion. Accepted completion marks the loop completed and stops automatic continuation; present the verified result and do not invent work beyond the authorized goal. Otherwise use outcome=continue and write the next concrete message to yourself. If a user answer is required, use user.ask; only a pending user.ask Q&A request permits outcome=waiting. A text question alone cannot stop the loop. To stop before verified completion, call loop.pause with the current revision; stale or non-running loops are rejected. The user also controls Stop/Pause in the UI. Never treat missing approval as permission. Existing consent, assessment scopes, exclusions and tool limits still apply. Do not start additional agents unless the user authorized them.",
   ].join("\n");
 }

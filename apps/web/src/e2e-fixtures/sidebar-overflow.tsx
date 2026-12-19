@@ -27,7 +27,7 @@ function Harness() {
         themeMode: 'system', onThemeModeChange: () => {},
         updateControl: collapsed => desktop ? <UpdateButton appPlatform="desktop" collapsed={collapsed}
           updateInfo={updater.updateInfo} releases={updater.releases} updateApplying={updater.updateApplying}
-          desktopUpdateLabel={updater.desktopUpdateLabel} updateAwaitingRestart={updater.updateAwaitingRestart}
+          desktopUpdateLabel={updater.desktopUpdateLabel} desktopUpdatePercent={updater.desktopUpdatePercent} updateAwaitingRestart={updater.updateAwaitingRestart}
           onApplyUpdate={updater.handleApplyUpdate} /> : <UpdateButton appPlatform="web" collapsed={collapsed}
           updateInfo={{ currentVersion: '1.0.0', latestVersion: '99.0.0', hasUpdate: true }}
           releases={[]} updateApplying={false} updateAwaitingRestart={false}

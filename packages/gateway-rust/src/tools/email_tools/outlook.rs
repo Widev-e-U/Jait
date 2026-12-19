@@ -336,7 +336,11 @@ impl Spec {
                     return Err("Provide recipients only for a forward.".into());
                 }
                 addresses(&args["to"])?;
-                super::format::check(args["comment"].as_str().unwrap_or_default(), false)?;
+                let comment = args["comment"].as_str().unwrap_or_default();
+                if js_trim(comment).is_empty() {
+                    return Err("Provide a formatted comment for the conversation draft; without one only the quoted message would be saved.".into());
+                }
+                super::format::check(comment, false)?;
             }
             "email_draft_update" => {
                 let patch = &args["patch"];

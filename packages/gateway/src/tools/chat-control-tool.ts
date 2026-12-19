@@ -6,8 +6,8 @@ import type { ToolContext, ToolDefinition, ToolResult } from "./contracts.js";
 import type { ProjectMessageToolDeps } from "./project-message-tool.js";
 import { waitForChatAcceptance } from "./project-chat-tool.js";
 
-type ChatControlAction = "status" | "send" | "queue" | "steer" | "stop";
-const ACTIONS: readonly ChatControlAction[] = ["status", "send", "queue", "steer", "stop"];
+type ChatControlAction = "status" | "send" | "queue" | "steer" | "stop" | "set_model";
+const ACTIONS: readonly ChatControlAction[] = ["status", "send", "queue", "steer", "stop", "set_model"];
 
 function errorDetail(response: LightMyRequestResponse): string {
   try {
@@ -21,7 +21,7 @@ function errorDetail(response: LightMyRequestResponse): string {
  * routes, so ownership, queueing, steering and cancellation semantics stay
  * identical to the user acting in that chat's UI.
  */
-export function createChatControlTool(deps: Pick<ProjectMessageToolDeps, "sessionService" | "sessionState" | "userService" | "config" | "getApp">): ToolDefinition {
+export function createChatControlTool(deps: Pick<ProjectMessageToolDeps, "sessionService" | "sessionState" | "userService" | "config" | "getApp" | "ws"> & Partial<Pick<ProjectMessageToolDeps, "providerRegistry">>): ToolDefinition {
   return {
     name: "chat.control",
     displayName: "Control Chat",
@@ -29,13 +29,16 @@ export function createChatControlTool(deps: Pick<ProjectMessageToolDeps, "sessio
     description: "Inspect or control ANOTHER existing chat of the user by sessionId. Actions: status (is a turn running, queued messages, loop state); "
       + "send (start a turn now; refused while that chat is busy); queue (add to that chat's queue, or start now when idle); "
       + "steer (inject guidance into the turn that is running now); stop (cancel the running turn; a running goal loop is paused). "
+      + "set_model (select the model for future turns, optionally changing provider). "
       + "Messages run on the provider, model and effort already selected in that chat. Cannot target the current chat. Find chat IDs with session.search or session.sql.",
-    discovery: { aliases: ["message another chat", "steer other chat", "stop other chat", "queue message in chat", "send to existing chat"], capabilities: ["send, queue, steer or stop messages in another existing chat"] },
+    discovery: { aliases: ["message another chat", "steer other chat", "stop other chat", "queue message in chat", "send to existing chat", "change chat model"], capabilities: ["send, queue, steer or stop messages in another existing chat", "select a model for future turns in an existing chat"] },
     tier: "standard", category: "gateway", source: "builtin", risk: "medium", defaultConsentLevel: "once",
     parameters: { type: "object", properties: {
-      action: { type: "string", enum: [...ACTIONS], description: "status, send, queue, steer or stop." },
+      action: { type: "string", enum: [...ACTIONS], description: "status, send, queue, steer, stop or set_model." },
       sessionId: { type: "string", description: "Target chat (session) ID. Must differ from the current chat." },
       message: { type: "string", maxLength: 100_000, description: "Exact message text for send, queue or steer." },
+      model: { type: "string", maxLength: 500, description: "Exact model ID, required for set_model." },
+      provider: { type: "string", maxLength: 200, description: "Optional provider ID for set_model. Defaults to the chat’s selected provider." },
     }, required: ["action", "sessionId"] },
     async execute(input: unknown, context: ToolContext): Promise<ToolResult> {
       if (context.signal?.aborted) return { ok: false, message: "Chat control was cancelled before it started." };
@@ -78,6 +81,39 @@ export function createChatControlTool(deps: Pick<ProjectMessageToolDeps, "sessio
         const loopState = loop && typeof loop === "object"
           ? { status: (loop as { status?: unknown }).status, iteration: (loop as { iteration?: unknown }).iteration } : null;
         return { ok: true, message: state.running ? "A turn is running in that chat." : "That chat is idle.", data: { ...base, ...state, queued, loop: loopState } };
+      }
+
+      if (action === "set_model") {
+        const model = typeof body.model === "string" ? body.model.trim() : "";
+        if (!model || model.length > 500) return { ok: false, message: "A model ID of 1–500 characters is required.", data: base };
+        const requestedProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+        if (body.provider !== undefined && (!requestedProvider || requestedProvider.length > 200)) {
+          return { ok: false, message: "provider must be a non-empty provider ID.", data: base };
+        }
+        const state = deps.sessionState;
+        if (!state) return { ok: false, message: "Chat settings are unavailable.", data: base };
+        const selected = resolveChatSelection({ sessionId, sessionState: state });
+        const provider = requestedProvider || selected.providerId;
+        if (!provider) return { ok: false, message: "Specify a provider for this chat.", data: base };
+        if (provider !== selected.providerId && !deps.providerRegistry?.isVisibleTo(provider, userId)) {
+          return { ok: false, message: "That provider is unavailable to this user.", data: base };
+        }
+        if (context.signal?.aborted) return { ok: false, message: "Chat control was cancelled before it changed the model.", data: base };
+
+        const savedModels = state.get(sessionId, ["chat.cliModels"])["chat.cliModels"];
+        const models = savedModels && typeof savedModels === "object" && !Array.isArray(savedModels) ? savedModels : {};
+        const patch = { "chat.provider": provider, "chat.cliModels": { ...models, [provider]: model } };
+        state.set(sessionId, patch);
+        deps.sessionService.updateChatSelection(sessionId, { provider, model }, userId);
+        const timestamp = new Date().toISOString();
+        for (const [key, value] of Object.entries(patch)) {
+          deps.ws?.broadcast(sessionId, { type: "ui.state-sync", sessionId, timestamp, payload: { key, value } });
+        }
+        deps.ws?.broadcastToUser(userId, {
+          type: "chat.updated", sessionId: "", timestamp,
+          payload: { projectId: session.projectId ?? null, session: deps.sessionService.getById(sessionId, userId) },
+        });
+        return { ok: true, message: "Saved the model selection for future turns in that chat.", data: { ...base, provider, model } };
       }
 
       if (action === "stop") {

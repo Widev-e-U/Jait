@@ -325,7 +325,7 @@ describe("ssh.run sudo elevation", () => {
 });
 
 describe("ssh tools for Jait provider tool discovery", () => {
-  it("exposes only ssh.run through the schema path without password parameters", () => {
+  it("exposes SSH through terminal targets and keeps ssh.run compatibility-only", () => {
     const tools = createToolRegistry(new SurfaceRegistry(), {
       secretInputService: new SecretInputService(),
     });
@@ -333,11 +333,15 @@ describe("ssh tools for Jait provider tool discovery", () => {
     const schemas = buildToolSchemas(tools);
     const byName = new Map(schemas.map((schema) => [schema.function.name, schema]));
 
-    expect(byName.has("ssh_run")).toBe(true);
+    expect(byName.has("ssh_run")).toBe(false);
     expect(byName.has("ssh_session_start")).toBe(false);
     expect(byName.has("ssh_session_run")).toBe(false);
     expect(byName.has("ssh_session_close")).toBe(false);
-    expect(byName.get("ssh_run")?.function.parameters).not.toHaveProperty("properties.password");
+    expect(byName.get("terminal_run")?.function.parameters).toHaveProperty("properties.ssh");
+    expect(byName.get("execute")?.function.parameters).toHaveProperty("properties.ssh");
+    expect(tools.has("ssh.run")).toBe(true);
+    expect(tools.listNames()).not.toContain("ssh.run");
+    expect(byName.get("terminal_run")?.function.parameters).not.toHaveProperty("properties.password");
   });
 });
 

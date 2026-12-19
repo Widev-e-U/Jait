@@ -97,9 +97,12 @@ export class JaitClient {
     return (await res.json()) as GatewayStatus;
   }
 
-  async getChatUsageHistory(period: ChatUsagePeriod, signal?: AbortSignal, filters: { provider?: string; model?: string; end?: string } = {}): Promise<ChatUsageHistory> {
+  async getChatUsageHistory(period: ChatUsagePeriod, signal?: AbortSignal, filters: { provider?: string; model?: string; start?: string; end?: string; all?: boolean } = {}): Promise<ChatUsageHistory> {
     const query = new URLSearchParams({ period });
-    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    for (const [key, value] of Object.entries(filters)) {
+      if (value === true) query.set(key, "1");
+      else if (typeof value === "string" && value) query.set(key, value);
+    }
     const res = await fetch(`${this.config.baseUrl}/api/chat/usage?${query}`, {
       headers: this.headers, credentials: "include", signal,
     });
