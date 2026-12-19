@@ -968,6 +968,16 @@ export function useUICommands(opts: UseUICommandsOptions) {
             .map((provider) => provider.id)
           const computerControl = detectPlatform() === 'desktop' && await desktopComputerControlAvailable(window.jaitDesktop)
           const shareControl = computerControl && await desktopScreenShareControlAvailable(window.jaitDesktop)
+          const resourceTools: string[] = []
+          if (detectPlatform() === 'desktop' && detectFsNodePlatform() === 'windows' && window.jaitDesktop?.toolOp) {
+            try {
+              const worker = await window.jaitDesktop.toolOp('resource.worker', { action: 'status' }, {}) as { ok?: boolean; data?: { sharing?: boolean } }
+              if (worker?.ok) {
+                resourceTools.push('resource.worker')
+                if (worker.data?.sharing === true) resourceTools.push('resource.worker.sharing')
+              }
+            } catch { /* Older desktop hosts do not implement resource sharing. */ }
+          }
           if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN || name !== deviceNameRef.current) return
           registration = { id: deviceId, name }
           const nodeMsg = JSON.stringify({
@@ -981,7 +991,7 @@ export function useUICommands(opts: UseUICommandsOptions) {
               capabilities: {
                 providers,
                 surfaces: ['filesystem', 'terminal', ...(computerControl ? ['computer'] : [])],
-                tools: [...DESKTOP_NODE_TOOLS, ...(computerControl ? DESKTOP_COMPUTER_TOOLS : []), ...(shareControl ? DESKTOP_SHARE_CONTROL_TOOLS : [])],
+                tools: [...DESKTOP_NODE_TOOLS, ...resourceTools, ...(computerControl ? DESKTOP_COMPUTER_TOOLS : []), ...(shareControl ? DESKTOP_SHARE_CONTROL_TOOLS : [])],
                 screenShare: true,
                 voice: false,
                 preview: false,
@@ -1120,7 +1130,9 @@ export function useUICommands(opts: UseUICommandsOptions) {
     // Set up Desktop IPC listener for provider events from child processes
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const gatewayEventHandler = (_event: unknown, data: any) => {
-      if (data?.type === 'provider.event-from-child') {
+      if (data?.type === 'resource.worker-changed') {
+        registerDeviceRef.current?.()
+      } else if (data?.type === 'provider.event-from-child') {
         const msg = JSON.stringify({
           type: 'provider.event',
           payload: {

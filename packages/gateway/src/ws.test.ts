@@ -1102,6 +1102,38 @@ describe("WsControlPlane", () => {
       remote.ws.close();
     });
 
+    it("routes resource work only to the owner's Windows node with terminal permission", async () => {
+      const userId = "resource-worker-owner";
+      const nodeId = "resource-worker-pc";
+      const remote = openWs(port, { token: await createToken(userId) });
+      try {
+        await waitForOpen(remote.ws);
+        await remote.collector.next();
+        remote.ws.send(JSON.stringify({ type: "node.hello", payload: {
+          id: nodeId, name: "Worker PC", role: "desktop", platform: "windows",
+          capabilities: { tools: ["resource.worker", "resource.worker.sharing"] },
+        } }));
+        remote.ws.send(JSON.stringify({ type: "fs.register-node", payload: { id: nodeId, name: "Worker PC", platform: "windows" } }));
+        await vi.waitFor(() => expect(plane.listResourceWorkers(userId)).toEqual([
+          { id: nodeId, name: "Worker PC", sharing: true, terminalGranted: false },
+        ]));
+        expect(plane.listResourceWorkers("another-user")).toEqual([]);
+        await expect(plane.proxyToolOp(nodeId, "resource.worker", { action: "start" }, { userId })).rejects.toThrow("permission_denied");
+        await expect(plane.proxyToolOp(nodeId, "resource.worker", { action: "status" }, { userId: "another-user" })).rejects.toThrow("unavailable");
+        await grantPermissions(remote, nodeId, { terminal: true });
+        const result = plane.proxyToolOp(nodeId, "resource.worker", { action: "start" }, { userId, sessionId: "worker-chat" });
+        let event = await remote.collector.next();
+        while (event.type !== "tool.op-request") event = await remote.collector.next();
+        expect(event.payload).toMatchObject({ tool: "resource.worker", sessionId: "worker-chat" });
+        remote.ws.send(JSON.stringify({ type: "tool.op-response", payload: {
+          requestId: event.payload.requestId, error: "The owner is using this PC. Resource sharing is off.",
+        } }));
+        await expect(result).rejects.toThrow("Resource sharing is off");
+      } finally {
+        remote.ws.close();
+      }
+    });
+
     it("orders remote tool output chunks per request", async () => {
       const token = await createToken("user-tool-stream");
 

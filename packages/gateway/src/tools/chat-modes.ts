@@ -90,6 +90,7 @@ export const MUTATING_TOOLS = new Set([
   // Legacy tools
   "terminal.run",
   "terminal.stream",
+  "resource.worker",
   "file.write",
   "file.patch",
   "os.install",

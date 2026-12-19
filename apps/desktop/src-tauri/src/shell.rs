@@ -34,6 +34,11 @@ use crate::updater::{self, desktop_update_check, desktop_update_download, deskto
 /// First-launch login-item takeover (adopt the legacy desktop shell install's autostart).
 pub mod login_item;
 
+#[cfg(windows)]
+mod resource_worker;
+#[cfg(windows)]
+use resource_worker::ResourceWorker;
+
 /// Glue host shared between the setup hook (sink installation) and commands.
 pub struct GlueHost(pub Arc<HostState>);
 #[derive(Default)]
@@ -325,6 +330,77 @@ fn tray_icon() -> tauri::Result<tauri::image::Image<'static>> {
         .map_err(|e| tauri::Error::AssetNotFound(format!("tray-icon.png: {e}").into()))
 }
 
+/// Badge fill while PC resource sharing is on.
+const TRAY_BADGE_SHARING: [u8; 3] = [14, 108, 168];
+/// Badge fill while the first **Share with Jait** click is still installing
+/// `JaitWorker` — shown immediately so the click visibly registers instead
+/// of looking like nothing happened for the minutes setup takes.
+const TRAY_BADGE_SETUP: [u8; 3] = [217, 119, 6];
+
+/// Paint a sync badge over the bottom-right of an RGBA icon.
+///
+/// The badge spans half the icon width: Windows downscales the 32px tray
+/// source to about 16px, so the previous 12px badge with 1px glyph strokes
+/// shrank to an unreadable smudge. The glyph is two thick opposing arrows
+/// (right on top, left below), which still reads as "sync" at tray size.
+fn apply_tray_badge(rgba: &mut [u8], width: u32, height: u32, fill: [u8; 3]) {
+    let (Ok(width), Ok(height)) = (usize::try_from(width), usize::try_from(height)) else {
+        return;
+    };
+    if width == 0 || height == 0 || rgba.len() < width.saturating_mul(height).saturating_mul(4) {
+        return;
+    }
+    let badge = (width / 2).max(1);
+    let origin_x = width - badge;
+    let origin_y = height - badge;
+    let half = badge as f64 / 2.0;
+    for y in 0..badge {
+        for x in 0..badge {
+            let dx = (x as f64 + 0.5 - half) / half;
+            let dy = (y as f64 + 0.5 - half) / half;
+            let radius = dx * dx + dy * dy;
+            if radius > 1.0 {
+                continue;
+            }
+            // Normalised badge coordinates: shafts are 3/16..5/16 and
+            // 9/16..11/16 tall, heads are triangles at the ends.
+            let (fx, fy) = (x as f64 / badge as f64, y as f64 / badge as f64);
+            let in_glyph = (fy >= 5.0 / 16.0 && fy < 8.0 / 16.0 && fx < 13.0 / 16.0)
+                || (fy >= 9.0 / 16.0 && fy < 12.0 / 16.0 && fx >= 3.0 / 16.0)
+                || (fx >= 11.0 / 16.0 && (fy - 6.5 / 16.0).abs() <= (14.0 / 16.0 - fx) * 0.9)
+                || (fx < 5.0 / 16.0 && (fy - 10.5 / 16.0).abs() <= (fx - 1.0 / 16.0) * 0.9);
+            let color = if radius > 0.68 {
+                [255, 255, 255, 255]
+            } else if in_glyph {
+                [255, 255, 255, 255]
+            } else {
+                [fill[0], fill[1], fill[2], 255]
+            };
+            let offset = ((origin_y + y) * width + origin_x + x) * 4;
+            rgba[offset..offset + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+/// Add a sync badge to the Windows worker tray icon.
+#[cfg(windows)]
+fn worker_tray_icon_with(fill: [u8; 3]) -> tauri::Result<tauri::image::Image<'static>> {
+    let logo = tray_icon()?;
+    let mut rgba = logo.rgba().to_vec();
+    apply_tray_badge(&mut rgba, logo.width(), logo.height(), fill);
+    Ok(tauri::image::Image::new_owned(rgba, logo.width(), logo.height()))
+}
+
+#[cfg(windows)]
+fn worker_tray_icon() -> tauri::Result<tauri::image::Image<'static>> {
+    worker_tray_icon_with(TRAY_BADGE_SHARING)
+}
+
+#[cfg(windows)]
+fn setup_worker_tray_icon() -> tauri::Result<tauri::image::Image<'static>> {
+    worker_tray_icon_with(TRAY_BADGE_SETUP)
+}
+
 /// Tray icon + background-runtime menu, mirroring `createTray` in
 /// the legacy desktop shell: Show Jait / Screen Share submenu (Start/Stop Sharing →
 /// `screenshare-start|stop` window events, the names the shim subscribes to) /
@@ -362,8 +438,14 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
     )
     .build(app)?;
     let quit = MenuItemBuilder::with_id("tray-quit", "Quit").build(app)?;
-    let menu = MenuBuilder::new(app)
-        .item(&show)
+    #[cfg(windows)]
+    let worker_share = MenuItemBuilder::with_id("tray-worker-share", "Share with Jait").build(app)?;
+    #[cfg(windows)]
+    let worker_stop = MenuItemBuilder::with_id("tray-worker-stop", "Stop sharing this PC").enabled(false).build(app)?;
+    let menu = MenuBuilder::new(app).item(&show);
+    #[cfg(windows)]
+    let menu = menu.separator().item(&worker_share).item(&worker_stop);
+    let menu = menu
         .separator()
         .item(&share_submenu)
         .separator()
@@ -373,9 +455,20 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
         .build()?;
 
     let glue_for_menu = glue.clone();
+    #[cfg(windows)]
+    let active_worker_icon = worker_tray_icon()?;
+    #[cfg(windows)]
+    let setup_worker_icon = setup_worker_tray_icon()?;
+    let icon = tray_icon()?;
+    #[cfg(windows)]
+    let idle_worker_icon = icon.clone();
     TrayIconBuilder::with_id("jait-tray")
-        .icon(tray_icon()?)
-        .tooltip("Jait Desktop")
+        .icon(icon)
+        .tooltip(if cfg!(windows) {
+            "Jait Desktop · Resource sharing off"
+        } else {
+            "Jait Desktop"
+        })
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -387,6 +480,121 @@ fn create_tray(app: &AppHandle, glue: &Arc<HostState>) -> tauri::Result<()> {
                 let _ = app.emit("screenshare-stop", json!({}));
             }
             "tray-revoke-computer-control" => revoke_computer_control(&glue_for_menu),
+            #[cfg(windows)]
+            id @ ("tray-worker-share" | "tray-worker-stop") => {
+                let worker = app.state::<ResourceWorker>();
+                if id == "tray-worker-share" {
+                    match worker.share() {
+                        Ok(false) => {
+                            let _ = worker_share.set_enabled(false);
+                            let _ = worker_stop.set_enabled(true);
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ =
+                                    tray.set_tooltip(Some("Jait Desktop · Sharing PC resources"));
+                                let _ = tray.set_icon(Some(active_worker_icon.clone()));
+                            }
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                        }
+                        Ok(true) => {
+                            // First share: install + configure JaitWorker on a
+                            // background thread so the tray stays responsive.
+                            let _ = worker_share.set_enabled(false);
+                            let _ = worker_stop.set_enabled(false);
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ =
+                                    tray.set_tooltip(Some("Jait Desktop · Setting up JaitWorker…"));
+                                // Badge now, not after the multi-minute install:
+                                // amber = setting up, blue (set by the thread
+                                // on success) = sharing, none = off.
+                                let _ = tray.set_icon(Some(setup_worker_icon.clone()));
+                            }
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                            let worker_thread = (*worker).clone();
+                            let app_thread = app.clone();
+                            let share_item = worker_share.clone();
+                            let stop_item = worker_stop.clone();
+                            let active_icon = active_worker_icon.clone();
+                            let idle_icon = idle_worker_icon.clone();
+                            std::thread::spawn(move || {
+                                let result = worker_thread.finish_setup();
+                                let sharing = result.is_ok();
+                                let _ = share_item.set_enabled(!sharing);
+                                let _ = stop_item.set_enabled(sharing);
+                                if let Some(tray) = app_thread.tray_by_id("jait-tray") {
+                                    let label = match &result {
+                                        Err(error) => {
+                                            error.lines().next().unwrap_or(error.as_str())
+                                        }
+                                        Ok(()) => "Jait Desktop · Sharing PC resources",
+                                    };
+                                    let _ = tray.set_tooltip(Some(label));
+                                    let icon = if sharing { &active_icon } else { &idle_icon };
+                                    let _ = tray.set_icon(Some(icon.clone()));
+                                }
+                                if let Err(error) = &result {
+                                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                                    app_thread
+                                        .dialog()
+                                        .message(error.as_str())
+                                        .title("Jait PC resource sharing")
+                                        .kind(MessageDialogKind::Warning)
+                                        .show(|_| {});
+                                }
+                                let _ = app_thread.emit(
+                                    "gateway:event",
+                                    json!({"type": "resource.worker-changed"}),
+                                );
+                            });
+                        }
+                        Err(error) => {
+                            let _ = worker_share.set_enabled(true);
+                            let _ = worker_stop.set_enabled(worker.stop_failed());
+                            if let Some(tray) = app.tray_by_id("jait-tray") {
+                                let _ = tray.set_tooltip(Some(
+                                    error.lines().next().unwrap_or(error.as_str()),
+                                ));
+                            }
+                            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                            app.dialog()
+                                .message(error.as_str())
+                                .title("Jait PC resource sharing")
+                                .kind(MessageDialogKind::Warning)
+                                .show(|_| {});
+                            let _ = app
+                                .emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                        }
+                    }
+                } else {
+                    let result = worker.stop();
+                    let stopped = result.is_ok();
+                    let _ = worker_share.set_enabled(stopped);
+                    let _ = worker_stop.set_enabled(!stopped);
+                    if let Some(tray) = app.tray_by_id("jait-tray") {
+                        let label = match &result {
+                            Err(error) => error.lines().next().unwrap_or(error.as_str()),
+                            Ok(()) => "Jait Desktop · Resource sharing off",
+                        };
+                        let _ = tray.set_tooltip(Some(label));
+                        let icon = if stopped {
+                            &idle_worker_icon
+                        } else {
+                            &active_worker_icon
+                        };
+                        let _ = tray.set_icon(Some(icon.clone()));
+                    }
+                    if let Err(error) = &result {
+                        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                        app.dialog()
+                            .message(error.as_str())
+                            .title("Jait PC resource sharing")
+                            .kind(MessageDialogKind::Warning)
+                            .show(|_| {});
+                    }
+                    let _ = app.emit("gateway:event", json!({"type": "resource.worker-changed"}));
+                }
+            }
             "tray-quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
                 app.exit(0);
@@ -471,6 +679,24 @@ pub async fn desktop_ipc(
             return Ok(json!({"ok": true}));
         }
         _ => {}
+    }
+    #[cfg(windows)]
+    if channel == "desktop:tool-op" && args.first().and_then(Value::as_str) == Some("resource.worker") {
+        let empty = Value::Null;
+        let input = args.get(1).unwrap_or(&empty);
+        let owner = args.get(2).and_then(|meta| meta.get("sessionId")).and_then(Value::as_str);
+        let background_id = args.get(2).and_then(|meta| meta.get("backgroundId")).and_then(Value::as_str).map(str::to_owned);
+        let event_app = app.clone();
+        return app.state::<ResourceWorker>().dispatch(input, owner, move |result| {
+            if let Some(background_id) = background_id {
+                let status = result["status"].as_str().unwrap_or("unknown");
+                let output = result["outputTail"].as_str().unwrap_or_default();
+                let _ = event_app.emit("gateway:event", json!({
+                    "type": "tool.background-complete-from-child", "backgroundId": background_id,
+                    "exitCode": result["exitCode"], "output": format!("PC worker {status}.\n{output}"),
+                }));
+            }
+        });
     }
     if !ALLOWED_CHANNELS.contains(&channel.as_str()) {
         return Err(format!("unknown desktop channel: {channel}"));
@@ -769,6 +995,8 @@ pub fn run() {
             let gateway = config.url().unwrap_or_else(gateway_url);
             let gateway_configured = config.url().is_some() || gateway_url_is_configured();
             app.manage(DesktopGateway(host.clone()));
+            #[cfg(windows)]
+            app.manage(ResourceWorker::default());
             let weak = Arc::downgrade(&host);
             std::thread::spawn(move || {
                 if let Some(host) = weak.upgrade() {
@@ -869,6 +1097,10 @@ pub fn run() {
             // teardown at exit; HostState has no stop_all() yet — tracked in
             // the legacy desktop shell-parity gap report.
             if let RunEvent::Exit = event {
+                #[cfg(windows)]
+                if let Some(worker) = app_handle.try_state::<ResourceWorker>() {
+                    let _ = worker.stop();
+                }
                 if let Some(host) = app_handle.try_state::<DesktopGateway>() {
                     host.0.lock().stop();
                 }
@@ -893,5 +1125,50 @@ mod tests {
     #[test]
     fn linux_uses_native_window_decorations() {
         assert_eq!(use_native_window_decorations(), cfg!(target_os = "linux"));
+    }
+
+    fn pixel(rgba: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        let offset = (y * width + x) * 4;
+        rgba[offset..offset + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn tray_badge_covers_bottom_right_and_leaves_rest_alone() {
+        // 32x32 source is downscaled to ~16px in the Windows tray, so the
+        // badge must span half the icon and stay recognisable there.
+        let mut rgba = vec![0u8; 32 * 32 * 4];
+        apply_tray_badge(&mut rgba, 32, 32, TRAY_BADGE_SHARING);
+        assert_eq!(pixel(&rgba, 32, 24, 24), [14, 108, 168, 255]); // badge centre
+        assert_eq!(pixel(&rgba, 32, 23, 22), [255, 255, 255, 255]); // sync glyph shaft
+        assert_eq!(pixel(&rgba, 32, 24, 16), [255, 255, 255, 255]); // white ring
+        assert_eq!(pixel(&rgba, 32, 0, 0), [0, 0, 0, 0]); // logo untouched
+        assert_eq!(pixel(&rgba, 32, 16, 16), [0, 0, 0, 0]); // outside the circle
+    }
+
+    #[test]
+    fn tray_badge_scales_to_the_bundled_1024px_icon() {
+        // `icons/32x32.png` is really 1024x1024; the old fixed 12px badge
+        // became a sub-pixel speck after Windows downscaled it for the tray.
+        let mut rgba = vec![0u8; 1024 * 1024 * 4];
+        apply_tray_badge(&mut rgba, 1024, 1024, TRAY_BADGE_SHARING);
+        assert_eq!(pixel(&rgba, 1024, 768, 768), [14, 108, 168, 255]);
+        assert_eq!(pixel(&rgba, 1024, 0, 0), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn tray_badge_setup_fill_differs_from_sharing_fill() {
+        assert_ne!(TRAY_BADGE_SETUP, TRAY_BADGE_SHARING);
+        let mut rgba = vec![0u8; 32 * 32 * 4];
+        apply_tray_badge(&mut rgba, 32, 32, TRAY_BADGE_SETUP);
+        assert_eq!(pixel(&rgba, 32, 24, 24), [TRAY_BADGE_SETUP[0], TRAY_BADGE_SETUP[1], TRAY_BADGE_SETUP[2], 255]);
+    }
+
+    #[test]
+    fn tray_badge_tolerates_tiny_and_short_buffers() {
+        let mut tiny = vec![0u8; 8 * 8 * 4];
+        apply_tray_badge(&mut tiny, 8, 8, TRAY_BADGE_SHARING);
+        let mut short = vec![0u8; 4];
+        apply_tray_badge(&mut short, 32, 32, TRAY_BADGE_SHARING);
+        apply_tray_badge(&mut short, 0, 0, TRAY_BADGE_SHARING);
     }
 }

@@ -4,6 +4,395 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.11](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.11) — 2026-12-19
+
+- Repair JaitWorker setup retry and show tray setup badge — 6fb2c9361
+
+Fixes JaitWorker setup retry after a failed first Share: existing distros are verified and reconfigured instead of trusted blindly, configuration is rewritten after Ubuntu first-boot with a waited cold restart, and verification failures now show the collected evidence. Also enlarges the tray sync badge so it stays readable at tray size, amber while setting up and blue while sharing.
+
+## [v0.2.10](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.10) — 2026-12-18
+
+- Install and configure JaitWorker automatically on first Share — bd25b938c
+- Show Windows worker setup errors and active sharing in the tray — fd9e86b1c
+- Add opt-in Windows resource worker with a tray stop switch — 960a19725
+- Track loop progress automatically from project files in both gateways — f59f95589
+- Initialize steering state in translated compaction fixtures — 15addfb08
+- Refresh Rust API inventory from the merged checkout — ee68668a7
+- Initialize steering state in compaction recovery fixture — f5b2659bc
+- Align device routing test with manual chat notifications — 60d62b47b
+- Integrate pending local gateway and client changes — d44ee8e8f
+- Use merged room activity summaries and preserve frozen validation caches — ed1d579ec
+- Reborrow invocation counters in Code Mode tests — 96afce7f8
+- Preserve pending gateway, Code Mode, client and verification work — 89b045215
+- Integrate staged Auto provider selection, Wear OS, gateway and contract changes — 6983f8a82
+- Pass completed dependency summaries to native plan workers — f3bf69b4f
+- Require explicit text scope and checks for saved plan agents — 59ca857ca
+- Run approved text plans with owned saved agents — dbe22f9d9
+- Verify plan JSON artifacts through scoped file handles — 021cf2712
+- Honor native plan worker models and execute check-only tasks — c403aa128
+- Refresh route inventory references for the plan changes — 14a27ea44
+- Draft owner-scoped plans with native graph validation — 1be0d59da
+- Use reviewed plan read permissions in the composed gateway — 8ebfb43aa
+- Expose approved plan apply and cleanup with the client response contract — af6d53c5e
+- Start approved plan runs through the scoped Rust tool registry — 140995cad
+- Fence workflow integration while plan attempts can still run — fb0f422f6
+- Release model history borrows before installing a checkpoint — a44eadd88
+- Save native chat summaries against durable prompt boundaries — d12a78895
+- Expose plan run cancellation and resumption through scoped tools — 920725221
+- Fit native chat requests to the model context window — a3521b205
+- Replay saved native chat checkpoints with journal validation — f238780ad
+- Route legacy browser inspection through the same navigation checks — e55ac047e
+- Check the exposed Rust parity tools in the binary catalog — cc77a2010
+- Expose floor plan status through the scoped Rust dispatcher — 9c169a62a
+- Connect Preview lifecycle tools to the authorized Rust service — 419f65cc8
+- Exercise imported chat checkpoints through the Rust binary — afbc1162e
+- Expose scoped Floor plan lookup to Rust chat tools — fd8246902
+- Read the Floor plan graph with the bundled query command — 0c31d77bd
+- Route Home Assistant through the Rust tool authorizer — f69328235
+- Share Rust plan inspection between the API and tool dispatcher — 255d64a34
+- Reconcile Rust gateway parity work with live main — 53f67d117
+- docs(gateway-rust): record tool contracts and preview verification — 7efd45405
+- fix(gateway-rust): continue saved-settings chat tool rounds — 70dc6ffc7
+- fix(gateway-rust): continue saved-settings chat tool rounds — 84cfe1687
+- Reconcile current Rust route candidates and the GitHub installation client — 4bbebf492
+- Preserve valid chat history checkpoints during Rust projection — 556ee5a1d
+- docs(gateway-rust): refresh live API inventory and mappings — 0606e6289
+- Preserve valid chat history checkpoints during Rust projection — 1c72d0592
+- docs(gateway-rust): refresh live API inventory and mappings — 3af5f99ce
+- docs(gateway-rust): refresh the API inventory for current main — 5ead4b644
+- Route direct Home Assistant tools through the native chat authorizer — 8937fa9bd
+- Wire Home Assistant into authenticated Rust chat turns — 8969d3b5f
+- test(gateway): wait for Muse device credentials — f3f464deb
+- Preserve array handling in gateway payload parsing — f408dd994
+- refactor(gateway,web): generalize duplicated small helpers into shared modules — fd5a9e8a4
+- Wire floorplan and plan tools into the authenticated chat dispatcher — d0c2f833d
+- Reconcile team chat, transport and contract tests with merged gateway — 661696bd6
+- Share MCP alias resolution across the route and registry — 22889d282
+- Validate plan integers without discarded defaults and distinguish null polling actions — 7305a8448
+- Refresh persona timer and agent settings client source references — beaf81216
+- Port guarded floorplan tools, plan creation, MCP naming and work tracking helpers — 2649d5d87
+- Support Home Assistant conversation requests and extend tool metadata contracts — 0b2f5f372
+- test(gateway-rust): reconcile parity and API inventory with main — 072b7fc40
+- Match /api/auth/register HTTP 200 status in binary_parity_routes — 054587f64
+- Fix Send futures, port binding, invited_reply projection, and test auth helpers — 938e1fa72
+- Implement per-user consent tool approvals, wire new routes/services, and fix handoff steer order — ba1ec2d4c
+- Implement Teams passkey route and Teams Microsoft calendar authorization — e33fa68bc
+- Implement native browser profiles routes and private live-view viewer tokens — 3a2681644
+- Use distinct model call IDs when retrying agent delivery across thread runs — 007e9f171
+- Apply the shared notification rule to periodic agent decisions and update tasks — 4af18dc53
+- Exercise a supervised team assignment through the restarted gateway binary — c38a60cec
+- Deliver explicit agent notifications once and replay owned chat replies across reconnects — debd25812
+- Supervise saved agent self-checks and enforce profile scope through chat and provider execution — 805817a47
+- Route paired provider accounts by owner and node and recheck bindings on tool access — 098dc9af1
+- Route paired provider accounts by owner and node and recheck bindings on tool access — c8be5d2d5
+- Bind paired startup and late cleanup to the original connection — aeda74a7e
+- Keep persona self-check threads supervised across team deliveries — f21929f06
+- fix(loops): reconcile issue #273 fixes with live main — bb65ee090
+- Bind paired startup and late cleanup to the original connection — d645f29d8
+- Include ACP steering in feedback retry contract traces and drop unused import — 657e44ff3
+- Bind paired thread startup and resume to revocable provider sessions — 2d95d185e
+- Keep saved-agent direct chat context one-to-one — e1a94c721
+- Keep saved-agent direct chat context one-to-one — 60ff2037f
+- Update Rust voice transcript contract fixtures — 4f8b73063
+- Include current team goal milestones in Rust agent context — 68bcfa162
+- Update consent contract fixtures for workflow hooks — 709482488
+- Preserve an existing frozen contract cache alongside live builds — 5093cc424
+- Include team-room deletion in Rust route contract — 3aa01490a
+- Name the composed MCP route dependencies — babf20098
+- Route paired provider MCP to scoped Outlook attachments — ee03e7634
+- Check paired MCP revocation around live authority lookup — e04206965
+- Retire restored contracts for removed architecture route — 4301b6a46
+- Validate paired MCP authority at the gateway boundary — d939d254e
+- Add revocable scoped MCP leases for paired providers — 40d24e8af
+- Clarify the paired provider MCP authentication contract — 4cd6b2299
+- Map the composed paired provider startup gap — 4c40d61a0
+- Confine paired desktop attachment reads on Windows — 6a807fbeb
+- Support authorized Outlook draft attachments from paired projects — 7b6f0f42c
+- Confine paired desktop attachment reads on Windows — 65e69d0c1
+- Keep Outlook draft validation compatible with strict Clippy — ee5d6a1fc
+- Keep Outlook draft validation compatible with strict Clippy — 1a5b8e34c
+- Add scoped chunk reads to the paired desktop bridge — 9ce49d3e4
+- Match HTML parsing events in email body validation — b766ba633
+- Serialize Gmail and IMAP drafts as MIME messages — 129a3f818
+- Preserve Outlook draft tool results and mailbox refresh — cd44663e5
+- Record composed coverage for Git inventory — 559e8c6c0
+- Support read-only Git inventory on older paired devices — dce50bed1
+- Match TypeScript email body formatting with differential coverage — 8c178c0b0
+- Port native Outlook inbox rule tools — c4db3303c
+- Port native Outlook attachment listing and scoped saving — 4f5bea68b
+- Require approval for high-risk native Outlook draft tools — 12d9bcb16
+- Wire native email tools and port mailbox draft and Outlook operations — 60088d11b
+- Exclude Rust unit test fixtures from mounted route inventory — 75293839a
+- fix(evidence): restore chat.session/chat.open entries now supported on main — bc196f55b
+- fix(loops): zod issue format, milestone persistence, and cancellation parity — dfc4dfedc
+- test(rust): add missing ConsentRoutes fields in consent contract test — ab4457b36
+- test(rust): fix stale McpToolContext construction in contract tests — 0969b87c8
+- test(voice): align transcript effect expectation with relay publish — 805ee91e3
+- test(voice): align transcript effect expectation with relay publish — 05a9e9109
+- test(contract): cover AcpOwnerEvent::Steering in ACP retry trace (#273) — c5098eebd
+- Fix stale schema column count in inventory test — 01c4029d5
+- fix(gateway-rust): implement RelayIo open_chat/save_transcript on base ea73811c4 (#273) — 019815bcd
+- fix(gateway-rust): drop unsupported chat.open/session evidence, fmt chat_projection (#273) — 1005ed6b9
+- Reconcile coverage ledger and enforce supervised handoff authority — 223e4b977
+- Reconcile native coverage ledger to live source inventory — f5ed82e3c
+- feat(gateway-rust): enforce supervised team handoff authority — c02023330
+- feat: nest projects in folders with optional repository — ef86d5c15
+
+First Share with Jait click now installs and configures the JaitWorker WSL distribution automatically.
+
+## [v0.2.9](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.9) — 2026-12-18
+
+- Show Windows worker setup errors and active sharing in the tray — fd9e86b1c
+- Add opt-in Windows resource worker with a tray stop switch — 960a19725
+- Track loop progress automatically from project files in both gateways — f59f95589
+- Initialize steering state in translated compaction fixtures — 15addfb08
+- Refresh Rust API inventory from the merged checkout — ee68668a7
+- Initialize steering state in compaction recovery fixture — f5b2659bc
+- Align device routing test with manual chat notifications — 60d62b47b
+- Integrate pending local gateway and client changes — d44ee8e8f
+- Use merged room activity summaries and preserve frozen validation caches — ed1d579ec
+- Reborrow invocation counters in Code Mode tests — 96afce7f8
+- Preserve pending gateway, Code Mode, client and verification work — 89b045215
+- Integrate staged Auto provider selection, Wear OS, gateway and contract changes — 6983f8a82
+- Pass completed dependency summaries to native plan workers — f3bf69b4f
+- Require explicit text scope and checks for saved plan agents — 59ca857ca
+- Run approved text plans with owned saved agents — dbe22f9d9
+- Verify plan JSON artifacts through scoped file handles — 021cf2712
+- Honor native plan worker models and execute check-only tasks — c403aa128
+- Refresh route inventory references for the plan changes — 14a27ea44
+- Draft owner-scoped plans with native graph validation — 1be0d59da
+- Use reviewed plan read permissions in the composed gateway — 8ebfb43aa
+- Expose approved plan apply and cleanup with the client response contract — af6d53c5e
+- Start approved plan runs through the scoped Rust tool registry — 140995cad
+- Fence workflow integration while plan attempts can still run — fb0f422f6
+- Release model history borrows before installing a checkpoint — a44eadd88
+- Save native chat summaries against durable prompt boundaries — d12a78895
+- Expose plan run cancellation and resumption through scoped tools — 920725221
+- Fit native chat requests to the model context window — a3521b205
+- Replay saved native chat checkpoints with journal validation — f238780ad
+- Route legacy browser inspection through the same navigation checks — e55ac047e
+- Check the exposed Rust parity tools in the binary catalog — cc77a2010
+- Expose floor plan status through the scoped Rust dispatcher — 9c169a62a
+- Connect Preview lifecycle tools to the authorized Rust service — 419f65cc8
+- Exercise imported chat checkpoints through the Rust binary — afbc1162e
+- Expose scoped Floor plan lookup to Rust chat tools — fd8246902
+- Read the Floor plan graph with the bundled query command — 0c31d77bd
+- Route Home Assistant through the Rust tool authorizer — f69328235
+- Share Rust plan inspection between the API and tool dispatcher — 255d64a34
+- Reconcile Rust gateway parity work with live main — 53f67d117
+- docs(gateway-rust): record tool contracts and preview verification — 7efd45405
+- fix(gateway-rust): continue saved-settings chat tool rounds — 70dc6ffc7
+- fix(gateway-rust): continue saved-settings chat tool rounds — 84cfe1687
+- Reconcile current Rust route candidates and the GitHub installation client — 4bbebf492
+- Preserve valid chat history checkpoints during Rust projection — 556ee5a1d
+- docs(gateway-rust): refresh live API inventory and mappings — 0606e6289
+- Preserve valid chat history checkpoints during Rust projection — 1c72d0592
+- docs(gateway-rust): refresh live API inventory and mappings — 3af5f99ce
+- docs(gateway-rust): refresh the API inventory for current main — 5ead4b644
+- Route direct Home Assistant tools through the native chat authorizer — 8937fa9bd
+- Wire Home Assistant into authenticated Rust chat turns — 8969d3b5f
+- test(gateway): wait for Muse device credentials — f3f464deb
+- Preserve array handling in gateway payload parsing — f408dd994
+- refactor(gateway,web): generalize duplicated small helpers into shared modules — fd5a9e8a4
+- Wire floorplan and plan tools into the authenticated chat dispatcher — d0c2f833d
+- Reconcile team chat, transport and contract tests with merged gateway — 661696bd6
+- Share MCP alias resolution across the route and registry — 22889d282
+- Validate plan integers without discarded defaults and distinguish null polling actions — 7305a8448
+- Refresh persona timer and agent settings client source references — beaf81216
+- Port guarded floorplan tools, plan creation, MCP naming and work tracking helpers — 2649d5d87
+- Support Home Assistant conversation requests and extend tool metadata contracts — 0b2f5f372
+- test(gateway-rust): reconcile parity and API inventory with main — 072b7fc40
+- Match /api/auth/register HTTP 200 status in binary_parity_routes — 054587f64
+- Fix Send futures, port binding, invited_reply projection, and test auth helpers — 938e1fa72
+- Implement per-user consent tool approvals, wire new routes/services, and fix handoff steer order — ba1ec2d4c
+- Implement Teams passkey route and Teams Microsoft calendar authorization — e33fa68bc
+- Implement native browser profiles routes and private live-view viewer tokens — 3a2681644
+- Use distinct model call IDs when retrying agent delivery across thread runs — 007e9f171
+- Apply the shared notification rule to periodic agent decisions and update tasks — 4af18dc53
+- Exercise a supervised team assignment through the restarted gateway binary — c38a60cec
+- Deliver explicit agent notifications once and replay owned chat replies across reconnects — debd25812
+- Supervise saved agent self-checks and enforce profile scope through chat and provider execution — 805817a47
+- Route paired provider accounts by owner and node and recheck bindings on tool access — 098dc9af1
+- Route paired provider accounts by owner and node and recheck bindings on tool access — c8be5d2d5
+- Bind paired startup and late cleanup to the original connection — aeda74a7e
+- Keep persona self-check threads supervised across team deliveries — f21929f06
+- fix(loops): reconcile issue #273 fixes with live main — bb65ee090
+- Bind paired startup and late cleanup to the original connection — d645f29d8
+- Include ACP steering in feedback retry contract traces and drop unused import — 657e44ff3
+- Bind paired thread startup and resume to revocable provider sessions — 2d95d185e
+- Keep saved-agent direct chat context one-to-one — e1a94c721
+- Keep saved-agent direct chat context one-to-one — 60ff2037f
+- Update Rust voice transcript contract fixtures — 4f8b73063
+- Include current team goal milestones in Rust agent context — 68bcfa162
+- Update consent contract fixtures for workflow hooks — 709482488
+- Preserve an existing frozen contract cache alongside live builds — 5093cc424
+- Include team-room deletion in Rust route contract — 3aa01490a
+- Name the composed MCP route dependencies — babf20098
+- Route paired provider MCP to scoped Outlook attachments — ee03e7634
+- Check paired MCP revocation around live authority lookup — e04206965
+- Retire restored contracts for removed architecture route — 4301b6a46
+- Validate paired MCP authority at the gateway boundary — d939d254e
+- Add revocable scoped MCP leases for paired providers — 40d24e8af
+- Clarify the paired provider MCP authentication contract — 4cd6b2299
+- Map the composed paired provider startup gap — 4c40d61a0
+- Confine paired desktop attachment reads on Windows — 6a807fbeb
+- Support authorized Outlook draft attachments from paired projects — 7b6f0f42c
+- Confine paired desktop attachment reads on Windows — 65e69d0c1
+- Keep Outlook draft validation compatible with strict Clippy — ee5d6a1fc
+- Keep Outlook draft validation compatible with strict Clippy — 1a5b8e34c
+- Add scoped chunk reads to the paired desktop bridge — 9ce49d3e4
+- Match HTML parsing events in email body validation — b766ba633
+- Serialize Gmail and IMAP drafts as MIME messages — 129a3f818
+- Preserve Outlook draft tool results and mailbox refresh — cd44663e5
+- Record composed coverage for Git inventory — 559e8c6c0
+- Support read-only Git inventory on older paired devices — dce50bed1
+- Match TypeScript email body formatting with differential coverage — 8c178c0b0
+- Port native Outlook inbox rule tools — c4db3303c
+- Port native Outlook attachment listing and scoped saving — 4f5bea68b
+- Require approval for high-risk native Outlook draft tools — 12d9bcb16
+- Wire native email tools and port mailbox draft and Outlook operations — 60088d11b
+- Exclude Rust unit test fixtures from mounted route inventory — 75293839a
+- fix(evidence): restore chat.session/chat.open entries now supported on main — bc196f55b
+- fix(loops): zod issue format, milestone persistence, and cancellation parity — dfc4dfedc
+- test(rust): add missing ConsentRoutes fields in consent contract test — ab4457b36
+- test(rust): fix stale McpToolContext construction in contract tests — 0969b87c8
+- test(voice): align transcript effect expectation with relay publish — 805ee91e3
+- test(voice): align transcript effect expectation with relay publish — 05a9e9109
+- test(contract): cover AcpOwnerEvent::Steering in ACP retry trace (#273) — c5098eebd
+- Fix stale schema column count in inventory test — 01c4029d5
+- fix(gateway-rust): implement RelayIo open_chat/save_transcript on base ea73811c4 (#273) — 019815bcd
+- fix(gateway-rust): drop unsupported chat.open/session evidence, fmt chat_projection (#273) — 1005ed6b9
+- Reconcile coverage ledger and enforce supervised handoff authority — 223e4b977
+- Reconcile native coverage ledger to live source inventory — f5ed82e3c
+- feat(gateway-rust): enforce supervised team handoff authority — c02023330
+- feat: nest projects in folders with optional repository — ef86d5c15
+
+## [v0.2.8](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.8) — 2026-12-18
+
+- Add opt-in Windows resource worker with a tray stop switch — 960a19725
+- Track loop progress automatically from project files in both gateways — f59f95589
+- Initialize steering state in translated compaction fixtures — 15addfb08
+- Refresh Rust API inventory from the merged checkout — ee68668a7
+- Initialize steering state in compaction recovery fixture — f5b2659bc
+- Align device routing test with manual chat notifications — 60d62b47b
+- Integrate pending local gateway and client changes — d44ee8e8f
+- Use merged room activity summaries and preserve frozen validation caches — ed1d579ec
+- Reborrow invocation counters in Code Mode tests — 96afce7f8
+- Preserve pending gateway, Code Mode, client and verification work — 89b045215
+- Integrate staged Auto provider selection, Wear OS, gateway and contract changes — 6983f8a82
+- Pass completed dependency summaries to native plan workers — f3bf69b4f
+- Require explicit text scope and checks for saved plan agents — 59ca857ca
+- Run approved text plans with owned saved agents — dbe22f9d9
+- Verify plan JSON artifacts through scoped file handles — 021cf2712
+- Honor native plan worker models and execute check-only tasks — c403aa128
+- Refresh route inventory references for the plan changes — 14a27ea44
+- Draft owner-scoped plans with native graph validation — 1be0d59da
+- Use reviewed plan read permissions in the composed gateway — 8ebfb43aa
+- Expose approved plan apply and cleanup with the client response contract — af6d53c5e
+- Start approved plan runs through the scoped Rust tool registry — 140995cad
+- Fence workflow integration while plan attempts can still run — fb0f422f6
+- Release model history borrows before installing a checkpoint — a44eadd88
+- Save native chat summaries against durable prompt boundaries — d12a78895
+- Expose plan run cancellation and resumption through scoped tools — 920725221
+- Fit native chat requests to the model context window — a3521b205
+- Replay saved native chat checkpoints with journal validation — f238780ad
+- Route legacy browser inspection through the same navigation checks — e55ac047e
+- Check the exposed Rust parity tools in the binary catalog — cc77a2010
+- Expose floor plan status through the scoped Rust dispatcher — 9c169a62a
+- Connect Preview lifecycle tools to the authorized Rust service — 419f65cc8
+- Exercise imported chat checkpoints through the Rust binary — afbc1162e
+- Expose scoped Floor plan lookup to Rust chat tools — fd8246902
+- Read the Floor plan graph with the bundled query command — 0c31d77bd
+- Route Home Assistant through the Rust tool authorizer — f69328235
+- Share Rust plan inspection between the API and tool dispatcher — 255d64a34
+- Reconcile Rust gateway parity work with live main — 53f67d117
+- docs(gateway-rust): record tool contracts and preview verification — 7efd45405
+- fix(gateway-rust): continue saved-settings chat tool rounds — 70dc6ffc7
+- fix(gateway-rust): continue saved-settings chat tool rounds — 84cfe1687
+- Reconcile current Rust route candidates and the GitHub installation client — 4bbebf492
+- Preserve valid chat history checkpoints during Rust projection — 556ee5a1d
+- docs(gateway-rust): refresh live API inventory and mappings — 0606e6289
+- Preserve valid chat history checkpoints during Rust projection — 1c72d0592
+- docs(gateway-rust): refresh live API inventory and mappings — 3af5f99ce
+- docs(gateway-rust): refresh the API inventory for current main — 5ead4b644
+- Route direct Home Assistant tools through the native chat authorizer — 8937fa9bd
+- Wire Home Assistant into authenticated Rust chat turns — 8969d3b5f
+- test(gateway): wait for Muse device credentials — f3f464deb
+- Preserve array handling in gateway payload parsing — f408dd994
+- refactor(gateway,web): generalize duplicated small helpers into shared modules — fd5a9e8a4
+- Wire floorplan and plan tools into the authenticated chat dispatcher — d0c2f833d
+- Reconcile team chat, transport and contract tests with merged gateway — 661696bd6
+- Share MCP alias resolution across the route and registry — 22889d282
+- Validate plan integers without discarded defaults and distinguish null polling actions — 7305a8448
+- Refresh persona timer and agent settings client source references — beaf81216
+- Port guarded floorplan tools, plan creation, MCP naming and work tracking helpers — 2649d5d87
+- Support Home Assistant conversation requests and extend tool metadata contracts — 0b2f5f372
+- test(gateway-rust): reconcile parity and API inventory with main — 072b7fc40
+- Match /api/auth/register HTTP 200 status in binary_parity_routes — 054587f64
+- Fix Send futures, port binding, invited_reply projection, and test auth helpers — 938e1fa72
+- Implement per-user consent tool approvals, wire new routes/services, and fix handoff steer order — ba1ec2d4c
+- Implement Teams passkey route and Teams Microsoft calendar authorization — e33fa68bc
+- Implement native browser profiles routes and private live-view viewer tokens — 3a2681644
+- Use distinct model call IDs when retrying agent delivery across thread runs — 007e9f171
+- Apply the shared notification rule to periodic agent decisions and update tasks — 4af18dc53
+- Exercise a supervised team assignment through the restarted gateway binary — c38a60cec
+- Deliver explicit agent notifications once and replay owned chat replies across reconnects — debd25812
+- Supervise saved agent self-checks and enforce profile scope through chat and provider execution — 805817a47
+- Route paired provider accounts by owner and node and recheck bindings on tool access — 098dc9af1
+- Route paired provider accounts by owner and node and recheck bindings on tool access — c8be5d2d5
+- Bind paired startup and late cleanup to the original connection — aeda74a7e
+- Keep persona self-check threads supervised across team deliveries — f21929f06
+- fix(loops): reconcile issue #273 fixes with live main — bb65ee090
+- Bind paired startup and late cleanup to the original connection — d645f29d8
+- Include ACP steering in feedback retry contract traces and drop unused import — 657e44ff3
+- Bind paired thread startup and resume to revocable provider sessions — 2d95d185e
+- Keep saved-agent direct chat context one-to-one — e1a94c721
+- Keep saved-agent direct chat context one-to-one — 60ff2037f
+- Update Rust voice transcript contract fixtures — 4f8b73063
+- Include current team goal milestones in Rust agent context — 68bcfa162
+- Update consent contract fixtures for workflow hooks — 709482488
+- Preserve an existing frozen contract cache alongside live builds — 5093cc424
+- Include team-room deletion in Rust route contract — 3aa01490a
+- Name the composed MCP route dependencies — babf20098
+- Route paired provider MCP to scoped Outlook attachments — ee03e7634
+- Check paired MCP revocation around live authority lookup — e04206965
+- Retire restored contracts for removed architecture route — 4301b6a46
+- Validate paired MCP authority at the gateway boundary — d939d254e
+- Add revocable scoped MCP leases for paired providers — 40d24e8af
+- Clarify the paired provider MCP authentication contract — 4cd6b2299
+- Map the composed paired provider startup gap — 4c40d61a0
+- Confine paired desktop attachment reads on Windows — 6a807fbeb
+- Support authorized Outlook draft attachments from paired projects — 7b6f0f42c
+- Confine paired desktop attachment reads on Windows — 65e69d0c1
+- Keep Outlook draft validation compatible with strict Clippy — ee5d6a1fc
+- Keep Outlook draft validation compatible with strict Clippy — 1a5b8e34c
+- Add scoped chunk reads to the paired desktop bridge — 9ce49d3e4
+- Match HTML parsing events in email body validation — b766ba633
+- Serialize Gmail and IMAP drafts as MIME messages — 129a3f818
+- Preserve Outlook draft tool results and mailbox refresh — cd44663e5
+- Record composed coverage for Git inventory — 559e8c6c0
+- Support read-only Git inventory on older paired devices — dce50bed1
+- Match TypeScript email body formatting with differential coverage — 8c178c0b0
+- Port native Outlook inbox rule tools — c4db3303c
+- Port native Outlook attachment listing and scoped saving — 4f5bea68b
+- Require approval for high-risk native Outlook draft tools — 12d9bcb16
+- Wire native email tools and port mailbox draft and Outlook operations — 60088d11b
+- Exclude Rust unit test fixtures from mounted route inventory — 75293839a
+- fix(evidence): restore chat.session/chat.open entries now supported on main — bc196f55b
+- fix(loops): zod issue format, milestone persistence, and cancellation parity — dfc4dfedc
+- test(rust): add missing ConsentRoutes fields in consent contract test — ab4457b36
+- test(rust): fix stale McpToolContext construction in contract tests — 0969b87c8
+- test(voice): align transcript effect expectation with relay publish — 805ee91e3
+- test(voice): align transcript effect expectation with relay publish — 05a9e9109
+- test(contract): cover AcpOwnerEvent::Steering in ACP retry trace (#273) — c5098eebd
+- Fix stale schema column count in inventory test — 01c4029d5
+- fix(gateway-rust): implement RelayIo open_chat/save_transcript on base ea73811c4 (#273) — 019815bcd
+- fix(gateway-rust): drop unsupported chat.open/session evidence, fmt chat_projection (#273) — 1005ed6b9
+- Reconcile coverage ledger and enforce supervised handoff authority — 223e4b977
+- Reconcile native coverage ledger to live source inventory — f5ed82e3c
+- feat(gateway-rust): enforce supervised team handoff authority — c02023330
+- feat: nest projects in folders with optional repository — ef86d5c15
+
 ## [v0.2.7](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.7) — 2026-12-17
 
 - Cover manual chat alerts and the saved-agent summary fallback — 34b87a3c
