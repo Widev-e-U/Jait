@@ -4,6 +4,12 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.11](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.11) — 2026-12-19
+
+- Repair JaitWorker setup retry and show tray setup badge — 6fb2c9361
+
+Fixes JaitWorker setup retry after a failed first Share: existing distros are verified and reconfigured instead of trusted blindly, configuration is rewritten after Ubuntu first-boot with a waited cold restart, and verification failures now show the collected evidence. Also enlarges the tray sync badge so it stays readable at tray size, amber while setting up and blue while sharing.
+
 ## [v0.2.10](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.10) — 2026-12-18
 
 - Install and configure JaitWorker automatically on first Share — bd25b938c
