@@ -16,6 +16,13 @@ createRoot(document.getElementById('root')!).render(<>
   <NotificationCornerControls top={16} />
   <NotificationBell />
   <button onClick={() => {
+    void triggerSystemNotification({
+      id: 'sample-reply', kind: 'completion', title: 'Response ready', level: 'success',
+      body: 'All 13 checks passed on both gateways. I also verified that the chat reopened correctly on mobile.',
+      link: '/chat?sessionId=sample',
+    })
+  }}>Add chat reply</button>
+  <button onClick={() => {
     void triggerSystemNotification({ id: 'alice', title: 'Alice', body: 'See you at 4!', roomId: 'alice', iconUrl: sampleAvatar })
     void triggerSystemNotification({ id: 'project', title: 'Project group', body: 'Meeting notes are ready.', roomId: 'project' })
   }}>Add Messenger notifications</button>

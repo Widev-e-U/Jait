@@ -170,6 +170,7 @@ describe('normalizeSystemNotification', () => {
         expandedBody, agentName,
       })
       expect(notify).toHaveBeenCalledWith({ id, kind: 'completion', title, body: expandedBody })
+      expect(getNotifications().find(entry => entry.id === id)).toMatchObject({ title: '', body: expandedBody })
     },
   )
 
@@ -269,6 +270,17 @@ describe('normalizeSystemNotification', () => {
     expect(toastSuccess).toHaveBeenCalledWith('Agent finished', expect.objectContaining({ description: 'All checks passed' }))
   })
 
+  it('shows only the reply text in the browser pop-up for a chat completion', async () => {
+    NotificationMock.permission = 'granted'
+    await triggerSystemNotification({
+      id: 'completion:browser-preview', kind: 'completion', title: 'Response ready', body: 'All checks passed',
+    })
+
+    expect(NotificationMock.instances).toEqual([
+      { title: 'All checks passed', options: expect.objectContaining({ body: '' }) },
+    ])
+  })
+
   it('drops to an in-app toast when another surface owns the system notification', async () => {
     NotificationMock.permission = 'granted'
     setNativeNotificationsEnabled(false)
@@ -357,7 +369,9 @@ it('deduplicates the same completion but replaces the card for the next turn', a
     await triggerSystemNotification(input)
     await triggerSystemNotification({ ...input, id: 'completion:dedupe:2' })
     expect(notify).toHaveBeenCalledTimes(2)
-    expect(notify.mock.calls[1]?.[0]).toMatchObject({ id: 'completion:dedupe:2', replaceId: 'chat:dedupe', link: input.link })
+    expect(notify.mock.calls[1]?.[0]).toMatchObject({
+      id: 'completion:dedupe:2', replaceId: 'chat:dedupe', link: input.link, title: 'Done', body: '',
+    })
   } finally { vi.unstubAllGlobals() }
 })
 
@@ -430,10 +444,12 @@ describe('in-app agent identity fallback', () => {
     await triggerSystemNotification(input)
 
     expect(toastSuccess).toHaveBeenCalledTimes(1)
-    expect(renderedToast()).toContain('Lady Merge-a-Lot')
-    expect(renderedToast()).toContain('data-agent-avatar="Pixel"')
-    expect(renderedToast()).toContain('Open')
-    expect(toastSuccess).not.toHaveBeenCalledWith(input.title, expect.anything())
+    const html = renderedToast()
+    expect(html).toContain('Lady Merge-a-Lot')
+    expect(html).toContain('data-agent-avatar="Pixel"')
+    expect(html).toContain(base.body)
+    expect(html).toContain('Open')
+    expect(html).not.toContain('Response ready')
     expect(NotificationMock.instances).toEqual([])
   })
 
@@ -493,7 +509,7 @@ describe('in-app agent identity fallback', () => {
     expect(renderedToast()).toContain('Open')
   })
 
-  it('keeps the plain text toast when no agent identity is present', async () => {
+  it('shows just the reply text when no agent identity is present', async () => {
     const notify = vi.fn(async (_input: unknown) => {})
     vi.stubGlobal('window', { jaitDesktop: { notify }, Capacitor: undefined })
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh)' })
@@ -503,7 +519,7 @@ describe('in-app agent identity fallback', () => {
     await triggerSystemNotification({ ...base, id: 'completion:identity:4', agentId: 'agent-1' })
 
     expect(toastSuccess).toHaveBeenCalledTimes(1)
-    expect(toastSuccess.mock.calls[0]?.[0]).toBe('Response ready')
+    expect(toastSuccess.mock.calls[0]?.[0]).toBe('')
     expect(toastSuccess.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ description: 'Ada finished the refactor' }))
   })
 

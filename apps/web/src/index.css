@@ -425,6 +425,14 @@
     text-indent: var(--image-space);
   }
 
+  .quiet-inbox-alerts [data-title]:empty + [data-description],
+  .quiet-inbox-alerts .agent-identity-toast-body:first-child,
+  .quiet-inbox-alerts .agent-identity-toast-role:first-child + .agent-identity-toast-body {
+    margin-left: var(--image-space);
+    margin-right: 22px;
+    text-indent: 0;
+  }
+
   :is(.notification-row, .quiet-inbox-alerts [data-sonner-toast]):focus-within {
     --preview-lines: none;
     --subject-wrap: normal;

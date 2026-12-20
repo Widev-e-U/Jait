@@ -257,9 +257,13 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     ? { id: notif.id, sessionId: notif.sessionId } : undefined
   const avatar = notif.agentAvatar?.trim().toLowerCase()
   const iconUrl = notif.iconUrl ?? (avatar ? agentNotificationIcons[`../../../../packages/ui-shared/assets/agent-avatars/${avatar}.png`] : undefined)
+  const content = androidNotificationContent({ ...notif, agentName: undefined })
+  // Use the reply itself as the single text field on platforms that expect a title.
+  const nativeContent = content.title ? content : { title: content.body, body: '' }
   const nativeInput = {
     ...(receipt ? { receipt } : {}),
-    id: notif.id, title: notif.title, body: notif.body,
+    id: notif.id,
+    ...nativeContent,
     ...(iconUrl ? { iconUrl } : {}),
     ...(avatar ? { agentAvatar: avatar } : {}),
     ...(markReadLink ? { markReadLink } : {}),
@@ -290,7 +294,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
   // Another surface on this machine owns the system toast — show the in-app
   // toast only, so the user is told once per device rather than once per client.
   if (!nativeNotificationsEnabled && !notif.independentOfAttention) {
-    emitToast(notif)
+    emitToast(notif, content)
     return
   }
 
@@ -311,8 +315,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
         await capacitorLocalNotifications.schedule?.({
           notifications: [{
             id: Math.abs(hashCode(notif.id)),
-            title: notif.title,
-            body: notif.body,
+            ...nativeContent,
             schedule: { at: new Date() },
           }],
         })
@@ -330,7 +333,7 @@ export async function triggerSystemNotification(input: SystemNotificationInput):
     await revokeSystemNotification(notif.replaceId ?? notif.id, notif.id)
     return
   }
-  emitToast(notif)
+  emitToast(notif, content)
 }
 
 // Reading a notification anywhere (toast, notification panel, "Mark all as
@@ -357,7 +360,7 @@ export function openNotificationEntry(entry: Pick<NotificationEntry, 'id' | 'lin
   if (entry.link) openNotification({ id: entry.id, link: entry.link })
 }
 
-function emitToast(notif: SystemNotificationInput): void {
+function emitToast(notif: SystemNotificationInput, { title, body }: Pick<SystemNotificationInput, 'title' | 'body'>): void {
   const toastFn = notif.level === 'error' ? toast.error
     : notif.level === 'warning' ? toast.warning
     : notif.level === 'success' ? toast.success
@@ -379,7 +382,7 @@ function emitToast(notif: SystemNotificationInput): void {
     ? notif.iconUrl
     : undefined
   recordNotification({
-    id, title: notif.title, body: notif.body, level: notif.level ?? 'info',
+    id, title, body, level: notif.level ?? 'info',
     source,
     ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
     ...(notif.synchronized || (notif.kind === 'completion' && notif.sessionId)
@@ -398,8 +401,8 @@ function emitToast(notif: SystemNotificationInput): void {
   if (showIdentity) {
     toastFn(buildAgentIdentityToast({
       id: notif.replaceId ?? notif.id,
-      title: notif.title,
-      body: notif.body,
+      title,
+      body,
       level: notif.level,
       agentId: notif.agentId,
       agentName: notif.agentName,
@@ -413,9 +416,9 @@ function emitToast(notif: SystemNotificationInput): void {
     return
   }
 
-  toastFn(notif.title, {
+  toastFn(title, {
     id,
-    description: notif.body,
+    description: body,
     ...(source === 'messenger' ? {
       icon: createElement(MessengerNotificationAvatar, { src: senderAvatarUrl }),
       classNames: { icon: '!m-0 !size-8 !bg-transparent' },

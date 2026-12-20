@@ -110,7 +110,7 @@ it('renders completion identity through the gateway hook despite includeToast:fa
     toastSuccess.mockClear()
     await deliver({ ...payload, id: 'hook:plain:true', includeToast: true })
     expect(toastSuccess.mock.calls).toEqual([
-      ['Response ready', expect.objectContaining({ id: 'hook:plain:true', description: 'Refactor complete' })],
+      ['', expect.objectContaining({ id: 'hook:plain:true', description: 'Refactor complete' })],
     ])
 
     const { toast } = await import('sonner')

@@ -95,11 +95,16 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
                   </span>
                 )}
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                  <span className="block text-[13px] font-semibold leading-5 text-foreground">
-                    {item.title}
-                  </span>
+                  {item.title && (
+                    <span className="block text-[13px] font-semibold leading-5 text-foreground">
+                      {item.title}
+                    </span>
+                  )}
                   {item.body && (
-                    <span className="notification-preview text-xs text-muted-foreground">{item.body}</span>
+                    <span className={cn(
+                      'notification-preview',
+                      item.title ? 'text-xs text-muted-foreground' : 'text-[13px] text-foreground',
+                    )}>{item.body}</span>
                   )}
                 </span>
                 <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
@@ -109,7 +114,7 @@ function NotificationPopoverContent({ onClose, side = 'bottom' }: { onClose: () 
               <TooltipHint content="Mark as read" side="left">
                 <button
                   type="button"
-                  aria-label={`Mark "${item.title}" as read`}
+                  aria-label={`Mark "${item.title || item.body}" as read`}
                   className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => markNotificationsRead([item.id])}
                 >

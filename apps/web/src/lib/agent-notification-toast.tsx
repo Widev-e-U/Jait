@@ -54,7 +54,7 @@ export function buildAgentIdentityToast(notif: AgentIdentityToastNotification): 
       <div className="agent-identity-toast-content">
         {name ? <div className="agent-identity-toast-name">{name}</div> : null}
         {role ? <div className="agent-identity-toast-role">{role}</div> : null}
-        {!senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
+        {title && !senderIsTitle ? <div className="agent-identity-toast-title">{title}</div> : null}
         {notif.body ? <div className="agent-identity-toast-body">{notif.body}</div> : null}
       </div>
     </div>

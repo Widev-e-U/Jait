@@ -49,6 +49,32 @@ for (const width of [390, 1280]) {
 test.describe('mobile notification center', () => {
   test.use({ viewport: { width: 384, height: 800 }, hasTouch: true, deviceScaleFactor: 2 })
 
+  test('a chat reply shows its text in the alert and inbox', async ({ page }) => {
+    await page.goto('/src/e2e-fixtures/notification-center.html')
+    await page.evaluate(() => document.documentElement.classList.add('dark'))
+    await page.getByRole('button', { name: 'Add chat reply' }).click()
+
+    const reply = /^All 13 checks passed/
+    const alert = page.locator('[data-sonner-toast]')
+    const preview = alert.getByText(reply)
+    await expect(preview).toBeVisible()
+    await expect(alert.getByText('Response ready')).toHaveCount(0)
+    const previewBox = (await preview.boundingBox())!
+    const iconBox = (await alert.locator('[data-icon]').boundingBox())!
+    const closeBox = (await alert.locator('[data-close-button]').boundingBox())!
+    expect(previewBox.x).toBeGreaterThanOrEqual(iconBox.x + iconBox.width)
+    expect(previewBox.x + previewBox.width).toBeLessThanOrEqual(closeBox.x)
+    await alert.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-reply-fly-in.png'), animations: 'disabled' })
+
+    await page.getByRole('button', { name: 'Notifications, 1 unread', exact: true }).click()
+    const inbox = page.locator('[data-notification-inbox]')
+    await expect(inbox.getByRole('button', { name: reply })).toBeVisible()
+    await expect(inbox.getByText('Response ready')).toHaveCount(0)
+    await inbox.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/chat-reply-notification-mobile.png'), animations: 'disabled' })
+    await inbox.getByRole('button', { name: /^Mark "All 13 checks passed/ }).click()
+    await expect(inbox.getByText('No unread notifications.')).toBeVisible()
+  })
+
   test('agent updates without identity wrap and keep the read action clear of the time', async ({ page }) => {
     await page.goto('/src/e2e-fixtures/notification-center.html')
     await page.evaluate(() => document.documentElement.classList.add('dark'))
