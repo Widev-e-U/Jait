@@ -750,6 +750,10 @@ impl<C: Clone> ToolRegistry<C> {
         let Some(tool) = self.get(name) else {
             return Ok(fail(format!("Unknown tool: {name}")));
         };
+        // Snapshot before schema coercion. Only the audit path uses the copy.
+        let audit_input = (audit.is_some()
+            && (tool.definition["source"] == "utcp" || name.starts_with("utcp.")))
+        .then(|| redacted_input(input));
         let action = context
             .fields
             .get("actionId")
@@ -791,7 +795,7 @@ impl<C: Clone> ToolRegistry<C> {
             self.audit(
                 audit,
                 base("tool.validation_error", "failed", action, None),
-                input,
+                audit_input.as_ref().unwrap_or(input),
                 Some(
                     serde_json::to_string(&json_errors(&validation.errors))
                         .expect("validation JSON"),
@@ -807,7 +811,7 @@ impl<C: Clone> ToolRegistry<C> {
         self.audit(
             audit,
             base("tool.execute", "executing", action.clone(), None),
-            input,
+            audit_input.as_ref().unwrap_or(input),
             None,
         )?;
         let mut ctx = context.clone();
@@ -849,7 +853,7 @@ impl<C: Clone> ToolRegistry<C> {
                         json!((self.ids)()),
                         Some(&action),
                     ),
-                    input,
+                    audit_input.as_ref().unwrap_or(input),
                     output,
                 )?;
             }
@@ -867,7 +871,7 @@ impl<C: Clone> ToolRegistry<C> {
                     self.audit(
                         audit,
                         base("tool.error", "failed", json!((self.ids)()), Some(&action)),
-                        input,
+                        audit_input.as_ref().unwrap_or(input),
                         Some(json!({"error":message}).to_string()),
                     )?;
                 }
@@ -882,4 +886,66 @@ struct Errors<'a> {
 }
 fn json_errors(errors: &[Utf16Text]) -> Errors<'_> {
     Errors { errors }
+}
+
+// Mirrors tools/input-redaction.ts, including header arrays and identifier keys.
+fn redacted_input(input: &ToolInput) -> ToolInput {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static CAMEL: LazyLock<Regex> = LazyLock::new(|| Regex::new("([a-z])([A-Z])").unwrap());
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        "(?:^|_)(?:authorization|auth|api_?key|access_?token|refresh_?token|id_?token|client_?secret|password|secret|token|cookie|auth_?token)$"
+    ).unwrap()
+    });
+    fn redact(value: &mut Value, depth: usize, headers: bool) {
+        if depth > 32 {
+            *value = json!("[redacted]");
+            return;
+        }
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    redact(item, depth + 1, headers);
+                }
+            }
+            Value::Object(fields) => {
+                for (key, item) in fields {
+                    let normalized = CAMEL
+                        .replace_all(key, "${1}_$2")
+                        .to_lowercase()
+                        .replace('-', "_");
+                    let sensitive_header = headers
+                        && !normalized.ends_with("_id")
+                        && normalized.split('_').any(|word| {
+                            matches!(
+                                word,
+                                "auth" | "authorization" | "token" | "key" | "secret" | "cookie"
+                            )
+                        });
+                    if SECRET.is_match(&normalized) || sensitive_header {
+                        *item = json!("[redacted]");
+                    } else {
+                        redact(item, depth + 1, normalized == "headers");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut copy = input.value();
+    redact(&mut copy, 0, false);
+    ToolInput::new(&copy)
+}
+
+#[test]
+fn utcp_audit_redacts_nested_inputs_without_mutating_execution() {
+    let original = json!({"clientSecret":"fixture", "headers":[{"X-Secret-ID":"id", "X-Auth-Value":"fixture", "Authorization":"fixture"}],"args":[{"apiKey":"fixture", "jobId":1}]});
+    let input = ToolInput::new(&original);
+    let safe = redacted_input(&input).value();
+    assert_eq!(
+        safe,
+        json!({"clientSecret":"[redacted]", "headers":[{"X-Secret-ID":"id", "X-Auth-Value":"[redacted]", "Authorization":"[redacted]"}],"args":[{"apiKey":"[redacted]", "jobId":1}]})
+    );
+    assert_eq!(input.value(), original);
 }
