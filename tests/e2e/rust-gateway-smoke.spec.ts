@@ -367,6 +367,18 @@ test('Rust gateway browser smoke: streamed chat waits for file and terminal appr
     await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     const fileTurn = ['call', 'requested', 'approved', 'streaming', 'complete']
     await expect.poll(() => events).toEqual([...fileTurn, 'call', 'requested'])
+    // A reconnect must restore this exact approval without replaying the tool.
+    const requestId = pendingConsent
+    expect(requestId).toBeTruthy()
+    gatewaySocketAuthenticated = false
+    await page.reload()
+    await expect.poll(() => gatewaySocketAuthenticated, { timeout: 15_000 }).toBe(true)
+    await expect(approveOnce).toBeVisible({ timeout: 15_000 })
+    const restored = await request.get(`${API_URL}/api/consent/${requestId}`, { headers })
+    expect(restored.status()).toBe(200)
+    expect(await restored.json()).toMatchObject({ id: requestId, status: 'pending' })
+    await expect(readFile(terminalNote, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(events).toEqual([...fileTurn, 'call', 'requested'])
     await approveOnce.click()
     await expect(page.getByText(/^The tool finished\./)).toHaveCount(2, { timeout: 25_000 })
     expect(await readFile(terminalNote, 'utf8')).toBe('terminal-smoke-ok\n')
