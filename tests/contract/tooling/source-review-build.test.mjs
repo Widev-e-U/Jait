@@ -1,10 +1,15 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, copyFileSync, symlinkSync } from 'node:fs';
+import { existsSync, realpathSync, mkdirSync, mkdtempSync, writeFileSync, copyFileSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+
+const scratchRoots = new Set();
+after(() => {
+  for (const path of scratchRoots) rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+});
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 test('reference review build has locked dependencies and no native gateway coupling', () => {
@@ -35,6 +40,7 @@ test('source copies use separate embedded-root builds even with a shared compile
   const base = join(root, '.jait/artifacts/source-review-build-tests');
   mkdirSync(base, { recursive: true });
   const directory = mkdtempSync(join(base, 'roots-'));
+  scratchRoots.add(directory);
   const cache = join(directory, 'shared-cache');
   mkdirSync(cache);
   const cargo = join(directory, 'capture-cargo.mjs');

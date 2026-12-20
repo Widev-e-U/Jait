@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -8,10 +8,16 @@ import { homedir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { parallelContracts, execute, failureLogTail } from './parallel-contracts.mjs';
 
+const scratchRoots = new Set();
+after(() => {
+  for (const path of scratchRoots) rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+});
+
 const artifacts = fileURLToPath(new URL('../../../.jait/artifacts/parallel-contract-tests/', import.meta.url));
 mkdirSync(artifacts, { recursive: true });
 function fixture(bodies, names = []) {
   const root = mkdtempSync(join(artifacts, 'run-'));
+  scratchRoots.add(root);
   mkdirSync(join(root, 'crate'));
   const manifest = join(root, 'crate/Cargo.toml');
   writeFileSync(manifest, '');
