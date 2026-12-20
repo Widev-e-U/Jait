@@ -23,5 +23,8 @@ export const agentControlApi = {
       method: 'POST',
       body: JSON.stringify(reason ? { reason } : {}),
     }),
-  resume: () => request<{ state: AgentControlState }>('/api/agent-control/resume', { method: 'POST' }),
+  resume: () => request<{ state: AgentControlState }>('/api/agent-control/resume', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  }),
 }

@@ -70,7 +70,10 @@ for (const width of [1280, 390, 320]) {
         if (rejectStop) return route.fulfill({ status: 500, json: { error: 'Could not stop agents' } })
         await new Promise<void>(resolve => { releaseStop = resolve })
         halted = true
-      } else if (url.endsWith('/resume')) halted = false
+      } else if (url.endsWith('/resume')) {
+        expect(route.request().postDataJSON()).toEqual({})
+        halted = false
+      }
       await route.fulfill({ json: { state: state() } })
     })
     await page.goto('/src/e2e-fixtures/index.html')
