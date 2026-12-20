@@ -532,8 +532,13 @@ test('Rust gateway browser smoke: ACP terminal consent and turn cancellation', a
       expect(requestId).toBeTruthy()
       for (const path of [`${requestId}/approve-all`, `pending/${id}/approve-all`]) {
         const batch = await request.post(`${API_URL}/api/consent/${path}`, { headers, data: {} })
-        expect(batch.ok()).toBeTruthy()
-        expect(await batch.json()).toMatchObject({ approvedCount: 0, requestIds: [] })
+        if (path === `${requestId}/approve-all`) {
+          expect(batch.status()).toBe(409)
+          expect(await batch.json()).toMatchObject({ error: 'INDIVIDUAL_APPROVAL_REQUIRED' })
+        } else {
+          expect(batch.status()).toBe(200)
+          expect(await batch.json()).toMatchObject({ approvedCount: 0, requestIds: [] })
+        }
         const current = await request.get(`${API_URL}/api/consent/${requestId}`, { headers })
         expect(current.ok()).toBeTruthy()
         expect(await current.json()).toMatchObject({ id: requestId, status: 'pending' })
