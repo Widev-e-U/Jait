@@ -76,6 +76,265 @@ impl Drop for Gateway {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
+struct CalendarClient {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+}
+
+impl CalendarClient {
+    async fn register(gateway: &Gateway, username: &str, invitation: Option<&Value>) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let mut body = json!({"username": username, "password": "calendar-test-pass"});
+        if let Some(invitation) = invitation {
+            body["invitation"] = invitation.clone();
+        }
+        let response = calendar_json(
+            http.post(format!("{}/api/auth/register", gateway.base))
+                .json(&body),
+            200,
+        )
+        .await;
+        Self {
+            http,
+            base: gateway.base.clone(),
+            token: response["access_token"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+    }
+
+    async fn publish(&self, device: &str, name: &str, calendars: Value, events: Value) -> Value {
+        let response = calendar_json(
+            self.request(reqwest::Method::POST, "/api/calendar/device/sync")
+                .json(&json!({
+                    "deviceId": device, "deviceName": name, "calendars": calendars, "events": events
+                })),
+            200,
+        )
+        .await;
+        response["account"].clone()
+    }
+
+    async fn accounts(&self) -> Value {
+        calendar_json(
+            self.request(reqwest::Method::GET, "/api/calendar/accounts"),
+            200,
+        )
+        .await["accounts"]
+            .clone()
+    }
+
+    fn calendars(&self, account_id: &str) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::GET, "/api/calendar/calendars")
+            .query(&[("accountId", account_id)])
+    }
+
+    fn events(&self, account_id: &str) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::GET, "/api/calendar/events")
+            .query(&[
+                ("accountId", account_id),
+                ("timeMin", "2030-01-03T00:00:00.000Z"),
+                ("timeMax", "2030-01-04T00:00:00.000Z"),
+            ])
+    }
+}
+
+async fn calendar_json(request: reqwest::RequestBuilder, expected_status: u16) -> Value {
+    let response = request.send().await.unwrap();
+    let url = response.url().clone();
+    let status = response.status();
+    let text = response.text().await.unwrap();
+    assert_eq!(status, expected_status, "{url}: {text}");
+    serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{url} returned invalid JSON: {error}: {text}"))
+}
+
+#[tokio::test]
+async fn phone_resync_replaces_the_snapshot_and_keeps_the_account() {
+    let gateway = Gateway::start();
+    let owner = CalendarClient::register(&gateway, "calendar_owner", None).await;
+    let first = owner
+        .publish(
+            "work-phone",
+            "Work phone",
+            json!([{"id":"archive"}]),
+            json!([{
+                "id":"old-shift", "calendarId":"archive", "title":"Old shift",
+                "start":"2030-01-03T08:00:00.000Z", "end":"2030-01-03T09:00:00.000Z"
+            }]),
+        )
+        .await;
+    let id = first["id"].as_str().unwrap();
+    let before = calendar_json(owner.events(id), 200).await;
+    assert_eq!(before["events"][0]["id"], "old-shift");
+
+    let new_events = json!([{
+        "id":"new-shift", "calendarId":"rota", "title":"New shift",
+        "start":"2030-01-03T10:00:00.000Z", "end":"2030-01-03T11:00:00.000Z"
+    }]);
+    let updated = owner
+        .publish(
+            "work-phone",
+            "Renamed phone",
+            json!([{"id":"rota"}]),
+            new_events.clone(),
+        )
+        .await;
+    assert_eq!(updated["id"], id);
+    assert_eq!(updated["createdAt"], first["createdAt"]);
+    assert_eq!(updated["displayName"], "Renamed phone");
+    assert_eq!(owner.accounts().await, json!([updated]));
+    assert_eq!(
+        calendar_json(owner.calendars(id), 200).await["calendars"],
+        json!([{"id":"rota"}])
+    );
+    assert_eq!(
+        calendar_json(owner.events(id), 200).await["events"],
+        new_events
+    );
+
+    owner
+        .publish("work-phone", "Renamed phone", json!([]), json!([]))
+        .await;
+    assert_eq!(
+        calendar_json(owner.calendars(id), 200).await["calendars"],
+        json!([])
+    );
+    assert_eq!(
+        calendar_json(owner.events(id), 200).await["events"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn two_users_can_sync_the_same_device_id_without_mixing_calendars() {
+    let gateway = Gateway::start();
+    let owner = CalendarClient::register(&gateway, "calendar_owner", None).await;
+    let invite = calendar_json(
+        owner
+            .request(reqwest::Method::POST, "/api/auth/invitations")
+            .json(&json!({})),
+        200,
+    )
+    .await;
+    let guest =
+        CalendarClient::register(&gateway, "calendar_guest", Some(&invite["invitation"])).await;
+
+    let first = owner
+        .publish("phone", "Work phone", json!([{"id":"work"}]), json!([]))
+        .await;
+    let second = guest
+        .publish(
+            "phone",
+            "Personal phone",
+            json!([{"id":"personal"}]),
+            json!([]),
+        )
+        .await;
+    let owner_id = first["id"].as_str().unwrap();
+    let guest_id = second["id"].as_str().unwrap();
+    assert_ne!(owner_id, guest_id);
+    assert_eq!(owner.accounts().await, json!([first]));
+    assert_eq!(guest.accounts().await, json!([second]));
+    assert_eq!(
+        calendar_json(owner.calendars(owner_id), 200).await["calendars"],
+        json!([{"id":"work"}])
+    );
+    assert_eq!(
+        calendar_json(guest.calendars(guest_id), 200).await["calendars"],
+        json!([{"id":"personal"}])
+    );
+    for denied_request in [guest.calendars(owner_id), owner.events(guest_id)] {
+        let reply = calendar_json(denied_request, 400).await;
+        assert!(reply["error"].as_str().unwrap().ends_with("not found."));
+    }
+}
+
+#[tokio::test]
+async fn calendar_search_combines_range_calendar_text_and_limit() {
+    let gateway = Gateway::start();
+    let owner = CalendarClient::register(&gateway, "calendar_owner", None).await;
+    let event = |id, calendar_id, start, end, description, location| {
+        json!({
+            "id": id, "calendarId": calendar_id, "title": "Shift",
+            "start": start, "end": end, "description": description, "location": location
+        })
+    };
+    let overnight = event(
+        "overnight",
+        "work",
+        "2030-01-02T22:00:00.000Z",
+        "2030-01-03T04:00:00.000Z",
+        "Handoff with the Zürich team",
+        "Remote",
+    );
+    let daytime = event(
+        "daytime",
+        "work",
+        "2030-01-03T08:00:00.000Z",
+        "2030-01-03T12:00:00.000Z",
+        "Support rotation",
+        "Zürich office",
+    );
+    let account = owner
+        .publish(
+            "work-phone",
+            "Work phone",
+            json!([{"id":"work"},{"id":"personal"}]),
+            json!([
+                daytime,
+                overnight,
+                event(
+                    "outside",
+                    "work",
+                    "2030-01-05T08:00:00.000Z",
+                    "2030-01-05T10:00:00.000Z",
+                    "Support",
+                    "Zürich"
+                ),
+                event(
+                    "other-calendar",
+                    "personal",
+                    "2030-01-03T08:00:00.000Z",
+                    "2030-01-03T12:00:00.000Z",
+                    "Appointment",
+                    "Zürich"
+                ),
+                event(
+                    "other-text",
+                    "work",
+                    "2030-01-03T08:00:00.000Z",
+                    "2030-01-03T12:00:00.000Z",
+                    "Training",
+                    "Remote"
+                )
+            ]),
+        )
+        .await;
+    let id = account["id"].as_str().unwrap();
+    let filtered = || {
+        owner
+            .events(id)
+            .query(&[("calendarId", "work"), ("q", "  ZÜRICH  ")])
+    };
+    assert_eq!(
+        calendar_json(filtered(), 200).await["events"],
+        json!([overnight, daytime])
+    );
+    assert_eq!(
+        calendar_json(filtered().query(&[("limit", 1)]), 200).await["events"],
+        json!([overnight])
+    );
+}
+
 #[tokio::test]
 async fn calendar_routes_through_the_binary() {
     let gateway = Gateway::start();

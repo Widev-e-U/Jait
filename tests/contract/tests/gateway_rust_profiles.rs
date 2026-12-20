@@ -271,6 +271,77 @@ async fn profile_http_crud_auth_ownership_filters_and_parser_boundaries() {
     ]})).await;
 }
 
+#[tokio::test]
+async fn profile_editor_can_clear_options_and_keep_unedited_fields() {
+    let result = route_scenario(json!({"op":"nativeprofiles.routes","steps":[
+        {"method":"POST","path":"/api/assistants/profiles","user":"owner","alias":"reviewer","body":{
+            "name":"Relecteur de code", "description":"Reviews pull requests",
+            "systemPrompt":"Start with findings.", "runtimeMode":"supervised", "toolProfile":"review",
+            "enabledSkills":["code-review", "release-notes"], "enabledPlugins":["github"]
+        }},
+        {"method":"PATCH","path":"/api/assistants/profiles/$reviewer","user":"owner","body":{
+            "description":null, "toolProfile":null, "enabledSkills":[]
+        }},
+        {"method":"GET","path":"/api/assistants/profiles/$reviewer","user":"owner"}
+    ]})).await;
+
+    let saved = &result["results"][2];
+    let updated = &result["results"][1]["body"]["profile"];
+    assert_eq!(saved["status"], 200);
+    assert_eq!(&saved["body"]["profile"], updated);
+    assert_eq!(updated["name"], "Relecteur de code");
+    assert_eq!(updated["systemPrompt"], "Start with findings.");
+    assert_eq!(updated["runtimeMode"], "supervised");
+    assert_eq!(updated["enabledPlugins"], json!(["github"]));
+    assert_eq!(updated["description"], Value::Null);
+    assert_eq!(updated["toolProfile"], Value::Null);
+    assert_eq!(updated["enabledSkills"], json!([]));
+}
+
+#[tokio::test]
+async fn switching_default_profiles_applies_only_to_the_current_owner() {
+    let result = route_scenario(json!({"op":"nativeprofiles.routes","steps":[
+        {"method":"POST","path":"/api/assistants/profiles","user":"owner","alias":"planner","body":{"name":"Planner"}},
+        {"method":"POST","path":"/api/assistants/profiles","user":"owner","alias":"reviewer","body":{"name":"Reviewer"}},
+        {"method":"POST","path":"/api/assistants/profiles","user":"other","alias":"reporter","body":{"name":"Reporter"}},
+        {"method":"PATCH","path":"/api/assistants/profiles/$reviewer","user":"owner","body":{"isDefault":true}},
+        {"method":"GET","path":"/api/assistants/profiles/$planner","user":"owner"},
+        {"method":"GET","path":"/api/assistants/profiles/$reporter","user":"other"},
+        {"method":"DELETE","path":"/api/assistants/profiles/$reviewer","user":"owner"},
+        {"method":"GET","path":"/api/assistants/profiles/$planner","user":"owner"}
+    ]})).await;
+
+    let steps = result["results"].as_array().unwrap();
+    assert_eq!(steps[3]["body"]["profile"]["isDefault"], true);
+    assert_eq!(steps[4]["body"]["profile"]["isDefault"], false);
+    assert_eq!(steps[5]["body"]["profile"]["isDefault"], true);
+    assert_eq!(steps[6]["status"], 204);
+    assert_eq!(steps[7]["body"]["profile"]["isDefault"], true);
+}
+
+#[tokio::test]
+async fn deleting_the_last_profile_leaves_an_empty_collection_ready_for_recreation() {
+    let result = route_scenario(json!({"op":"nativeprofiles.routes","steps":[
+        {"method":"POST","path":"/api/assistants/profiles","user":"owner","alias":"retired","body":{"name":"Daily Brief"}},
+        {"method":"DELETE","path":"/api/assistants/profiles/$retired","user":"owner"},
+        {"method":"GET","path":"/api/assistants/profiles","user":"owner"},
+        {"method":"POST","path":"/api/assistants/profiles","user":"owner","body":{"name":"Daily Brief","isDefault":false}},
+        {"method":"GET","path":"/api/assistants/profiles/$retired","user":"owner"},
+        {"method":"GET","path":"/api/assistants/profiles","user":"owner"}
+    ]})).await;
+
+    let steps = result["results"].as_array().unwrap();
+    assert_eq!(steps[1]["status"], 204);
+    assert_eq!(steps[2]["body"]["profiles"], json!([]));
+    assert_eq!(steps[3]["status"], 201);
+    assert_eq!(steps[4]["status"], 404);
+    assert_eq!(
+        steps[5]["body"]["profiles"],
+        json!([steps[3]["body"]["profile"]])
+    );
+    assert_eq!(steps[3]["body"]["profile"]["isDefault"], true);
+}
+
 #[test]
 fn delete_promotes_most_recent_owned_profile_and_empty_owner_is_unscoped() {
     service_scenario(json!({"steps":[

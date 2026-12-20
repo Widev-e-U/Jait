@@ -17,8 +17,8 @@ struct Gateway {
 impl Gateway {
     fn start() -> Self {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.jait/artifacts/binary-project-files-tests")
-            .join(uuid::Uuid::new_v4().to_string());
+            .join("../../.jait/artifacts/disposable")
+            .join(format!("binary-project-files-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
@@ -845,4 +845,303 @@ async fn project_files_are_confined_and_owned_through_the_binary() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
+}
+
+struct OpenWorkspace {
+    gateway: Gateway,
+    client: reqwest::Client,
+    token: String,
+    surface_id: String,
+    root: PathBuf,
+}
+
+impl OpenWorkspace {
+    async fn start() -> Self {
+        let gateway = Gateway::start();
+        let root = gateway.directory.join("work");
+        std::fs::create_dir(&root).unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let registration = expect_json(
+            client
+                .post(format!("{}/api/auth/register", gateway.base))
+                .json(&json!({"username":"owner", "password":"owner-pass-123"})),
+            200,
+        )
+        .await;
+        let token = registration["access_token"].as_str().unwrap().to_owned();
+        let session = expect_json(
+            client
+                .post(format!("{}/api/sessions", gateway.base))
+                .bearer_auth(&token)
+                .json(&json!({})),
+            201,
+        )
+        .await;
+        let open = expect_json(
+            client
+                .post(format!("{}/api/project/open", gateway.base))
+                .bearer_auth(&token)
+                .json(&json!({"path": root, "sessionId": session["id"]})),
+            200,
+        )
+        .await;
+        let surface_id = open["surfaceId"].as_str().unwrap().to_owned();
+        Self {
+            gateway,
+            client,
+            token,
+            surface_id,
+            root,
+        }
+    }
+
+    fn get(&self, route: &str, query: &[(&str, &str)]) -> reqwest::RequestBuilder {
+        self.client
+            .get(format!("{}/api/project/{route}", self.gateway.base))
+            .bearer_auth(&self.token)
+            .query(&[("surfaceId", self.surface_id.as_str())])
+            .query(query)
+    }
+
+    fn post(&self, route: &str, mut body: Value) -> reqwest::RequestBuilder {
+        body["surfaceId"] = json!(self.surface_id);
+        self.client
+            .post(format!("{}/api/project/{route}", self.gateway.base))
+            .bearer_auth(&self.token)
+            .json(&body)
+    }
+}
+
+async fn expect_json(request: reqwest::RequestBuilder, expected_status: u16) -> Value {
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    let url = response.url().clone();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, expected_status, "{url}\n{body}");
+    serde_json::from_str(&body).unwrap_or_else(|error| panic!("{url}: {error}\n{body}"))
+}
+
+#[tokio::test]
+async fn project_panel_creates_and_reads_a_nested_unicode_file() {
+    let workspace = OpenWorkspace::start().await;
+    let path = "release notes/café #1 + review.txt";
+    let content = "Café handoff\nReady for review.\n";
+    let created = expect_json(
+        workspace.post("create-file", json!({"path": path, "content": content})),
+        200,
+    )
+    .await;
+    assert_eq!(created["path"], path);
+    let tree = expect_json(workspace.get("list", &[("path", "release notes")]), 200).await;
+    assert_eq!(
+        tree,
+        json!({"path": "release notes", "entries": ["café #1 + review.txt"]})
+    );
+    let stat = expect_json(workspace.get("stat", &[("path", path)]), 200).await;
+    assert_eq!(stat["path"], path);
+    assert_eq!(stat["isFile"], true);
+    assert_eq!(stat["isDirectory"], false);
+    assert_eq!(stat["size"], content.len());
+    assert_eq!(
+        expect_json(workspace.get("read", &[("path", path)]), 200).await,
+        json!({"path": path, "content": content})
+    );
+}
+
+#[tokio::test]
+async fn project_panel_download_preserves_bytes_and_decodes_the_selected_path() {
+    let workspace = OpenWorkspace::start().await;
+    let path = "exports/café + #1 & draft (final).bin";
+    let bytes = b"\x00\xff\x80draft\r\n";
+    std::fs::create_dir(workspace.root.join("exports")).unwrap();
+    std::fs::write(workspace.root.join(path), bytes).unwrap();
+    let response = workspace
+        .get("download", &[("path", path)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let headers = response.headers();
+    assert_eq!(headers["content-type"], "application/octet-stream");
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"download\"; filename*=UTF-8''caf%C3%A9%20%2B%20%231%20%26%20draft%20%28final%29.bin"
+    );
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), bytes);
+}
+
+#[tokio::test]
+async fn project_panel_download_reports_empty_missing_directory_and_oversized_paths() {
+    let workspace = OpenWorkspace::start().await;
+    std::fs::create_dir(workspace.root.join("exports")).unwrap();
+    std::fs::File::create(workspace.root.join("exports/oversized.bin"))
+        .unwrap()
+        .set_len(50 * 1024 * 1024 + 1)
+        .unwrap();
+
+    for (path, status, code) in [
+        ("", 400, "VALIDATION_ERROR"),
+        ("exports/missing.bin", 400, "DOWNLOAD_FAILED"),
+        ("exports", 400, "NOT_A_FILE"),
+        ("exports/oversized.bin", 413, "FILE_TOO_LARGE"),
+    ] {
+        let error = expect_json(workspace.get("download", &[("path", path)]), status).await;
+        assert_eq!(error["error"], code, "{path}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn project_panel_undo_restores_the_original_across_repeated_edits() {
+    let workspace = OpenWorkspace::start().await;
+    let path = "handoff.md";
+    std::fs::write(workspace.root.join(path), "original\n").unwrap();
+    for draft in ["first draft\n", "revised draft\n"] {
+        expect_json(
+            workspace.post("write", json!({"path": path, "content": draft})),
+            200,
+        )
+        .await;
+    }
+    assert_eq!(
+        expect_json(workspace.get("backup", &[("path", path)]), 200).await,
+        json!({
+            "path": path,
+            "originalContent": "original\n",
+            "currentContent": "revised draft\n",
+            "hasBackup": true
+        })
+    );
+    expect_json(workspace.post("undo", json!({"path": path})), 200).await;
+    assert_eq!(
+        expect_json(workspace.get("read", &[("path", path)]), 200).await["content"],
+        "original\n"
+    );
+    assert_eq!(
+        expect_json(workspace.get("backup", &[("path", path)]), 404).await["error"],
+        "NO_BACKUP"
+    );
+}
+
+#[tokio::test]
+async fn project_panel_undo_all_restores_old_files_and_removes_new_drafts() {
+    let workspace = OpenWorkspace::start().await;
+    std::fs::write(workspace.root.join("outline.md"), "Approved outline").unwrap();
+    std::fs::write(workspace.root.join("agenda.md"), "Unchanged agenda").unwrap();
+    for (path, content) in [("outline.md", "Edited outline"), ("draft.md", "New draft")] {
+        expect_json(
+            workspace.post("write", json!({"path": path, "content": content})),
+            200,
+        )
+        .await;
+    }
+    let draft = expect_json(workspace.get("backup", &[("path", "draft.md")]), 200).await;
+    assert_eq!(draft["hasBackup"], true);
+    assert_eq!(draft["originalContent"], Value::Null);
+    let restored = expect_json(
+        workspace.post(
+            "undo-all",
+            json!({"paths": ["draft.md", "agenda.md", "outline.md"]}),
+        ),
+        200,
+    )
+    .await;
+    assert_eq!(
+        restored,
+        json!({"ok": true, "results": [
+            {"path": "draft.md", "restored": true},
+            {"path": "agenda.md", "restored": false},
+            {"path": "outline.md", "restored": true}
+        ]})
+    );
+    assert!(!workspace.root.join("draft.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join("outline.md")).unwrap(),
+        "Approved outline"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.root.join("agenda.md")).unwrap(),
+        "Unchanged agenda"
+    );
+}
+
+#[tokio::test]
+async fn project_panel_accepting_a_diff_starts_a_new_undo_baseline() {
+    let workspace = OpenWorkspace::start().await;
+    let path = "outline.md";
+    std::fs::write(workspace.root.join(path), "Original outline").unwrap();
+    expect_json(
+        workspace.post(
+            "write",
+            json!({"path": path, "content": "Suggested outline"}),
+        ),
+        200,
+    )
+    .await;
+    expect_json(
+        workspace.post(
+            "apply-diff",
+            json!({"path": path, "content": "Accepted outline"}),
+        ),
+        200,
+    )
+    .await;
+    assert_eq!(
+        expect_json(workspace.post("undo", json!({"path": path})), 404).await["error"],
+        "NO_BACKUP"
+    );
+    expect_json(
+        workspace.post("write", json!({"path": path, "content": "Later edit"})),
+        200,
+    )
+    .await;
+    expect_json(workspace.post("undo", json!({"path": path})), 200).await;
+    assert_eq!(
+        expect_json(workspace.get("read", &[("path", path)]), 200).await["content"],
+        "Accepted outline"
+    );
+}
+
+#[tokio::test]
+async fn project_panel_content_search_can_include_ignored_files() {
+    let workspace = OpenWorkspace::start().await;
+    std::fs::write(workspace.root.join(".ignore"), "scratch.txt\n").unwrap();
+    std::fs::write(
+        workspace.root.join("notes.md"),
+        "Heading\nHandoff checklist\n",
+    )
+    .unwrap();
+    std::fs::write(
+        workspace.root.join("scratch.txt"),
+        "Draft handoff checklist\n",
+    )
+    .unwrap();
+    let query = [("mode", "content"), ("query", "handoff checklist")];
+    let ordinary = expect_json(workspace.get("search", &query), 200).await;
+    let notes_match = json!({"file": "notes.md", "line": 2, "content": "Handoff checklist"});
+    assert_eq!(ordinary["query"], "handoff checklist");
+    assert_eq!(ordinary["mode"], "content");
+    assert_eq!(ordinary["matches"], json!([notes_match]));
+
+    let expanded = expect_json(
+        workspace
+            .get("search", &query)
+            .query(&[("includeIgnoredFiles", "true")]),
+        200,
+    )
+    .await;
+    let matches = expanded["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 2, "{expanded}");
+    assert!(matches.contains(&notes_match), "{expanded}");
+    assert!(
+        matches.contains(
+            &json!({"file": "scratch.txt", "line": 1, "content": "Draft handoff checklist"})
+        ),
+        "{expanded}"
+    );
 }

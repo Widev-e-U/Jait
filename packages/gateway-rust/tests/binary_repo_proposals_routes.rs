@@ -1,4 +1,5 @@
 //! Repository routes through the production binary.
+use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -452,4 +453,365 @@ async fn repository_todos_and_proposal_aliases_are_owner_scoped() {
         .unwrap();
     assert_eq!(retried["todo"]["work"]["threadId"], thread_id);
     model.abort();
+}
+
+struct TodoFixture {
+    gateway: Gateway,
+    client: reqwest::Client,
+    owner: String,
+    list_path: String,
+}
+
+impl TodoFixture {
+    async fn start() -> Self {
+        let gateway = Gateway::start();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let registered = client
+            .post(format!("{}/api/auth/register", gateway.base))
+            .json(&json!({"username":"todo-owner", "password":"owner-pass-123"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(registered.status(), 200);
+        let owner = registered.json::<Value>().await.unwrap()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let mut fixture = Self {
+            gateway,
+            client,
+            owner,
+            list_path: String::new(),
+        };
+        let repo = fixture
+            .call(
+                Method::POST,
+                "/api/repos",
+                Some(json!({
+                    "name":"Documentation",
+                    "localPath": fixture.gateway.directory.join("documentation"),
+                })),
+                200,
+            )
+            .await;
+        let repo_id = repo["repo"]["id"].as_str().unwrap();
+        fixture.list_path = format!("/api/repos/{repo_id}/todos");
+        fixture
+    }
+
+    async fn call(&self, method: Method, path: &str, body: Option<Value>, expected: u16) -> Value {
+        let mut request = self
+            .client
+            .request(method.clone(), format!("{}{path}", self.gateway.base))
+            .bearer_auth(&self.owner);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, expected, "{method} {path}: {text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    async fn create(&self, body: Value) -> Value {
+        self.call(Method::POST, &self.list_path, Some(body), 201)
+            .await["todo"]
+            .clone()
+    }
+
+    async fn list(&self) -> Value {
+        self.call(Method::GET, &self.list_path, None, 200).await["todos"].clone()
+    }
+}
+
+#[tokio::test]
+async fn todo_partial_edits_keep_omitted_fields_and_allow_clearing_metadata() {
+    let fixture = TodoFixture::start().await;
+    let original = fixture
+        .create(json!({
+            "message":"  Review the café installation guide  ",
+            "priority":"high",
+            "dueDate":"2027-01-15",
+            "tags":[" Documentation ", "DOCumentation", " release "],
+            "sourceThreadId":"guide-review",
+            "sourceThreadTitle":"Installation guide review",
+        }))
+        .await;
+    let id = original["id"].as_str().unwrap();
+    let path = format!("/api/jait-todos/{id}");
+    assert_eq!(original["message"], "Review the café installation guide");
+    assert_eq!(original["dueDate"], "2027-01-15");
+    assert_eq!(
+        serde_json::from_str::<Value>(original["tags"].as_str().unwrap()).unwrap(),
+        json!(["documentation", "release"])
+    );
+
+    let renamed = fixture
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"message":"  Publish the café installation guide  "})),
+            200,
+        )
+        .await;
+    let renamed = &renamed["todo"];
+    assert_eq!(renamed["message"], "Publish the café installation guide");
+    for field in [
+        "id",
+        "repoId",
+        "dueDate",
+        "priority",
+        "tags",
+        "sourceThreadId",
+        "sourceThreadTitle",
+    ] {
+        assert_eq!(renamed[field], original[field], "{field}");
+    }
+
+    for (body, error) in [
+        (
+            json!({"message":"  ", "priority":"low"}),
+            "message must not be empty",
+        ),
+        (
+            json!({"message":"Unexpected rewrite", "priority":"urgent"}),
+            "invalid priority",
+        ),
+    ] {
+        let rejected = fixture.call(Method::PATCH, &path, Some(body), 400).await;
+        assert_eq!(rejected["error"], error);
+        assert_eq!(fixture.list().await, json!([renamed]));
+    }
+
+    let cleared = fixture
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"dueDate":null, "tags":[], "priority":"low"})),
+            200,
+        )
+        .await;
+    let cleared = &cleared["todo"];
+    assert!(cleared["dueDate"].is_null(), "{cleared}");
+    assert_eq!(cleared["tags"], "[]");
+    assert_eq!(cleared["priority"], "low");
+    assert_eq!(cleared["sourceThreadId"], "guide-review");
+    assert_eq!(cleared["sourceThreadTitle"], "Installation guide review");
+    assert_eq!(fixture.list().await, json!([cleared]));
+}
+
+#[tokio::test]
+async fn todo_completion_history_survives_reopen_and_ignores_repeated_completion() {
+    let fixture = TodoFixture::start().await;
+    let todo = fixture
+        .create(json!({"message":"Publish the migration checklist"}))
+        .await;
+    let id = todo["id"].as_str().unwrap();
+    let path = format!("/api/jait-todos/{id}");
+    let proposal_path = format!("/api/repo-proposals/{id}");
+    assert_eq!(todo["status"], "open");
+    assert!(todo["completedAt"].is_null());
+    assert_eq!(todo["completionHistory"], "[]");
+
+    let done = fixture
+        .call(Method::PATCH, &path, Some(json!({"status":"done"})), 200)
+        .await;
+    let done = &done["todo"];
+    assert!(done["completedAt"].is_string(), "{done}");
+    let reported_history =
+        serde_json::from_str::<Value>(done["completionHistory"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        reported_history,
+        json!([{"completedAt":done["completedAt"], "previousStatus":"open"}])
+    );
+
+    let repeated = fixture
+        .call(
+            Method::PATCH,
+            &proposal_path,
+            Some(json!({"status":"done"})),
+            200,
+        )
+        .await;
+    assert_eq!(repeated["proposal"]["completedAt"], done["completedAt"]);
+    assert_eq!(
+        repeated["proposal"]["completionHistory"],
+        done["completionHistory"]
+    );
+
+    let reopened = fixture
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"status":"in_progress"})),
+            200,
+        )
+        .await;
+    assert!(reopened["todo"]["completedAt"].is_null(), "{reopened}");
+    assert_eq!(
+        reopened["todo"]["completionHistory"],
+        done["completionHistory"]
+    );
+
+    let completed_again = fixture
+        .call(Method::PATCH, &path, Some(json!({"status":"done"})), 200)
+        .await;
+    let completed_again = &completed_again["todo"];
+    assert!(
+        completed_again["completedAt"].is_string(),
+        "{completed_again}"
+    );
+    let history =
+        serde_json::from_str::<Value>(completed_again["completionHistory"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(
+        history,
+        json!([
+            {"completedAt":completed_again["completedAt"], "previousStatus":"in_progress"},
+            reported_history[0],
+        ])
+    );
+    assert_eq!(fixture.list().await, json!([completed_again]));
+}
+
+#[tokio::test]
+async fn todo_lease_handoff_releases_the_old_attempt_and_allows_the_new_agent_to_claim() {
+    let fixture = TodoFixture::start().await;
+    for (id, name) in [("writer", "Writer"), ("reviewer", "Reviewer")] {
+        let profile = fixture
+            .call(
+                Method::PUT,
+                &format!("/api/persona-agents/{id}"),
+                Some(json!({
+                    "name":name, "persona":"Maintain documentation", "avatar":"Nova",
+                    "providerId":"jait", "requiresApproval":false, "paused":false,
+                    "repositoryIds":[], "skillIds":[], "allowedTools":[],
+                    "schedule":{"kind":"adaptive","rules":""},
+                    "notificationChannels":[], "notificationEvents":[],
+                })),
+                200,
+            )
+            .await;
+        assert_eq!(profile["id"], id);
+    }
+    let todo = fixture
+        .create(json!({"message":"Review the upgrade notes"}))
+        .await;
+    let id = todo["id"].as_str().unwrap();
+    let path = format!("/api/jait-todos/{id}");
+    let work = format!("{path}/work");
+
+    fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({"action":"claim", "revision":0})),
+            409,
+        )
+        .await;
+    let assigned = fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({"action":"assign", "agentId":"writer", "revision":0})),
+            200,
+        )
+        .await;
+    assert_eq!(assigned["todo"]["status"], "open");
+    assert_eq!(assigned["todo"]["work"]["assigneeId"], "writer");
+    let claimed = fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({"action":"claim", "revision":assigned["todo"]["work"]["revision"]})),
+            200,
+        )
+        .await;
+    let claim = &claimed["todo"]["work"];
+    let attempt = claim["attemptId"].as_str().unwrap();
+    assert_eq!(claimed["todo"]["status"], "in_progress");
+    assert!(claim["leaseExpiresAt"].is_string(), "{claim}");
+
+    let rejected = fixture
+        .call(Method::PATCH, &path, Some(json!({"status":"done"})), 409)
+        .await;
+    assert_eq!(
+        rejected["error"],
+        "Resolve the active claim or review before moving this Todo"
+    );
+    let edited = fixture
+        .call(Method::PATCH, &path, Some(json!({"priority":"high"})), 200)
+        .await;
+    assert_eq!(edited["todo"]["priority"], "high");
+    assert_eq!(&edited["todo"]["work"], claim);
+
+    let renewed = fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({
+                "action":"renew", "attemptId":attempt, "revision":claim["revision"],
+            })),
+            200,
+        )
+        .await;
+    let renewal = &renewed["todo"]["work"];
+    assert_eq!(renewal["attemptId"], attempt);
+    assert_eq!(renewal["revision"], claim["revision"].as_i64().unwrap() + 1);
+    fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({
+                "action":"handoff", "attemptId":attempt, "agentId":"reviewer",
+                "revision":claim["revision"],
+            })),
+            409,
+        )
+        .await;
+    let handed_off = fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({
+                "action":"handoff", "attemptId":attempt, "agentId":"reviewer",
+                "revision":renewal["revision"],
+            })),
+            200,
+        )
+        .await;
+    let handoff = &handed_off["todo"]["work"];
+    assert_eq!(handed_off["todo"]["status"], "open");
+    assert_eq!(handoff["assigneeId"], "reviewer");
+    assert!(handoff["leaseExpiresAt"].is_null(), "{handoff}");
+    assert!(handoff["attemptId"].is_null(), "{handoff}");
+
+    let reclaimed = fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({"action":"claim", "revision":handoff["revision"]})),
+            200,
+        )
+        .await;
+    let new_claim = &reclaimed["todo"]["work"];
+    assert_eq!(reclaimed["todo"]["status"], "in_progress");
+    assert_eq!(new_claim["assigneeId"], "reviewer");
+    assert_ne!(new_claim["attemptId"].as_str().unwrap(), attempt);
+    fixture
+        .call(
+            Method::POST,
+            &work,
+            Some(json!({
+                "action":"renew", "attemptId":attempt, "revision":new_claim["revision"],
+            })),
+            409,
+        )
+        .await;
+    assert_eq!(fixture.list().await, json!([reclaimed["todo"]]));
 }

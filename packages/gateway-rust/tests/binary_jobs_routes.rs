@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::Duration,
@@ -22,6 +22,21 @@ impl Gateway {
         std::fs::create_dir_all(&directory).unwrap();
         let directory = directory.canonicalize().unwrap();
         std::fs::write(directory.join("notes.txt"), "binary-policy-marker").unwrap();
+        let (child, base) = Self::launch(&directory);
+        Self {
+            child,
+            directory,
+            base,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        (self.child, self.base) = Self::launch(&self.directory);
+    }
+
+    fn launch(directory: &Path) -> (Child, String) {
         let offline = json!({"id":"offline-fixture","name":"Offline", "command":directory.join("missing-adapter")});
         #[cfg(unix)]
         let adapters = json!([offline,{
@@ -32,12 +47,12 @@ impl Gateway {
         let adapters = json!([offline]);
         let mut child = Command::new(env!("CARGO_BIN_EXE_jait-gateway"))
             .env_clear()
-            .env("HOME", &directory)
+            .env("HOME", directory)
             // Exercise a failed local adapter without ever starting an installed CLI.
             .env("JAIT_ACP_PROVIDERS", adapters.to_string())
             .env("JAIT_RUST_APPLICATION", "1")
             .env("JAIT_RUST_PORT", "0")
-            .env("JAIT_RUST_PROJECT_ROOT", &directory)
+            .env("JAIT_RUST_PROJECT_ROOT", directory)
             .env("JAIT_RUST_DB", directory.join("gateway.sqlite"))
             .env("JWT_SECRET", "isolated-repos-secret")
             .stdout(Stdio::piped())
@@ -65,11 +80,7 @@ impl Gateway {
             }
         };
         assert!(address.starts_with("127.0.0.1:"));
-        Self {
-            child,
-            directory,
-            base: format!("http://{address}"),
-        }
+        (child, format!("http://{address}"))
     }
 }
 
@@ -439,6 +450,201 @@ async fn register(
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn create_manual_job(
+    client: &reqwest::Client,
+    base: &str,
+    owner: &str,
+    name: &str,
+    command: &str,
+    args: Value,
+) -> String {
+    let (status, job) = json_call(
+        client,
+        reqwest::Method::POST,
+        format!("{base}/api/jobs"),
+        owner,
+        Some(json!({
+            "name": name,
+            "cron_expression": "0 3 * * *",
+            "enabled": false,
+            "payload": {"command": command, "args": args},
+        })),
+    )
+    .await;
+    assert_eq!(status, 201, "{job}");
+    job["id"].as_str().unwrap().to_owned()
+}
+
+async fn trigger_job(client: &reqwest::Client, base: &str, owner: &str, job_id: &str) -> Value {
+    let (status, run) = json_call(
+        client,
+        reqwest::Method::POST,
+        format!("{base}/api/jobs/{job_id}/trigger"),
+        owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200, "{run}");
+    assert_eq!(run["job_id"], job_id, "{run}");
+    assert_eq!(run["triggered_by"], "manual", "{run}");
+    assert!(run["started_at"].is_string(), "{run}");
+    assert!(run["completed_at"].is_string(), "{run}");
+    run
+}
+
+#[tokio::test]
+async fn manual_job_runs_remain_distinct_and_pageable_after_gateway_restart() {
+    use reqwest::Method as M;
+
+    let mut gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = register(&client, &gateway.base, "archive-owner", None).await;
+    let job = create_manual_job(
+        &client,
+        &gateway.base,
+        &owner,
+        "List archived reports",
+        "file.list",
+        json!({"path":"."}),
+    )
+    .await;
+    let first = trigger_job(&client, &gateway.base, &owner, &job).await;
+    std::fs::write(gateway.directory.join("weekly-report.csv"), "rows\n12\n").unwrap();
+    let second = trigger_job(&client, &gateway.base, &owner, &job).await;
+
+    assert_ne!(first["id"], second["id"]);
+    for run in [&first, &second] {
+        assert_eq!(run["status"], "completed", "{run}");
+        assert!(run["error"].is_null(), "{run}");
+        assert!(
+            run["result"].as_str().unwrap().contains("notes.txt"),
+            "{run}"
+        );
+    }
+    assert!(
+        !first["result"]
+            .as_str()
+            .unwrap()
+            .contains("weekly-report.csv")
+    );
+    assert!(
+        second["result"]
+            .as_str()
+            .unwrap()
+            .contains("weekly-report.csv")
+    );
+
+    gateway.restart();
+    let history = format!("{}/api/jobs/{job}/runs", gateway.base);
+    for run in [&first, &second] {
+        let run_id = run["id"].as_str().unwrap();
+        let (status, persisted) =
+            json_call(&client, M::GET, format!("{history}/{run_id}"), &owner, None).await;
+        assert_eq!(status, 200, "{persisted}");
+        assert_eq!(&persisted, run);
+    }
+
+    let mut seen = Vec::new();
+    for page in [1, 2, 3] {
+        let (status, result) = json_call(
+            &client,
+            M::GET,
+            format!("{history}?page={page}&size=1"),
+            &owner,
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["total"], 2, "{result}");
+        assert_eq!(result["page"], page, "{result}");
+        assert_eq!(result["size"], 1, "{result}");
+        let items = result["items"].as_array().unwrap();
+        assert_eq!(items.len(), usize::from(page < 3), "{result}");
+        if let Some(run) = items.first() {
+            assert!(run == &first || run == &second, "{run}");
+            seen.push(run["id"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_ne!(seen[0], seen[1], "{seen:?}");
+}
+
+#[tokio::test]
+async fn failed_job_run_details_are_scoped_to_the_owner_and_parent_job() {
+    use reqwest::Method as M;
+
+    let gateway = Gateway::start();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let owner = register(&client, &gateway.base, "report-owner", None).await;
+    let (status, invitation) = json_call(
+        &client,
+        M::POST,
+        format!("{}/api/auth/invitations", gateway.base),
+        &owner,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, 200, "{invitation}");
+    let other = register(
+        &client,
+        &gateway.base,
+        "report-viewer",
+        Some(invitation["invitation"].clone()),
+    )
+    .await;
+    let job = create_manual_job(
+        &client,
+        &gateway.base,
+        &owner,
+        "List missing reports",
+        "file.list",
+        json!({"path":"missing-reports"}),
+    )
+    .await;
+    let sibling = create_manual_job(
+        &client,
+        &gateway.base,
+        &owner,
+        "List current reports",
+        "file.list",
+        json!({"path":"."}),
+    )
+    .await;
+
+    let run = trigger_job(&client, &gateway.base, &owner, &job).await;
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(run["result"].is_null(), "{run}");
+    assert!(
+        run["error"].as_str().is_some_and(|error| !error.is_empty()),
+        "{run}"
+    );
+    let run_id = run["id"].as_str().unwrap();
+    let detail = |parent| format!("{}/api/jobs/{parent}/runs/{run_id}", gateway.base);
+    let (status, got) = json_call(&client, M::GET, detail(&job), &owner, None).await;
+    assert_eq!((status, got), (200, run));
+    for (parent, token) in [(&job, &other), (&sibling, &owner)] {
+        let (status, body) = json_call(&client, M::GET, detail(parent), token, None).await;
+        assert_eq!((status, body), (404, json!({"detail":"Job run not found"})));
+    }
+
+    let (status, body) = json_call(
+        &client,
+        M::DELETE,
+        format!("{}/api/jobs/{job}", gateway.base),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, 204, "{body}");
+    let (status, body) = json_call(&client, M::GET, detail(&job), &owner, None).await;
+    assert_eq!((status, body), (404, json!({"detail":"Job run not found"})));
 }
 
 /// Mirrors the reference's POST /api/jobs/:id/review and execution_review contract:

@@ -964,6 +964,9 @@ async fn chat_transcript_summary_and_owner_tool_details_through_the_binary() {
 #[path = "chat/recovery.rs"]
 mod recovery;
 
+#[path = "chat/conversation.rs"]
+mod conversation;
+
 #[tokio::test]
 async fn selected_provider_stream_closes_on_chat_cancel() {
     use futures_util::{StreamExt, stream};
