@@ -235,7 +235,7 @@ test.describe('mobile header spacing', () => {
       expect(accountBox.height).toBe(40)
       expect(menuBox.height).toBe(40)
       const updateBox = (await header.getByRole('button', { name: /^Update to/ }).boundingBox())!
-      const notification = (await header.getByRole('button', { name: 'Notifications', exact: true }).boundingBox())!
+      const notification = header.getByRole('button', { name: 'Notifications', exact: true })
       const agentFaces = (await header.locator('[data-agent-control] > span').first().boundingBox())!
       const agentBox = (await header.locator('[data-agent-control]').boundingBox())!
       const attach = (await page.getByRole('button', { name: 'Attach files' }).boundingBox())!
@@ -243,7 +243,13 @@ test.describe('mobile header spacing', () => {
       const composerGap = mic.x - attach.x - attach.width
       const left = [voiceBox, agentBox]
       if (!compactVoice) left.unshift((await header.getByRole('button', { name: 'Start voice conversation' }).boundingBox())!)
-      const right = [updateBox, notification, accountBox, menuBox]
+      const right = [(await notification.boundingBox())!, accountBox, menuBox]
+      const bell = (await notification.locator('svg').boundingBox())!
+      const avatar = (await account.locator(':scope > span').boundingBox())!
+      const menuIcon = (await menu.locator('svg').boundingBox())!
+      const visibleGap = avatar.x - bell.x - bell.width
+      expect(bell.x - updateBox.x - updateBox.width).toBeCloseTo(visibleGap, 0)
+      expect(menuIcon.x - avatar.x - avatar.width).toBeCloseTo(visibleGap, 0)
       for (const group of [left, right]) {
         for (let i = 1; i < group.length; i++) {
           expect(group[i].x - group[i - 1].x - group[i - 1].width).toBeCloseTo(composerGap, 0)

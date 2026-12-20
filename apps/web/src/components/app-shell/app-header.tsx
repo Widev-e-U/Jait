@@ -196,7 +196,8 @@ export function AppHeader(props: AppHeaderProps) {
             {/* Mobile avatar + menu group */}
             {isMobile ? (
               <div className="contents">
-                {isAuthenticated && <NotificationBell className="w-11" />}
+                {/* The update border fills its target. Match the 6px inset of the 32px avatar in its 44px target. */}
+                {isAuthenticated && <NotificationBell className={updateInfo?.hasUpdate ? 'ml-1.5 w-11' : 'w-11'} />}
                 {isAuthLoading ? (
                   <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" aria-label="Loading account" />
                 ) : isAuthenticated ? (
