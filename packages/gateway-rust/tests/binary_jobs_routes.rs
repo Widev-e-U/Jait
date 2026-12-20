@@ -628,7 +628,8 @@ async fn failed_job_run_details_are_scoped_to_the_owner_and_parent_job() {
     let run_id = run["id"].as_str().unwrap();
     let detail = |parent| format!("{}/api/jobs/{parent}/runs/{run_id}", gateway.base);
     let (status, got) = json_call(&client, M::GET, detail(&job), &owner, None).await;
-    assert_eq!((status, got), (200, run));
+    assert_eq!(status, 200, "{got}");
+    assert_eq!(got, run);
     for (parent, token) in [(&job, &other), (&sibling, &owner)] {
         let (status, body) = json_call(&client, M::GET, detail(parent), token, None).await;
         assert_eq!((status, body), (404, json!({"detail":"Job run not found"})));
