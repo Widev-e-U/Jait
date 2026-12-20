@@ -120,7 +120,12 @@ fn stamp(meta: &fs::Metadata) -> io::Result<Stamp> {
 #[serde(rename_all = "camelCase")]
 pub struct ReapedEntry {
     pub path: PathBuf,
+    /// Legacy per-entry apparent-byte sum; hardlinks count once per directory entry.
     pub bytes: u64,
+    /// Apparent bytes deduplicated by device and inode.
+    pub logical_bytes: u64,
+    /// Deduplicated per-file allocated blocks; directory blocks are excluded.
+    pub allocated_bytes: u64,
     pub reason: String,
     pub kind: EntryKind,
     pub branch: Option<String>,
@@ -144,7 +149,11 @@ pub struct DiskJanitorReport {
     pub worktrees: Vec<ReapedEntry>,
     pub temp_scratch: Vec<ReapedEntry>,
     pub sandbox_storage: Vec<ReapedEntry>,
+    /// Legacy per-entry apparent-byte sum, including repeated hardlink entries.
     pub bytes_reclaimed: u64,
+    pub logical_bytes_reclaimed: u64,
+    /// Sum of per-tree allocated file blocks, not guaranteed reclaim with shared extents.
+    pub allocated_bytes_reclaimed: u64,
     pub blocked_foreign_owned: usize,
     pub removal_failures: Vec<RemovalFailure>,
     pub errors: Vec<String>,
@@ -222,8 +231,15 @@ impl Drop for RunCancellation {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TreeMeasurement {
+    /// Legacy per-entry apparent-byte sum.
+    bytes: u64,
+    logical_bytes: u64,
+    allocated_bytes: u64,
+}
 enum CandidateScan {
-    Eligible(u64),
+    Eligible(TreeMeasurement),
     Recent,
     ForeignOwned,
 }
@@ -346,11 +362,11 @@ fn entries(root: &Path, budget: &mut Budget) -> io::Result<Vec<PathBuf>> {
     }
 }
 #[cfg(target_os = "linux")]
-fn size(path: &Path, budget: &mut Budget, _depth: usize) -> io::Result<u64> {
+fn size(path: &Path, budget: &mut Budget, _depth: usize) -> io::Result<TreeMeasurement> {
     scoped_io::size(path, budget)
 }
 #[cfg(not(target_os = "linux"))]
-fn size(_path: &Path, _budget: &mut Budget, _depth: usize) -> io::Result<u64> {
+fn size(_path: &Path, _budget: &mut Budget, _depth: usize) -> io::Result<TreeMeasurement> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "bounded handle-relative traversal unavailable on this host",
@@ -604,7 +620,7 @@ impl DiskJanitor {
                     let mut budget = Budget::new(100_000, Duration::from_secs(2), c, stop);
                     if is_container {
                         return if container_empty(&measure, &mut budget)? {
-                            Ok(CandidateScan::Eligible(0))
+                            Ok(CandidateScan::Eligible(TreeMeasurement::default()))
                         } else {
                             Ok(CandidateScan::Recent)
                         };
@@ -624,9 +640,11 @@ impl DiskJanitor {
                 .await
                 .map_err(|e| e.to_string())?;
             match bytes {
-                Ok(CandidateScan::Eligible(bytes)) => plan.entries.push(ReapedEntry {
+                Ok(CandidateScan::Eligible(measurement)) => plan.entries.push(ReapedEntry {
                     path,
-                    bytes,
+                    bytes: measurement.bytes,
+                    logical_bytes: measurement.logical_bytes,
+                    allocated_bytes: measurement.allocated_bytes,
                     reason,
                     kind,
                     branch,
@@ -667,6 +685,8 @@ impl DiskJanitor {
             temp_scratch: vec![],
             sandbox_storage: vec![],
             bytes_reclaimed: 0,
+            logical_bytes_reclaimed: 0,
+            allocated_bytes_reclaimed: 0,
             blocked_foreign_owned: 0,
             removal_failures: vec![],
             errors: vec![],
@@ -727,6 +747,12 @@ impl DiskJanitor {
                 }
             }
             report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(entry.bytes);
+            report.logical_bytes_reclaimed = report
+                .logical_bytes_reclaimed
+                .saturating_add(entry.logical_bytes);
+            report.allocated_bytes_reclaimed = report
+                .allocated_bytes_reclaimed
+                .saturating_add(entry.allocated_bytes);
             match entry.kind {
                 EntryKind::Worktree => report.worktrees.push(entry),
                 EntryKind::SandboxStorage => report.sandbox_storage.push(entry),
@@ -1008,6 +1034,8 @@ impl DiskJanitor {
                     temp_scratch: vec![],
                     sandbox_storage: vec![],
                     bytes_reclaimed: 0,
+                    logical_bytes_reclaimed: 0,
+                    allocated_bytes_reclaimed: 0,
                     blocked_foreign_owned: 0,
                     removal_failures: vec![],
                     errors: vec![format!(
@@ -1030,6 +1058,7 @@ impl DiskJanitor {
 mod scoped_io {
     use super::*;
     use std::{
+        collections::HashSet,
         ffi::CString,
         os::{
             fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -1146,29 +1175,55 @@ mod scoped_io {
     fn child_names(fd: &OwnedFd) -> io::Result<fs::ReadDir> {
         fs::read_dir(format!("/proc/self/fd/{}", fd.as_raw_fd()))
     }
-    fn measure(parent: i32, name: &CString, budget: &mut Budget, depth: usize) -> io::Result<u64> {
+    fn allocated(stat: &libc::stat) -> u64 {
+        u64::try_from(stat.st_blocks)
+            .unwrap_or(0)
+            .saturating_mul(512)
+    }
+    fn measure(
+        parent: i32,
+        name: &CString,
+        budget: &mut Budget,
+        depth: usize,
+        seen: &mut HashSet<(u64, u64)>,
+    ) -> io::Result<TreeMeasurement> {
         budget.tick()?;
         if depth > 64 {
             return Err(io::Error::other("janitor depth limit"));
         }
         let stat = metadata(parent, name)?;
         match stat.st_mode & libc::S_IFMT {
-            libc::S_IFREG => Ok(stat.st_size.max(0) as u64),
+            libc::S_IFREG => {
+                let bytes = u64::try_from(stat.st_size).unwrap_or(0);
+                // A zero inode is a sentinel on filesystems without stable inode
+                // numbers; it must disable dedup rather than collapse every file.
+                let first = stat.st_ino == 0 || seen.insert((stat.st_dev, stat.st_ino));
+                Ok(TreeMeasurement {
+                    bytes,
+                    logical_bytes: if first { bytes } else { 0 },
+                    allocated_bytes: if first { allocated(&stat) } else { 0 },
+                })
+            }
             libc::S_IFDIR => {
                 let fd = stable_open(parent, name, &stat)?;
-                let mut total = 0u64;
+                let mut total = TreeMeasurement::default();
                 for entry in child_names(&fd)? {
                     let entry = entry?;
-                    total = total.saturating_add(measure(
+                    let child = measure(
                         fd.as_raw_fd(),
                         &cstr(&entry.file_name())?,
                         budget,
                         depth + 1,
-                    )?);
+                        seen,
+                    )?;
+                    total.bytes = total.bytes.saturating_add(child.bytes);
+                    total.logical_bytes = total.logical_bytes.saturating_add(child.logical_bytes);
+                    total.allocated_bytes =
+                        total.allocated_bytes.saturating_add(child.allocated_bytes);
                 }
                 Ok(total)
             }
-            _ => Ok(0),
+            _ => Ok(TreeMeasurement::default()),
         }
     }
     fn remove(parent: i32, name: &CString, budget: &mut Budget, depth: usize) -> io::Result<()> {
@@ -1319,9 +1374,10 @@ mod scoped_io {
             "empty worktree container removal requires enforceable parent namespace exclusion",
         ))
     }
-    pub(super) fn size(path: &Path, budget: &mut Budget) -> io::Result<u64> {
+    pub(super) fn size(path: &Path, budget: &mut Budget) -> io::Result<TreeMeasurement> {
         let (fd, name) = parent(path)?;
-        measure(fd.as_raw_fd(), &name, budget, 0)
+        let mut seen = HashSet::new();
+        measure(fd.as_raw_fd(), &name, budget, 0, &mut seen)
     }
     pub(super) fn remove_bounded(
         path: &Path,

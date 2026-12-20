@@ -27,6 +27,16 @@ fn service(root: &Path) -> DiskJanitor {
         },
     )
 }
+fn payload(len: usize, mut state: u64) -> Vec<u8> {
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
 struct Authority(bool);
 impl JanitorAuthority for Authority {
     fn lease_entry(&self, _: &ReapedEntry) -> Result<Arc<dyn Send + Sync>, String> {
@@ -105,12 +115,87 @@ async fn deterministic_plan_excludes_sandbox_root_and_authority_controls_actual_
         .unwrap();
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.bytes_reclaimed, 4);
+    assert_eq!(done.logical_bytes_reclaimed, 4);
+    let allocated = done
+        .worktrees
+        .iter()
+        .chain(done.temp_scratch.iter())
+        .chain(done.sandbox_storage.iter())
+        .map(|entry| entry.allocated_bytes)
+        .sum::<u64>();
+    assert_eq!(done.allocated_bytes_reclaimed, allocated);
     assert!(!root.join("temp/jait-old").exists());
     assert!(root.join("temp/jait-windows-sandbox").exists());
     assert!(root.join("temp/unrelated").exists());
     service.db.shutdown().await.unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+#[cfg(target_os = "linux")]
+#[test]
+fn measurement_deduplicates_hardlinks_and_reports_sparse_allocated_blocks() {
+    let root = directory();
+    let linked = root.join("linked");
+    let separate = root.join("separate");
+    fs::create_dir(&linked).unwrap();
+    fs::create_dir(&separate).unwrap();
+    let file_size = 1024 * 1024usize;
+    fs::write(linked.join("one"), payload(file_size, 1)).unwrap();
+    fs::hard_link(linked.join("one"), linked.join("two")).unwrap();
+    fs::write(separate.join("one"), payload(file_size, 2)).unwrap();
+    fs::write(separate.join("two"), payload(file_size, 3)).unwrap();
+    let budget = || {
+        Budget::new(
+            1000,
+            Duration::from_secs(5),
+            ProcessCancellation::default(),
+            ProcessCancellation::default(),
+        )
+    };
+
+    let linked_measurement = size(&linked, &mut budget(), 0).unwrap();
+    let separate_measurement = size(&separate, &mut budget(), 0).unwrap();
+    assert_eq!(linked_measurement.bytes, (file_size * 2) as u64);
+    assert_eq!(linked_measurement.logical_bytes, file_size as u64);
+    assert_eq!(separate_measurement.bytes, (file_size * 2) as u64);
+    assert_eq!(separate_measurement.logical_bytes, (file_size * 2) as u64);
+    if separate_measurement.allocated_bytes >= (file_size * 2) as u64 {
+        assert!(linked_measurement.allocated_bytes < separate_measurement.allocated_bytes);
+    }
+
+    let sparse = root.join("sparse");
+    let sparse_size = 8 * 1024 * 1024u64;
+    fs::write(&sparse, b"x").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&sparse)
+        .unwrap()
+        .set_len(sparse_size)
+        .unwrap();
+    let sparse_measurement = size(&sparse, &mut budget(), 0).unwrap();
+    assert_eq!(sparse_measurement.bytes, sparse_size);
+    assert_eq!(sparse_measurement.logical_bytes, sparse_size);
+    if sparse_measurement.allocated_bytes != sparse_measurement.logical_bytes {
+        assert!(sparse_measurement.allocated_bytes < sparse_measurement.logical_bytes);
+    }
+
+    let cancel = ProcessCancellation::default();
+    cancel.cancel();
+    assert!(
+        size(
+            &linked,
+            &mut Budget::new(
+                100,
+                Duration::from_secs(1),
+                cancel,
+                ProcessCancellation::default()
+            ),
+            0
+        )
+        .is_err()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn fd_cleanup_unlinks_inner_symlink_without_following_and_respects_cancel() {
@@ -811,6 +896,8 @@ fn warnings_preserve_typed_failures_and_deduplicate_per_instance() {
         temp_scratch: vec![],
         sandbox_storage: vec![],
         bytes_reclaimed: 0,
+        logical_bytes_reclaimed: 0,
+        allocated_bytes_reclaimed: 0,
         blocked_foreign_owned: 0,
         removal_failures: vec![RemovalFailure {
             path: root.join("temp/jait-blocked"),
@@ -851,6 +938,8 @@ fn warnings_preserve_typed_failures_and_deduplicate_per_instance() {
     let entry = ReapedEntry {
         path: root.join("temp/jait-x"),
         bytes: 0,
+        logical_bytes: 0,
+        allocated_bytes: 0,
         reason: String::new(),
         kind: EntryKind::TempScratch,
         branch: None,
