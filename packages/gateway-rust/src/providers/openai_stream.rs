@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -78,6 +78,26 @@ pub struct OpenAiHttp {
     headers: std::collections::BTreeMap<String, String>,
     secret: String,
 }
+
+fn model_http_client() -> Result<reqwest::Client, String> {
+    // Share the connection pool and TLS setup. Endpoints and credentials are
+    // supplied on individual requests, and redirects remain disabled.
+    static CLIENT: Mutex<Option<reqwest::Client>> = Mutex::new(None);
+    let error = "Model HTTP client could not be initialized";
+    let mut client = CLIENT.lock().map_err(|_| error)?;
+    if let Some(client) = client.as_ref() {
+        return Ok(client.clone());
+    }
+    let built = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|_| error)?;
+    *client = Some(built.clone());
+    Ok(built)
+}
+
 impl OpenAiHttp {
     /// The caller explicitly authorizes this configured service endpoint. This
     /// is not a general URL-fetch path and must not accept request-body URLs.
@@ -97,12 +117,7 @@ impl OpenAiHttp {
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
-            client: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(600))
-                .build()
-                .map_err(|_| "Model HTTP client could not be initialized")?,
+            client: model_http_client()?,
             endpoint: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             headers: config.headers(Some(session_id)),
             secret: api_key.into(),

@@ -395,7 +395,13 @@ impl<'a> ProjectService<'a> {
                 with_sessions(p, &children, user)
             })
             .collect::<Vec<_>>();
-        Ok(json!({"projects":rows,"hasMore":limit.is_some_and(|v|projects.len() as f64>v)}))
+        Ok(Value::Object(serde_json::Map::from_iter([
+            ("projects".into(), Value::Array(rows)),
+            (
+                "hasMore".into(),
+                Value::Bool(limit.is_some_and(|v| projects.len() as f64 > v)),
+            ),
+        ])))
     }
     pub fn search_with_sessions(&self, user: &str, query: &str) -> rusqlite::Result<Value> {
         let query = crate::text::js_trim(query).to_lowercase();
@@ -885,16 +891,16 @@ impl<'a> ProjectService<'a> {
             .collect()
     }
 
-    pub fn visible_sessions(
+    pub(crate) fn visible_sessions(
         &self,
         project_id: &str,
         user: &str,
         status: &str,
-    ) -> rusqlite::Result<Vec<Value>> {
+    ) -> rusqlite::Result<Vec<ProjectSessionView>> {
         Ok(self
             .sessions_for_projects(&[project_id.to_owned()], Some(user), status)?
-            .iter()
-            .map(|session| session.value(Some(user)))
+            .into_iter()
+            .map(|session| ProjectSessionView::new(session.record, Some(user)))
             .collect())
     }
 
@@ -911,6 +917,27 @@ impl<'a> ProjectService<'a> {
             .collect())
     }
 }
+// Keep the row typed until the HTTP response is serialized.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectSessionView {
+    #[serde(flatten)]
+    record: SessionRecord,
+    is_owner: bool,
+    can_manage_share: bool,
+}
+
+impl ProjectSessionView {
+    fn new(record: SessionRecord, user: Option<&str>) -> Self {
+        let is_owner = record.user_id.as_deref() == user;
+        Self {
+            record,
+            is_owner,
+            can_manage_share: is_owner,
+        }
+    }
+}
+
 struct VisibleSession {
     record: SessionRecord,
     shared: bool,
@@ -941,7 +968,7 @@ fn with_sessions(
     let mut value = serde_json::to_value(project).expect("record");
     let children: Vec<Value> = sessions.iter().map(|session| session.value(user)).collect();
     let map = value.as_object_mut().expect("record");
-    map.insert("sessions".into(), json!(children));
+    map.insert("sessions".into(), Value::Array(children));
     map.insert("canManageProject".into(), json!(owner));
     value
 }

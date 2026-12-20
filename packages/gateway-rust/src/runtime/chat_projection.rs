@@ -878,8 +878,17 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let next_user = turns.get(index + 1).map(|start| start.log_id);
         let assistant_id = format!("{}{turn}:assistant", prefix(session));
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
-        let last_model: i64 = db.query_row("SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?", params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)], |r| r.get(0))?;
-        let mut stmt = db.prepare("SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? AND log_id<? ORDER BY log_id LIMIT 8193")?;
+        let last_model: i64 = db
+            .prepare_cached(
+                "SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?",
+            )?
+            .query_row(
+                params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)],
+                |row| row.get(0),
+            )?;
+        let mut stmt = db.prepare_cached(
+            "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? AND log_id<? ORDER BY log_id LIMIT 8193",
+        )?;
         let mut rows = stmt.query(params![session, turn, next_user.unwrap_or(last_model)])?;
         let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
         let mut calls = assistant_index
@@ -1524,12 +1533,16 @@ pub(crate) async fn project_message_window(
                 (String::new(), String::new(), Vec::new(), None)
             };
         let has_partial = !partial_segments.is_empty();
-        // Inline terminal receipts are internal bookkeeping rows, not history.
-        let last_role: Option<String> = tx.query_row(
-            "SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
-            [&session], |row| row.get(0),
-        ).optional()?;
-        let synthetic = has_partial && last_role.as_deref() != Some("assistant");
+        let synthetic = if has_partial {
+            // Inline terminal receipts are internal bookkeeping rows, not history.
+            let last_role: Option<String> = tx.query_row(
+                "SELECT role FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
+                [&session], |row| row.get(0),
+            ).optional()?;
+            last_role.as_deref() != Some("assistant")
+        } else {
+            false
+        };
         let db_total: i64 = tx.query_row(
             "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
             [&session], |row| row.get(0),

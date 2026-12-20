@@ -989,26 +989,35 @@ async fn dispatch(State(state): State<ProjectCollectionRoutes>, request: Request
                     })
                 })
                 .unwrap_or_else(|| "active".to_owned());
-            return run(&state.auth, move |db| {
+            let rows = run(&state.auth, move |db| {
                 let tx = rusqlite::Transaction::new_unchecked(
                     db,
                     rusqlite::TransactionBehavior::Deferred,
                 )
                 .map_err(db_err)?;
                 let projects = ProjectService::new(&tx);
-                match projects.get_accessible(&id, &user_id) {
-                    Ok(Some(_)) => {}
-                    Ok(None) => return Res::Ok(fail(404, "NOT_FOUND", "Project not found")),
-                    Err(error) => return Err(db_err(error)),
+                if projects
+                    .get_accessible(&id, &user_id)
+                    .map_err(db_err)?
+                    .is_none()
+                {
+                    return Err(Box::new(fail(404, "NOT_FOUND", "Project not found")));
                 }
                 let rows = projects
                     .visible_sessions(&id, &user_id, &status)
                     .map_err(db_err)?;
                 tx.commit().map_err(db_err)?;
-                Res::Ok(response(200, json!({"sessions": rows})))
+                Res::Ok(rows)
             })
-            .await
-            .unwrap_or_else(|response| *response);
+            .await;
+            #[derive(serde::Serialize)]
+            struct Sessions {
+                sessions: Vec<crate::services::projects::ProjectSessionView>,
+            }
+            return match rows {
+                Ok(sessions) => Json(Sessions { sessions }).into_response(),
+                Err(response) => *response,
+            };
         }
         if method == axum::http::Method::POST {
             let body = match auth::parse_body(request.into_body(), &headers).await {

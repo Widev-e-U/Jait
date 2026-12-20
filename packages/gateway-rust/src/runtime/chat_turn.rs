@@ -649,7 +649,13 @@ impl TurnCoordinator<'_> {
                     history = replay;
                 }
             }
-            let mut body = json!({"model":self.config.model,"messages":history,"stream":true,"stream_options":{"include_usage":true}});
+            let mut body = json!({
+                "model": self.config.model,
+                "messages": null,
+                "stream": true,
+                "stream_options": {"include_usage": true},
+            });
+            body["messages"] = Value::Array(history.clone());
             if schedule {
                 ledger.refresh(self.tools.execution_snapshots(context), round);
                 if let Some(text) = ledger.render(round)
@@ -661,7 +667,7 @@ impl TurnCoordinator<'_> {
                 }
             }
             if !schemas.is_empty() {
-                body["tools"] = json!(schemas);
+                body["tools"] = Value::Array(schemas.clone());
             }
             let synthetic_index = synthetic.map(|i| {
                 i + body["messages"]

@@ -223,6 +223,12 @@ impl serde::Serialize for Utf16Text {
     }
 }
 fn quote(units: &[u16]) -> String {
+    if let Ok(text) = String::from_utf16(units) {
+        return quote_str(&text);
+    }
+
+    // Rust strings cannot contain lone surrogates. Escape those code units
+    // individually so they survive a JavaScript round trip.
     let mut result = String::from("\"");
     for ch in char::decode_utf16(units.iter().copied()) {
         match ch {
@@ -237,13 +243,65 @@ fn quote(units: &[u16]) -> String {
     result
 }
 fn quote_str(text: &str) -> String {
-    quote(&text.encode_utf16().collect::<Vec<_>>())
+    serde_json::to_string(text).expect("JSON string")
 }
 fn number(value: f64) -> String {
-    if !value.is_finite() {
-        return "null".into();
+    number_text(value, &mut ryu_js::Buffer::new()).to_owned()
+}
+
+fn number_text(value: f64, buffer: &mut ryu_js::Buffer) -> &str {
+    if value.is_finite() {
+        buffer.format(value)
+    } else {
+        "null"
     }
-    ryu_js::Buffer::new().format(value).to_owned()
+}
+
+/// Count UTF-16 code units in the same JSON that `JsonGraph::from_value`
+/// serializes. A `Value` is a tree, and member order does not affect length.
+pub(crate) fn json_utf16_len(value: &Value) -> usize {
+    fn count(value: &Value, depth: usize) -> Option<usize> {
+        // Match the graph serializer's depth limit and serde fallback.
+        if depth > 512 {
+            return None;
+        }
+        Some(match value {
+            Value::Null | Value::Bool(true) => 4,
+            Value::Bool(false) => 5,
+            Value::Number(value) => number_text(
+                value.as_f64().unwrap_or(f64::NAN),
+                &mut ryu_js::Buffer::new(),
+            )
+            .len(),
+            Value::String(value) => quoted_utf16_len(value),
+            Value::Array(values) => values
+                .iter()
+                .try_fold(2 + values.len().saturating_sub(1), |len, value| {
+                    Some(len + count(value, depth + 1)?)
+                })?,
+            Value::Object(entries) => entries.iter().try_fold(
+                2 + entries.len().saturating_sub(1),
+                |len, (key, value)| {
+                    Some(len + quoted_utf16_len(key) + 1 + count(value, depth + 1)?)
+                },
+            )?,
+        })
+    }
+    count(value, 0).unwrap_or_else(|| value.to_string().encode_utf16().count())
+}
+
+fn quoted_utf16_len(text: &str) -> usize {
+    2 + text
+        .bytes()
+        .map(|byte| match byte {
+            b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+            0..=0x1f => 6,
+            // Continuation bytes have already been counted by their lead byte.
+            0x80..=0xbf => 0,
+            0xf0..=0xff => 2,
+            _ => 1,
+        })
+        .sum::<usize>()
 }
 
 fn ordered(entries: &[(String, usize)]) -> Vec<&(String, usize)> {
@@ -463,7 +521,39 @@ pub fn object_spread(
 
 #[cfg(test)]
 mod utf16_literal_tests {
-    use super::Utf16Text;
+    use super::{JsonGraph, Utf16Text};
+
+    #[test]
+    fn quotes_unicode_keys_and_values_with_json_escaping() {
+        let text = "ä😀\u{2028}\u{0001}\n\"\\";
+        let value = serde_json::json!({(text): text});
+        let expected = "{\"ä😀\u{2028}\\u0001\\n\\\"\\\\\":\"ä😀\u{2028}\\u0001\\n\\\"\\\\\"}";
+        assert_eq!(
+            JsonGraph::from_value(&value).stringify().as_deref(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn json_length_matches_serialization_in_utf16() {
+        let escaped: String = (0..=31).map(char::from).collect();
+        let values = [
+            serde_json::json!({"2": 1e-7, "1": 1e21, "keys": {(&escaped): "ä😀\u{2028}\"\\/"}}),
+            serde_json::json!([9007199254740993_u64, -0.0, null, true, false, [], {}]),
+            (0..513).fold(serde_json::json!(9007199254740993_u64), |value, _| {
+                serde_json::Value::Array(vec![value])
+            }),
+        ];
+        for value in values {
+            let serialized = JsonGraph::from_value(&value)
+                .stringify()
+                .unwrap_or_else(|| value.to_string());
+            assert_eq!(
+                super::json_utf16_len(&value),
+                serialized.encode_utf16().count()
+            );
+        }
+    }
 
     #[test]
     fn bounded_literal_roundtrip_preserves_code_units() {

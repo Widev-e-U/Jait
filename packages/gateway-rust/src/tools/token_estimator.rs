@@ -1,15 +1,15 @@
 //! Lightweight context estimates compatible with the gateway's UTF-16 heuristic.
-use crate::services::storage::json_text;
+use crate::{contracts::bounded_json::json_utf16_len, services::storage::json_text};
 use serde_json::{Value, json};
 pub fn estimate_tokens(text: &str) -> usize {
     (text.encode_utf16().count() as f64 / 3.7).ceil() as usize
 }
 pub fn estimate_json_tokens(value: &Value) -> usize {
-    let raw = match value {
-        Value::String(s) => s.clone(),
-        _ => json_text(value),
+    let len = match value {
+        Value::String(s) => s.encode_utf16().count(),
+        _ => json_utf16_len(value),
     };
-    (raw.encode_utf16().count() as f64 / 4.0).ceil() as usize
+    len.div_ceil(4)
 }
 pub fn estimate_optional_json_tokens(value: Option<&Value>) -> usize {
     value.map_or(0, estimate_json_tokens)
