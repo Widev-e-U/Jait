@@ -27,9 +27,10 @@ describe('chat reference chip rendering', () => {
   })
 
   it('renders chat references as chips in sent user message bubbles', () => {
-    const source = readSource('./message.tsx')
+    expect(readSource('./message.tsx')).toContain('<UserMessageDisplaySegments')
+    const source = readSource('./user-message-display-segments.tsx')
     const chatBranch = source.match(
-      /segment\.type === 'chat' \? \(\s*<TooltipHint([\s\S]*?)\) : null\s*\}<\/span>/,
+      /segment\.type === 'chat' \? \(\s*<TooltipHint([\s\S]*?)<\/TooltipHint>/,
     )?.[1] ?? ''
 
     // Regression: the sent bubble branch ended at `skill`, so dragging a chat
