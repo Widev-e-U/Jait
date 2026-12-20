@@ -4,6 +4,16 @@ This changelog is generated from git history. Each "version up" must regenerate
 it (see the Release & Deployment section in `AGENTS.md`). Entries are listed
 newest-first; each release links back to the commits that shipped in it.
 
+## [v0.2.12](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.12) — 2026-12-20
+
+- test(web): check chat reference chips in the extracted message renderer — a48cf2053
+- fix(providers): retry compaction busy responses and scope Muse host access to full-access sessions — b97671256
+- fix(notifications): preview final replies when no chat summary is available — b6ef2d636
+- chore: land rust disk-janitor measurement changes on main — 2dc8c23bf
+- chore: land open working-tree changes on main — 40571ffbb
+- chore: land remaining open working-tree changes on main — 0911dc192
+- chore: land all open working-tree changes on main — 073baff17
+
 ## [v0.2.11](https://github.com/Widev-e-U/Jait/releases/tag/v0.2.11) — 2026-12-19
 
 - Repair JaitWorker setup retry and show tray setup badge — 6fb2c9361
