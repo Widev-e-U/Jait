@@ -48,7 +48,6 @@ import { chatNotificationLink, type ResponseStyle } from '@jait/shared'
 import { hasRenderableUserMessageContent } from './message-render-state'
 import {
   getMobileUserMessageEditTop,
-  getMessageEditPromptClassName,
   getUserMessageEditComposerShellClassName,
   getUserMessageEditComposerTransitionClassName,
 } from './message-edit-layout'
@@ -1050,7 +1049,7 @@ function MessageInner({
                           mode={editComposer?.mode}
                           onModeChange={editComposer?.onModeChange}
                           sendTarget={editComposer?.sendTarget}
-                          onSendTargetChange={editComposer?.onSendTargetChange}
+                          showSendTargetSelector={false}
                           provider={editComposer?.provider}
                           providerLoading={editComposer?.providerLoading}
                           onProviderChange={editComposer?.onProviderChange}
@@ -1082,7 +1081,6 @@ function MessageInner({
                             </Button>
                             </TooltipHint>
                           )}
-                          className={getMessageEditPromptClassName()}
                         />
                     </div>
                   </div>

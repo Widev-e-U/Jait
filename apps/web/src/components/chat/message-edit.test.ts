@@ -180,11 +180,11 @@ describe('message edit mobile layout', () => {
     const classes = getUserMessageEditComposerShellClassName()
 
     expect(classes).toContain('bg-background')
-    expect(classes).toContain('border')
+    expect(classes).not.toContain('border')
     expect(classes).toContain('shadow-2xl')
     // ...and removes that card styling for the inline desktop layout
     expect(classes).toContain('md:bg-transparent')
-    expect(classes).toContain('md:border-0')
+    expect(classes).not.toContain('p-1.5')
     expect(classes).toContain('md:shadow-none')
   })
 

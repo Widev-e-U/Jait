@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AuthProvider } from '@/hooks/useAuth'
 import { createRoot } from 'react-dom/client'
 import { Message } from '@/components/chat/message'
 import { Conversation } from '@/components/chat/conversation'
@@ -22,6 +23,16 @@ const LONG_HISTORY = Array.from({ length: 30 }, (_, index) => {
   return { role: 'assistant', content: `${MESSAGE_TEXT} ${index}` } as const
 })
 const wideMarkdown = `- Nested inline \`long_${'x'.repeat(500)}\`\n\n  | ${Array.from({ length: 12 }, (_, i) => `Column ${i}`).join(' | ')} |\n  | ${Array(12).fill('---').join(' | ')} |\n  | ${Array(12).fill('Some ordinary table content').join(' | ')} |\n\n\`\`\`text\n${'code'.repeat(200)}\n\`\`\`\n\n[Long file](/home/jakob/jait/${'x'.repeat(300)}.ts:12345678901234567890)`
+
+const noop = () => {}
+const editComposer = {
+  sendTarget: 'agent', onSendTargetChange: noop,
+  responseStyle: 'normal', onResponseStyleChange: noop,
+  provider: 'codex', onProviderChange: noop, onCliModelChange: noop,
+  providerRuntimeMode: 'full-access', onProviderRuntimeModeChange: noop,
+  reasoningEffort: 'high', onReasoningEffortChange: noop,
+  onVoiceInput: noop,
+} as const
 
 function Harness() {
   const [value, setValue] = useState('')
@@ -72,7 +83,7 @@ function Harness() {
                 segments={reloadedFixture ? [{ type: 'text', content: assistantText }] : overflowFixture ? [{ type: 'text', content: wideContent ? wideMarkdown : MESSAGE_TEXT }] : undefined}
               />}
           {!firstPrompt && (compactActions
-            ? <Message {...prompt} compact messageId="latest-prompt" sendState="sent" onEditMessage={() => true} />
+            ? <Message {...prompt} compact messageId="latest-prompt" sendState="sent" editComposer={editComposer} onEditMessage={() => true} />
             : <Message {...prompt} />)}
         </Conversation>
       </div>
@@ -87,4 +98,4 @@ function Harness() {
 
 const mount = document.createElement('div')
 document.body.replaceChildren(mount)
-createRoot(mount).render(<Harness />)
+createRoot(mount).render(new URLSearchParams(location.search).has('compactActions') ? <AuthProvider><Harness /></AuthProvider> : <Harness />)

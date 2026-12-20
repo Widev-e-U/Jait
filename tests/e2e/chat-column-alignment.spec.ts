@@ -399,6 +399,11 @@ test('older and latest desktop user messages use the same inset hover toolbar', 
     await page.mouse.click(x, y)
     const cancel = page.getByRole('button', { name: 'Cancel editing message' })
     await expect(cancel).toBeVisible()
+    await expect(page.locator('[aria-label="Send target"]')).toHaveCount(0)
+    if (hasStatus) {
+      await expect(page.getByRole('button', { name: /^Provider / })).toBeVisible()
+      await expect(page.getByRole('button', { name: /^Runtime:/ })).toBeVisible()
+    }
     await cancel.click()
     await row.hover({ position: { x: 8, y: 8 } })
     await expect(toolbar).toHaveCSS('opacity', '0')
