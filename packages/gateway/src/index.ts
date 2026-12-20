@@ -1614,7 +1614,7 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
 
   ws.onUIStateUpdate = (sid, key, value, clientId) => {
     try {
-      sessionState.set(sid, { [key]: value });
+      const savedValue = sessionState.set(sid, { [key]: value })[key];
       if (key === "chat.providerRuntimeMode" && (value === "full-access" || value === "supervised")) {
         syncActiveCliRuntimeMode(sid, value);
       }
@@ -1641,13 +1641,15 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
           });
         }
       }
-      // Broadcast to other session clients so they stay in sync
-      ws.broadcastExcluding(sid, clientId, {
-        type: "ui.state-sync",
+      const event = {
+        type: "ui.state-sync" as const,
         sessionId: sid,
         timestamp: new Date().toISOString(),
-        payload: { key, value },
-      });
+        payload: { key, value: savedValue },
+      };
+      // The sender also needs the canonical state if its snapshot was corrected.
+      if (savedValue !== value) ws.broadcast(sid, event);
+      else ws.broadcastExcluding(sid, clientId, event);
       console.log(`UI state synced: session=${sid} key=${key} value=${value === null ? "null" : "set"}`);
       if (key === "queued_messages") {
         const serverWithQueueDrain = server as typeof server & {

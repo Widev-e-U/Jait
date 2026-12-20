@@ -371,7 +371,7 @@ export type MessageSegment =
       displaySegments?: UserMessageSegment[]
       /** Images sent with the steer, so the marker still shows them after a reload. */
       attachments?: Array<{ name: string; mimeType: string; data: string }>
-      /** Id of the queued steer this marker consumed (absent on replays). */
+      /** Id of the queued steer this marker consumed. */
       queuedMessageId?: string
       /** True when the gateway accepted the steer before injecting it. */
       deferred?: boolean
@@ -807,6 +807,13 @@ interface QueuedChatMessage extends QueuedMessage {
 
 type SendMessageResult = 'sent' | 'retry' | 'aborted' | 'queued'
 
+/** Correlates the pending queue entry, steering receipt, and any fallback send. */
+export function createSteerQueuedMessageId(): string {
+  const cryptoObj = globalThis.crypto
+  if (typeof cryptoObj?.randomUUID === 'function') return cryptoObj.randomUUID()
+  return `steer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 /**
  * @param sessionId - externally managed session ID (from useSessions)
  */
@@ -855,10 +862,26 @@ export function useChat(
   // (StrictMode), so the mirror is only ever touched through `updateQueue`,
   // never from inside a setState updater.
   const messageQueueRef = useRef<QueuedChatMessage[]>([])
+  const deliveredSteerIdsRef = useRef(new Set<string>())
   const updateQueue = useCallback((action: QueuedChatMessage[] | ((prev: QueuedChatMessage[]) => QueuedChatMessage[])) => {
-    messageQueueRef.current = typeof action === 'function' ? action(messageQueueRef.current) : action
-    setMessageQueue(messageQueueRef.current)
+    const next = typeof action === 'function' ? action(messageQueueRef.current) : action
+    const delivered = deliveredSteerIdsRef.current
+    const fresh = delivered.size && next.length
+      ? next.filter(item => !delivered.has(item.id) && !delivered.has(item.steerQueuedMessageId ?? ''))
+      : next
+    const queue = fresh.length === next.length ? next : fresh
+    messageQueueRef.current = queue
+    setMessageQueue(queue)
   }, [])
+  const rememberDeliveredSteers = useCallback((ids: string[]) => {
+    if (!ids.length) return
+    for (const id of ids) {
+      deliveredSteerIdsRef.current.add(id)
+      deliveredSteerIdsRef.current.add(`steer-${id}`)
+    }
+    // Stream events and queue snapshots travel on separate connections.
+    updateQueue(messageQueueRef.current)
+  }, [updateQueue])
 
   const cancelledSendRef = useRef(0)
   // Marks a turn this client initiated (direct send or client-side queue
@@ -986,6 +1009,7 @@ export function useChat(
       setPendingPlan(null)
       setTodoList([])
       setChangedFiles([])
+      deliveredSteerIdsRef.current.clear()
       updateQueue([])
       messageQueueSessionRef.current = null
       startedTurnContentRef.current = null
@@ -1004,6 +1028,7 @@ export function useChat(
     setSessionInfo(null)
     if (messageQueueSessionRef.current !== sessionId) {
       messageQueueSessionRef.current = sessionId
+      deliveredSteerIdsRef.current.clear()
       if (!adoptingDraft) updateQueue([])
     }
 
@@ -1385,20 +1410,19 @@ export function useChat(
         // The gateway accepted this steer earlier and only now injected it, at
         // the current agent-loop round boundary. Promote the parked queue entry
         // to a sent marker so the transcript matches the model's real history.
-        // Replays rebuild the turn from the durable log, so they must not touch
-        // the live queue (the WS snapshot owns that).
-        const steerId = typeof data.queuedMessageId === 'string' ? data.queuedMessageId : null
+        // A replay carries the same receipt and can arrive before a stale queue snapshot.
+        const steerId = typeof data.queuedMessageId === 'string' ? data.queuedMessageId.trim() : ''
         const steerContent = typeof data.message === 'string'
           ? data.message
-          : typeof data.content === 'string' ? data.content : ''
+          : typeof data.content === 'string' ? data.content : undefined
         // Internal steers (e.g. a background terminal completing) reach the
         // model and the trajectory log, but must stay out of the transcript.
         const steerHidden = data.hidden === true
         const steerAttachments = Array.isArray(data.attachments) ? data.attachments as ChatAttachment[] : undefined
         const steerSegments = parseUserMessageSegments(data.displaySegments)
-        if (isReplay || !steerId) {
+        if (!steerId) {
           if (!steerHidden) {
-            recordSteeredMessage(steerContent, typeof data.displayContent === 'string' ? data.displayContent : undefined, steerAttachments, steerSegments)
+            recordSteeredMessage(steerContent ?? '', typeof data.displayContent === 'string' ? data.displayContent : undefined, steerAttachments, steerSegments)
           }
         } else {
           resolveSteeredMessage(
@@ -1551,6 +1575,9 @@ export function useChat(
       cacheWriteReadySessionRef.current = sessionId
       const snapshotStreaming = data.streaming === true
       const msgs = mapSnapshotMessages(data.messages ?? [], snapshotStreaming)
+      rememberDeliveredSteers(msgs.flatMap(message => message.segments?.flatMap(segment =>
+        segment.type === 'steering' && segment.queuedMessageId ? [segment.queuedMessageId] : []
+      ) ?? []))
 
       // Re-seed the per-turn accumulator from the snapshot so live events append
       // to the same ordered segments / toolCalls instead of opening a second
@@ -1790,7 +1817,7 @@ export function useChat(
       // Reset so React strict-mode re-mount can re-run the effect
       prevSessionIdRef.current = undefined
     }
-  }, [authToken, cacheScope, clearUnfinishedTodoList, onLoginRequired, sessionId, refreshTrigger, sharedReadOnly, updateQueue])
+  }, [authToken, cacheScope, clearUnfinishedTodoList, onLoginRequired, rememberDeliveredSteers, sessionId, refreshTrigger, sharedReadOnly, updateQueue])
 
   /** WS lifecycle signals validate persisted state without rebuilding a healthy stream. */
   const refreshMessages = useCallback((options?: { lifecycle?: 'started' | 'complete' }) => {
@@ -2189,17 +2216,17 @@ export function useChat(
    * than always being appended after the whole conversation (which made it look
    * permanently stuck at the bottom while the assistant kept streaming above it).
    */
-  const recordSteeredMessage = useCallback((content: string, displayContent?: string, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
+  const recordSteeredMessage = useCallback((content: string, displayContent?: string, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[], steerId?: string) => {
     const images = attachments?.filter(item => item.mimeType.startsWith('image/'))
       .map(({ name, mimeType, data }) => ({ name, mimeType, data }))
     const active = activeStreamRef.current
     if (active?.isCurrent() && active.getAssistantId()) {
-      active.getWriter().pushSteering(content, displayContent, undefined, undefined, images, displaySegments)
+      active.getWriter().pushSteering(content, displayContent, steerId, undefined, images, displaySegments)
       active.flush()
       return
     }
     const steeredMessage: ChatMessage = {
-      id: createOptimisticMessageId('user'),
+      id: steerId ? `steered-${steerId}` : createOptimisticMessageId('user'),
       role: 'user',
       content,
       displayContent: displayContent ?? content,
@@ -2207,7 +2234,9 @@ export function useChat(
       ...(displaySegments?.length ? { displaySegments } : {}),
       steered: true,
     }
-    setState(prev => ({ ...prev, messages: [...prev.messages, steeredMessage] }))
+    setState(prev => prev.messages.some(message => message.id === steeredMessage.id)
+      ? prev
+      : { ...prev, messages: [...prev.messages, steeredMessage] })
   }, [])
 
   /**
@@ -2221,13 +2250,15 @@ export function useChat(
     item: Omit<QueuedChatMessage, 'id' | 'queuedAt' | 'pendingSteer'> & { steerQueuedMessageId: string },
   ) => {
     updateQueue(prev => {
-      const rest = prev.filter(entry => entry.steerQueuedMessageId !== item.steerQueuedMessageId)
-      return [...rest, {
+      const current = prev.findIndex(entry => entry.id === item.steerQueuedMessageId || entry.steerQueuedMessageId === item.steerQueuedMessageId)
+      const pending = {
         ...item,
         id: `steer-${item.steerQueuedMessageId}`,
-        queuedAt: Date.now(),
+        queuedAt: prev[current]?.queuedAt ?? Date.now(),
         pendingSteer: true,
-      }]
+      }
+      if (current < 0) return [...prev, pending]
+      return prev.map((entry, index) => index === current ? pending : entry)
     })
   }, [updateQueue])
 
@@ -2237,8 +2268,8 @@ export function useChat(
    * the pending entry's own content when the event omits it.
    */
   const resolveSteeredMessage = useCallback((steerId: string, content?: string, displayContent?: string, hidden?: boolean, attachments?: ChatAttachment[], displaySegments?: UserMessageSegment[]) => {
-    const pending = messageQueueRef.current.find(entry => entry.steerQueuedMessageId === steerId)
-    updateQueue(prev => prev.filter(entry => entry.steerQueuedMessageId !== steerId))
+    const pending = messageQueueRef.current.find(entry => entry.steerQueuedMessageId === steerId || entry.id === steerId || entry.id === `steer-${steerId}`)
+    rememberDeliveredSteers([steerId])
     // An internal (hidden) steer must still clear its queue entry, but it never
     // becomes a visible transcript marker.
     if (hidden) return
@@ -2246,16 +2277,22 @@ export function useChat(
     const steerAttachments = attachments?.length ? attachments : pending?.attachments
     if (!body && !steerAttachments?.length) return
     const segments = displaySegments?.length ? displaySegments : pending?.displaySegments?.filter(segment => segment.type !== 'image' && segment.type !== 'attachment')
-    recordSteeredMessage(body ?? '', displayContent ?? pending?.displayContent, steerAttachments, segments)
-  }, [recordSteeredMessage, updateQueue])
+    recordSteeredMessage(body ?? '', displayContent ?? pending?.displayContent, steerAttachments, segments, steerId)
+  }, [recordSteeredMessage, rememberDeliveredSteers])
 
   /**
    * The steer request was rejected (or never left the app): drop the pending
    * queue entry. Without this the entry would render as queued forever because
    * no `steering` event will ever arrive to resolve it.
    */
-  const discardPendingSteer = useCallback((steerId: string) => {
-    updateQueue(prev => prev.filter(entry => entry.steerQueuedMessageId !== steerId))
+  const discardPendingSteer = useCallback((steerId: string, restore?: QueuedChatMessage) => {
+    if (deliveredSteerIdsRef.current.has(steerId)) return false
+    updateQueue(prev => {
+      const index = prev.findIndex(entry => entry.steerQueuedMessageId === steerId)
+      if (index < 0) return restore && !prev.some(entry => entry.id === restore.id) ? [...prev, restore] : prev
+      return [...prev.slice(0, index), ...(restore ? [restore] : []), ...prev.slice(index + 1)]
+    })
+    return true
   }, [updateQueue])
 
   /** Update the content of a queued message (inline edit). */

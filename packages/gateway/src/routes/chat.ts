@@ -43,7 +43,7 @@ import type { SurfaceRegistry } from "../surfaces/registry.js";
 import { FileSystemSurface } from "../surfaces/filesystem.js";
 import type { WsControlPlane } from "../ws.js";
 import type { TrajectoryStreamEvent } from "@jait/shared";
-import { SessionStateService } from "../services/session-state.js";
+import { CONSUMED_QUEUE_IDS_STATE_KEY, SessionStateService } from "../services/session-state.js";
 import type { MobilePushService } from "../services/mobile-push.js";
 import type { ProjectService } from "../services/projects.js";
 import type { ProviderRegistry } from "../providers/registry.js";
@@ -83,10 +83,10 @@ import {
   type AgentLoopEvent,
   type ExecutedToolCall,
   type LlmContextFlowRound,
+  type MessageSegment,
   type OpenAIToolCall,
   type RoundMetrics,
   type SteeringMessageMeta,
-  type SteeringAttachment,
   steeringTranscriptDisplay,
 } from "../tools/agent-loop.js";
 import { serializeBoundedJson } from "../lib/bounded-json.js";
@@ -1259,7 +1259,8 @@ const drainingQueuedSessions = new Set<string>();
 // also already sent" reload bug). Filtering re-introductions out here keeps the
 // drain idempotent. Bounded per session to avoid unbounded growth.
 const MAX_TRACKED_CONSUMED_IDS = 100;
-const CONSUMED_QUEUE_IDS_STATE_KEY = "chat.consumedQueueIds";
+
+type SteeringSegment = Extract<MessageSegment, { type: "steering" }>;
 
 /**
  * Live streaming accumulator — holds the current assistant message's partial
@@ -1277,7 +1278,7 @@ interface StreamingAccumulator {
     | { type: "text"; content: string }
     | { type: "thinking"; content: string }
     | { type: "toolGroup"; callIds: string[] }
-    | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[]; displaySegments?: UserDisplaySegment[] }
+    | SteeringSegment
     | { type: "error"; content: string }
     | { type: "terminal_notice"; content: string }
     | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
@@ -1551,33 +1552,19 @@ function accumulateThinking(sessionId: string, content: string): void {
 }
 
 /** Record user guidance at its live position so reload snapshots retain it. */
-function accumulateSteering(sessionId: string, content: string, displayContent?: string, attachments?: SteeringAttachment[], displaySegments?: UserDisplaySegment[]): void {
-  const acc = getOrCreateAccumulator(sessionId);
-  acc.segments.push({
+function accumulateSteering(sessionId: string, event: Extract<AgentLoopEvent, { type: "steering" }>): SteeringSegment | undefined {
+  if (event.hidden) return;
+  const segment: SteeringSegment = {
     type: "steering",
-    content,
-    ...(displayContent ? { displayContent } : {}),
-    ...steeringTranscriptDisplay(attachments, displaySegments),
-  });
+    content: event.message,
+    ...(event.displayContent ? { displayContent: event.displayContent } : {}),
+    ...(event.attachments ? { attachments: event.attachments } : {}),
+    ...(event.displaySegments ? { displaySegments: event.displaySegments } : {}),
+    ...(event.queuedMessageId ? { queuedMessageId: event.queuedMessageId } : {}),
+  };
+  getOrCreateAccumulator(sessionId).segments.push(segment);
   notifyStreamDirty(sessionId);
-}
-
-/** Drop an unconsumed steering segment when that message is stopped and sent as a new turn. */
-function removeAccumulatedSteering(sessionId: string, content: string, displayContent?: string): void {
-  const acc = sessionStreamingState.get(sessionId);
-  if (!acc) return;
-  for (let i = acc.segments.length - 1; i >= 0; i--) {
-    const segment = acc.segments[i];
-    if (
-      segment?.type === "steering"
-      && segment.content === content
-      && (displayContent === undefined || segment.displayContent === displayContent)
-    ) {
-      acc.segments.splice(i, 1);
-      notifyStreamDirty(sessionId);
-      return;
-    }
-  }
+  return segment;
 }
 
 /**
@@ -3531,16 +3518,11 @@ export function registerChatRoutes(
     if (!steerId) return;
     const tracked = getConsumedQueueIds(sessionId);
     const queueIds = new Set([steerId, `steer-${steerId}`]);
-    for (const id of queueIds) {
-      tracked.add(id);
-      if (tracked.size > MAX_TRACKED_CONSUMED_IDS) {
-        const oldest = tracked.values().next().value as string | undefined;
-        if (oldest !== undefined && !queueIds.has(oldest)) tracked.delete(oldest);
-      }
-    }
+    for (const id of queueIds) tracked.add(id);
+    // Read the old queue so we can publish its removal alongside the receipt.
+    const queue = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"]).queued_messages);
+    persistConsumedQueueIds(sessionId);
     if (!sessionStateService) return;
-    const state = sessionStateService.get(sessionId, ["queued_messages"]);
-    const queue = parseQueuedChatMessages(state["queued_messages"]);
     const filtered = queue.filter((item) => {
       if (item.steerQueuedMessageId === steerId) return false;
       if (item.id && queueIds.has(item.id)) return false;
@@ -5381,7 +5363,7 @@ export function registerChatRoutes(
           | { type: "text"; content: string }
           | { type: "toolGroup"; callIds: string[] }
           | { type: "error"; content: string }
-          | { type: "steering"; content: string; displayContent?: string; attachments?: SteeringAttachment[]; displaySegments?: UserDisplaySegment[] }
+          | SteeringSegment
           | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: string; detail?: string }
         > = [];
         /** Error message from a session.error event — persisted instead of normal content. */
@@ -5734,17 +5716,8 @@ export function registerChatRoutes(
         });
 
         const recordSteering = (pending: SteeringMessage) => {
-          consumePendingSteerFromQueue(sessionId, pending.queuedMessageId);
           flushToolGroup();
           flushTextSegment();
-          if (!pending.hidden) {
-            cliSegments.push({
-              type: "steering",
-              content: pending.message,
-              ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
-              ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
-            });
-          }
           // Mirror the agent loop's consumption event so a client that had the
           // message queued can promote it into the transcript exactly once.
           const steerEvent = {
@@ -5756,6 +5729,9 @@ export function registerChatRoutes(
             ...(pending.hidden ? { hidden: true } : {}),
             deferred: true,
           };
+          const segment = accumulateSteering(sessionId, steerEvent);
+          if (segment) cliSegments.push(segment);
+          consumePendingSteerFromQueue(sessionId, pending.queuedMessageId);
           emitToSubscribers(sessionId, steerEvent as unknown as StreamEvent);
           // Hidden steers are recorded for the trajectory log only — never
           // written into the chat stream.
@@ -6104,7 +6080,8 @@ export function registerChatRoutes(
 
         const onEvent = (event: AgentLoopEvent) => {
           if (streamAbort.signal.aborted) return;
-          if (event.type === "steering" && event.queuedMessageId) {
+          if (event.type === "steering") {
+            accumulateSteering(sessionId, event);
             consumePendingSteerFromQueue(sessionId, event.queuedMessageId);
           }
           // Persist first — the trajectory log keeps every event, including the
@@ -6796,10 +6773,8 @@ export function registerChatRoutes(
       // If this entry was a pending steer, remove it from the running turn's
       // steering queue so the dying turn cannot also consume it before aborting.
       const steeringController = sessionSteeringControllers.get(sessionId);
-      const removedSteer = (steerQueuedMessageId ? steeringController?.removeByQueuedMessageId(steerQueuedMessageId) : undefined)
-        ?? steeringController?.removeByQueuedMessageId(queuedMessageId);
-      if (removedSteer) {
-        removeAccumulatedSteering(sessionId, removedSteer.message, removedSteer.displayContent);
+      if (!steerQueuedMessageId || !steeringController?.removeByQueuedMessageId(steerQueuedMessageId)) {
+        steeringController?.removeByQueuedMessageId(queuedMessageId);
       }
       // Commit the selected message before aborting. The existing end-of-turn
       // drain runs only after partial history and tool results are persisted.
@@ -7886,6 +7861,11 @@ export function registerChatRoutes(
       return reply.status(409).send({ error: "CONFLICT", details: "Active turn does not match expectedTurnId" });
     }
 
+    const receipt = { ok: true, steered: true, deferred: true, queuedMessageId, turnId: controller.turnId };
+    if (getConsumedQueueIds(sessionId).has(queuedMessageId) || controller.hasQueuedMessageId(queuedMessageId)) {
+      return receipt;
+    }
+
     const meta: SteeringMessageMeta = {
       ...(displayContent ? { displayContent } : {}),
       ...(steerAttachments.length ? { attachments: steerAttachments } : {}),
@@ -7895,11 +7875,10 @@ export function registerChatRoutes(
     cliSessionIdle.recordUserMessage(sessionId);
     previewService?.setSharedWithAgent(sessionId, true);
     controller.steer(message, meta);
-    accumulateSteering(sessionId, message, displayContent, steerAttachments, displaySegments);
     // `deferred` tells the client this is accepted-but-not-yet-injected: the
     // message must stay rendered as queued until the loop's `steering` event
     // arrives after loop consumption or provider acknowledgement.
-    return { ok: true, steered: true, deferred: true, queuedMessageId, turnId: controller.turnId };
+    return receipt;
   });
 
   // ══ GET /api/sessions/:sessionId/plan — Get pending plan ═══════════

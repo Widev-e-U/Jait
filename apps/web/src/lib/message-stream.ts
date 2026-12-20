@@ -387,6 +387,9 @@ export function createMessageStream(initial?: Partial<MessageStreamSnapshot>): M
         // terminal finishing). They steer the model but contribute no visible
         // content, so they never become a transcript segment.
         if (event.hidden === true) return
+        if (event.queuedMessageId && segments.some(segment =>
+          segment.type === 'steering' && segment.queuedMessageId === event.queuedMessageId
+        )) return
         segments = [
           ...segments,
           {

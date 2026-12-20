@@ -104,7 +104,7 @@ export type MessageSegment =
   | { type: "toolGroup"; callIds: string[] }
   | { type: "error"; content: string }
   | { type: "provider_retry"; content: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: number; reason: ProviderRetryReason; detail?: string }
-  | { type: "steering"; content: string; displayContent?: string; displaySegments?: UserDisplaySegment[]; attachments?: SteeringAttachment[] };
+  | { type: "steering"; content: string; displayContent?: string; displaySegments?: UserDisplaySegment[]; attachments?: SteeringAttachment[]; queuedMessageId?: string };
 
 /** OpenAI function-calling tool schema */
 export interface OpenAIToolSchema {
@@ -683,6 +683,10 @@ export class SteeringController {
     if (index < 0) return false;
     this.queue.splice(index, 1);
     return true;
+  }
+
+  hasQueuedMessageId(queuedMessageId: string): boolean {
+    return this.queue.some(item => item.queuedMessageId === queuedMessageId);
   }
 
   /** Cancel a pending steer before it is injected (e.g. promoted to stop-and-send). */
@@ -3731,6 +3735,7 @@ export async function runAgentLoop(
             content: msg,
             ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
             ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
+            ...(pending.queuedMessageId ? { queuedMessageId: pending.queuedMessageId } : {}),
           });
         }
         onEvent?.({
@@ -5578,6 +5583,7 @@ const connectionMessage = formatConnectionError(fetchErr, llm);
             content: msg,
             ...(pending.displayContent ? { displayContent: pending.displayContent } : {}),
             ...steeringTranscriptDisplay(pending.attachments, pending.displaySegments),
+            ...(pending.queuedMessageId ? { queuedMessageId: pending.queuedMessageId } : {}),
           });
         }
         onEvent?.({

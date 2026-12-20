@@ -1,5 +1,9 @@
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Message } from '@/components/chat/message'
+import { MessageQueue } from '@/components/chat/message-queue'
+import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { useChat } from '@/hooks/useChat'
 import '@/index.css'
 
@@ -12,6 +16,13 @@ const initialDirect = search.has('stall-initial-direct')
 const restartSend = search.get('restart-send')
 const idleHeartbeat = search.has('idle-heartbeat')
 const finishOffline = search.has('finish-offline')
+const steeringQueue = search.get('steering-queue')
+const steerId = 'steer-repro'
+const steerContent = 'Berücksichtige den Betonzaun bei der Einfahrt.'
+const queueSnapshot = [
+  { id: `steer-${steerId}`, content: steerContent, queuedAt: 1, pendingSteer: true, steerQueuedMessageId: steerId },
+  { id: 'later', content: 'Vergleiche danach die Ladeplätze.', queuedAt: 2 },
+]
 const posts: string[] = []
 Object.assign(window, { __resumePosts: posts })
 const earlyStart = search.has('early-start')
@@ -28,6 +39,23 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
   if (url.includes('/api/sessions/') && url.includes('/messages')) {
     counters.snapshots += 1
+    if (steeringQueue) {
+      const before = 'Ich prüfe die Zufahrt zur Waschbox.'
+      return Promise.resolve(Response.json({
+        streaming: true,
+        seq: 0,
+        messages: [
+          { id: 'user-1', role: 'user', content: 'Prüfe die Zufahrt zur Waschbox.' },
+          {
+            id: 'assistant-1', role: 'assistant', content: before,
+            segments: [
+              { type: 'text', content: before },
+              ...(steeringQueue === 'snapshot' ? [{ type: 'steering', content: steerContent, queuedMessageId: steerId }] : []),
+            ],
+          },
+        ],
+      }))
+    }
     if (failFirstSnapshot && counters.snapshots === 1) return Promise.resolve(new Response('unavailable', { status: 503 }))
     if (restartSend === 'lost-ack' && posts.length) {
       return Promise.resolve(Response.json({ streaming: false, seq: 3, total: 2, messages: [
@@ -98,6 +126,32 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   return originalFetch(input, init)
 }) as typeof window.fetch
 
+function SteeringQueueRepro() {
+  const chat = useChat('steering-queue-repro')
+  const deliver = () => {
+    const receipt = { type: 'steering', message: steerContent, queuedMessageId: steerId, replay: steeringQueue !== 'live' }
+    const continuation = { type: 'token', content: 'Ich zeichne die Einfahrt bei den Zapfsäulen ein.' }
+    for (const [index, event] of [receipt, receipt, continuation].entries()) {
+      eventController?.enqueue(encoder.encode(`id: ${index + 1}\ndata: ${JSON.stringify(event)}\n\n`))
+    }
+  }
+  return <ConfirmDialogProvider><TooltipProvider>
+    <main className="mx-auto max-w-xl">
+      <div data-testid="steering-preview" className="space-y-4 bg-background p-4">
+        {chat.messages.map(message => <Message
+          key={message.id}
+          role={message.role}
+          content={message.content}
+          segments={message.segments}
+        />)}
+        <MessageQueue items={chat.messageQueue} onRemove={chat.dequeueMessage} iconOnly />
+      </div>
+      <button onClick={() => chat.setMessageQueueState(queueSnapshot)}>Receive queue snapshot</button>
+      <button onClick={deliver}>Deliver steer</button>
+    </main>
+  </TooltipProvider></ConfirmDialogProvider>
+}
+
 function UseChatResumeRepro() {
   const [sessionId, setSessionId] = useState<string | null>(initialDirect ? null : 'resume-repro-session')
   const chat = useChat(sessionId)
@@ -141,4 +195,5 @@ function UseChatResumeRepro() {
 
 const container = document.getElementById('root')
 if (!container) throw new Error('Missing root element')
-createRoot(container).render(<StrictMode><UseChatResumeRepro /></StrictMode>)
+if (steeringQueue) document.documentElement.classList.add('dark')
+createRoot(container).render(<StrictMode>{steeringQueue ? <SteeringQueueRepro /> : <UseChatResumeRepro />}</StrictMode>)

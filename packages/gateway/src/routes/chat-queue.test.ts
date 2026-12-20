@@ -60,7 +60,7 @@ function startMockOllama(): Promise<Server> {
       };
       const lastUserMessage = messages.filter((message) => message.role === "user").pop()?.content ?? "";
 
-      if (lastUserMessage === "slow first") {
+      if (lastUserMessage === "slow first" || lastUserMessage === "pause after steering") {
         slowOllamaStarted?.();
         await new Promise<void>((resolve) => { releaseSlowOllama = resolve; });
       }
@@ -188,6 +188,85 @@ describe("server-side queued chat processing", () => {
     expect(snapshot.statusCode).toBe(200);
     expect(snapshot.body).toContain("Planning chat");
     expect(snapshot.body).toContain("notes.md");
+  });
+
+  it("keeps a delivered steer out of late queue snapshots while the turn is still running", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const config = { ...loadConfig(), port: 0, wsPort: 0, logLevel: "silent" as const,
+      nodeEnv: "test", llmProvider: "ollama" as const, ollamaUrl, jwtSecret: "test-jwt-secret" };
+    const sessionService = new SessionService(db);
+    const sessionState = new SessionStateService(db);
+    const userService = new UserService(db);
+    const user = userService.createUser("late-steer-user", "password123");
+    const session = sessionService.create({ userId: user.id, name: "Late steering snapshot" });
+    recordSelection(sessionState, session.id);
+    const ws = new WsControlPlane(config, db);
+    const broadcast = vi.spyOn(ws, "broadcast");
+    app = await createServer(config, { db, sqlite, sessionService, sessionState, userService, ws, audit: new AuditWriter(db) });
+    const token = await signAuthToken({ id: user.id, username: user.username }, config.jwtSecret);
+    const headers = { authorization: `Bearer ${token}` };
+    const stateUrl = `/api/sessions/${session.id}/state`;
+    const messagesUrl = `/api/sessions/${session.id}/messages`;
+    const steerId = "q-steering";
+    const content = "pause after steering";
+    const pending = { id: `steer-${steerId}`, content, pendingSteer: true, steerQueuedMessageId: steerId };
+    const other = { id: "q-another-message", content, held: true };
+    const steer = () => app!.inject({
+      method: "POST", url: `/api/sessions/${session.id}/steer`, headers,
+      payload: { message: content, queuedMessageId: steerId },
+    });
+
+    const firstRound = new Promise<void>(resolve => { slowOllamaStarted = resolve; });
+    const active = app.inject({ method: "POST", url: "/api/chat", headers, payload: { sessionId: session.id, content: "slow first" } });
+    try {
+      await firstRound;
+      const accepted = await steer();
+      expect(accepted.statusCode).toBe(200);
+      expect((await steer()).json()).toEqual(accepted.json());
+      const beforeDelivery = await app.inject({ method: "GET", url: messagesUrl, headers });
+      expect(beforeDelivery.json().streaming).toBe(true);
+      expect(beforeDelivery.body).not.toContain(content);
+      const afterSteer = new Promise<void>(resolve => { slowOllamaStarted = resolve; });
+      releaseSlowOllama?.();
+      await afterSteer;
+
+      const afterDelivery = await app.inject({ method: "GET", url: messagesUrl, headers });
+      expect(afterDelivery.json().streaming).toBe(true);
+      expect(afterDelivery.json().messages.at(-1).segments.filter((segment: { type: string }) => segment.type === "steering")).toEqual([
+        expect.objectContaining({ queuedMessageId: steerId, content }),
+      ]);
+      broadcast.mockClear();
+      const stale = [pending, { id: steerId, content }, other];
+      const update = await app.inject({ method: "PATCH", url: stateUrl, headers, payload: { queued_messages: stale } });
+      expect(update.statusCode).toBe(200);
+      const saved = sqlite.prepare("SELECT value FROM session_state WHERE session_id = ? AND key = 'queued_messages'").get(session.id) as { value: string };
+      expect(JSON.parse(saved.value)).toEqual([other]);
+      expect(broadcast).toHaveBeenCalledWith(session.id, expect.objectContaining({
+        type: "ui.state-sync",
+        payload: { key: "queued_messages", value: [other] },
+      }));
+      expect((await steer()).json()).toEqual(accepted.json());
+    } finally {
+      // The mock pauses for every provider call using the steering text, including
+      // any extra round a duplicate would have triggered.
+      slowOllamaStarted = () => queueMicrotask(() => releaseSlowOllama?.());
+      releaseSlowOllama?.();
+    }
+
+    const response = await active;
+    const events = response.body.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+    expect(events.filter(event => event.type === "steering")).toEqual([
+      expect.objectContaining({ queuedMessageId: steerId }),
+    ]);
+
+    // Older gateways could persist this snapshot without a delivery receipt.
+    // Reopening that chat must recognize the steering event in its history.
+    sqlite.prepare("DELETE FROM session_state WHERE session_id = ? AND key = 'chat.consumedQueueIds'").run(session.id);
+    sqlite.prepare("UPDATE session_state SET value = ? WHERE session_id = ? AND key = 'queued_messages'")
+      .run(JSON.stringify([pending, other]), session.id);
+    const reopened = await app.inject({ method: "GET", url: stateUrl, headers });
+    expect(reopened.json().queued_messages).toEqual([other]);
   });
 
   it("stops the active turn and runs the selected queued message first, preserving attachments", async () => {

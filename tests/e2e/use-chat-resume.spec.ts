@@ -1,6 +1,40 @@
 import { test, expect } from '@playwright/test'
+import path from 'node:path'
 
 test.describe('useChat stream resume lifecycle', () => {
+  for (const delivery of ['live', 'replay', 'snapshot']) {
+    test(`keeps a delivered steer out of a late queue snapshot (${delivery})`, async ({ page }) => {
+      await page.setViewportSize({ width: 393, height: 750 })
+      await page.goto(`/use-chat-resume-repro.html?steering-queue=${delivery}`)
+      const preview = page.getByTestId('steering-preview')
+      await expect.poll(() => page.evaluate(() => Reflect.get(window, '__resumeStreamFetchCount'))).toBe(1)
+      const steeringRow = preview.getByText('Steers at next step', { exact: true })
+      const delivered = preview.getByText('Steered into running turn', { exact: true })
+      const steer = preview.getByText('Berücksichtige den Betonzaun bei der Einfahrt.', { exact: true })
+      await expect(preview.getByText('Ich prüfe die Zufahrt zur Waschbox.')).toBeVisible()
+      await page.getByRole('button', { name: 'Receive queue snapshot' }).click()
+      if (delivery !== 'snapshot') {
+        await expect(steeringRow).toBeVisible()
+        await expect(delivered).toHaveCount(0)
+      } else {
+        await expect(delivered).toHaveCount(1)
+        await expect(steer).toHaveCount(1)
+        await expect(steeringRow).toHaveCount(0)
+      }
+
+      await page.getByRole('button', { name: 'Deliver steer' }).click()
+      await expect(preview.getByText('Ich zeichne die Einfahrt bei den Zapfsäulen ein.')).toBeVisible()
+      await page.getByRole('button', { name: 'Receive queue snapshot' }).click()
+      await expect(delivered).toHaveCount(1)
+      await expect(steer).toHaveCount(1)
+      await expect(steeringRow).toHaveCount(0)
+      await expect(preview.getByText('Vergleiche danach die Ladeplätze.', { exact: true })).toBeVisible()
+      if (delivery === 'live') {
+        await preview.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/steering-single-mobile.png') })
+      }
+    })
+  }
+
   for (const failure of ['503', 'disconnect']) {
     test(`retries a send across gateway restart (${failure}) with the same message ID`, async ({ page }) => {
       await page.goto(`/use-chat-resume-repro.html?restart-send=${failure}`)

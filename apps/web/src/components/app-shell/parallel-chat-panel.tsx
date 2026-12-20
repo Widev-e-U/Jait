@@ -9,7 +9,7 @@ import { X } from 'lucide-react'
 
 import { Conversation, Message, MessageQueue, PromptInput, type PromptSkill, type ReferencedFile } from '@/components/chat'
 import { Button } from '@/components/ui/button'
-import { useChat, type ChatAttachment, type ChatMode } from '@/hooks/useChat'
+import { createSteerQueuedMessageId, useChat, type ChatAttachment, type ChatMode } from '@/hooks/useChat'
 import type { ProjectSession } from '@/hooks/useProjects'
 import { API_URL } from '@/lib/gateway-url'
 import type { ProviderId, RuntimeMode } from '@/lib/agents-api'
@@ -179,7 +179,8 @@ function ParallelChatPanelImpl({
     messageQueue,
     enqueueMessage,
     dequeueMessage,
-    recordSteeredMessage,
+    enqueuePendingSteer,
+    discardPendingSteer,
     updateQueueItem,
     reorderQueueItem,
     toggleHoldQueueItem,
@@ -246,7 +247,7 @@ function ParallelChatPanelImpl({
     setPanelMode(next)
   }, [customizeSelection])
 
-  const sendPrompt = useCallback(async (prompt: ParallelChatPrompt, options?: { queued?: boolean }) => {
+  const sendPrompt = useCallback(async (prompt: ParallelChatPrompt, queuedMessageId?: string) => {
     const result = await sendMessage(prompt.content, {
       token,
       sessionId: session.id,
@@ -263,7 +264,7 @@ function ParallelChatPanelImpl({
       // Mark queue-drain sends so the 202 handler in `useChat` does not mirror
       // the server-assigned entry back into the local queue (which would
       // multiply the message).
-      ...(options?.queued ? { queued: true } : {}),
+      ...(queuedMessageId ? { queued: true, queuedMessageId } : {}),
     })
     return result
   }, [panelMode, panelModel, panelProvider, panelReasoningEffort, panelResponseStyle, panelRuntimeMode, sendMessage, session.id, token])
@@ -284,21 +285,21 @@ function ParallelChatPanelImpl({
   const isProcessingQueueRef = useRef(false)
 
   useEffect(() => {
+    const nextItem = messageQueue.find(item => !item.pendingSteer)
     if (
       !shouldProcessQueuedMessage({
         hasInterruptedExit: false,
         isLoading,
         isLoadingHistory,
-        queuedCount: messageQueue.length,
+        queuedCount: nextItem ? 1 : 0,
         allowQueuedMessageAfterInterruptedExit: false,
         isProcessing: isProcessingQueueRef.current,
-        nextItemHeld: messageQueue[0]?.held ?? false,
+        nextItemHeld: nextItem?.held ?? false,
       })
     ) {
       return
     }
 
-    const nextItem = messageQueue[0]
     if (!nextItem || !nextItem.id.startsWith('q-')) return
     if (nextItem.held) return
 
@@ -312,7 +313,7 @@ function ParallelChatPanelImpl({
           ...(nextItem.displaySegments?.length ? { displaySegments: nextItem.displaySegments } : {}),
           ...(nextItem.attachments?.length ? { attachments: nextItem.attachments } : {}),
         },
-        { queued: true },
+        nextItem.id,
       ),
     )
       .then((result) => {
@@ -343,7 +344,8 @@ function ParallelChatPanelImpl({
     if (!isLoading) return
     const prompt = buildParallelPrompt(draft, referencedFiles, attachments, displaySegments)
     if (!prompt) return
-    recordSteeredMessage(prompt.content, prompt.displayContent, prompt.attachments)
+    const steerId = `q-${createSteerQueuedMessageId()}`
+    enqueuePendingSteer({ ...prompt, steerQueuedMessageId: steerId })
     resetDraft()
     void (async () => {
       try {
@@ -355,18 +357,21 @@ function ParallelChatPanelImpl({
           },
           body: JSON.stringify({
             message: prompt.content,
-            referencedFiles: prompt.referencedFiles,
+            displayContent: prompt.displayContent,
             attachments: prompt.attachments,
             displaySegments: prompt.displaySegments,
+            queuedMessageId: steerId,
           }),
         })
         if (!response.ok) throw new Error(`Steer failed (${response.status})`)
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : 'Failed to steer')
-        enqueueMessage(prompt)
+        if (discardPendingSteer(steerId)) {
+          enqueueMessage({ ...prompt, id: steerId })
+          toast.error(error instanceof Error ? error.message : 'Failed to steer')
+        }
       }
     })()
-  }, [draft, enqueueMessage, isLoading, recordSteeredMessage, resetDraft, session.id, token])
+  }, [discardPendingSteer, draft, enqueueMessage, enqueuePendingSteer, isLoading, resetDraft, session.id, token])
 
   const handleQueueMessage = useCallback((
     referencedFiles?: ReferencedFile[],

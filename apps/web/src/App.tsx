@@ -82,7 +82,7 @@ import { useTerminalInteractionHandlers } from '@/hooks/useTerminalInteractionHa
 import { FloatingScreenShareWindow } from '@/components/screen-share/floating-screen-share-window'
 import { MobileBottomNav } from '@/components/mobile/mobile-bottom-nav'
 import { MobileNavDrawer } from '@/components/mobile/mobile-nav-drawer'
-import { useChat, type ChatMode } from '@/hooks/useChat'
+import { createSteerQueuedMessageId, useChat, type ChatMode } from '@/hooks/useChat'
 import { useSkills } from '@/hooks/useSkills'
 import { useProjects, type ProjectSession } from '@/hooks/useProjects'
 import { activeAgentRecentChats, RECENT_CHAT_LIMIT, useRecentChats } from '@/hooks/useRecentChats'
@@ -252,17 +252,6 @@ interface ParallelChatState {
   responseStyle: ResponseStyle
   model: string | null
   reasoningEffort: SessionReasoningEffort | null
-}
-
-/**
- * Correlation id for a deferred steer. The gateway echoes it back on the
- * `steering` event, which is how the UI knows the parked queue entry is now
- * really in the transcript and can be promoted from "queued" to sent.
- */
-function createSteerQueuedMessageId(): string {
-  const cryptoObj = typeof globalThis === 'object' ? globalThis.crypto : undefined
-  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID()
-  return `steer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function App({ startInChat = false }: { startInChat?: boolean } = {}) {
@@ -4266,8 +4255,9 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         const promptText = prepared?.promptWithReferences ?? inputValueRef.current.trim()
         const displayContent = prepared?.displayContent || getUploadedAttachmentDisplayLabel(attachments) || promptText
         const nextDisplaySegments = mergeAttachmentsIntoSegments(prepared?.displaySegments, attachments)
-        const queueAsFallback = () => {
+        const queueAsFallback = (id?: string) => {
           enqueueMessage({
+            id,
             content: promptText,
             displayContent,
             personaAgentId: chatPersonaAgentId,
@@ -4334,9 +4324,10 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
         } catch (err) {
           // Nothing will ever resolve the parked entry: pull it back out and
           // keep the text as a normal queued message so nothing is lost.
-          discardPendingSteer(steerId)
-          queueAsFallback()
-          toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message queued instead'))
+          if (discardPendingSteer(steerId)) {
+            queueAsFallback(steerId)
+            toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message queued instead'))
+          }
         }
       })()
     },
@@ -4666,15 +4657,13 @@ function App({ startInChat = false }: { startInChat?: boolean } = {}) {
           const error = typeof err.error === 'string' ? err.error : null
           throw new Error(details || error || `Failed to steer: ${response.statusText}`)
         }
-        // The pending copy now owns the message; drop the plain queued entry so
-        // it cannot also be drained as a separate turn.
-        dequeueMessage(id)
       })().catch((err) => {
-        discardPendingSteer(steerId)
-        toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message stayed queued'))
+        if (discardPendingSteer(steerId, item)) {
+          toast.error(getNonEmptyMessage(err instanceof Error ? err.message : null, 'Failed to steer — message stayed queued'))
+        }
       })
     },
-    [activeSessionId, dequeueMessage, discardPendingSteer, enqueuePendingSteer, isLoading, messageQueue, token],
+    [activeSessionId, discardPendingSteer, enqueuePendingSteer, isLoading, messageQueue, token],
   )
 
   const stopAndSteerQueuedChatMessage = useCallback((id: string) => {

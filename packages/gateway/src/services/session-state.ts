@@ -4,9 +4,11 @@
  * Each entry is (session_id, key) → JSON value.
  * Keys are namespaced strings like "project.panel", "terminal.visible", etc.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { JaitDB } from "../db/connection.js";
-import { sessionState } from "../db/schema.js";
+import { sessionEvents, sessionState } from "../db/schema.js";
+
+export const CONSUMED_QUEUE_IDS_STATE_KEY = "chat.consumedQueueIds";
 
 export class SessionStateService {
   constructor(private db: JaitDB) {}
@@ -43,7 +45,46 @@ export class SessionStateService {
         result[row.key] = row.value;
       }
     }
+    if (Object.hasOwn(result, "queued_messages")) {
+      result.queued_messages = this.removeDeliveredMessages(sessionId, result.queued_messages);
+    }
     return result;
+  }
+
+  private removeDeliveredMessages(sessionId: string, value: unknown): unknown {
+    if (!Array.isArray(value) || value.length === 0) return value;
+    const saved = this.get(sessionId, [CONSUMED_QUEUE_IDS_STATE_KEY])[CONSUMED_QUEUE_IDS_STATE_KEY];
+    const consumed = new Set<string>(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+    const entries = value.map((entry: unknown) => {
+      const row = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+      return {
+        entry,
+        id: typeof row.id === "string" ? row.id.trim() : "",
+        steerId: typeof row.steerQueuedMessageId === "string" ? row.steerQueuedMessageId.trim() : "",
+      };
+    });
+
+    // Older gateways could save a pending row after delivering its steer, without
+    // persisting the receipt. Match those rows against the durable steering events.
+    const unresolvedSteerIds = entries
+      .filter(({ id, steerId }) => steerId && !consumed.has(steerId) && !consumed.has(id))
+      .map(({ steerId }) => steerId);
+    if (unresolvedSteerIds.length > 0) {
+      const steerId = sql<string>`CASE WHEN json_valid(${sessionEvents.payload}) THEN json_extract(${sessionEvents.payload}, '$.queuedMessageId') END`;
+      const receipts = this.db.selectDistinct({ steerId }).from(sessionEvents).where(and(
+        eq(sessionEvents.sessionId, sessionId),
+        eq(sessionEvents.type, "steering"),
+        sql`${steerId} IN (SELECT value FROM json_each(${JSON.stringify(unresolvedSteerIds)}))`,
+      )).all();
+      for (const receipt of receipts) {
+        consumed.add(receipt.steerId);
+        consumed.add(`steer-${receipt.steerId}`);
+      }
+    }
+
+    const remaining = entries.filter(({ id, steerId }) => !consumed.has(id) && !consumed.has(steerId));
+    if (remaining.length === entries.length) return value;
+    return remaining.length ? remaining.map(({ entry }) => entry) : null;
   }
 
   getByKey(key: string): Array<{ sessionId: string; value: unknown; updatedAt: string }> {
@@ -67,8 +108,12 @@ export class SessionStateService {
   /**
    * Upsert one or more state entries for a session.
    * Send `null` as a value to delete that key.
+   * Return the canonical values for callers that broadcast the update.
    */
   set(sessionId: string, entries: Record<string, unknown>) {
+    if (Object.hasOwn(entries, "queued_messages")) {
+      entries = { ...entries, queued_messages: this.removeDeliveredMessages(sessionId, entries.queued_messages) };
+    }
     const now = new Date().toISOString();
 
     for (const [key, value] of Object.entries(entries)) {
@@ -116,6 +161,7 @@ export class SessionStateService {
         }
       }
     }
+    return entries;
   }
 
   /** Delete all state for a session (e.g. on session delete). */

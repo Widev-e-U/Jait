@@ -551,7 +551,7 @@ export function registerSessionRoutes(
       if (typeof body !== "object" || Array.isArray(body)) {
         return reply.status(400).send({ error: "VALIDATION_ERROR", details: "Body must be a JSON object of key→value pairs" });
       }
-      sessionState.set(id, body);
+      const saved = sessionState.set(id, body);
       const nextRuntimeMode = body["chat.providerRuntimeMode"];
       if (nextRuntimeMode === "full-access" || nextRuntimeMode === "supervised") {
         syncActiveCliRuntimeMode(id, nextRuntimeMode);
@@ -561,6 +561,14 @@ export function registerSessionRoutes(
       // run here — otherwise a message queued after the turn already ended
       // waits until the next turn completes, which never comes.
       if (Object.prototype.hasOwnProperty.call(body, "queued_messages")) {
+        if (saved.queued_messages !== body.queued_messages) {
+          ws?.broadcast(id, {
+            type: "ui.state-sync",
+            sessionId: id,
+            timestamp: new Date().toISOString(),
+            payload: { key: "queued_messages", value: saved.queued_messages },
+          });
+        }
         const appWithQueueDrain = app as typeof app & {
           drainQueuedChatMessages?: (sessionId: string) => Promise<void>;
         };
