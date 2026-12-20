@@ -107,7 +107,7 @@ test('opening the notified chat acknowledges its exact completion over the live 
   if (process.env.JAIT_NOTIFICATION_REVIEW_SHOT) {
     await toast.screenshot({ path: process.env.JAIT_NOTIFICATION_REVIEW_SHOT, animations: 'disabled' })
   }
-  await toast.getByRole('button', { name: 'Open' }).click()
+  await toast.getByRole('button', { name: 'View reply', exact: true }).click()
   await expect.poll(() => sent.some(message => message.type === 'notification.read'
     && !message.sessionId && message.payload?.id === notice.id)).toBe(true)
   socket!.send(JSON.stringify({ type: 'notification.cleared', payload: {
