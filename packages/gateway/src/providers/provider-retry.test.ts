@@ -27,6 +27,14 @@ describe("classifyProviderRetryableError", () => {
     expect(classifyProviderRetryableError({ status: 502, message: "Bad gateway" })?.reason).toBe("server_error");
   });
 
+  it("retries compaction-specific busy responses but not a generic busy session", () => {
+    const compactionBusy = classifyProviderRetryableError({
+      message: "the session is busy with other work, such as a compaction; send the request again when it ends",
+    });
+    expect(compactionBusy?.reason).toBe("compaction");
+    expect(classifyProviderRetryableError({ message: "the session is busy with other work" })).toBeNull();
+  });
+
   it("does not retry exhausted quota or billing failures — waiting will not fix them", () => {
     expect(classifyProviderRetryableError({ status: 429, message: "You exceeded your current quota, please check your plan and billing details." })).toBeNull();
     expect(classifyProviderRetryableError({ status: 429, message: "insufficient_quota" })).toBeNull();

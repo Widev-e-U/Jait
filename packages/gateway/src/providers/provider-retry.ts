@@ -13,7 +13,7 @@
  * before showing the same error is strictly worse than showing it now.
  */
 
-export type ProviderRetryReason = "rate_limit" | "overloaded" | "server_error" | "transport";
+export type ProviderRetryReason = "rate_limit" | "overloaded" | "server_error" | "transport" | "compaction";
 
 export interface ProviderRetryClassification {
   reason: ProviderRetryReason;
@@ -25,6 +25,8 @@ export interface ProviderRetryClassification {
 
 /** Retries per failed round/prompt before the turn surfaces the error. */
 export const MAX_PROVIDER_RETRY_ATTEMPTS = 5;
+/** Compaction can take several minutes, so its busy retries get a separate bound. */
+export const MAX_COMPACTION_RETRY_ATTEMPTS = 10;
 /** First backoff; doubles per attempt (2s, 4s, 8s, 16s, 30s). */
 export const PROVIDER_RETRY_BASE_DELAY_MS = 2_000;
 /** Ceiling for a single backoff, including a provider-stated wait. */
@@ -111,6 +113,14 @@ const OVERLOADED_PATTERNS: RegExp[] = [
   /\b529\b/,
 ];
 
+// Only retry busy responses that explicitly name compaction. A generic busy
+// session may still own the original prompt and its side effects.
+const COMPACTION_BUSY_PATTERNS: RegExp[] = [
+  /session (?:is )?busy with other work, such as (?:a )?compaction/,
+  /(?:compaction|compact).{0,120}(?:in progress|still running|still active|ongoing)/,
+  /(?:in progress|still running|still active|ongoing).{0,120}(?:compaction|compact)/,
+];
+
 function shortDetail(message: string): string {
   const cleaned = message.replace(/\s+/g, " ").trim();
   return cleaned.length > 180 ? `${cleaned.slice(0, 177)}…` : cleaned;
@@ -140,6 +150,9 @@ export function classifyProviderRetryableError(input: {
   if (status === 502 || status === 504) {
     return { reason: "server_error", retryAfterMs: statedWaitMs, detail: shortDetail(message) || "The provider hit a temporary error." };
   }
+  if (COMPACTION_BUSY_PATTERNS.some((pattern) => pattern.test(lower))) {
+    return { reason: "compaction", retryAfterMs: statedWaitMs, detail: shortDetail(message) };
+  }
   if (RATE_LIMIT_PATTERNS.some((pattern) => pattern.test(lower))) {
     return { reason: "rate_limit", retryAfterMs: statedWaitMs, detail: shortDetail(message) };
   }
@@ -157,6 +170,7 @@ const REASON_LABELS: Record<ProviderRetryReason, string> = {
   overloaded: "The provider is overloaded",
   server_error: "The provider hit a temporary error",
   transport: "Model connection dropped",
+  compaction: "Context compaction is still running",
 };
 
 /** User-facing one-liner for a retry notice, e.g. "Rate limited — retrying in 4s (attempt 3 of 5)…". */

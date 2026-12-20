@@ -1,9 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { AcpProvider } from "./acp-provider.js";
+import type { ProviderEvent } from "./contracts.js";
 import { compactProviderContext, type ProviderContextState } from "./context-control.js";
 
-function setup(prompt: ReturnType<typeof vi.fn>, cancel = vi.fn().mockResolvedValue(undefined)) {
-  const provider = new AcpProvider({ id: "codex", name: "Codex", description: "Test", command: "unused" });
+function setup(
+  prompt: ReturnType<typeof vi.fn>,
+  cancel = vi.fn().mockResolvedValue(undefined),
+  providerRetryDelayMs?: (attempt: number) => number,
+) {
+  const provider = new AcpProvider({
+    id: "codex",
+    name: "Codex",
+    description: "Test",
+    command: "unused",
+    ...(providerRetryDelayMs ? { providerRetryDelayMs } : {}),
+  });
   const control: ProviderContextState = { commands: ["compact"], usedTokens: 90_000, contextWindow: 100_000 };
   const state = {
     contextControl: control,
@@ -28,6 +39,25 @@ describe("provider compaction recovery", () => {
     expect(control.retryAfter).toBeGreaterThan(Date.now());
     await provider.sendTurn("test", "next");
     expect(prompt.mock.calls.map(call => call[0].prompt[0].text)).toEqual(["/compact", "work", "next"]);
+  });
+
+  it("waits out Muse compaction busy responses and finishes the real prompt", async () => {
+    const busy = new Error("the session is busy with other work, such as a compaction; send the request again when it ends");
+    const prompt = vi.fn()
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockResolvedValue({ stopReason: "end_turn" });
+    const { provider, cancel } = setup(prompt, undefined, () => 0);
+    const events: ProviderEvent[] = [];
+    provider.onEvent(event => events.push(event));
+
+    await provider.sendTurn("test", "work");
+
+    expect(prompt.mock.calls.map(call => call[0].prompt[0].text)).toEqual(["/compact", "work", "work"]);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(events).toContainEqual(expect.objectContaining({ type: "provider_retry", reason: "compaction" }));
+    expect(events.filter(event => event.type === "session.error")).toHaveLength(0);
+    expect(events.filter(event => event.type === "turn.completed")).toHaveLength(1);
   });
 
   it("does not start the real prompt after user cancellation during compaction", async () => {

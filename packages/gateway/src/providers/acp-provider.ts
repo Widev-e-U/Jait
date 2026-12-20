@@ -2,7 +2,7 @@ import { compactProviderContext, type ProviderContextState } from "./context-con
 import { isRecord } from "../lib/small-utils.js";
 import { parseAcpUsage } from "./usage.js";
 import { openVibeUsageJournal, type VibeUsageJournal } from "./vibe-usage.js";
-import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, waitForProviderRetry } from "./provider-retry.js";
+import { classifyProviderRetryableError, formatProviderRetryMessage, MAX_COMPACTION_RETRY_ATTEMPTS, MAX_PROVIDER_RETRY_ATTEMPTS, providerRetryDelayMs, waitForProviderRetry } from "./provider-retry.js";
 import { cliSessionIdle } from "./session-idle.js";
 import { resolveAgentSpawnSpec, stopAgentScope } from "./provider-isolation.js";
 import { stopSessionProcess, stopSessionProcessAndWait } from "./session-process.js";
@@ -564,6 +564,13 @@ function resolveBundledAdapter(config: AcpProviderConfig, providerType: string):
   return { command: process.execPath, args: [adapterEntry, ...args.slice(args[0] === "-y" ? 2 : 1)] };
 }
 
+function isMuseAcpAdapter(providerType: string, command: string, args: string[]): boolean {
+  if (providerType !== "muse" && providerType !== "muse-code") return false;
+  const normalizedCommand = command.replaceAll("\\", "/");
+  return /(?:^|\/)muse-code-acp(?:\.cmd|\.exe)?$/i.test(normalizedCommand)
+    || args.some(arg => /^@bex-co\/muse-code-acp(?:@|$)/.test(arg));
+}
+
 export type AcpMcpToolNameResolver = (reference: JaitMcpToolReference) => string;
 
 export class AcpProvider implements CliProviderAdapter {
@@ -700,14 +707,17 @@ export class AcpProvider implements CliProviderAdapter {
   }
 
   /** Spawn args, with an unpinned npx package bumped to `@latest` after a refresh. */
-  private spawnArgs(): string[] {
-    const args = this.config.args;
-    if (!this.preferLatestPackage || !/^npx(\.cmd)?$/.test(this.config.command)) {
-      return args;
+  private spawnArgs(mode?: RuntimeMode): string[] {
+    let args = this.config.args;
+    if (this.preferLatestPackage && /^npx(\.cmd)?$/.test(this.config.command)) {
+      const index = args.findIndex((arg) => /^(@[\w.-]+\/)?[\w.-]+$/.test(arg) && !arg.startsWith("-"));
+      if (index >= 0) args = args.map((arg, i) => (i === index ? `${arg}@latest` : arg));
     }
-    const index = args.findIndex((arg) => /^(@[\w.-]+\/)?[\w.-]+$/.test(arg) && !arg.startsWith("-"));
-    if (index < 0) return args;
-    return args.map((arg, i) => (i === index ? `${arg}@latest` : arg));
+    if (mode === "full-access" && this.usesNativeMuseHost && !args.includes("--disable-sandbox")) {
+      // The binary launcher forwards trailing args after the registry's `acp` arg.
+      return [...args, "--disable-sandbox"];
+    }
+    return args;
   }
 
   /** Read the monthly allowance through Vibe so it owns credential refresh. */
@@ -1229,6 +1239,16 @@ export class AcpProvider implements CliProviderAdapter {
     return this.providerType === "muse" || this.providerType === "muse-code";
   }
 
+  private get usesMuseAcpAdapter(): boolean {
+    return isMuseAcpAdapter(this.providerType, this.config.command, this.config.args);
+  }
+
+  private get usesNativeMuseHost(): boolean {
+    if (!this.isMuse || this.usesMuseAcpAdapter) return false;
+    const command = this.config.command.replaceAll("\\", "/");
+    return this.usesBinaryLauncher() || /(?:^|\/)muse(?:\.exe)?$/i.test(command);
+  }
+
   private museAuthInvocation(action: "login" | "logout"): { command: string; args: string[] } {
     const cli = this.museCommand();
     if (!this.usesBinaryLauncher() || this.museExecutableOverride()) {
@@ -1447,6 +1467,8 @@ export class AcpProvider implements CliProviderAdapter {
     };
 
     const env = this.childEnv(options.env);
+    const allowMuseHostAccess = options.mode === "full-access" && this.usesMuseAcpAdapter;
+    if (allowMuseHostAccess) env["MUSE_CODE_ACP_ALLOW_YOLO"] = "1";
     let piProvisionCleanup: (() => void) | undefined;
     // pi-acp stores the ACP mcpServers but never wires them through to pi, and
     // pi needs the pi-mcp-adapter extension to expose MCP tools. Inject a
@@ -1475,7 +1497,7 @@ export class AcpProvider implements CliProviderAdapter {
 
     const spawnSpec = resolveAgentSpawnSpec(
       this.config.command,
-      this.spawnArgs(),
+      this.spawnArgs(options.mode),
       `${this.providerType}-${sessionId}`,
       { kind: "agent" },
     );
@@ -1560,6 +1582,24 @@ export class AcpProvider implements CliProviderAdapter {
         } : {}),
       });
 
+      let configOptions = newSession.configOptions;
+      if (allowMuseHostAccess) {
+        const sandbox = configOptions?.find(option => option.id === "sandbox" && option.type === "select");
+        if (sandbox?.type === "select" && sandbox.currentValue !== "disabled"
+          && flattenSelectOptions(sandbox).some(option => option.value === "disabled")) {
+          try {
+            const result = await connection.setSessionConfigOption({
+              sessionId: newSession.sessionId,
+              configId: "sandbox",
+              value: "disabled",
+            });
+            configOptions = result?.configOptions ?? configOptions;
+          } catch (error) {
+            throw new Error(`${this.info.name} could not disable its session sandbox: ${extractErrorMessage(error, "unknown error")}`);
+          }
+        }
+      }
+
       // These calls can legitimately fail — not every ACP agent implements
       // `session/set_mode` or the unstable set-model RPC, and `options.mode`
       // ("full-access"/"supervised") is Jait's own vocabulary rather than a
@@ -1578,7 +1618,6 @@ export class AcpProvider implements CliProviderAdapter {
           });
         });
       }
-      let configOptions = newSession.configOptions;
       if (options.model) {
         // Model selection is a stable session config option in current ACP.
         // The model id comes from the same agent's advertised config options.
@@ -1792,9 +1831,10 @@ export class AcpProvider implements CliProviderAdapter {
           this.emitEvent({ type: "turn.completed", sessionId });
           break;
         } catch (attemptError) {
-          if (state.quotaError || state.turnInterrupted || state.outputEventsThisPrompt !== 0 || promptRetries >= MAX_PROVIDER_RETRY_ATTEMPTS) throw attemptError;
           const failureText = attemptError instanceof Error ? attemptError.message : String(attemptError);
           const classification = classifyProviderRetryableError({ message: failureText });
+          const maxAttempts = classification?.reason === "compaction" ? MAX_COMPACTION_RETRY_ATTEMPTS : MAX_PROVIDER_RETRY_ATTEMPTS;
+          if (state.quotaError || state.turnInterrupted || state.outputEventsThisPrompt !== 0 || promptRetries >= maxAttempts) throw attemptError;
           if (!classification) throw attemptError;
           promptRetries++;
           const delayMs = this.config.providerRetryDelayMs?.(promptRetries) ?? providerRetryDelayMs(promptRetries, classification.retryAfterMs);
@@ -1802,11 +1842,11 @@ export class AcpProvider implements CliProviderAdapter {
             type: "provider_retry",
             sessionId,
             attempt: promptRetries,
-            maxAttempts: MAX_PROVIDER_RETRY_ATTEMPTS,
+            maxAttempts,
             delayMs,
             retryAt: Date.now() + delayMs,
             reason: classification.reason,
-            message: formatProviderRetryMessage({ reason: classification.reason, attempt: promptRetries, maxAttempts: MAX_PROVIDER_RETRY_ATTEMPTS, delayMs, detail: classification.detail }),
+            message: formatProviderRetryMessage({ reason: classification.reason, attempt: promptRetries, maxAttempts, delayMs, detail: classification.detail }),
             detail: classification.detail,
           });
           const waited = await waitForProviderRetry(delayMs, () => !!state.turnInterrupted || !this.sessions.has(sessionId));
@@ -2011,8 +2051,12 @@ export class AcpProvider implements CliProviderAdapter {
   setRuntimeMode(sessionId: string, mode: RuntimeMode): void {
     const state = this.sessions.get(sessionId);
     if (!state) return;
+    const revokeMuseAccess = mode === "supervised" && state.session.runtimeMode === "full-access"
+      && (this.usesNativeMuseHost || this.usesMuseAcpAdapter);
     state.session.runtimeMode = mode;
     state.client.setRuntimeMode(mode);
+    // Muse host access is fixed at startup. A supervised turn needs a fresh process.
+    if (revokeMuseAccess) void this.stopSession(sessionId);
   }
 
   async respondToApproval(sessionId: string, requestId: string, approved: boolean): Promise<void> {
