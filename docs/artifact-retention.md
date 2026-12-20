@@ -37,8 +37,11 @@ their established project locations outside `disposable`. Copy useful results
 out before finishing. Pin unfinished work with `.keep` and remove it when done.
 Keep valuable source changes in their normal source locations.
 
-The default is seven days since **all** contents were last modified. `.keep` or
-any nested Git checkout protects a candidate. Live same-user processes using the
+The default is seven days since the last content change. In a disposable task,
+an empty top-level `.retention.lock` and its parent directory timestamp do not
+count as output. The cleaner must hold both the task directory lock and that
+file lock before removing old content. It checks every child timestamp.
+`.keep` or any nested Git checkout protects a candidate. Live same-user processes using the
 candidate through cwd, executable, open files, absolute arguments or environment
 also protect it. Known systemd login and GPG helpers and exited zombies are excluded from activity
 checks. Other inaccessible live processes or incomplete/oversized scans stop
@@ -53,6 +56,11 @@ Legacy discovery covers only:
   Only those profiles are removed, preserving surrounding source and reports.
 - Known fixture producers: `rust-test-tmp/jait-*`,
   `source-review-build-tests/roots-*`, and `parallel-contract-tests/run-*`.
+
+- `contracts/<run UUID>/driver-<UUID>` and `source-review/<run UUID>/driver-<UUID>`
+  only when their top level consists of `input.json`, `output.json`, `stderr.log`,
+  `home/` and `tmp/`. The parent report, logs and mutation copies stay in place.
+  Pin a run with `.keep` to retain the raw driver inputs and outputs too.
 
 Other UUID run directories, review folders, contract reports, model downloads,
 source snapshots and trash outside the artifact root are preserved. Names alone
@@ -70,6 +78,22 @@ the timer remains at 04:20 UTC with up to 20 minutes jitter. `JAIT_ARTIFACTS` an
 and name-only UUID deletion policy are replaced. No gateway restart is required
 for retention. Updated provider guidance takes effect on newly constructed
 prompts; `AGENTS.md` documents the convention immediately.
+
+## Project disk janitor
+
+On Linux, `bun run disk:janitor` previews project cleanup alongside gateway
+cleanup when run as a regular user. `bun run disk:janitor:apply` applies both.
+Root invocations skip project artifacts. The daily user timer runs the same
+Python retention helper independently of the gateway. Use `python3
+scripts/artifact-retention.py --dry-run` to preview only the project portion.
+
+The source-review build and parallel contract test suites remove the scratch
+roots they created when their suite finishes. The daily job handles leftovers
+from interrupted runs. It also checks `<workspace>/.jait/artifacts/disposable`
+under direct workspace children of the artifact root, using each workspace's
+own retention lock. It does not search nested workspaces for legacy caches.
+
+Local deployment cleanup follows the [runtime history policy](local-deployment.md#runtime-history).
 
 ## Size accounting
 

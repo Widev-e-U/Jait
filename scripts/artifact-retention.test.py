@@ -50,6 +50,69 @@ class RetentionTests(unittest.TestCase):
             self.file(name + '/debug/' + item)
         return self.root / name / 'debug'
 
+    def test_nested_workspace_respects_locks_pins_and_recent_files(self):
+        nested = 'rust-migration/.jait/artifacts/'
+        paths = {name: self.file(nested + 'disposable/' + name + '/cargo-target/out')
+                 for name in ('expired', 'locked', 'recent', 'pinned')}
+        report = self.file(nested + 'reports/result')
+        self.file(nested + 'disposable/pinned/.keep')
+        self.age()
+        for path in paths.values():
+            (path.parents[1] / '.retention.lock').touch()
+        paths['recent'].touch()
+        with (paths['locked'].parents[1] / '.retention.lock').open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            r.clean_project(self.root, 7, False)
+            self.assertTrue(paths['expired'].exists())
+            r.clean_project(self.root, 7, True)
+        self.assertFalse(paths.pop('expired').exists())
+        self.assertTrue(all(path.exists() for path in [report, *paths.values()]))
+
+    def test_driver_cleanup_keeps_reports_and_unknown_layouts(self):
+        run = '12345678-1234-4234-8234-123456789abc'
+        for group in ('source-review', 'contracts'):
+            parent = self.root / group / run
+            self.file(parent / 'report.json')
+            for n in range(3):
+                path = parent / ('driver-' + run[:-1] + str(n))
+                for name in ('input.json', 'output.json', 'stderr.log', 'home/temp', 'tmp/temp'):
+                    self.file(path / name)
+                if n == 1:
+                    self.file(path / 'valuable.txt')
+                if n == 2:
+                    self.file(path / 'home/.keep')
+        self.age()
+        with patch.object(r, 'process_paths', return_value={parent}):
+            self.assertEqual(len(r.cleanup(self.root, 7, True)), 1)
+        self.assertEqual(len(r.cleanup(self.root, 7, True)), 1)
+        self.assertTrue((parent / 'report.json').exists())
+        self.assertEqual(len(list(parent.glob('driver-*'))), 2)
+
+    def test_release_history(self):
+        base = self.root / 'local-deploy'
+        keys = [f'{n:016x}-{1700000000000+n}' for n in range(12)]
+        releases = [base / 'releases' / key for key in keys]
+        for n, key in enumerate(keys):
+            run = base / 'runs' / key
+            self.file(releases[n] / 'bin')
+            self.file(run / 'plan.json', json.dumps(dict(buildId=key, runtime=str(releases[n]), previousArgv=[])))
+            self.file(run / 'rollback.json', json.dumps(dict(override=keys[1] if n == 2 else None)))
+            if n != 6:
+                self.file(run / 'activation.json', json.dumps(dict(buildId=key, passed=True)))
+        self.file(releases[0] / 'node_modules/.bun/re-resizable@6/node_modules/re-resizable/lib/.keep')
+        self.file(releases[4] / 'node_modules/custom/.keep')
+        self.age()
+        with patch.object(r, 'configured_releases', return_value={keys[2]}), \
+                patch.object(r, 'process_paths', return_value={releases[3]}):
+            (base / 'lock').mkdir()
+            r.clean_releases(self.root, 7, True)
+            (base / 'lock').rmdir()
+            r.clean_releases(self.root, 7, False)
+            self.assertTrue(all(path.exists() for path in releases))
+            r.clean_releases(self.root, 7, True)
+        self.assertEqual([i for i, path in enumerate(releases) if not path.exists()], [0, 5])
+        self.assertFalse((base / 'lock').exists())
+
     def test_expired_scratch_and_known_legacy_fixtures(self):
         for path in ['disposable/check-123/tmp/output', 'rust-test-tmp/jait-mounts-uuid/db',
                      'source-review-build-tests/roots-ABC/first/src/lib.rs',

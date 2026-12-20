@@ -100,8 +100,7 @@ Logs and source/build proof are under
 source provenance and every passing gate. `activation.json` is the final result;
 starting a controller is not itself a successful deployment. Failed validation
 writes `failure.json`. Runtime trees stay under
-`.jait/artifacts/local-deploy/releases/<build-id>/`; do not delete a tree while a
-service or rollback plan still references it.
+`.jait/artifacts/local-deploy/releases/<build-id>/`; the [runtime history policy](#runtime-history) protects active installations and immediate rollback targets.
 
 To restore the installation preceding a completed local deployment:
 
@@ -163,3 +162,19 @@ systemctl --user restart jait-gateway.service
 
 An npm install alone does not change an active local override. Keep public
 publishing and local activation as explicit separate actions.
+
+## Runtime history
+
+The project disk janitor keeps the five newest successful local runtimes, the
+systemd configuration on disk and in memory, runtimes used by live processes,
+and the immediate rollback targets of protected builds. It leaves unverified
+and pending builds alone. A `.keep` in a run or runtime pins it.
+Only four package placeholder paths in the Bun store are exempt, listed in
+`PACKAGE_PLACEHOLDERS` in `scripts/artifact-retention.py`. Cleanup skips
+busy deployments and requires systemd inspection and the deployment lock before
+deleting a runtime. Only successful runtimes inactive for at least seven days
+(or longer if the configured retention period is longer) are eligible.
+
+Run logs, plans and rollback records remain as evidence. Older chains of
+successive rollbacks may end at a retired runtime. Pin any older builds you
+need to keep available before the next cleanup.

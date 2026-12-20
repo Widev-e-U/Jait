@@ -61,7 +61,42 @@ def raise_error(error):
     raise error
 
 
+RUN_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
+
+
+def driver_candidates(root):
+    # Match the exact sandbox layout from internal_driver.rs and migration_driver.rs.
+    device = root.stat().st_dev
+    for group in ('source-review', 'contracts'):
+        parent = root / group
+        if parent.is_symlink() or not parent.is_dir() or parent.stat().st_dev != device:
+            continue
+        for run in parent.iterdir():
+            if (not RUN_ID.fullmatch(run.name) or run.is_symlink() or not run.is_dir()
+                    or run.stat().st_dev != device or (run / '.keep').exists()):
+                continue
+            for child in run.iterdir():
+                if (child.name.startswith('driver-') and RUN_ID.fullmatch(child.name[7:])
+                        and not child.is_symlink() and child.is_dir() and child.stat().st_dev == device):
+                    yield child
+
+
+def driver_layout(path):
+    files = {'input.json', 'output.json', 'stderr.log'}
+    folders = {'home', 'tmp'}
+    with os.scandir(path) as children:
+        for entry in children:
+            if entry.name in files and entry.is_file(follow_symlinks=False):
+                files.remove(entry.name)
+            elif entry.name in folders and entry.is_dir(follow_symlinks=False):
+                folders.remove(entry.name)
+            else:
+                return False
+    return not files and not folders
+
+
 def candidates(root):
+    yield from driver_candidates(root)
     disposable = root / 'disposable'
     if disposable.is_dir() and not disposable.is_symlink():
         for entry in disposable.iterdir():
@@ -174,15 +209,34 @@ def process_paths():
     return {ancestor for ref in paths for ancestor in (ref, *ref.parents)}
 
 
-def eligible(path, cutoff, active):
+# These packages ship .keep files in their immutable runtime distribution.
+PACKAGE_PLACEHOLDERS = {
+    'fast-json-stringify/test/fixtures', 're-resizable/lib',
+    '@browserbasehq/sdk/src/lib', '@anthropic-ai/sdk/src/lib',
+}
+
+
+def package_placeholder(base, runtime):
+    parts = base.relative_to(runtime).parts
+    return (len(parts) > 4 and parts[:2] == ('node_modules', '.bun')
+            and parts[3] == 'node_modules' and '/'.join(parts[4:]) in PACKAGE_PLACEHOLDERS)
+
+
+def eligible(path, cutoff, active, bookkeeping=False, release=False):
     if path in active:
         return False, 'active process', None
     entries = {}
     device = path.stat().st_dev
     for base, dirs, files in walk(path):
-        if '.git' in dirs or '.git' in files or '.keep' in files:
+        if ('.git' in dirs or '.git' in files or '.keep' in dirs
+                or ('.keep' in files and not (release and package_placeholder(base, path)))):
             return False, 'source checkout or .keep', None
-        if base.stat().st_mtime >= cutoff:
+        # Creating the idle retention lock also changes its parent mtime.
+        if bookkeeping and base == path:
+            files.remove('.retention.lock')
+            if not files and not dirs:
+                return False, 'empty managed directory', None
+        elif base.stat().st_mtime >= cutoff:
             return False, 'recent content', None
         file_names = set(files)
         for name in files + dirs:
@@ -209,27 +263,154 @@ def eligible(path, cutoff, active):
     return True, 'expired generated output', entries
 
 
-def reap_candidate(path, cutoff, active, apply):
+def reap_candidate(path, cutoff, active, apply, *, release=False):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    metadata = None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if path.parent.name == 'disposable' and (path / '.retention.lock').exists():
+                metadata = os.open('.retention.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                info = os.fstat(metadata)
+                if not statmod.S_ISREG(info.st_mode) or info.st_size or info.st_dev != os.fstat(fd).st_dev:
+                    return None
+                fcntl.flock(metadata, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print(f'keep (managed build active): {path}')
             return None
-        ok, reason, entries = eligible(path, cutoff, active)
+        ok, reason, entries = eligible(path, cutoff, active, metadata is not None, release)
         if not ok:
             if reason != 'recent content':
                 print(f'keep ({reason}): {path}')
             return None
         if apply:
-            shutil.rmtree(path)
+            if release:
+                # A service or rollback may have started during a long dependency scan.
+                base = path.parent.parent
+                lock = base / 'lock'
+                try:
+                    lock.mkdir()
+                except FileExistsError:
+                    return None
+                try:
+                    if path not in release_candidates(base, process_paths()):
+                        return None
+                    shutil.rmtree(path)
+                finally:
+                    lock.rmdir()
+            else:
+                shutil.rmtree(path)
         return entries
     finally:
+        if metadata is not None:
+            os.close(metadata)
         os.close(fd)
 
 
-def cleanup(root, days, apply=False):
+def nested_roots(root):
+    # Only direct workspace children, never arbitrary fixture interiors.
+    for workspace in root.iterdir():
+        if workspace.name in PRUNE | LEGACY_SANDBOXES.keys() | {'local-deploy', 'disposable'}:
+            continue
+        for part in (workspace, workspace / '.jait', workspace / '.jait/artifacts'):
+            if (part.is_symlink() or not part.is_dir() or part.stat().st_dev != root.stat().st_dev
+                    or (part / '.keep').exists()):
+                break
+        else:
+            if (part / 'disposable').is_dir() and not (part / 'disposable').is_symlink():
+                yield part
+
+
+BUILD_ID = re.compile(r'[0-9a-f]{16}-[0-9]{13}')
+
+
+def configured_releases():
+    # Include the on-disk configuration even before systemd reloads it.
+    output = []
+    for args in (['show', '-p', 'ExecStart', '-p', 'WorkingDirectory'], ['cat']):
+        output.append(subprocess.check_output(
+            ['systemctl', '--user', '--no-pager', *args, 'jait-gateway.service'],
+            text=True, timeout=5))
+    return set(BUILD_ID.findall('\n'.join(output)))
+
+
+def release_candidates(base, active):
+    releases = base / 'releases'
+    protected = configured_releases()
+    known = {}
+    for run in (base / 'runs').iterdir():
+        if run.is_symlink() or not run.is_dir():
+            continue
+        plan_file = run / 'plan.json'
+        if not plan_file.exists():
+            continue
+        if plan_file.is_symlink():
+            raise ValueError('linked deployment plan')
+        plan = json.loads(plan_file.read_text())
+        key = plan['buildId']
+        if not BUILD_ID.fullmatch(key) or plan['runtime'] != str(releases / key):
+            continue
+        runtime = releases / key
+        if runtime.is_symlink() or not runtime.is_dir():
+            continue
+        activation = run / 'activation.json'
+        backup = run / 'rollback.json'
+        previous = set(BUILD_ID.findall(json.dumps(plan['previousArgv'])))
+        if backup.is_symlink() or activation.is_symlink():
+            raise ValueError('linked deployment evidence')
+        if backup.exists():
+            previous.update(BUILD_ID.findall(json.loads(backup.read_text())['override'] or ''))
+        result = json.loads(activation.read_text()) if activation.exists() else {}
+        if (result.get('passed') is not True or result.get('buildId') != key
+                or not backup.exists() or (run / '.keep').exists()):
+            protected.update({key, *previous})
+            continue
+        known[key] = previous
+        if runtime in active or run in active or (runtime / '.keep').exists():
+            protected.add(key)
+    protected.update(sorted(known, key=lambda k: k[-13:], reverse=True)[:5])
+    for key in list(protected):
+        protected.update(known.get(key, ()))
+    return [releases / key for key in known.keys() - protected]
+
+
+def clean_releases(root, days, apply):
+    base = root / 'local-deploy'
+    for path in (base, base / 'runs', base / 'releases'):
+        if (path.is_symlink() or not path.is_dir() or path.stat().st_dev != root.stat().st_dev
+                or (path / '.keep').exists()):
+            return
+    lock = base / 'lock'
+    if lock.exists() or lock.is_symlink():
+        print('skip releases: deployment busy')
+        return
+    try:
+        candidates_now = release_candidates(base, process_paths())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f'skip releases: cannot verify deployment state ({type(error).__name__})')
+        return
+    cutoff = time.time() - max(days, 7) * 86400
+    for path in candidates_now:
+        if path.stat().st_dev != root.stat().st_dev or path.stat().st_mtime >= cutoff:
+            continue
+        entries = reap_candidate(path, cutoff, set(), apply, release=True)
+        if entries is not None:
+            size = format_bytes(measurement_total(entries)[1])
+            action = 'removed' if apply else 'would remove'
+            print(f'{action} retired release: {path} ({size} allocated)', flush=True)
+
+
+def clean_project(root, days, apply):
+    root = root.resolve(strict=True)
+    if (root / '.keep').exists():
+        return
+    cleanup(root, days, apply)
+    for nested in nested_roots(root):
+        cleanup(nested, days, apply, scratch_only=True)
+    clean_releases(root, days, apply)
+
+
+def cleanup(root, days, apply=False, scratch_only=False):
     root = root.resolve(strict=True)
     lock_path = root / '.retention.lock'
     if lock_path.is_symlink():
@@ -241,7 +422,13 @@ def cleanup(root, days, apply=False):
             print('skip: legacy managed build or cleanup active')
             return []
         # Complete discovery before deleting anything. Never follow symlink ancestors.
-        found = list(candidates(root))
+        if scratch_only:
+            disposable = root / 'disposable'
+            if disposable.is_symlink() or disposable.stat().st_dev != root.stat().st_dev:
+                return []
+            found = [p for p in disposable.iterdir() if not p.is_symlink() and p.is_dir()]
+        else:
+            found = list(candidates(root))
         active = process_paths()
         cutoff = time.time() - days * 86400
         removed = []
@@ -252,6 +439,10 @@ def cleanup(root, days, apply=False):
             if path.stat().st_dev != root.stat().st_dev:
                 print(f'keep (mount): {path}')
                 continue
+            if path.parent.parent in (root / 'contracts', root / 'source-review'):
+                if (path.stat().st_mtime >= cutoff or path.parent in active
+                        or not driver_layout(path)):
+                    continue
             # Refresh activity for processes outside the managed runner.
             if apply and time.monotonic() - last_activity_check >= 1:
                 active = process_paths()
@@ -259,6 +450,8 @@ def cleanup(root, days, apply=False):
             if any((parent / '.keep').exists() for parent in [path, *path.parents]
                    if parent == root or root in parent.parents):
                 print(f'keep (.keep): {path}')
+                continue
+            if path.parent in active and path.parent.parent in (root / 'contracts', root / 'source-review'):
                 continue
             entries = reap_candidate(path, cutoff, active, apply)
             if entries is None:
@@ -332,7 +525,7 @@ def main():
         if not command:
             parser.error('--run requires -- command ...')
         return run(args.root, args.run, command)
-    cleanup(args.root, args.days, args.apply and not args.dry_run)
+    clean_project(args.root, args.days, args.apply and not args.dry_run)
     return 0
 
 

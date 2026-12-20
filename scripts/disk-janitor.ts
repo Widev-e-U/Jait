@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { openDatabase } from "../packages/gateway/src/db/index.js";
 import {
   DiskJanitor,
@@ -91,4 +93,14 @@ try {
   process.exitCode = report.errors.length > 0 || report.blockedForeignOwned > 0 ? 1 : 0;
 } finally {
   sqlite.close();
+}
+
+// Project artifacts belong to the checkout owner. Never run repo cleanup as root.
+if (process.platform === "linux" && process.getuid?.() !== 0) {
+  const helper = fileURLToPath(new URL("./artifact-retention.py", import.meta.url));
+  const result = spawnSync("python3", [helper, apply ? "--apply" : "--dry-run"], {
+    stdio: "inherit",
+  });
+  if (result.error) console.error(result.error.message);
+  if (result.status !== 0) process.exitCode = 1;
 }
