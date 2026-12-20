@@ -6,7 +6,7 @@ import { REASONING_EFFORT_VALUES } from "../services/users.js";
 // runtime and only the root is aliased for Vitest, so a value import here
 // (isJaitBackend) would fail to resolve under test.
 import { isJaitBackend, type JaitBackend, type RuntimeMode } from "@jait/shared";
-import type { ToolRegistry } from "../tools/registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "../tools/registry.js";
 import { authOrigin, registerAuthMethodRoutes } from "./auth-methods.js";
 import { requireAuth, resolveAuth, signAuthToken, type AuthUser } from "../security/http-auth.js";
 
@@ -424,7 +424,7 @@ export function registerAuthRoutes(
 
     const settings = users.getSettings(authUser.id);
     const disabledSet = new Set(settings.disabledTools ?? []);
-    const tools = toolRegistry.listInfo();
+    const tools = toolRegistry.listInfo().filter((tool) => isUtcpToolVisibleToUser(tool, authUser.id));
 
     const toolList = tools.map((t) => ({
       name: t.name,
@@ -462,7 +462,7 @@ export function registerAuthRoutes(
     }
 
     // Validate: only allow disabling non-core tools
-    const allTools = toolRegistry.listInfo();
+    const allTools = toolRegistry.listInfo().filter((tool) => isUtcpToolVisibleToUser(tool, authUser.id));
     const coreTools = new Set(allTools.filter((t) => t.tier === "core").map((t) => t.name));
     const validNames = new Set(allTools.map((t) => t.name));
 

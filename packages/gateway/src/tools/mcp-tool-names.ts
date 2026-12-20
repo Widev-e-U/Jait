@@ -1,7 +1,7 @@
 import { JAIT_CORE_MCP_SERVER_NAME, type JaitMcpToolReference } from "@jait/shared";
 import { CODE_MODE } from "./code-mode.js";
 import type { ToolDefinition } from "./contracts.js";
-import { MCP_EXPOSED_CORE_TOOL_NAMES, type ToolRegistry } from "./registry.js";
+import { MCP_EXPOSED_CORE_TOOL_NAMES, isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 
 export type McpToolSet = "all" | "core" | "deferred";
 
@@ -13,8 +13,9 @@ export function listToolsForMcp(
   toolRegistry: ToolRegistry,
   toolSet: McpToolSet = "all",
   disabledTools?: Set<string>,
+  userId?: string,
 ): ToolDefinition[] {
-  const tools = toolRegistry.listForMcp(disabledTools);
+  const tools = toolRegistry.listForMcp(disabledTools, userId);
   if (toolSet === "core") {
     return tools.filter((tool) => MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name));
   }
@@ -42,10 +43,11 @@ export function resolveMcpTool(
   toolRegistry: ToolRegistry,
   rawName: string,
   toolSet: McpToolSet,
+  userId?: string,
 ): { tool?: ToolDefinition; ambiguousWith?: string[] } {
   const direct = toolRegistry.get(rawName.replace(/_/g, ".")) ?? toolRegistry.get(rawName);
-  if (direct) return { tool: direct };
-  const advertised = listToolsForMcp(toolRegistry, toolSet)
+  if (direct && isUtcpToolVisibleToUser(direct, userId)) return { tool: direct };
+  const advertised = listToolsForMcp(toolRegistry, toolSet, undefined, userId)
     .filter((candidate) => encodeMcpToolName(candidate.name) === rawName);
   if (advertised.length === 1) return { tool: advertised[0] };
   return advertised.length > 1 ? { ambiguousWith: advertised.map((candidate) => candidate.name) } : {};

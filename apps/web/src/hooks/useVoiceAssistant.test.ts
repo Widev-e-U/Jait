@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useVoiceAssistant } from './useVoiceAssistant'
+import { selectVoiceToolCall, useVoiceAssistant } from './useVoiceAssistant'
 
 vi.mock('@/lib/gateway-url', () => ({ getApiUrl: () => 'http://localhost:8000' }))
 const androidPermissions = vi.hoisted(() => ({
@@ -8,9 +8,16 @@ const androidPermissions = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/android-permissions', () => androidPermissions)
 
-const hooks = vi.hoisted(() => ({ effects: [] as Array<() => unknown> }))
+const hooks = vi.hoisted(() => ({
+  effects: [] as Array<() => unknown>,
+  stateSetters: [] as Array<ReturnType<typeof vi.fn>>,
+}))
 vi.mock('react', () => ({
-  useState: (initial: unknown) => [initial, vi.fn()],
+  useState: (initial: unknown) => {
+    const setter = vi.fn()
+    hooks.stateSetters.push(setter)
+    return [initial, setter]
+  },
   useRef: (value: unknown) => ({ current: value }),
   useCallback: (fn: unknown) => fn,
   useEffect: (effect: () => unknown) => hooks.effects.push(effect),
@@ -74,7 +81,7 @@ function setup(getUserMedia: () => Promise<unknown>, options?: Partial<Parameter
   return useVoiceAssistant({ authToken: 'token', ...options })
 }
 
-afterEach(() => { hooks.effects = []; workletConnect.mockReset(); Socket.latest = undefined as unknown as Socket; vi.unstubAllGlobals() })
+afterEach(() => { hooks.effects = []; hooks.stateSetters = []; workletConnect.mockReset(); Socket.latest = undefined as unknown as Socket; vi.unstubAllGlobals() })
 
 describe('voice session handoff', () => {
   it('sends workspace context before the opening command and accepts only known pages', async () => {
@@ -208,6 +215,55 @@ describe('voice session handoff', () => {
     expect(stop).toHaveBeenCalledOnce()
     expect(workletConnect).not.toHaveBeenCalled()
   })
+})
+
+describe('voice tool activity', () => {
+  it('keeps parallel calls independent and selects the most urgent activity', async () => {
+    const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }))
+    const connecting = voice.connect()
+    await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+    const socket = Socket.latest
+    socket.open()
+    socket.message({ type: 'session.started' })
+    await connecting
+
+    // State order: assistant state, mic ready, chat id, transcript, tool calls.
+    const setter = hooks.stateSetters[4]!
+    const lastUpdate = () => setter.mock.calls.at(-1)![0] as (previous: any) => any
+    let activities: any[] = []
+    socket.message({ type: 'tool_call', callId: 'call-1', name: 'screen.share', status: 'running' })
+    activities = lastUpdate()(activities)
+    expect(activities).toEqual([{ callId: 'call-1', name: 'screen.share', status: 'running' }])
+
+    socket.message({ type: 'tool_call', callId: 'call-1', name: 'screen.share', status: 'approval_required', approvalTarget: 'device' })
+    activities = lastUpdate()(activities)
+    expect(selectVoiceToolCall(activities)).toMatchObject({ callId: 'call-1', status: 'approval_required', approvalTarget: 'device' })
+
+    socket.message({ type: 'tool_call', callId: 'call-2', name: 'computer.act', status: 'running' })
+    activities = lastUpdate()(activities)
+    expect(activities).toHaveLength(2)
+    expect(selectVoiceToolCall(activities)).toMatchObject({ callId: 'call-1', status: 'approval_required' })
+
+    socket.message({ type: 'tool_call', callId: 'call-1', name: 'screen.share', status: 'completed', result: 'Done' })
+    activities = lastUpdate()(activities)
+    expect(activities).toHaveLength(2)
+    expect(selectVoiceToolCall(activities)).toMatchObject({ callId: 'call-2', status: 'running' })
+    expect(activities.find((call: any) => call.callId === 'call-1')).toMatchObject({ status: 'completed', result: 'Done' })
+    voice.disconnect()
+  })
+})
+
+it('uses the reconnecting state for an explicit retry', async () => {
+  const voice = setup(async () => ({ getTracks: () => [], getAudioTracks: () => [] }))
+  const connecting = voice.reconnect()
+  await vi.waitFor(() => expect(Socket.latest).toBeDefined())
+  const stateSetter = hooks.stateSetters[0]!
+  const update = stateSetter.mock.calls.at(-1)![0] as (previous: any) => any
+  expect(update({ status: 'disconnected', micActive: false, assistantSpeaking: false })).toMatchObject({ status: 'reconnecting' })
+  Socket.latest.open()
+  Socket.latest.message({ type: 'session.started' })
+  await connecting
+  voice.disconnect()
 })
 
 it('asks for Android microphone access before opening a voice session', async () => {

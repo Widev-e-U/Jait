@@ -344,7 +344,13 @@ export class JaitProvider implements CliProviderAdapter {
         // covers the work. Peer harnesses likewise seed tools once and let
         // the model discover more on demand.
         if (registry && state.activatedToolNames.size === 0) {
-          const selected = (await registry.rankSearchWithSystemOne(message, { disabledTools, limit: 10, candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core") }, userSettings?.apiKeys)).map(match => match.tool);
+          const selected = (await registry.rankSearchWithSystemOne(message, {
+            disabledTools,
+            limit: 10,
+            // Reviewed UTCP tools are external extensions: expose them through
+            // explicit tools.search/tools.list discovery, not silent preloading.
+            candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core" && tool.source !== "utcp"),
+          }, userSettings?.apiKeys)).map(match => match.tool);
           rememberActivatedToolNames(state.activatedToolNames, selected.map((tool) => tool.name));
         }
         const llm = this.buildLlmConfig(state.userId, state.model);

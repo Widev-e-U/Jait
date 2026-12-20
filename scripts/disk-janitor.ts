@@ -41,13 +41,21 @@ function summarise(report: DiskJanitorReport): void {
     if (entries.length === 0) continue;
     console.log(`  ${label}: ${entries.length} entr${entries.length === 1 ? "y" : "ies"}`);
     for (const entry of entries.slice(0, MAX_LISTED)) {
-      console.log(`    - ${entry.path} (${mb(entry.bytes)}, ${entry.reason})`);
+      console.log(
+        `    - ${entry.path} (${mb(entry.allocatedBytes)} allocated, ${mb(entry.logicalBytes)} logical, ${entry.reason})`,
+      );
     }
     if (entries.length > MAX_LISTED) {
       console.log(`    ... and ${entries.length - MAX_LISTED} more`);
     }
   }
-  console.log(`  reclaimable: ${mb(report.bytesReclaimed)}`);
+  console.log(
+    `  reclaimable: ${mb(report.allocatedBytesReclaimed)} allocated ` +
+      `(${mb(report.logicalBytesReclaimed)} logical)`,
+  );
+  if (report.allocatedBytesReclaimed > 0) {
+    console.log("  actual reclaim can be lower when hardlinks remain outside the selected trees");
+  }
   if (report.blockedForeignOwned > 0) {
     console.log(
       `  blocked: ${report.blockedForeignOwned} jait-* entr` +

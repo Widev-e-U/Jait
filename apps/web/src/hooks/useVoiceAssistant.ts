@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { JAIT_PAGE_IDS, VOICE_ASSISTANT_INITIAL_STATE, type VoiceAssistantState, type VoiceClientMessage, type VoiceServerMessage, type VoiceWorkspaceContext, type JaitPageId } from '@jait/shared'
+import { JAIT_PAGE_IDS, VOICE_ASSISTANT_INITIAL_STATE, type VoiceAssistantState, type VoiceClientMessage, type VoiceServerMessage, type VoiceWorkspaceContext, type VoiceToolCallActivity, type JaitPageId } from '@jait/shared'
 import { getApiUrl } from '@/lib/gateway-url'
 import { measureVoiceLevel } from '@/lib/voice-levels'
 import { hasAndroidPermissions, requestAndroidMicrophone } from '@/lib/android-permissions'
@@ -115,13 +115,30 @@ export interface UseVoiceAssistantReturn extends VoiceAssistantState {
   micReady: boolean
   chatSessionId: string | null
   transcript: readonly VoiceTranscriptEntry[]
+  toolCall: VoiceToolCallActivity | null
   openChat: () => void
   getPlaybackLevel: () => number
   /** An empty string requests the idle wake acknowledgement. Omit for a silent start. */
   connect: (initialText?: string) => Promise<void>
+  reconnect: () => Promise<void>
   disconnect: () => void
   toggleMic: () => void
   announce: (text: string) => void
+}
+
+const toolCallPriority: Record<VoiceToolCallActivity['status'], number> = {
+  approval_required: 0,
+  running: 1,
+  failed: 2,
+  completed: 3,
+}
+
+export function selectVoiceToolCall(calls: readonly VoiceToolCallActivity[]): VoiceToolCallActivity | null {
+  let selected: VoiceToolCallActivity | null = null
+  for (const call of calls) {
+    if (!selected || toolCallPriority[call.status] <= toolCallPriority[selected.status]) selected = call
+  }
+  return selected
 }
 
 export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAssistantReturn {
@@ -131,6 +148,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   const [micReady, setMicReady] = useState(false)
   const [chatSessionId, setChatSessionId] = useState<string | null>(null)
   const [transcript, setTranscript] = useState<VoiceTranscriptEntry[]>([])
+  const [toolCalls, setToolCalls] = useState<readonly VoiceToolCallActivity[]>([])
 
   const wsRef = useRef<WebSocket | null>(null)
   const connectingRef = useRef(false)
@@ -226,6 +244,21 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     onStatusChangeRef.current?.(status)
   }, [])
 
+  const updateToolCall = useCallback((msg: Extract<VoiceServerMessage, { type: 'tool_call' }>) => {
+    const callId = msg.callId ?? msg.name
+    const activity: VoiceToolCallActivity = {
+      callId,
+      name: msg.name,
+      status: msg.status,
+      ...(msg.result === undefined ? {} : { result: msg.result }),
+      ...(msg.approvalTarget ? { approvalTarget: msg.approvalTarget } : {}),
+    }
+    setToolCalls(previous => {
+      const next = [...previous.filter(call => call.callId !== callId), activity]
+      return next.slice(-16)
+    })
+  }, [])
+
   const announce = useCallback((text: string) => {
     const normalized = text.trim()
     const ws = wsRef.current
@@ -278,6 +311,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     connectingRef.current = false
     realtimeReadyRef.current = false
     openChatPendingRef.current = false
+    setToolCalls([])
     clearTranscriptDrafts()
     const ws = wsRef.current
     if (ws) {
@@ -340,7 +374,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
   }, [])
 
   // ── Connect ─────────────────────────────────────────────────
-  const connect = useCallback(async (initialText?: string) => {
+  const connect = useCallback(async (initialText?: string, reconnect = false) => {
     if (!authToken || connectingRef.current) return
     if (wsRef.current) disconnect()
     const generation = ++connectionGenerationRef.current
@@ -357,7 +391,8 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     if (transcriptRafRef.current) cancelAnimationFrame(transcriptRafRef.current)
     transcriptRafRef.current = 0
     setTranscript([])
-    updateStatus('connecting')
+    setToolCalls([])
+    updateStatus(reconnect ? 'reconnecting' : 'connecting')
 
     try {
       if (initialCommand.length > 4000) throw new Error('That request was too long. Please try again.')
@@ -460,22 +495,29 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
 
           case 'status':
             updateStatus(msg.status)
+            if (msg.status === 'disconnected' || msg.status === 'error') {
+              setToolCalls([])
+            } else if (msg.status === 'listening') {
+              setToolCalls(previous => previous.filter(call => call.status !== 'completed' && call.status !== 'failed'))
+            }
             break
 
           case 'error':
             connectionFailed = true
+            setToolCalls([])
             setState(prev => ({ ...prev, status: 'error', error: msg.message }))
             onErrorRef.current?.(msg.message)
             break
 
           case 'tool_call':
-            console.debug(`[voice] tool ${msg.name}: ${msg.status}`, msg.status === 'completed' ? msg.result?.slice(0, 100) : '')
+            updateToolCall(msg)
             break
         }
       }
 
       ws.onerror = () => {
         connectionFailed = true
+        setToolCalls([])
         setState(prev => ({ ...prev, status: 'error', error: 'Voice connection failed' }))
         onErrorRef.current?.('Voice connection failed')
       }
@@ -486,6 +528,7 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
         connectingRef.current = false
         realtimeReadyRef.current = false
         openChatPendingRef.current = false
+        setToolCalls([])
         clearTranscriptDrafts()
         stopCapture()
         stopPlayback()
@@ -567,12 +610,17 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
       stopPlayback()
       const ws = wsRef.current
       if (ws) { ws.onclose = null; try { ws.close() } catch {} wsRef.current = null }
+      setToolCalls([])
       setState({ ...VOICE_ASSISTANT_INITIAL_STATE, status: 'error', error: message })
       onErrorRef.current?.(message)
     } finally {
       if (connectionGenerationRef.current === generation) connectingRef.current = false
     }
-  }, [authToken, clearTranscriptDrafts, disconnect, playAudioChunk, publishTranscript, stopCapture, stopPlayback, updateStatus])
+  }, [authToken, clearTranscriptDrafts, disconnect, playAudioChunk, publishTranscript, stopCapture, stopPlayback, updateStatus, updateToolCall])
+
+  const reconnect = useCallback(async () => {
+    await connect(undefined, true)
+  }, [connect])
 
   // ── Toggle mic ──────────────────────────────────────────────
   const toggleMic = useCallback(() => {
@@ -597,14 +645,18 @@ export function useVoiceAssistant(options: UseVoiceAssistantOptions): UseVoiceAs
     }
   }, [stopCapture, stopPlayback])
 
+  const toolCall = selectVoiceToolCall(toolCalls)
+
   return {
     ...state,
     micReady,
     chatSessionId,
     transcript,
+    toolCall,
     openChat,
     getPlaybackLevel,
     connect,
+    reconnect,
     disconnect,
     toggleMic,
     announce,

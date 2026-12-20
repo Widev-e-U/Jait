@@ -8,10 +8,10 @@ import type { FastifyInstance } from "fastify";
 import { escapeRegExp } from "../lib/small-utils.js";
 import type { AppConfig } from "../config.js";
 import { loadConfig } from "../config.js";
-import { requireAuth } from "../security/http-auth.js";
+import { requireAuth, resolveAuth } from "../security/http-auth.js";
 import { ControlAccess } from "../security/control-access.js";
 import type { SurfaceRegistry } from "../surfaces/index.js";
-import type { ToolRegistry } from "../tools/registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "../tools/registry.js";
 import type { ToolContext, ToolResult } from "../tools/contracts.js";
 import type { AuditWriter } from "../services/audit.js";
 import type { WsControlPlane } from "../ws.js";
@@ -577,8 +577,9 @@ export function registerTerminalRoutes(
   });
 
   // GET /api/tools — list all available tools
-  app.get("/api/tools", async () => {
-    const tools = toolRegistry.list().map((t) => ({
+  app.get("/api/tools", async (request) => {
+    const user = await resolveAuth(request, security.config.jwtSecret);
+    const tools = toolRegistry.list().filter((tool) => isUtcpToolVisibleToUser(tool, user?.id)).map((t) => ({
       name: t.name,
       description: t.description,
       page: t.page,

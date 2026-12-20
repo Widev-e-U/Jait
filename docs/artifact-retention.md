@@ -71,4 +71,10 @@ and name-only UUID deletion policy are replaced. No gateway restart is required
 for retention. Updated provider guidance takes effect on newly constructed
 prompts; `AGENTS.md` documents the convention immediately.
 
+## Size accounting
+
+- `scripts/artifact-retention.py` collects sizes during the same abort-on-partial eligibility walk used for cleanup. Dry-run and applied output report logical apparent bytes and allocated per-file `st_blocks*512`, deduplicated by `(st_dev, st_ino)` within each candidate. Totals sum per-candidate values, so a hardlink shared between candidates counts once per tree and actual reclaim can be lower. Directory blocks are excluded. A zero inode sentinel disables dedup for that entry rather than collapsing unrelated files.
+- The TypeScript and Rust disk janitors retain `bytes` / `bytesReclaimed` as the legacy per-entry apparent-size sum, including repeated hardlink entries. New `logicalBytes` / `logical_bytes` fields report deduplicated apparent size, and `allocatedBytes` / `allocated_bytes` report deduplicated per-file allocated blocks. The Rust measurement stays inside its existing bounded, handle-relative traversal and budget checks.
+- Allocated totals are estimates of the selected trees' file blocks, not guaranteed reclaim. Hardlinks outside the selected trees or across separately measured janitor entries, reflinks, compression, and unavailable block data can make actual reclaim different. Size measurements never authorize deletion; all existing ownership, activity, symlink, mount, lock, and retention protections remain authoritative.
+
 Behavior checks: `python3 scripts/artifact-retention.test.py`.

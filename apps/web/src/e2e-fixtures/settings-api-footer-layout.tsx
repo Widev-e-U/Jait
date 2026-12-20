@@ -29,7 +29,16 @@ function Fixture() {
     <AuthProvider>
       <TooltipProvider>
         <div className={desktopHeader ? 'flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground' : 'flex h-dvh w-screen overflow-hidden bg-background text-foreground'}>
-        {desktopHeader && <header data-desktop-titlebar className="flex h-12 shrink-0 items-center justify-end border-b px-4 text-xs text-muted-foreground">Desktop titlebar</header>}
+        {desktopHeader && (
+          <header data-desktop-titlebar className="flex h-12 shrink-0 items-center justify-end gap-2 border-b px-4 text-xs text-muted-foreground">
+            <button type="button" aria-label="Notifications" className="size-9 shrink-0">N</button>
+            <div data-fixture-window-controls className="flex shrink-0">
+              <button type="button" aria-label="Minimize" className="h-12 w-12 border-l" />
+              <button type="button" aria-label="Maximize" className="h-12 w-12 border-l" />
+              <button type="button" aria-label="Close window" className="h-12 w-12 border-l" />
+            </div>
+          </header>
+        )}
         <div className={desktopHeader ? 'flex min-h-0 flex-1' : 'contents'}>
         <AppNavigationSidebar
           account={{

@@ -9,7 +9,7 @@ import type { SecretInputService } from "../services/secret-input.js";
 import { CHAT_STREAMING_ACTION_VALUES, REASONING_EFFORT_VALUES, type UserService } from "../services/users.js";
 import type { UserSecretService } from "../services/user-secrets.js";
 import type { ToolContext, ToolDefinition, ToolParametersSchema, ToolResult } from "./contracts.js";
-import type { ToolRegistry } from "./registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { CHANNEL_SETTINGS, EMAIL_SETTINGS, channelSnapshots, updateChannelSettings, updateEmailSettings, type SettingsIntegrations } from "./settings-integrations.js";
 import { validateToolInput } from "./validate.js";
 
@@ -266,7 +266,7 @@ export function createSettingsTools(
         return { ok: false, message: "Provide supported keys in config. Enter secrets using credential instead." };
       }
       if (patch.disabledTools) {
-        const toggleable = new Set(registry.listInfo().filter(tool => tool.tier !== "core").map(tool => tool.name));
+        const toggleable = new Set(registry.listInfo().filter(tool => tool.tier !== "core" && isUtcpToolVisibleToUser(tool, userId)).map(tool => tool.name));
         if (patch.disabledTools.some(name => !toggleable.has(name))) {
           return { ok: false, message: "The disabledTools list contains an unknown or locked tool." };
         }

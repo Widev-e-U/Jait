@@ -47,7 +47,7 @@ import { cn } from '@/lib/utils'
 import { highlightSearchMatchHtml } from './settings-search-highlight'
 import { AndroidPermissionsDialog } from './AndroidPermissionsDialog'
 import { hasAndroidPermissions } from '@/lib/android-permissions'
-import { getGatewayProviderAccounts, shouldShowProviderLoginAction } from './provider-account-actions'
+import { findRemoteProviderAccount, getGatewayProviderAccounts, shouldShowProviderLoginAction } from './provider-account-actions'
 import { getVsCodeThemeSearchTerms } from '@/lib/vscode-theme'
 import { scrollBehavior } from '@/lib/motion'
 import { importVsCodeThemeFromText, removeVsCodeTheme, setActiveVsCodeTheme, useVsCodeThemeStore } from '@/lib/vscode-theme-store'
@@ -415,6 +415,17 @@ export function settingsSaveErrorMessage(error: unknown): string {
   return `Could not save API settings. ${reason}${/[.!?]$/.test(reason) ? '' : '.'} Your edits are preserved.`
 }
 
+interface PendingProviderAccount {
+  nodeId: string
+  accountId: string
+  providerType: string
+  label: string
+}
+
+function providerAccountRowKey(nodeId: string | undefined, providerId: string): string {
+  return `${nodeId || 'gateway'}:${providerId}`
+}
+
 const API_URL = getApiUrl()
 
 export interface UpdateInfo {
@@ -609,7 +620,7 @@ export function SettingsPage({
   const [providerAccountsLoading, setProviderAccountsLoading] = useState(false)
   const [providerAccountsError, setProviderAccountsError] = useState<string | null>(null)
   const providerAccountRefs = useRef(new Map<string, HTMLDivElement>())
-  const pendingProviderAccountId = useRef<string | null>(null)
+  const [pendingProviderAccount, setPendingProviderAccount] = useState<PendingProviderAccount | null>(null)
   const [omniRouteTesting, setOmniRouteTesting] = useState(false)
   const [omniRouteResult, setOmniRouteResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [providerLogoutBusy, setProviderLogoutBusy] = useState<ProviderId | null>(null)
@@ -677,7 +688,15 @@ export function SettingsPage({
     let saved = 0
     try { saved = Math.max(0, Number(window.sessionStorage.getItem(key)) || 0) } catch { /* storage may be disabled */ }
     let restoring = true
-    const restore = () => { if (scroller && !focusNodeId) scroller.scrollTop = saved }
+    const restore = () => {
+      // A delayed restore must not undo a newly revealed row or a field interaction.
+      const activeElement = document.activeElement
+      const focusWithinSettings = settingsRootRef.current?.contains(activeElement)
+        || (activeElement instanceof Element && Boolean(activeElement.closest('[data-settings-desktop-header]')))
+      const focusWithinSectionNav = activeElement instanceof Element
+        && Boolean(activeElement.closest('[data-settings-header]'))
+      if (scroller && !focusNodeId && (!focusWithinSettings || focusWithinSectionNav)) scroller.scrollTop = saved
+    }
     const frame = window.requestAnimationFrame(restore)
     const timer = window.setTimeout(() => { restore(); restoring = false }, 250)
     const onScroll = () => {
@@ -929,7 +948,8 @@ export function SettingsPage({
     pendingBackendInstanceId.current = null
     element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
     const field = element.querySelector<HTMLElement>('[data-backend-instance-type]')
-    (field ?? element).focus({ preventScroll: true })
+    const target = field ?? element
+    target.focus({ preventScroll: true })
   }, [backendInstancesDraft])
 
   const isDirty = API_KEY_FIELDS.some((field) => (draft[field] ?? '') !== (apiKeys[field] ?? '')) || backendInstancesDirty
@@ -958,14 +978,29 @@ export function SettingsPage({
   }, [refreshProviderSnapshot, token])
 
   useEffect(() => {
-    const id = pendingProviderAccountId.current
-    if (!id) return
-    const element = providerAccountRefs.current.get(id)
-    if (!element) return
-    pendingProviderAccountId.current = null
-    element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
-    element.focus({ preventScroll: true })
-  }, [providerAccounts, remoteProviderNodes])
+    const pending = pendingProviderAccount
+    if (!pending) return
+    const exactElement = providerAccountRefs.current.get(
+      providerAccountRowKey(pending.nodeId, pending.accountId),
+    )
+    const candidates = [...providerAccountRefs.current.entries()].filter(([key, element]) => (
+      key.startsWith(`${pending.nodeId}:`)
+      && element.dataset.providerAccountType === pending.providerType
+    ))
+    const element = exactElement
+      ?? candidates.find(([, candidate]) => candidate.dataset.providerAccountLabel === pending.label)?.[1]
+      ?? (candidates.length === 1 ? candidates[0]?.[1] : undefined)
+    if (element) {
+      setPendingProviderAccount(null)
+      element.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+      element.focus({ preventScroll: true })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setPendingProviderAccount((current) => current === pending ? null : current)
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [activeTab, pendingProviderAccount, providerAccounts, remoteProviderNodes])
 
   useEffect(() => {
     void loadProviderAccounts()
@@ -984,20 +1019,27 @@ export function SettingsPage({
   const handleCreateProviderAccount = async () => {
     const label = newProviderAccountLabel.trim()
     const accountType = selectedProviderAccountType
+    const targetNodeId = newProviderAccountNodeId
     if (!label || !accountType) return
     setProviderAccountMutationBusy(true)
     setError(null)
     setStatus(null)
     try {
-      const account = await agentsApi.createProviderAccount(accountType.providerType, label, newProviderAccountNodeId)
-      pendingProviderAccountId.current = account.id
+      const account = await agentsApi.createProviderAccount(accountType.providerType, label, targetNodeId)
       setNewProviderAccountLabel('')
-      const targetName = newProviderAccountNodeId === "gateway"
+      const targetName = targetNodeId === "gateway"
         ? "Gateway"
-        : (remoteProviderNodes.find((node) => node.nodeId === newProviderAccountNodeId)?.nodeName ?? newProviderAccountNodeId)
+        : (remoteProviderNodes.find((node) => node.nodeId === targetNodeId)?.nodeName ?? targetNodeId)
       setStatus(`${accountType.name} account “${label}” created on ${targetName}. Sign in on its account row.`)
       await loadProviderAccounts()
+      setPendingProviderAccount({
+        nodeId: account.nodeId || targetNodeId,
+        accountId: account.id,
+        providerType: account.providerType,
+        label: account.label || label,
+      })
     } catch (err) {
+      setPendingProviderAccount(null)
       setError(err instanceof Error ? err.message : `Failed to create ${accountType.name} account.`)
     } finally {
       setProviderAccountMutationBusy(false)
@@ -1602,16 +1644,22 @@ const providerAccountsCard = (
         const loginBusy = providerLoginBusy === providerId
         const busy = logoutBusy || loginBusy
         const loginInstructions = providerLoginInstructions?.providerId === providerId ? providerLoginInstructions : null
-        const configuredAccount = configuredProviderAccounts.find((account) => account.id === providerId)
+        const configuredAccount = configuredProviderAccounts.find((account) => (
+          account.id === providerId && (account.nodeId || 'gateway') === 'gateway'
+        ))
         const isOpenCode = configuredAccount?.providerType === 'opencode'
+        const rowKey = providerAccountRowKey('gateway', provider.id)
         return (
           <div
-            key={provider.id}
+            key={rowKey}
             ref={(element) => {
-              if (element) providerAccountRefs.current.set(provider.id, element)
-              else providerAccountRefs.current.delete(provider.id)
+              if (element) providerAccountRefs.current.set(rowKey, element)
+              else providerAccountRefs.current.delete(rowKey)
             }}
             data-provider-account-id={provider.id}
+            data-provider-account-node-id="gateway"
+            data-provider-account-type={provider.providerType ?? providerId}
+            data-provider-account-label={configuredAccount?.label ?? ''}
             tabIndex={-1}
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3 focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -1710,7 +1758,15 @@ const providerAccountsCard = (
           .map((provider) => ({ node, provider }))
       )).map(({ node, provider }) => {
         const isSignedIn = provider.authenticated === true
-        const configuredAccount = configuredProviderAccounts.find((account) => account.id === provider.id)
+        const providerType = provider.providerType ?? provider.id
+        const configuredAccount = findRemoteProviderAccount(
+          configuredProviderAccounts,
+          node.nodeId,
+          provider.id,
+          providerType,
+        )
+        const rowId = configuredAccount?.id ?? provider.id
+        const rowKey = providerAccountRowKey(node.nodeId, rowId)
         const loginBusy = providerLoginBusy === provider.id
         const logoutBusy = providerLogoutBusy === provider.id
         const busy = loginBusy || logoutBusy
@@ -1719,10 +1775,14 @@ const providerAccountsCard = (
           <div
             key={`${node.nodeId}:${provider.id}`}
             ref={(element) => {
-              if (element) providerAccountRefs.current.set(provider.id, element)
-              else providerAccountRefs.current.delete(provider.id)
+              if (element) providerAccountRefs.current.set(rowKey, element)
+              else providerAccountRefs.current.delete(rowKey)
             }}
-            data-provider-account-id={provider.id}
+            data-provider-account-id={rowId}
+            data-provider-account-status-id={provider.id}
+            data-provider-account-node-id={node.nodeId}
+            data-provider-account-type={providerType}
+            data-provider-account-label={configuredAccount?.label ?? ''}
             tabIndex={-1}
             className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3 focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -1809,10 +1869,10 @@ const providerAccountsCard = (
       />
     </div>
   )
-  const settingsIdentity = (className?: string) => (
+  const settingsIdentity = (className?: string, compact = false) => (
     <div className={cn('min-w-0 flex-wrap items-center gap-x-3 gap-y-1', className)}>
       <h1 className="ui-workspace-heading">Settings</h1>
-      <p className="ui-meta min-w-0 [overflow-wrap:anywhere]">
+      <p className={cn('ui-meta min-w-0 [overflow-wrap:anywhere]', compact && 'hidden xl:block')}>
         Signed in as <span className="font-medium text-foreground">{username}</span>
       </p>
     </div>
@@ -1825,7 +1885,7 @@ const providerAccountsCard = (
           data-settings-desktop-header
           className="order-first mr-auto flex min-w-0 flex-1 items-center justify-end gap-3 px-4"
         >
-          {settingsIdentity('hidden lg:flex')}
+          {settingsIdentity('hidden sm:flex', true)}
           {searchField('w-56 max-w-full shrink-0')}
         </div>,
         desktopHeaderTarget,

@@ -182,6 +182,28 @@ test('General settings exposes the global Docker agent sandbox toggle (off by de
   })
 })
 
+test('settings tab switches still restore their saved scroll position', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await mockEmptySettingsApis(page)
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/settings-api-footer-layout.tsx'))
+
+  const readScroll = () => page.evaluate(() => {
+    const scroller = document.querySelector('[data-settings-header]')?.closest('.overflow-y-auto')
+    return scroller?.scrollTop ?? -1
+  })
+  await page.evaluate(() => {
+    const scroller = document.querySelector('[data-settings-header]')?.closest('.overflow-y-auto')
+    if (!(scroller instanceof HTMLElement)) throw new Error('Settings scroller not found')
+    scroller.scrollTop = 300
+    sessionStorage.setItem('jait.settings.scroll.api', '300')
+  })
+  await expect.poll(readScroll).toBe(300)
+  await page.getByRole('tab', { name: 'General', exact: true }).click()
+  await page.getByRole('tab', { name: 'API', exact: true }).click()
+  await expect.poll(readScroll).toBe(300)
+})
+
 test('API inputs ignore password managers and a new backend is revealed and focused', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 })
   await mockEmptySettingsApis(page)
@@ -248,7 +270,7 @@ test('a newly created provider account is scrolled into view and focused', async
   await expect(add).toBeEnabled()
   await add.click()
 
-  const row = page.locator('[data-provider-account-id="new-account"]')
+  const row = page.locator('[data-provider-account-node-id="gateway"][data-provider-account-id="new-account"]')
   await expect(row).toBeVisible()
   await expect(row).toBeFocused()
   await expect.poll(() => row.evaluate((element) => {
@@ -256,6 +278,148 @@ test('a newly created provider account is scrolled into view and focused', async
     return rect.top >= 0 && rect.bottom <= window.innerHeight
   })).toBe(true)
   await expect(page.getByRole('status').filter({ hasText: 'created on Gateway' })).toBeVisible()
+})
+
+test('remote account creation reveals the exact row with colliding and same-type accounts', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  const gatewayAccount = {
+    id: 'shared-id', providerType: 'codex', nodeId: 'gateway', label: 'Gateway account',
+    userId: 'u1', createdAt: '', updatedAt: '',
+  }
+  const otherRemoteAccount = {
+    id: 'other-remote-account', providerType: 'codex', nodeId: 'node-remote', label: 'Other remote',
+    userId: 'u1', createdAt: '', updatedAt: '',
+  }
+  const remoteAccount = {
+    id: 'shared-id', providerType: 'codex', nodeId: 'node-remote', label: 'Remote account',
+    userId: 'u1', createdAt: '', updatedAt: '',
+  }
+  const otherStatus = { id: otherRemoteAccount.id, providerType: 'codex', name: 'Other Remote Codex', installed: true, authenticated: false }
+  const remoteStatus = { id: remoteAccount.id, providerType: 'codex', name: 'Remote Codex', installed: true, authenticated: false }
+  let created = false
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith('/api/auth/me')) {
+      return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
+    }
+    if (pathname.endsWith('/api/provider-accounts') && request.method() === 'POST') {
+      created = true
+      return route.fulfill({ status: 201, json: { account: remoteAccount } })
+    }
+    if (pathname.endsWith('/api/provider-accounts')) {
+      return route.fulfill({ json: {
+        accounts: created ? [gatewayAccount, otherRemoteAccount, remoteAccount] : [gatewayAccount, otherRemoteAccount],
+        providerTypes: [{ providerType: 'codex', name: 'Codex', description: 'Coding agent' }],
+      } })
+    }
+    if (pathname.endsWith('/api/providers')) {
+      return route.fulfill({ json: {
+        providers: [{
+          id: 'shared-id', providerType: 'codex', name: 'Gateway Codex', description: '',
+          available: true, nodeId: 'gateway', nodeName: 'Gateway', modes: [],
+          auth: { authenticated: false, login: true, logout: false, deviceCode: false },
+        }],
+        remoteProviders: [{
+          nodeId: 'node-remote', nodeName: 'Remote workstation', platform: 'linux',
+          providers: ['codex'], availableProviderTypes: ['codex'],
+          providerStatuses: created ? [otherStatus, remoteStatus] : [otherStatus],
+        }],
+      } })
+    }
+    return route.fulfill({ json: { env_set: {}, sources: {}, effective: {}, nodes: [], devices: [], policies: [], accounts: [], providers: [], remoteProviders: [] } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/settings-api-footer-layout.tsx'))
+
+  await expect(page.getByRole('combobox', { name: 'Provider account type' })).toHaveText('Codex')
+  const device = page.getByRole('combobox', { name: 'Provider account device' })
+  await device.click()
+  const remoteOption = page.getByRole('option', { name: 'Remote workstation', exact: true })
+  await expect(remoteOption).toBeEnabled()
+  await remoteOption.evaluate((element) => { if (element instanceof HTMLElement) element.focus() })
+  await page.keyboard.press('Enter')
+  await expect(device).toHaveText('Remote workstation')
+  await page.getByRole('textbox', { name: 'Account label' }).fill('Remote account')
+  await page.setViewportSize({ width: 1280, height: 450 })
+  await page.getByRole('button', { name: 'Add account', exact: true }).click()
+
+  const gatewayRow = page.locator('[data-provider-account-node-id="gateway"][data-provider-account-id="shared-id"]')
+  const otherRemoteRow = page.locator('[data-provider-account-node-id="node-remote"][data-provider-account-id="other-remote-account"]')
+  const remoteRow = page.locator('[data-provider-account-node-id="node-remote"][data-provider-account-id="shared-id"]')
+  await expect(gatewayRow).toBeVisible()
+  await expect(otherRemoteRow).toBeVisible()
+  await expect(remoteRow).toBeVisible()
+  await expect(otherRemoteRow).toHaveAttribute('data-provider-account-label', 'Other remote')
+  await expect(remoteRow).toHaveAttribute('data-provider-account-status-id', 'shared-id')
+  await expect(remoteRow).toHaveAttribute('data-provider-account-label', 'Remote account')
+  await expect(otherRemoteRow.getByRole('button', { name: 'Remove Other remote', exact: true })).toBeVisible()
+  await expect(remoteRow.getByRole('button', { name: 'Remove Remote account', exact: true })).toBeVisible()
+  await expect(remoteRow).toBeFocused()
+  await expect(gatewayRow).not.toBeFocused()
+  await expect(otherRemoteRow).not.toBeFocused()
+  await expect.poll(() => remoteRow.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return rect.top >= 0 && rect.bottom <= window.innerHeight
+  })).toBe(true)
+  await expect(page.getByRole('status').filter({ hasText: 'created on Remote workstation' })).toBeVisible()
+})
+
+test('remote account reveal still finds the status row when the account refresh fails', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  const remoteAccount = {
+    id: 'new-remote-account', providerType: 'codex', nodeId: 'node-remote', label: 'Remote account',
+    userId: 'u1', createdAt: '', updatedAt: '',
+  }
+  let created = false
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith('/api/auth/me')) {
+      return route.fulfill({ json: { authenticated: true, id: 'u1', username: 'tester', user: { id: 'u1', username: 'tester', role: 'admin' } } })
+    }
+    if (pathname.endsWith('/api/provider-accounts') && request.method() === 'POST') {
+      created = true
+      return route.fulfill({ status: 201, json: { account: remoteAccount } })
+    }
+    if (pathname.endsWith('/api/provider-accounts')) {
+      if (created) return route.fulfill({ status: 500, json: { error: 'account refresh unavailable' } })
+      return route.fulfill({ json: {
+        accounts: [],
+        providerTypes: [{ providerType: 'codex', name: 'Codex', description: 'Coding agent' }],
+      } })
+    }
+    if (pathname.endsWith('/api/providers')) {
+      return route.fulfill({ json: {
+        providers: [],
+        remoteProviders: [{
+          nodeId: 'node-remote', nodeName: 'Remote workstation', platform: 'linux',
+          providers: ['codex'], availableProviderTypes: ['codex'],
+          providerStatuses: [{ id: 'legacy-status-id', providerType: 'codex', name: 'Remote Codex', installed: true, authenticated: false }],
+        }],
+      } })
+    }
+    return route.fulfill({ json: { env_set: {}, sources: {}, effective: {}, nodes: [], devices: [], policies: [], accounts: [], providers: [], remoteProviders: [] } })
+  })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/settings-api-footer-layout.tsx'))
+
+  await expect(page.getByRole('combobox', { name: 'Provider account type' })).toHaveText('Codex')
+  const device = page.getByRole('combobox', { name: 'Provider account device' })
+  await device.click()
+  const remoteOption = page.getByRole('option', { name: 'Remote workstation', exact: true })
+  await expect(remoteOption).toBeEnabled()
+  await remoteOption.evaluate((element) => { if (element instanceof HTMLElement) element.focus() })
+  await page.keyboard.press('Enter')
+  await expect(device).toHaveText('Remote workstation')
+  await page.getByRole('textbox', { name: 'Account label' }).fill('Remote account')
+  await page.setViewportSize({ width: 1280, height: 450 })
+  await page.getByRole('button', { name: 'Add account', exact: true }).click()
+
+  const row = page.locator('[data-provider-account-node-id="node-remote"][data-provider-account-status-id="legacy-status-id"]')
+  await expect(row).toBeVisible()
+  await expect(row).toBeFocused()
+  await expect(page.getByText('account refresh unavailable', { exact: false })).toBeVisible()
 })
 
 test('save failures stay visible in filtered API views and preserve the draft', async ({ page }) => {
@@ -286,10 +450,21 @@ test('Tauri settings search moves into the desktop titlebar without a second hea
 
   const titlebar = page.locator('[data-desktop-titlebar]')
   const search = titlebar.getByRole('searchbox', { name: 'Search settings' })
-  await expect(search).toBeVisible()
+  const heading = titlebar.getByRole('heading', { name: 'Settings', exact: true })
+  const windowControls = titlebar.locator('[data-fixture-window-controls]')
   await expect(page.locator('[data-settings-desktop-header]')).toHaveCount(1)
   await expect(page.locator('[data-settings-local-header]')).toHaveCount(0)
-  await search.fill('providers')
-  await expect(search).toHaveValue('providers')
-  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/settings-desktop-header.png') })
+  for (const width of [1280, 800, 640]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(heading).toBeVisible()
+    await expect(search).toBeVisible()
+    const headingBox = (await heading.boundingBox())!
+    const searchBox = (await search.boundingBox())!
+    const controlsBox = (await windowControls.boundingBox())!
+    expect(headingBox.x + headingBox.width).toBeLessThanOrEqual(searchBox.x)
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(controlsBox.x)
+    await page.screenshot({ path: path.resolve(__dirname, `../../.jait/shots/settings-desktop-header-${width}.png`) })
+  }
+  await search.fill('backend')
+  await expect(search).toHaveValue('backend')
 })

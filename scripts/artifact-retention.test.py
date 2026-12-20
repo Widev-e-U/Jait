@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -91,8 +94,56 @@ class RetentionTests(unittest.TestCase):
     def test_dry_run_changes_nothing(self):
         file = self.file('disposable/old/file')
         self.age()
-        self.assertEqual(r.cleanup(self.root, 7), [file.parent])
+        output = io.StringIO()
+        with patch.object(r, 'process_paths', return_value=set()):
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(r.cleanup(self.root, 7), [file.parent])
         self.assertTrue(file.exists())
+        self.assertIn('would remove:', output.getvalue())
+        self.assertIn('allocated', output.getvalue())
+        self.assertIn('logical', output.getvalue())
+
+    def test_size_accounting_deduplicates_hardlinks_and_sparse_files(self):
+        size = 1024 * 1024
+        linked = self.root / 'linked'
+        separate = self.root / 'separate'
+        shared = self.root / 'shared'
+        for directory in (linked, separate, shared):
+            directory.mkdir()
+        (linked / 'one').write_bytes(random.Random(1).randbytes(size))
+        os.link(linked / 'one', linked / 'two')
+        os.link(linked / 'one', shared / 'alias')
+        (separate / 'one').write_bytes(random.Random(2).randbytes(size))
+        (separate / 'two').write_bytes(random.Random(3).randbytes(size))
+        sparse_dir = self.root / 'sparse-dir'
+        sparse_dir.mkdir()
+        sparse = sparse_dir / 'file'
+        sparse.write_bytes(b'x')
+        with sparse.open('r+b') as file:
+            file.truncate(8 * size)
+        self.age()
+        cutoff = time.time() - 7 * 86400
+
+        ok, _, linked_entries = r.eligible(linked, cutoff, set())
+        self.assertTrue(ok)
+        logical, allocated = r.measurement_total(linked_entries)
+        self.assertEqual(logical, size)
+        ok, _, shared_entries = r.eligible(shared, cutoff, set())
+        self.assertTrue(ok)
+        # Per-tree accounting counts a cross-candidate hardlink once in each tree.
+        self.assertEqual(r.measurement_total(shared_entries), (size, allocated))
+        ok, _, separate_entries = r.eligible(separate, cutoff, set())
+        self.assertTrue(ok)
+        separate_logical, separate_allocated = r.measurement_total(separate_entries)
+        self.assertEqual(separate_logical, size * 2)
+        if separate_allocated >= size * 2:
+            self.assertLess(allocated, separate_allocated)
+        ok, _, sparse_entries = r.eligible(sparse_dir, cutoff, set())
+        self.assertTrue(ok)
+        sparse_logical, sparse_allocated = r.measurement_total(sparse_entries)
+        self.assertEqual(sparse_logical, size * 8)
+        if sparse_allocated != sparse_logical:
+            self.assertLess(sparse_allocated, sparse_logical)
 
     def test_symlinks_never_traversed(self):
         file = self.file('reports/valuable')

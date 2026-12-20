@@ -801,7 +801,7 @@ export async function handleMcpRequest(
         jsonrpc: "2.0",
         id: request.id ?? null,
         result: {
-          tools: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools)
+          tools: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId)
             .map((tool) => {
               const hasProperties = Object.keys(tool.parameters.properties ?? {}).length > 0;
               const isReadOnly = tool.risk === "low" || tool.category === "gateway" || tool.name === "gateway.status";
@@ -828,7 +828,7 @@ export async function handleMcpRequest(
       const toolName = rawToolName.replace(/_/g, ".");
       const args = params["arguments"] ?? {};
 
-      const resolved = resolveMcpTool(toolRegistry, rawToolName, toolSet);
+      const resolved = resolveMcpTool(toolRegistry, rawToolName, toolSet, contextOverrides.userId);
       let tool = resolved.tool;
       if (tool) {
         const isCoreTool = MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name);
@@ -909,7 +909,7 @@ export async function handleMcpRequest(
           ? await runCodeMode(args, {
               registry: toolRegistry,
               signal: contextOverrides.signal,
-              candidates: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools),
+              candidates: listToolsForMcp(toolRegistry, toolSet, contextOverrides.disabledTools, contextOverrides.userId),
               async invoke(name, input) {
                 if (!toolExecutor) throw Error("Code Mode requires the gateway tool executor");
                 if (needsExplicitSession(name, input)) throw Error("Browser tools require an explicit sessionId");

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import type { VoiceToolCallActivity } from '@jait/shared'
 import { createRoot } from 'react-dom/client'
 import { VoiceCallPanel, VoiceWakeWordPill } from '@/components/voice/voice-header-controls'
 import { AppHeader } from '@/components/app-shell/app-header'
@@ -16,20 +17,21 @@ function Harness() {
   const [open, setOpen] = useState(false)
   const [wakeEnabled, setWakeEnabled] = useState(false)
   const [micActive, setMicActive] = useState(true)
-  const [phase, setPhase] = useState<'connecting' | 'listening' | 'thinking' | 'speaking' | 'error'>('listening')
+  const [phase, setPhase] = useState<'connecting' | 'reconnecting' | 'listening' | 'thinking' | 'speaking' | 'error'>('listening')
+  const [toolCall, setToolCall] = useState<VoiceToolCallActivity | null>(null)
   const getPlaybackLevel = useCallback(() => Number(phase === 'speaking'), [phase])
   const voice = {
-    getPlaybackLevel, chatSessionId: null, transcript: [], openChat: noop,
+    getPlaybackLevel, chatSessionId: null, transcript: [], toolCall, openChat: noop,
     status: phase, micActive, micReady: true, assistantSpeaking: phase === 'speaking',
     error: phase === 'error' ? 'Test connection failed' : undefined,
-    connect: async () => {}, disconnect: () => setOpen(false),
+    connect: async () => {}, reconnect: async () => { setPhase('listening'); setToolCall(null); setOpen(true) }, disconnect: () => setOpen(false),
     toggleMic: () => setMicActive(value => !value), announce: () => {},
   }
   const controls = {
     voiceOverlayOpen: open, setVoiceOverlayOpen: setOpen,
     wakeWord: { isSupported: true, isRunning: wakeEnabled, isListening: false, isChecking: false, interimTranscript: '', error: null },
     wakeWordEnabled: wakeEnabled, toggleWakeWord: () => setWakeEnabled(value => !value),
-    voiceAssistant: voice, startVoiceSession: () => { setMicActive(true); setPhase('listening'); setOpen(true) }, canStartVoice: true, isDesktop: desktopRuntime === 'tauri',
+    voiceAssistant: voice, startVoiceSession: () => { setMicActive(true); setPhase('listening'); setToolCall(null); setOpen(true) }, canStartVoice: true, isDesktop: desktopRuntime === 'tauri',
   }
   return <TooltipProvider><div className="relative flex min-h-dvh bg-background text-foreground">
     {isMobile ? (
@@ -57,6 +59,10 @@ function Harness() {
         <button onClick={() => setPhase('thinking')}>Simulate thinking</button>
         <button onClick={() => setPhase('speaking')}>Simulate speaking</button>
         <button onClick={() => setPhase('error')}>Simulate connection error</button>
+        <button onClick={() => { setPhase('thinking'); setToolCall({ callId: 'tool-1', name: 'screen.share', status: 'running' }) }}>Simulate tool running</button>
+        <button onClick={() => { setPhase('thinking'); setToolCall({ callId: 'tool-1', name: 'computer.act', status: 'approval_required' }) }}>Simulate approval needed</button>
+        <button onClick={() => { setPhase('thinking'); setToolCall({ callId: 'tool-1', name: 'screen.share', status: 'approval_required', approvalTarget: 'device' }) }}>Simulate device approval</button>
+        <button onClick={() => { setPhase('reconnecting'); setToolCall(null) }}>Simulate reconnecting</button>
       </div>
     </main>
   </div></TooltipProvider>

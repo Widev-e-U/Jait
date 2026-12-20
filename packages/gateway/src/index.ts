@@ -1416,6 +1416,36 @@ async function main(options: { evaluation?: boolean; onReady?: (port: number) =>
     console.warn("Failed to load MCP server config:", err instanceof Error ? err.message : err);
   }
 
+  // UTCP manuals use the same reviewed external-tool lifecycle as MCP, with
+  // credentials resolved from the owning user's Memory → Secrets vault.
+  const { UtcpManager } = await import("./tools/utcp-bridge.js");
+  const {
+    createUtcpAddManualTool,
+    createUtcpReviewToolsTool,
+    createUtcpRemoveManualTool,
+    createUtcpListManualsTool,
+    loadUtcpManualConfigs,
+  } = await import("./tools/utcp-server-tools.js");
+  const utcpManager = new UtcpManager(toolRegistry, {
+    vault: userSecretService,
+    secretInput: secretInputService,
+  });
+  const utcpToolDeps = { manager: utcpManager, users: userService };
+  toolRegistry.register(createUtcpAddManualTool(utcpToolDeps));
+  toolRegistry.register(createUtcpReviewToolsTool({ ...utcpToolDeps, consentManager }));
+  toolRegistry.register(createUtcpRemoveManualTool(utcpToolDeps));
+  toolRegistry.register(createUtcpListManualsTool(utcpToolDeps));
+  try {
+    for (const cfg of await loadUtcpManualConfigs()) utcpManager.addManual(cfg);
+    void utcpManager.connectAll().then((conns) => {
+      for (const c of conns) {
+        console.log(`UTCP manual '${c.manualId}': ${c.status}${c.pendingToolDigest ? " (review required)" : c.status === "connected" ? ` (${c.tools.length} tools)` : ""}`);
+      }
+    });
+  } catch (err) {
+    console.warn("Failed to load UTCP manual config:", err instanceof Error ? err.message : err);
+  }
+
   // Voice assistant (OpenAI Realtime — global session, not project-scoped)
   const voiceAssistantService = new VoiceAssistantService({
     config,

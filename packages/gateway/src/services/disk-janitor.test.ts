@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync, chmodSync, linkSync, truncateSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,18 @@ function makeAgedDir(path: string, ageMs: number, bytes = 128): void {
 function agePath(path: string, ageMs: number): void {
   const seconds = (NOW.getTime() - ageMs) / 1_000;
   utimesSync(path, seconds, seconds);
+}
+
+function payload(size: number, seed: number): Buffer {
+  const data = Buffer.alloc(size);
+  let state = seed >>> 0;
+  for (let i = 0; i < data.length; i += 1) {
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    data[i] = state & 0xff;
+  }
+  return data;
 }
 
 describe("DiskJanitor", () => {
@@ -200,9 +212,57 @@ describe("DiskJanitor", () => {
     mkdirSync(nested, { recursive: true });
     const file = join(nested, "payload");
     writeFileSync(file, "hello");
-    expect((await measureTree(join(root, "nested"))).bytes).toBe(5);
+    const nestedMeasurement = await measureTree(join(root, "nested"));
+    expect(nestedMeasurement.bytes).toBe(5);
+    expect(nestedMeasurement.logicalBytes).toBe(5);
     expect((await measureTree(file)).bytes).toBe(5);
-    expect(await measureTree(join(root, "missing"))).toEqual({ bytes: 0, newestMtimeMs: 0 });
+    expect(await measureTree(join(root, "missing"))).toEqual({
+      bytes: 0,
+      logicalBytes: 0,
+      allocatedBytes: 0,
+      newestMtimeMs: 0,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("deduplicates hardlinks in logical and allocated measurements", async () => {
+    const size = 1024 * 1024;
+    const linked = join(root, "linked");
+    const separate = join(root, "separate");
+    mkdirSync(linked, { recursive: true });
+    mkdirSync(separate, { recursive: true });
+    const linkedFile = join(linked, "one");
+    writeFileSync(linkedFile, payload(size, 1));
+    linkSync(linkedFile, join(linked, "two"));
+    writeFileSync(join(separate, "one"), payload(size, 2));
+    writeFileSync(join(separate, "two"), payload(size, 3));
+
+    const linkedMeasurement = await measureTree(linked);
+    const separateMeasurement = await measureTree(separate);
+
+    expect(linkedMeasurement.logicalBytes).toBe(size);
+    expect(linkedMeasurement.bytes).toBe(size * 2);
+    expect(separateMeasurement.logicalBytes).toBe(size * 2);
+    expect(separateMeasurement.bytes).toBe(size * 2);
+    if (separateMeasurement.allocatedBytes >= size * 2) {
+      expect(linkedMeasurement.allocatedBytes).toBeLessThan(separateMeasurement.allocatedBytes);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("reports allocated blocks below logical size for sparse files", async () => {
+    const size = 8 * 1024 * 1024;
+    const file = join(root, "sparse");
+    writeFileSync(file, Buffer.alloc(1));
+    truncateSync(file, size);
+
+    const measurement = await measureTree(file);
+
+    expect(measurement.bytes).toBe(size);
+    expect(measurement.logicalBytes).toBe(size);
+    if (measurement.allocatedBytes === measurement.logicalBytes) {
+      // The filesystem does not expose sparse allocation; logical size is still exact.
+      return;
+    }
+    expect(measurement.allocatedBytes).toBeLessThan(measurement.logicalBytes);
   });
 
   it.skipIf(process.platform === "win32" || !process.getuid)("reports foreign-owned scratch in a sticky directory once", async () => {
@@ -356,6 +416,8 @@ describe("DiskJanitor", () => {
     expect(report.dryRun).toBe(true);
     expect(report.worktrees).toHaveLength(1);
     expect(report.bytesReclaimed).toBeGreaterThanOrEqual(4096);
+    expect(report.logicalBytesReclaimed).toBe(report.bytesReclaimed);
+    expect(report.worktrees[0]?.allocatedBytes).toBe(report.allocatedBytesReclaimed);
     expect(existsSync(path)).toBe(true);
   });
 

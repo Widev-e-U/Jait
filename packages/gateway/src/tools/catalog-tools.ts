@@ -3,7 +3,7 @@ import {
   type JaitAvailability, type JaitIntegration, type JaitPageContract,
 } from "@jait/shared";
 import type { ToolContext, ToolDefinition } from "./contracts.js";
-import type { ToolRegistry } from "./registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
 import { isToolDisabled } from "./tool-names.js";
 
@@ -40,7 +40,8 @@ export function createJaitCatalogTool(registry: ToolRegistry, getAccount?: (cont
     } },
     async execute(input, context) {
       const account = getAccount?.(context);
-      const registered = context.requestedBy === "mcp-client" ? registry.listForMcp() : registry.list();
+      const registered = (context.requestedBy === "mcp-client" ? registry.listForMcp(undefined, context.userId) : registry.list())
+        .filter((tool) => isUtcpToolVisibleToUser(tool, context.userId));
       const tools = registered.filter(tool => !isToolDisabled(tool.name, account?.disabledTools)
         && (!context.handoffToolScope || context.handoffToolScope.includes(tool.name)));
       const availableTools = new Set(tools.map(tool => tool.name));

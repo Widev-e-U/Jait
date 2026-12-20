@@ -21,6 +21,18 @@ export interface VoiceAssistantState {
   error?: string;
 }
 
+export type VoiceToolCallStatus = "running" | "approval_required" | "completed" | "failed";
+export type VoiceApprovalTarget = "chat" | "device";
+
+export interface VoiceToolCallActivity {
+  callId: string;
+  name: string;
+  status: VoiceToolCallStatus;
+  result?: string;
+  /** Where the person needs to act for an approval_required state. */
+  approvalTarget?: VoiceApprovalTarget;
+}
+
 export const VOICE_ASSISTANT_INITIAL_STATE: VoiceAssistantState = {
   status: "disconnected",
   micActive: false,
@@ -69,5 +81,5 @@ export type VoiceServerMessage =
   | { type: "audio.interrupt" }               // user interrupted — clear playback
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean; message?: VoiceTranscriptIdentity }
   | { type: "status"; status: VoiceAssistantStatus }
-  | { type: "tool_call"; name: string; status: "running" | "completed"; result?: string }
+  | { type: "tool_call"; callId?: string; name: string; status: VoiceToolCallStatus; result?: string; approvalTarget?: VoiceApprovalTarget }
   | { type: "error"; message: string };

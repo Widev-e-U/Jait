@@ -209,3 +209,34 @@ test('Tauri keeps the top-center call panel open when using the sidebar and work
   await start.click()
   await expect(status).toContainText('Listening')
 })
+
+test('compact call window shows tool, approval, and reconnecting activity', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/src/e2e-fixtures/index.html')
+  await page.evaluate(() => import('/src/e2e-fixtures/voice-controls.tsx'))
+  await page.getByRole('button', { name: 'Start voice conversation' }).click()
+  const panel = page.getByRole('group', { name: 'Voice conversation controls' })
+  const status = panel.getByRole('status')
+
+  await page.getByRole('button', { name: 'Simulate tool running' }).click()
+  await expect(status).toContainText('Running Screen share')
+  await expect(panel.locator('canvas')).toHaveAttribute('data-voice-orb-state', 'tool')
+  await expect(panel.locator('[data-voice-activity]')).toHaveText('Running Screen share…')
+  await expect(panel.getByRole('button', { name: 'Mute microphone' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'End voice conversation' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Simulate approval needed' }).click()
+  await expect(status).toContainText('Approval needed for Computer act')
+  await expect(panel.locator('canvas')).toHaveAttribute('data-voice-orb-state', 'approval')
+  await expect(panel.getByRole('button', { name: 'Review approval in call chat' })).toBeVisible()
+  await page.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/voice-call-approval.png') })
+
+  await page.getByRole('button', { name: 'Simulate device approval' }).click()
+  await expect(status).toContainText('Approve Screen share on the target device')
+  await expect(panel.getByRole('button', { name: 'Open call chat', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Simulate reconnecting' }).click()
+  await expect(status).toContainText('Reconnecting to the call')
+  await expect(panel.locator('canvas')).toHaveAttribute('data-voice-orb-state', 'reconnecting')
+  await expect(panel.locator('[data-voice-activity]')).toHaveText('Reconnecting to the call…')
+})

@@ -40,6 +40,11 @@ function wakeLabel(wakeWord: WakeWord, enabled: boolean, preset: WakeWordPreset)
   return wakeWord.isRunning ? `${WAKE_WORD_PRESETS[preset].label} on` : 'Starting…'
 }
 
+function voiceToolLabel(name: string): string {
+  const label = name.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim()
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Tool'
+}
+
 /** On mobile, start a call directly or opt in to the wake-word listener. */
 export function VoiceMicButtonMobile({ voiceOverlayOpen, wakeWord, wakeWordEnabled, wakeWordPreset = 'jait', toggleWakeWord, startVoiceSession, canStartVoice, compactWithAgents = false, layoutPending = false }: VoiceHeaderControlsBaseProps) {
   if (voiceOverlayOpen) return null
@@ -137,7 +142,7 @@ export function VoiceCallPanel({ voiceOverlayOpen, hasDesktopHeader, ...controls
   )
 }
 
-function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSession, isDesktop, isMobile }:
+function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, isDesktop, isMobile }:
   Omit<VoiceCallPanelProps, 'voiceOverlayOpen'>) {
   const isPresent = useIsPresent()
   const reducedMotion = useReducedMotion()
@@ -148,16 +153,39 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
   const statusId = useId()
   const offscreen = { opacity: 0, y: reducedMotion ? 0 : isMobile ? 168 : -168 }
   const hasError = voiceAssistant.status === 'error'
+  const toolCall = voiceAssistant.toolCall
+  const approvalNeeded = toolCall?.status === 'approval_required'
+  const deviceApproval = approvalNeeded && toolCall?.approvalTarget === 'device'
+  const toolRunning = toolCall?.status === 'running'
+  const reconnecting = voiceAssistant.status === 'reconnecting'
   const connecting = !voiceAssistant.micReady || ['connecting', 'connected', 'reconnecting'].includes(voiceAssistant.status)
   const orbState: VoiceOrbState = hasError ? 'error'
-    : connecting ? 'connecting'
-      : voiceAssistant.assistantSpeaking ? 'speaking'
-        : voiceAssistant.status === 'thinking' ? 'thinking'
-          : voiceAssistant.status !== 'disconnected' && voiceAssistant.micActive ? 'listening' : 'idle'
-  const status = {
-    error: 'Connection error', connecting: 'Connecting…', speaking: 'Jait speaking',
-    thinking: 'Thinking…', listening: 'Listening', idle: 'Mic muted',
+    : approvalNeeded ? 'approval'
+      : toolRunning ? 'tool'
+        : reconnecting ? 'reconnecting'
+          : connecting ? 'connecting'
+            : voiceAssistant.assistantSpeaking ? 'speaking'
+              : voiceAssistant.status === 'thinking' ? 'thinking'
+                : voiceAssistant.status !== 'disconnected' && voiceAssistant.micActive ? 'listening' : 'idle'
+  const toolName = toolCall ? voiceToolLabel(toolCall.name) : ''
+  const activityLabel = approvalNeeded
+    ? deviceApproval
+      ? `Approve ${toolName} on the target device to continue.`
+      : `Approval needed for ${toolName}. Open call chat to review.`
+    : toolRunning
+      ? `Running ${toolName}…`
+      : toolCall?.status === 'failed'
+        ? `${toolName} failed. Open call chat for details.`
+        : toolCall?.status === 'completed'
+          ? `${toolName} finished.`
+          : reconnecting ? 'Reconnecting to the call…' : null
+  const baseStatus = {
+    error: 'Connection error', connecting: 'Connecting…', reconnecting: 'Reconnecting…',
+    speaking: 'Jait speaking', thinking: 'Thinking…', listening: 'Listening', idle: 'Mic muted',
+    tool: `Running ${toolName}…`, approval: 'Approval needed',
   }[orbState]
+  const status = hasError ? baseStatus : activityLabel ?? baseStatus
+  const openChatLabel = approvalNeeded && !deviceApproval ? 'Review approval in call chat' : 'Open call chat'
   const close = () => {
     voiceAssistant.disconnect()
     setVoiceOverlayOpen(false)
@@ -250,8 +278,8 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
           {voiceAssistant.micActive ? <Mic className="size-4" /> : <MicOff className="size-4" />}
         </button>
       </TooltipHint>
-      <TooltipHint content="Open call chat">
-        <button type="button" aria-label="Open call chat" onClick={openChat} disabled={!canOpenChat}
+      <TooltipHint content={openChatLabel}>
+        <button type="button" aria-label={openChatLabel} onClick={openChat} disabled={!canOpenChat}
           className="flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <VoiceWireframe state={orbState} getPlaybackLevel={voiceAssistant.getPlaybackLevel}
             animate={isPresent && !reducedMotion} />
@@ -262,8 +290,14 @@ function VoiceActiveControls({ setVoiceOverlayOpen, voiceAssistant, startVoiceSe
           <PhoneOff className="size-4" />
         </button>
       </TooltipHint>
+      {activityLabel && !hasError ? (
+        <div data-voice-activity={toolCall?.status ?? (reconnecting ? 'reconnecting' : undefined)} aria-hidden="true"
+          className={`col-span-3 justify-self-center text-center text-[11px] leading-4 ${approvalNeeded ? 'text-amber-600 dark:text-amber-400' : toolCall?.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+          {activityLabel}
+        </div>
+      ) : null}
       {hasError ? (
-        <Button type="button" variant="ghost" size="sm" onClick={() => startVoiceSession()} aria-label="Retry voice connection"
+        <Button type="button" variant="ghost" size="sm" onClick={() => void voiceAssistant.reconnect()} aria-label="Retry voice connection"
           className="col-span-3 justify-self-center">
           <RotateCcw className="size-3.5" /> Retry
         </Button>

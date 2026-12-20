@@ -113,6 +113,8 @@ export interface VoiceToolDeps {
   toolRegistry?: ToolRegistry;
   providerRegistry?: ProviderRegistry;
   toolExecutor?: (name: string, input: unknown, ctx: ToolContext, options?: ExecuteOptions) => Promise<ToolResult>;
+  /** Structured registry output for transports that can attach visual content separately. */
+  onToolResult?: (name: string, result: ToolResult) => void;
   /** Per-connection user API keys (from user settings). */
   userApiKeys?: Record<string, string>;
   /** Client IP from the voice WebSocket request, used only for coarse location lookup. */
@@ -1205,6 +1207,162 @@ export function getVoiceToolSchemas(
   return schemas;
 }
 
+export interface VoiceToolImage {
+  base64: string;
+  mimeType: string;
+}
+
+const MAX_VOICE_TOOL_IMAGE_BASE64_CHARS = 12_000_000;
+const IMAGE_MIME_TYPES_BY_EXTENSION: Record<string, string> = {
+  avif: "image/avif",
+  bmp: "image/bmp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  ico: "image/x-icon",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  svg: "image/svg+xml",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  webp: "image/webp",
+};
+const VOICE_DATA_URI_PATTERN = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i;
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function isImageMimeType(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("image/");
+}
+
+function imageMimeTypeFromPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const extension = /\.([a-z0-9]+)$/i.exec(value)?.[1]?.toLowerCase();
+  return extension ? IMAGE_MIME_TYPES_BY_EXTENSION[extension] : undefined;
+}
+
+function imageMimeTypeFromBase64(base64: string): string | undefined {
+  if (base64.startsWith("iVBORw0KGgo")) return "image/png";
+  if (base64.startsWith("/9j/")) return "image/jpeg";
+  if (base64.startsWith("R0lGOD")) return "image/gif";
+  if (base64.startsWith("UklGR")) return "image/webp";
+  if (base64.startsWith("Qk0")) return "image/bmp";
+  return undefined;
+}
+
+function inferVoiceImageMimeType(data: Record<string, unknown>, base64: string): string | undefined {
+  if (isImageMimeType(data.mimeType)) return data.mimeType;
+  return imageMimeTypeFromPath(data.path) ?? imageMimeTypeFromBase64(base64);
+}
+
+function voiceDataUriImage(message: string): VoiceToolImage | undefined {
+  const match = VOICE_DATA_URI_PATTERN.exec(message);
+  const declaredMimeType = match?.[1];
+  const base64 = match?.[2];
+  if (!declaredMimeType || !base64) return undefined;
+  const mimeType = isImageMimeType(declaredMimeType)
+    ? declaredMimeType
+    : imageMimeTypeFromBase64(base64) ?? declaredMimeType;
+  return { mimeType, base64 };
+}
+
+function canAttachVoiceImage(image: VoiceToolImage | undefined): image is VoiceToolImage {
+  return image !== undefined && isImageMimeType(image.mimeType)
+    && image.base64.length <= MAX_VOICE_TOOL_IMAGE_BASE64_CHARS;
+}
+
+function voiceImageCandidate(result: ToolResult, toolName?: string): VoiceToolImage | undefined {
+  if (!result.ok) return undefined;
+  if (result.modelImage?.base64) {
+    return { base64: result.modelImage.base64, mimeType: result.modelImage.mimeType };
+  }
+  const data = asRecord(result.data);
+  const screenshot = asRecord(data?.screenshot);
+  for (const candidate of [screenshot, data]) {
+    const pngBase64 = candidate?.pngBase64;
+    if (typeof pngBase64 === "string" && pngBase64.length > 0) {
+      return { base64: pngBase64, mimeType: "image/png" };
+    }
+  }
+  // Remote JSON transport drops non-enumerable modelImage, and some nodes omit
+  // mimeType. Infer the type from the path or bytes instead of leaking base64
+  // into the text function output.
+  if (typeof data?.base64 === "string" && data.base64.length > 0) {
+    let mimeType = inferVoiceImageMimeType(data, data.base64);
+    if (!mimeType && toolName === "image.view") {
+      mimeType = typeof data.mimeType === "string" ? data.mimeType : "application/octet-stream";
+    }
+    if (mimeType) return { base64: data.base64, mimeType };
+  }
+  if (toolName === "image.view") return voiceDataUriImage(result.message);
+  return undefined;
+}
+
+/** Return visual bytes separately, never as part of the text function output. */
+export function getVoiceToolImage(result: ToolResult, toolName?: string): VoiceToolImage | undefined {
+  const image = voiceImageCandidate(result, toolName);
+  return canAttachVoiceImage(image) ? image : undefined;
+}
+
+function voiceResultData(result: ToolResult, toolName?: string): unknown {
+  const data = asRecord(result.data);
+  if (!data) return result.data;
+  const sanitized = { ...data };
+  if (typeof sanitized.pngBase64 === "string") delete sanitized.pngBase64;
+  const screenshot = asRecord(sanitized.screenshot);
+  if (screenshot) {
+    const sanitizedScreenshot = { ...screenshot };
+    if (typeof sanitizedScreenshot.pngBase64 === "string") delete sanitizedScreenshot.pngBase64;
+    sanitized.screenshot = sanitizedScreenshot;
+  }
+  const inlineImage = typeof data.base64 === "string" && (
+    toolName === "image.view" || inferVoiceImageMimeType(data, data.base64) !== undefined
+  );
+  if ((inlineImage || (result.modelImage && sanitized.base64 === result.modelImage.base64))
+    && typeof sanitized.base64 === "string") delete sanitized.base64;
+  return sanitized;
+}
+
+function voiceResultMessage(result: ToolResult, toolName?: string): string {
+  if (toolName === "image.view" && VOICE_DATA_URI_PATTERN.test(result.message)) {
+    return "Image result.";
+  }
+  return result.message;
+}
+
+function formatVoiceRegistryResult(result: ToolResult, toolName?: string): string {
+  if (!result.ok) return `Tool blocked: ${result.message}`;
+  const data = voiceResultData(result, toolName);
+  const serialized = data !== undefined ? `\n${JSON.stringify(data)}` : "";
+  const candidate = voiceImageCandidate(result, toolName);
+  const image = canAttachVoiceImage(candidate) ? candidate : undefined;
+  const omitted = candidate && !image
+    ? "\n[Visual result omitted because its format is unsupported or it exceeds the voice image size limit.]"
+    : "";
+  return `${voiceResultMessage(result, toolName)}${serialized}${omitted}`;
+}
+
+export function getVoiceToolCallStatus(
+  name: string | undefined,
+  output: string,
+  structured?: ToolResult,
+): "approval_required" | "failed" | "completed" {
+  const data = asRecord(structured?.data);
+  if (data?.pendingApproval === true
+    || (name === "screen.share" && /waiting for the device to approve|approval is pending/i.test(output))) {
+    return "approval_required";
+  }
+  if (structured ? !structured.ok : /^(?:Tool blocked|Tool error|Unknown tool):/.test(output)) {
+    return "failed";
+  }
+  return "completed";
+}
+
 /** Execute a tool by name. Returns the string result for the function_call_output. */
 export async function executeVoiceTool(
   name: string,
@@ -1238,11 +1396,8 @@ async function executeRegistryVoiceTool(name: string, args: Record<string, unkno
     };
     try {
       const result = await deps.toolExecutor(name, args, ctx);
-      if (result.ok) {
-        const data = result.data !== undefined ? `\n${JSON.stringify(result.data)}` : "";
-        return `${result.message}${data}`;
-      }
-      return `Tool blocked: ${result.message}`;
+      deps.onToolResult?.(name, result);
+      return formatVoiceRegistryResult(result, name);
     } catch (e) {
       return `Tool error: ${e}`;
     }

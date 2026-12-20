@@ -58,6 +58,8 @@
     "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.1",
     "@matrix-org/matrix-sdk-crypto-wasm": "^18.9.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@utcp/http": "1.1.14",
+    "@utcp/sdk": "1.2.0",
     "@openai/codex": "0.177.4",
     "@parcel/watcher": "^2.6.0",
     "@simplewebauthn/server": "^13",

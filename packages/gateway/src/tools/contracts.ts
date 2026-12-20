@@ -161,7 +161,7 @@ export type ToolRisk = "low" | "medium" | "high";
 
 export type ToolConsentLevel = "none" | "once" | "always" | "dangerous";
 
-export type ToolSource = "builtin" | "mcp" | `plugin:${string}`;
+export type ToolSource = "builtin" | "mcp" | "utcp" | `plugin:${string}`;
 
 export interface ToolDiscoveryMetadata {
   /** Alternative user-facing terms that should retrieve this tool. */
@@ -184,6 +184,13 @@ export interface McpToolSourceMetadata {
   serverName?: string;
 }
 
+export interface UtcpToolSourceMetadata {
+  kind: "utcp";
+  manualId?: string;
+  manualName?: string;
+  ownerId?: string;
+}
+
 export interface PluginToolSourceMetadata {
   kind: "plugin";
   pluginId: string;
@@ -193,6 +200,7 @@ export interface PluginToolSourceMetadata {
 export type ToolSourceMetadata =
   | BuiltinToolSourceMetadata
   | McpToolSourceMetadata
+  | UtcpToolSourceMetadata
   | PluginToolSourceMetadata;
 
 export interface ToolDefinition<TInput = unknown> {

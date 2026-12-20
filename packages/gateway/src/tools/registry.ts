@@ -24,6 +24,7 @@ import type { PluginDescriptor, PluginToolDeclaration } from "../plugins/contrac
 import type { AuditWriter } from "../services/audit.js";
 import { uuidv7 } from "../db/uuidv7.js";
 import { validateToolInput } from "./validate.js";
+import { redactSensitiveInputForAudit } from "./input-redaction.js";
 import { getToolPageId, jaitDestinationLink, jaitPageLink } from "@jait/shared";
 
 /** Summary of a tool for the settings UI and discovery endpoints */
@@ -171,11 +172,14 @@ function inferSourceMetadata(tool: Pick<ToolDefinition, "source" | "sourceMetada
   if (tool.source === "mcp") {
     return { kind: "mcp" };
   }
+  if (tool.source === "utcp") {
+    return { kind: "utcp" };
+  }
   return { kind: "builtin" };
 }
 
 function inferDefaultConsentLevel(tool: Pick<ToolDefinition, "name" | "tier" | "category" | "source" | "risk">): ToolConsentLevel {
-  if (tool.source?.startsWith("plugin:") || tool.source === "mcp" || tool.tier === "external") {
+  if (tool.source?.startsWith("plugin:") || tool.source === "mcp" || tool.source === "utcp" || tool.tier === "external") {
     return "dangerous";
   }
 
@@ -221,7 +225,7 @@ function inferDefaultConsentLevel(tool: Pick<ToolDefinition, "name" | "tier" | "
 }
 
 function inferRisk(tool: Pick<ToolDefinition, "name" | "category" | "source" | "tier">): ToolRisk {
-  if (tool.source?.startsWith("plugin:") || tool.source === "mcp" || tool.tier === "external") {
+  if (tool.source?.startsWith("plugin:") || tool.source === "mcp" || tool.source === "utcp" || tool.tier === "external") {
     return "high";
   }
 
@@ -275,6 +279,15 @@ function normalizeToolDefinition(tool: ToolDefinition): ToolDefinition {
   normalized.risk = tool.risk ?? inferRisk(normalized);
   normalized.defaultConsentLevel = tool.defaultConsentLevel ?? inferDefaultConsentLevel(normalized);
   return normalized;
+}
+
+export function isUtcpToolVisibleToUser(
+  tool: Pick<ToolDefinition, "source" | "sourceMetadata">,
+  userId?: string,
+): boolean {
+  return tool.source !== "utcp" || Boolean(
+    userId && tool.sourceMetadata?.kind === "utcp" && tool.sourceMetadata.ownerId === userId,
+  );
 }
 
 export class ToolRegistry {
@@ -426,7 +439,7 @@ export class ToolRegistry {
     return this.search(query, {
       disabledTools,
       limit,
-      candidates: this.list().filter((tool) => (tool.tier ?? "standard") !== "core"),
+      candidates: this.list().filter((tool) => (tool.tier ?? "standard") !== "core" && tool.source !== "utcp"),
     });
   }
 
@@ -436,17 +449,18 @@ export class ToolRegistry {
    * Every provider gets every tool the user has connected to Jait, so tools
    * bridged from external MCP servers (`source: "mcp"`, named
    * `mcp.<server>.<tool>`) are listed on the same footing as plugin tools.
-   * Listing does not widen what a call may do: both kinds default to high risk
-   * with "dangerous" consent and run through the same consent executor no
-   * matter which provider asks. Only the simplified core tools that duplicate a
+   * UTCP tools are additionally restricted to their vault owner. Listing does
+   * not widen what a call may do: external tools default to high risk with
+   * "dangerous" consent and run through the same consent executor no matter
+   * which provider asks. Only the simplified core tools that duplicate a
    * client's own file/shell tools stay internal.
    */
-  listForMcp(disabledTools?: Set<string>): ToolDefinition[] {
+  listForMcp(disabledTools?: Set<string>, userId?: string): ToolDefinition[] {
     return this.list().filter((tool) => {
-      if (isToolDisabled(tool.name, disabledTools)) return false;
+      if (isToolDisabled(tool.name, disabledTools) || !isUtcpToolVisibleToUser(tool, userId)) return false;
       const source = tool.source ?? "builtin";
       const tier = tool.tier ?? "standard";
-      if (source === "mcp" || source.startsWith("plugin:")) return true;
+      if (source === "mcp" || source === "utcp" || source.startsWith("plugin:")) return true;
       if (MCP_EXPOSED_CORE_TOOL_NAMES.has(tool.name)) return true;
       return source === "builtin" && tier !== "core";
     });
@@ -516,6 +530,7 @@ export class ToolRegistry {
     }
 
     const actionId = context.actionId || uuidv7();
+    const auditInput = tool.source === "utcp" || tool.name.startsWith("utcp.") ? redactSensitiveInputForAudit(input) : input;
 
     // ── Input validation (fast-reject bad LLM arguments) ──
     const validation = validateToolInput(tool.parameters, input);
@@ -526,7 +541,7 @@ export class ToolRegistry {
         actionId,
         actionType: "tool.validation_error",
         toolName: name,
-        inputs: input,
+        inputs: auditInput,
         outputs: { errors: validation.errors },
         status: "failed",
       });
@@ -539,7 +554,7 @@ export class ToolRegistry {
       actionId,
       actionType: "tool.execute",
       toolName: name,
-      inputs: input,
+      inputs: auditInput,
       status: "executing",
     });
 
@@ -563,7 +578,7 @@ export class ToolRegistry {
         actionId: uuidv7(), // separate audit entry for completion
         actionType: "tool.result",
         toolName: name,
-        inputs: input,
+        inputs: auditInput,
         outputs: result.ok ? result.data : { message: result.message, data: result.data },
         ...(changeFields?.length ? { sideEffects: { kind: "jait-change", fields: changeFields } } : {}),
         status: result.ok ? "completed" : "failed",
@@ -583,7 +598,7 @@ export class ToolRegistry {
         actionId: uuidv7(),
         actionType: "tool.error",
         toolName: name,
-        inputs: input,
+        inputs: auditInput,
         outputs: { error: message },
         status: "failed",
         parentActionId: actionId,

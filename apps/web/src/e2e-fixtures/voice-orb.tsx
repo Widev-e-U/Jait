@@ -9,6 +9,9 @@ const states = {
   listening: 'Listening',
   thinking: 'Thinking',
   speaking: 'Speaking',
+  tool: 'Tool running',
+  approval: 'Approval needed',
+  reconnecting: 'Reconnecting',
   error: 'Error',
 } satisfies Record<VoiceOrbState, string>
 

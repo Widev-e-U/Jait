@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getVoiceToolSchemas, executeVoiceTool } from "./tools.js";
+import { getVoiceToolSchemas, executeVoiceTool, getVoiceToolImage, getVoiceToolCallStatus } from "./tools.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolDefinition, ToolResult } from "../tools/contracts.js";
 import { createSurfacesStartTool } from "../tools/surface-tools.js";
@@ -104,6 +104,177 @@ describe("getVoiceToolSchemas registry merge", () => {
     const names = schemas.map((s) => s.name);
     expect(names).toContain("list_background_tasks");
     expect(names).toContain("cancel_background_task");
+  });
+});
+
+describe("voice tool visual results", () => {
+  it("keeps screenshot bytes out of text and exposes them separately", async () => {
+    const structured: ToolResult = {
+      ok: true,
+      message: "Desktop captured.",
+      data: { pngBase64: "cG5nLWJ5dGVz", width: 1920, height: 1080 },
+    };
+    const onToolResult = vi.fn();
+    const result = await executeVoiceTool("screen.share", { action: "observe" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => structured),
+      onToolResult,
+    });
+
+    expect(result).toContain("Desktop captured.");
+    expect(result).toContain('"width":1920');
+    expect(result).not.toContain("cG5nLWJ5dGVz");
+    expect(onToolResult).toHaveBeenCalledWith("screen.share", structured);
+    expect(getVoiceToolImage(structured)).toEqual({ base64: "cG5nLWJ5dGVz", mimeType: "image/png" });
+  });
+
+  it("supports nested screenshots and non-enumerable model images", () => {
+    const nested: ToolResult = {
+      ok: true,
+      message: "Captured",
+      data: { screenshot: { pngBase64: "bmVzdGVk", width: 10, height: 20 } },
+    };
+    expect(getVoiceToolImage(nested)).toEqual({ base64: "bmVzdGVk", mimeType: "image/png" });
+
+    const modelImage: ToolResult = {
+      ok: true, message: "Image", data: { base64: "bW9kZWw=", mimeType: "image/png", inline: true },
+    };
+    Object.defineProperty(modelImage, "modelImage", {
+      value: { base64: "bW9kZWw=", mimeType: "image/png" },
+      enumerable: false,
+    });
+    expect(getVoiceToolImage(modelImage)).toEqual({ base64: "bW9kZWw=", mimeType: "image/png" });
+  });
+
+  it("retains image detection and strips bytes after a remote JSON round-trip", async () => {
+    const local: ToolResult = {
+      ok: true, message: "Image", data: { base64: "cmVtb3Rl", mimeType: "image/png", inline: true },
+    };
+    Object.defineProperty(local, "modelImage", {
+      value: { base64: "cmVtb3Rl", mimeType: "image/png" }, enumerable: false,
+    });
+    const remote = JSON.parse(JSON.stringify(local)) as ToolResult;
+    expect(remote.modelImage).toBeUndefined();
+    expect(getVoiceToolImage(remote)).toEqual({ base64: "cmVtb3Rl", mimeType: "image/png" });
+    const output = await executeVoiceTool("image.view", { path: "image.png" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => remote),
+    });
+    expect(output).not.toContain("cmVtb3Rl");
+    expect(output).toContain('"mimeType":"image/png"');
+  });
+
+  it("sanitizes remote image.view results with missing or generic mime types", async () => {
+    const pngBase64 = "iVBORw0KGgo=";
+    const remote: ToolResult = {
+      ok: true,
+      message: "Read 8 bytes from /tmp/image.png",
+      data: { path: "/tmp/image.png", base64: pngBase64, size: 8 },
+    };
+    expect(getVoiceToolImage(remote, "image.view")).toEqual({ base64: pngBase64, mimeType: "image/png" });
+    const output = await executeVoiceTool("image.view", { path: "/tmp/image.png" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => remote),
+    });
+    expect(output).not.toContain(pngBase64);
+    expect(output).toContain('"size":8');
+
+    const dataUri: ToolResult = {
+      ok: true,
+      message: `data:image/png;base64,${pngBase64}`,
+      data: { bytes: 8 },
+    };
+    expect(getVoiceToolImage(dataUri, "image.view")).toEqual({ base64: pngBase64, mimeType: "image/png" });
+    const dataUriOutput = await executeVoiceTool("image.view", { path: "/tmp/image.png" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => dataUri),
+    });
+    expect(dataUriOutput).not.toContain(pngBase64);
+    expect(dataUriOutput).not.toContain("data:image");
+
+    const fallbackDataUri: ToolResult = {
+      ok: true,
+      message: `data:application/octet-stream;base64,${pngBase64}`,
+      data: { bytes: 8 },
+    };
+    expect(getVoiceToolImage(fallbackDataUri, "image.view")).toEqual({ base64: pngBase64, mimeType: "image/png" });
+    const fallbackOutput = await executeVoiceTool("image.view", { path: "/tmp/image.png" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => fallbackDataUri),
+    });
+    expect(fallbackOutput).not.toContain(pngBase64);
+    expect(fallbackOutput).not.toContain("data:application");
+
+    const unknownBase64 = "AAECAwQ=";
+    const unknownDataUri: ToolResult = {
+      ok: true,
+      message: `data:application/octet-stream;base64,${unknownBase64}`,
+      data: { bytes: 5 },
+    };
+    expect(getVoiceToolImage(unknownDataUri, "image.view")).toBeUndefined();
+    const unknownOutput = await executeVoiceTool("image.view", { path: "/tmp/image.jxl" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => unknownDataUri),
+    });
+    expect(unknownOutput).not.toContain(unknownBase64);
+    expect(unknownOutput).toContain("format is unsupported");
+
+    const unknownData: ToolResult = {
+      ok: true,
+      message: "Read 5 bytes from /tmp/image.jxl",
+      data: { path: "/tmp/image.jxl", base64: unknownBase64, size: 5 },
+    };
+    expect(getVoiceToolImage(unknownData, "image.view")).toBeUndefined();
+    const unknownDataOutput = await executeVoiceTool("image.view", { path: "/tmp/image.jxl" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => unknownData),
+    });
+    expect(unknownDataOutput).not.toContain(unknownBase64);
+    expect(unknownDataOutput).toContain("format is unsupported");
+  });
+
+  it("strips oversized remote image bytes before they reach text output", async () => {
+    const pngBase64 = `iVBORw0KGgo${"A".repeat(12_000_000)}`;
+    const remote: ToolResult = {
+      ok: true,
+      message: "Read 9000000 bytes from /tmp/large.png",
+      data: { path: "/tmp/large.png", base64: pngBase64, size: 9_000_000 },
+    };
+    const output = await executeVoiceTool("image.view", { path: "/tmp/large.png" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => remote),
+    });
+    expect(output.length).toBeLessThan(1000);
+    expect(output).not.toContain(pngBase64.slice(0, 64));
+    expect(output).toContain("exceeds the voice image size limit");
+    expect(getVoiceToolImage(remote, "image.view")).toBeUndefined();
+  });
+
+  it("does not attach visual bytes to a blocked result", async () => {
+    const blocked: ToolResult = { ok: false, message: "Consent denied", data: { pngBase64: "c2VjcmV0" } };
+    const result = await executeVoiceTool("computer.observe", { sessionId: "lease" }, {
+      config: {} as any,
+      toolExecutor: vi.fn(async () => blocked),
+    });
+    expect(result).toBe("Tool blocked: Consent denied");
+    expect(getVoiceToolImage(blocked)).toBeUndefined();
+  });
+});
+
+describe("voice tool activity status", () => {
+  it("keeps target approval pending visible and distinguishes failed calls", () => {
+    expect(getVoiceToolCallStatus("screen.share", "Waiting for the device to approve the share.", {
+      ok: true, message: "Waiting", data: { pendingApproval: true },
+    })).toBe("approval_required");
+    expect(getVoiceToolCallStatus("screen.share", "Tool blocked: Waiting for the device to approve the screen share.", {
+      ok: false, message: "Waiting for the device to approve the screen share.",
+    })).toBe("approval_required");
+    expect(getVoiceToolCallStatus("screen.share", "Tool blocked: Consent denied", {
+      ok: false, message: "Consent denied",
+    })).toBe("failed");
+    expect(getVoiceToolCallStatus("screen.share", "Desktop captured.", {
+      ok: true, message: "Desktop captured.",
+    })).toBe("completed");
   });
 });
 

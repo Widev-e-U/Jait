@@ -13,7 +13,7 @@
  */
 
 import type { ToolDefinition, ToolCategory } from "./contracts.js";
-import type { ToolRegistry } from "./registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
 import { ellipsizeText, formatEllipsedList, summarizeWithPreview } from "./list-preview.js";
 import { LOOP_TOOL_NAMES } from "./loop-tools.js";
@@ -23,6 +23,10 @@ function withoutLoopToolsForAgent<T extends { name: string }>(tools: T[], person
   if (!personaAgentId) return tools;
   const loopNames = LOOP_TOOL_NAMES as readonly string[];
   return tools.filter((tool) => !loopNames.includes(tool.name));
+}
+
+function visibleForUser<T extends Pick<ToolDefinition, "source" | "sourceMetadata">>(tools: T[], userId?: string): T[] {
+  return tools.filter((tool) => isUtcpToolVisibleToUser(tool, userId));
 }
 
 // ── tools.list ───────────────────────────────────────────────────────
@@ -68,10 +72,10 @@ export function createToolsListTool(registry: ToolRegistry): ToolDefinition<Tool
     source: "builtin",
     async execute(input, context) {
       const visibleNames = context.requestedBy === "mcp-client"
-        ? new Set(registry.listForMcp().map((tool) => tool.name))
+        ? new Set(registry.listForMcp(undefined, context.userId).map((tool) => tool.name))
         : undefined;
       let tools = withoutLoopToolsForAgent(
-        registry.listInfo().filter((tool) => !visibleNames || visibleNames.has(tool.name)),
+        visibleForUser(registry.listInfo(), context.userId).filter((tool) => !visibleNames || visibleNames.has(tool.name)),
         context.personaAgentId,
       );
 
@@ -149,7 +153,10 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
     async execute(input, context) {
       const limit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 3)));
       const candidates = withoutLoopToolsForAgent(
-        context.requestedBy === "mcp-client" ? registry.listForMcp() : registry.list(),
+        visibleForUser(
+          context.requestedBy === "mcp-client" ? registry.listForMcp(undefined, context.userId) : registry.list(),
+          context.userId,
+        ),
         context.personaAgentId,
       );
       const ranked = await registry.rankSearchWithSystemOne(input.query, { candidates, limit }, context.apiKeys);

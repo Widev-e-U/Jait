@@ -1647,7 +1647,7 @@ export async function buildSystemOneToolSchemas(
   if (!systemOneEnabled(apiKeys) || !options?.selectionLimit) return buildTieredToolSchemas(registry, disabledTools, options);
   const selected = options?.query?.trim() ? await registry.rankSearchWithSystemOne(options.query, {
     disabledTools, limit: options.selectionLimit ?? (options.ollamaEssentials ? 5 : 10),
-    candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core" && (!options.allowedTools || options.allowedTools.has(tool.name))),
+    candidates: registry.list().filter(tool => (tool.tier ?? "standard") !== "core" && tool.source !== "utcp" && (!options.allowedTools || options.allowedTools.has(tool.name))),
   }, apiKeys) : [];
   return buildTieredToolSchemas(registry, disabledTools, {
     ...options, query: undefined,

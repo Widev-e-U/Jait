@@ -28,6 +28,9 @@ const motions = {
   listening: { colors: ['#225464', '#3695a9', '#7ed8e2'], speed: 0.00056, pulse: 0.16, period: 2300 },
   thinking: { colors: ['#443d72', '#796bc6', '#c2b6fd'], speed: 0.00105, pulse: 0.24, period: 1200 },
   speaking: { colors: ['#233d86', '#477fda', '#9cd4ff'], speed: 0.00065, pulse: 0.20, period: 1000 },
+  tool: { colors: ['#274c5c', '#3f8296', '#8bd4df'], speed: 0.0014, pulse: 0.28, period: 900 },
+  approval: { colors: ['#5b4624', '#a77b32', '#f0c56d'], speed: 0.0008, pulse: 0.30, period: 1100 },
+  reconnecting: { colors: ['#3b376b', '#7776c9', '#c4b5fd'], speed: 0.00135, pulse: 0.38, period: 700 },
   error: { colors: ['#613343', '#b95b6d', '#ff9bac'], speed: 0.00048, pulse: 0.32, period: 1600 },
 }
 

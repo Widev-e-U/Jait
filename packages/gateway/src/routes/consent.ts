@@ -11,7 +11,7 @@ import { ControlAccess } from "../security/control-access.js";
 import type { ConsentManager } from "../security/consent-manager.js";
 import { resolveToolPermission, type ToolPermission } from "../security/tool-permissions.js";
 import { supportsPermanentToolApproval } from "../security/consent-executor.js";
-import type { ToolRegistry } from "../tools/registry.js";
+import { isUtcpToolVisibleToUser, type ToolRegistry } from "../tools/registry.js";
 import type { ProfileName } from "../security/tool-profiles.js";
 import type { AuditWriter } from "../services/audit.js";
 import { uuidv7 } from "../db/uuidv7.js";
@@ -67,7 +67,7 @@ export function registerConsentRoutes(
   app.get("/api/consent/tool-approvals", async (request, reply) => {
     const user = await requireAuth(request, reply, config.jwtSecret);
     if (!user) return;
-    const tools = options.toolRegistry?.listInfo().filter(tool => isEligibleTool(tool.name)).map(tool => ({
+    const tools = options.toolRegistry?.listInfo().filter(tool => isEligibleTool(tool.name) && isUtcpToolVisibleToUser(tool, user.id)).map(tool => ({
       name: tool.name,
       displayName: tool.displayName,
     })) ?? [];
@@ -78,7 +78,7 @@ export function registerConsentRoutes(
     const user = await requireAuth(request, reply, config.jwtSecret);
     if (!user) return;
     const toolName = request.body?.toolName;
-    if (typeof toolName !== "string" || !options.toolRegistry?.get(toolName) || !isEligibleTool(toolName)) {
+    if (typeof toolName !== "string" || !options.toolRegistry?.get(toolName) || !isEligibleTool(toolName) || !isUtcpToolVisibleToUser(options.toolRegistry.get(toolName)!, user.id)) {
       return reply.status(400).send({ error: "TOOL_APPROVAL_UNAVAILABLE" });
     }
     if (!consentManager.saveToolApproval(user.id, toolName)) {

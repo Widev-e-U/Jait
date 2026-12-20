@@ -19,8 +19,8 @@ import { parsePositiveInteger } from "../lib/small-utils.js";
  * by default so committed work stays recoverable from the main repo.
  */
 
-import { existsSync, type Dirent } from "node:fs";
-import { readdir, rm, rmdir, stat } from "node:fs/promises";
+import { existsSync, type Dirent, type Stats } from "node:fs";
+import { lstat, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { SqliteDatabase } from "../db/index.js";
@@ -51,7 +51,12 @@ export interface DiskJanitorPolicy {
 
 export interface ReapedEntry {
   path: string;
+  /** Legacy per-entry apparent-byte sum; hardlinks count once per directory entry. */
   bytes: number;
+  /** Apparent bytes deduplicated by device and inode. */
+  logicalBytes: number;
+  /** Deduplicated per-file allocated blocks; directory blocks are excluded. */
+  allocatedBytes: number;
   reason: string;
 }
 
@@ -61,7 +66,14 @@ export interface DiskJanitorReport {
   worktrees: ReapedEntry[];
   tempScratch: ReapedEntry[];
   sandboxStorage: ReapedEntry[];
+  /** Legacy per-entry apparent-byte sum, including repeated hardlink entries. */
   bytesReclaimed: number;
+  logicalBytesReclaimed: number;
+  /**
+   * Sum of per-tree allocated file blocks. Cross-tree hardlinks, external links,
+   * reflinks and compression mean this is not guaranteed reclaim.
+   */
+  allocatedBytesReclaimed: number;
   errors: string[];
   /**
    * Scratch entries that are stale but cannot be unlinked by this process.
@@ -132,7 +144,16 @@ export function isInside(root: string, candidate: string): boolean {
 }
 
 export interface TreeMeasurement {
+  /** Legacy per-entry apparent-byte sum; hardlinks count once per directory entry. */
   bytes: number;
+  /** Apparent bytes deduplicated by device and inode. */
+  logicalBytes: number;
+  /**
+   * Deduplicated per-file st_blocks*512, excluding directory blocks. Zero when
+   * block data is unavailable; external links, reflinks and compression can
+   * make actual reclaim different.
+   */
+  allocatedBytes: number;
   /**
    * Newest mtime anywhere in the tree. A directory's own mtime only moves when
    * direct children are added or removed, so it says nothing about files being
@@ -141,11 +162,44 @@ export interface TreeMeasurement {
   newestMtimeMs: number;
 }
 
+function emptyTreeMeasurement(): TreeMeasurement {
+  return { bytes: 0, logicalBytes: 0, allocatedBytes: 0, newestMtimeMs: 0 };
+}
+
+function inodeKey(info: Stats): string | null {
+  if (!Number.isFinite(info.dev) || !Number.isFinite(info.ino) || info.ino <= 0) return null;
+  return `${info.dev}:${info.ino}`;
+}
+
+function allocatedSize(info: Stats): number {
+  const blocks = (info as Stats & { blocks?: number }).blocks;
+  return typeof blocks === "number" && Number.isFinite(blocks) && blocks >= 0
+    ? blocks * 512
+    : 0;
+}
+
 /** Recursive size and newest write time of a path. Best-effort. */
 export async function measureTree(path: string): Promise<TreeMeasurement> {
-  const result: TreeMeasurement = { bytes: 0, newestMtimeMs: 0 };
+  const result = emptyTreeMeasurement();
+  const seen = new Set<string>();
   const note = (mtimeMs: number): void => {
     if (mtimeMs > result.newestMtimeMs) result.newestMtimeMs = mtimeMs;
+  };
+  const remember = (info: Stats): boolean => {
+    const key = inodeKey(info);
+    if (key === null) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+  const noteFile = (info: Stats): void => {
+    note(info.mtimeMs);
+    const logicalBytes = Math.max(0, info.size);
+    // Preserve the legacy per-entry total, including special files.
+    result.bytes += logicalBytes;
+    if (!info.isFile() || !remember(info)) return;
+    result.logicalBytes += logicalBytes;
+    result.allocatedBytes += allocatedSize(info);
   };
   const walk = async (current: string): Promise<void> => {
     let entries: Dirent<string>[];
@@ -158,23 +212,22 @@ export async function measureTree(path: string): Promise<TreeMeasurement> {
       const child = join(current, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
+        // Legacy age gates ignore nested directory mtimes.
         await walk(child);
         continue;
       }
       try {
-        const info = await stat(child);
-        result.bytes += info.size;
-        note(info.mtimeMs);
+        noteFile(await lstat(child));
       } catch { /* best effort */ }
     }
   };
   try {
     const info = await stat(path);
-    note(info.mtimeMs);
     if (!info.isDirectory()) {
-      result.bytes = info.size;
+      noteFile(info);
       return result;
     }
+    note(info.mtimeMs);
   } catch {
     return result;
   }
@@ -271,11 +324,14 @@ export class DiskJanitor {
       if (this.stopped) return;
       try {
         const report = await this.run();
-        if (report.bytesReclaimed > 0) {
-          const mb = (report.bytesReclaimed / (1024 * 1024)).toFixed(1);
+        if (report.allocatedBytesReclaimed > 0 || report.logicalBytesReclaimed > 0) {
+          const allocatedMb = (report.allocatedBytesReclaimed / (1024 * 1024)).toFixed(1);
+          const logicalMb = (report.logicalBytesReclaimed / (1024 * 1024)).toFixed(1);
           const count =
             report.worktrees.length + report.tempScratch.length + report.sandboxStorage.length;
-          this.logger.info(`[disk-janitor] reclaimed ${mb} MB across ${count} entrie(s)`);
+          this.logger.info(
+            `[disk-janitor] reclaimed ${allocatedMb} MB allocated (${logicalMb} MB logical) across ${count} entrie(s)`,
+          );
         }
         if (report.errors.length > 0) {
           this.logReapErrors(report.errors);
@@ -328,6 +384,8 @@ export class DiskJanitor {
       tempScratch: [],
       sandboxStorage: [],
       bytesReclaimed: 0,
+      logicalBytesReclaimed: 0,
+      allocatedBytesReclaimed: 0,
       errors: [],
       blockedForeignOwned: 0,
       skippedReason,
@@ -348,11 +406,14 @@ export class DiskJanitor {
 
     if (!dryRun) await this.reportPermissionBlocks(report);
 
-    report.bytesReclaimed = [
+    const entries = [
       ...report.worktrees,
       ...report.sandboxStorage,
       ...report.tempScratch,
-    ].reduce((sum, entry) => sum + entry.bytes, 0);
+    ];
+    report.bytesReclaimed = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    report.logicalBytesReclaimed = entries.reduce((sum, entry) => sum + entry.logicalBytes, 0);
+    report.allocatedBytesReclaimed = entries.reduce((sum, entry) => sum + entry.allocatedBytes, 0);
 
     return report;
   }
@@ -419,7 +480,7 @@ export class DiskJanitor {
         const decision = await this.shouldReapWorktree(path, dirName, now);
         if (!decision) continue;
 
-        const bytes = await directorySize(path);
+        const measurement = await measureTree(path);
         if (!dryRun) {
           try {
             await this.git.cleanupWorktreeWithOptions(path, {
@@ -434,7 +495,13 @@ export class DiskJanitor {
             continue;
           }
         }
-        reaped.push({ path, bytes, reason: decision.reason });
+        reaped.push({
+          path,
+          bytes: measurement.bytes,
+          logicalBytes: measurement.logicalBytes,
+          allocatedBytes: measurement.allocatedBytes,
+          reason: decision.reason,
+        });
       }
 
       await this.reapEmptyContainer(repoPath, now, dryRun, reaped, errors);
@@ -494,7 +561,13 @@ export class DiskJanitor {
         return;
       }
     }
-    reaped.push({ path, bytes: 0, reason: "empty worktree container" });
+    reaped.push({
+      path,
+      bytes: 0,
+      logicalBytes: 0,
+      allocatedBytes: 0,
+      reason: "empty worktree container",
+    });
   }
 
   private async shouldReapWorktree(
@@ -563,7 +636,7 @@ export class DiskJanitor {
       }
       if (now.getTime() - mtimeMs < this.policy.sandboxStorageMaxAgeMs) continue;
 
-      const { bytes, newestMtimeMs } = await measureTree(path);
+      const { bytes, logicalBytes, allocatedBytes, newestMtimeMs } = await measureTree(path);
       // A VM disk written to recently is still in use, whatever its own mtime says.
       if (now.getTime() - newestMtimeMs < this.policy.sandboxStorageMaxAgeMs) continue;
 
@@ -576,7 +649,13 @@ export class DiskJanitor {
           continue;
         }
       }
-      reaped.push({ path, bytes, reason: "stale sandbox VM disk" });
+      reaped.push({
+        path,
+        bytes,
+        logicalBytes,
+        allocatedBytes,
+        reason: "stale sandbox VM disk",
+      });
     }
 
     return reaped;
@@ -626,7 +705,7 @@ export class DiskJanitor {
       }
       if (now.getTime() - mtimeMs < this.policy.tempScratchMaxAgeMs) continue;
 
-      const { bytes, newestMtimeMs } = await measureTree(path);
+      const { bytes, logicalBytes, allocatedBytes, newestMtimeMs } = await measureTree(path);
       // Guard against reaping scratch that something is still writing into: the
       // top-level mtime is frozen as long as no new child is created.
       if (now.getTime() - newestMtimeMs < this.policy.tempScratchMaxAgeMs) continue;
@@ -653,7 +732,13 @@ export class DiskJanitor {
           continue;
         }
       }
-      reaped.push({ path, bytes, reason: "stale temp scratch" });
+      reaped.push({
+        path,
+        bytes,
+        logicalBytes,
+        allocatedBytes,
+        reason: "stale temp scratch",
+      });
     }
 
     return reaped;

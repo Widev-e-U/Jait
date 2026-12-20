@@ -231,6 +231,9 @@ export type {
 export type {
   VoiceAssistantStatus,
   VoiceAssistantState,
+  VoiceToolCallActivity,
+  VoiceToolCallStatus,
+  VoiceApprovalTarget,
   VoiceClientMessage,
   VoiceServerMessage,
   VoiceTranscriptIdentity,

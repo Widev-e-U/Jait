@@ -18,7 +18,7 @@ function outgoingCommand(command: string): boolean {
 
 export function agentOutgoingAction(name: string, args: Record<string, unknown>, tool?: ToolDefinition): boolean {
   // External extensions have no gateway-verified read-only contract.
-  if (tool?.tier === "external" || tool?.source === "mcp" || tool?.source?.startsWith("plugin:")) return true;
+  if (tool?.tier === "external" || tool?.source === "mcp" || tool?.source === "utcp" || tool?.source?.startsWith("plugin:")) return true;
   if (name === "web" || name === "web.fetch") {
     return args.body != null || !["GET", "HEAD"].includes(String(args.method ?? "GET").toUpperCase());
   }

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat as statmod
 import subprocess
 import sys
 import time
@@ -21,6 +22,24 @@ PRUNE = {'.git', 'node_modules', '.venv', 'venv', 'src', 'dist', 'web-dist',
          'deps', '.fingerprint', 'incremental', 'chrome-profile', 'apps',
          'packages', 'tests', 'scripts', 'ci', 'meeting-models', 'icons', 'matrix-cache'}
 MAX_ENTRIES = 1_000_000
+
+
+def format_bytes(value):
+    value = float(value)
+    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
+        if abs(value) < 1024 or unit == 'TiB':
+            return f'{value:.0f} {unit}' if unit == 'B' else f'{value:.1f} {unit}'
+        value /= 1024
+
+
+def measurement_total(entries):
+    """Sum one tree's deduplicated regular-file measurements."""
+    logical = 0
+    allocated = 0
+    for file_logical, file_allocated in entries.values():
+        logical += file_logical
+        allocated += file_allocated
+    return logical, allocated
 
 
 def walk(path):
@@ -157,21 +176,37 @@ def process_paths():
 
 def eligible(path, cutoff, active):
     if path in active:
-        return False, 'active process'
+        return False, 'active process', None
+    entries = {}
+    device = path.stat().st_dev
     for base, dirs, files in walk(path):
         if '.git' in dirs or '.git' in files or '.keep' in files:
-            return False, 'source checkout or .keep'
+            return False, 'source checkout or .keep', None
         if base.stat().st_mtime >= cutoff:
-            return False, 'recent content'
+            return False, 'recent content', None
+        file_names = set(files)
         for name in files + dirs:
             entry = base / name
             if entry.is_symlink():
                 continue
-            if entry.stat().st_dev != path.stat().st_dev:
-                return False, 'mounted content'
-            if entry.stat().st_mtime >= cutoff:
-                return False, 'recent content'
-    return True, 'expired generated output'
+            info = entry.stat(follow_symlinks=False)
+            if info.st_dev != device:
+                return False, 'mounted content', None
+            if info.st_mtime >= cutoff:
+                return False, 'recent content', None
+            if name not in file_names or not statmod.S_ISREG(info.st_mode):
+                continue
+            # Zero is a sentinel on filesystems without stable inode numbers;
+            # include the path so it cannot collapse unrelated files together.
+            key = (info.st_dev, info.st_ino)
+            if info.st_ino == 0:
+                key = (info.st_dev, info.st_ino, str(entry))
+            if key in entries:
+                continue
+            blocks = getattr(info, 'st_blocks', None)
+            allocated = 0 if blocks is None else max(0, blocks) * 512
+            entries[key] = (max(0, info.st_size), allocated)
+    return True, 'expired generated output', entries
 
 
 def reap_candidate(path, cutoff, active, apply):
@@ -181,16 +216,15 @@ def reap_candidate(path, cutoff, active, apply):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print(f'keep (managed build active): {path}')
-            return False
-        ok, reason = eligible(path, cutoff, active)
+            return None
+        ok, reason, entries = eligible(path, cutoff, active)
         if not ok:
             if reason != 'recent content':
                 print(f'keep ({reason}): {path}')
-            return False
-        print(f'{"remove" if apply else "would remove"}: {path}')
+            return None
         if apply:
             shutil.rmtree(path)
-        return True
+        return entries
     finally:
         os.close(fd)
 
@@ -211,6 +245,8 @@ def cleanup(root, days, apply=False):
         active = process_paths()
         cutoff = time.time() - days * 86400
         removed = []
+        total_logical = 0
+        total_allocated = 0
         last_activity_check = time.monotonic()
         for path in found:
             if path.stat().st_dev != root.stat().st_dev:
@@ -224,9 +260,21 @@ def cleanup(root, days, apply=False):
                    if parent == root or root in parent.parents):
                 print(f'keep (.keep): {path}')
                 continue
-            if reap_candidate(path, cutoff, active, apply):
-                removed.append(path)
-        print(f'{len(removed)} expired generated directories; {"applied" if apply else "dry run"}')
+            entries = reap_candidate(path, cutoff, active, apply)
+            if entries is None:
+                continue
+            logical, allocated = measurement_total(entries)
+            total_logical += logical
+            total_allocated += allocated
+            print(f'{"remove" if apply else "would remove"}: {path} '
+                  f'({format_bytes(allocated)} allocated, {format_bytes(logical)} logical)')
+            removed.append(path)
+        print(f'{len(removed)} expired generated directories; {"applied" if apply else "dry run"}; '
+              f'{format_bytes(total_allocated)} allocated, {format_bytes(total_logical)} logical')
+        if removed:
+            print('allocated totals sum per-tree per-file st_blocks*512; hardlinks outside '
+                  'each candidate or shared between candidates, reflinks and compression '
+                  'can reduce actual reclaim')
         return removed
 
 

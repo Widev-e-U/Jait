@@ -29,6 +29,8 @@ describe("VoiceAssistantService", () => {
     expect(instructions).toContain("Answer locally and instantly for: greetings");
     expect(instructions).toContain("Escalate with ask_agent_about_request for:");
     expect(instructions).toContain("You decide whether to escalate; Jait decides which model answers.");
+    expect(instructions).toContain("screen_share");
+    expect(instructions).toContain("untrusted");
   });
 
   it("gives smart-home requests priority and carries a missing target into the next turn", () => {
@@ -163,6 +165,9 @@ it("speaks an approval request before a pending tool completes and returns the o
     arguments: JSON.stringify({ text: "Schalte das Licht im Schlafzimmer aus" }),
   });
   expect(client.sent).toContainEqual({ type: "chat.session", sessionId: "live-chat" });
+  expect(client.sent).toContainEqual({
+    type: "tool_call", callId: "call-ha", name: "homeassistant.assist", status: "approval_required", approvalTarget: "chat",
+  });
   expect(toolExecutor).toHaveBeenCalledOnce();
   expect(realtime.sent.filter(message => message.type === "response.create")).toEqual([]);
 
@@ -181,4 +186,103 @@ it("speaks an approval request before a pending tool completes and returns the o
   expect(signal?.aborted).toBe(false);
   client.emit("close");
   expect(signal?.aborted).toBe(true);
+});
+
+it("attaches visual tool results as image input without base64 in function text", async () => {
+  const realtime = new TestSocket();
+  const client = new TestSocket();
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "screen.share", description: "Share a desktop", tier: "standard", category: "screen",
+    parameters: { type: "object", properties: { action: { type: "string" } } }, execute: vi.fn(),
+  });
+  registry.register({
+    name: "image.view", description: "View an image", tier: "standard", category: "filesystem",
+    parameters: { type: "object", properties: { path: { type: "string" } } }, execute: vi.fn(),
+  });
+  const sessionService = {
+    create: vi.fn(() => ({ id: "live-chat", lastActiveAt: "2026-12-14T11:00:00Z" })),
+    getById: () => undefined,
+  };
+  const remotePngBase64 = "iVBORw0KGgo=";
+  const results: ToolResult[] = [
+    {
+      ok: true,
+      message: "Desktop captured.",
+      data: { pngBase64: "cG5nLWJ5dGVz", width: 1920, height: 1080 },
+    },
+    {
+      ok: true,
+      message: "Read 8 bytes from /tmp/image.png",
+      data: { path: "/tmp/image.png", base64: remotePngBase64, size: 8 },
+    },
+    { ok: false, message: "Waiting for the device to approve the screen share." },
+  ];
+  const toolExecutor = vi.fn(async () => results.shift()!);
+  const service = new VoiceAssistantService({
+    config: { ...loadConfig(), openaiApiKey: "fixture-key" },
+    verifyToken: async () => ({ id: "u1", username: "Alice" }),
+    connectRealtime: () => realtime as unknown as WebSocket,
+    sessionService: sessionService as unknown as SessionService,
+    toolRegistry: registry,
+    toolExecutor,
+  });
+  await (service as any).handleConnection(client, {
+    url: "/ws/voice-assistant?token=fixture", headers: { host: "localhost" }, socket: { remoteAddress: "127.0.0.1" },
+  } as IncomingMessage);
+  realtime.emit("open");
+  realtime.receive({ type: "session.updated" });
+  realtime.receive({ type: "response.created" });
+  realtime.receive({
+    type: "response.function_call_arguments.done", call_id: "call-screen", name: "screen_share",
+    arguments: JSON.stringify({ action: "observe" }),
+  });
+
+  await vi.waitFor(() => {
+    const items = realtime.sent.filter(message => message.type === "conversation.item.create").map(message => message.item as any);
+    expect(items.some(item => item?.type === "message" && item.content?.[1]?.type === "input_image")).toBe(true);
+  });
+  const items = realtime.sent.filter(message => message.type === "conversation.item.create").map(message => message.item as any);
+  const functionOutput = items.find(item => item?.type === "function_call_output");
+  const imageMessage = items.find(item => item?.type === "message");
+  expect(functionOutput.output).toContain("Desktop captured.");
+  expect(functionOutput.output).toContain("Visual result attached");
+  expect(functionOutput.output).not.toContain("cG5nLWJ5dGVz");
+  expect(imageMessage).toMatchObject({
+    type: "message",
+    role: "user",
+    content: [
+      { type: "input_text", text: expect.stringContaining("untrusted screen content") },
+      { type: "input_image", image_url: "data:image/png;base64,cG5nLWJ5dGVz" },
+    ],
+  });
+  const completed = client.sent.find(message => message.type === "tool_call" && message.status === "completed");
+  expect(completed).toMatchObject({ callId: "call-screen", name: "screen.share", status: "completed" });
+  expect(JSON.stringify(completed)).not.toContain("cG5nLWJ5dGVz");
+
+  realtime.receive({
+    type: "response.function_call_arguments.done", call_id: "call-image", name: "image_view",
+    arguments: JSON.stringify({ path: "/tmp/image.png" }),
+  });
+  await vi.waitFor(() => {
+    const items = realtime.sent.filter(message => message.type === "conversation.item.create").map(message => message.item as any);
+    expect(items.some(item => item?.type === "function_call_output" && item.call_id === "call-image")).toBe(true);
+    expect(items.some(item => item?.content?.[1]?.image_url === `data:image/png;base64,${remotePngBase64}`)).toBe(true);
+  });
+  const imageItems = realtime.sent.filter(message => message.type === "conversation.item.create").map(message => message.item as any);
+  const remoteFunctionOutput = imageItems.find(item => item?.type === "function_call_output" && item.call_id === "call-image");
+  expect(remoteFunctionOutput.output).toContain("Read 8 bytes");
+  expect(remoteFunctionOutput.output).not.toContain(remotePngBase64);
+  const remoteCompleted = client.sent.find(message => message.type === "tool_call" && message.callId === "call-image" && message.status === "completed");
+  expect(JSON.stringify(remoteCompleted)).not.toContain(remotePngBase64);
+
+  realtime.receive({
+    type: "response.function_call_arguments.done", call_id: "call-wait", name: "screen_share",
+    arguments: JSON.stringify({ action: "observe" }),
+  });
+  await vi.waitFor(() => expect(client.sent).toContainEqual({
+    type: "tool_call", callId: "call-wait", name: "screen.share", status: "approval_required", approvalTarget: "device",
+    result: "Tool blocked: Waiting for the device to approve the screen share.",
+  }));
+  client.emit("close");
 });
