@@ -4817,6 +4817,8 @@ export function registerChatRoutes(
     sessionAbortControllers.set(sessionId, streamAbort);
 
     let fullContent = "";
+    // The full transcript can start with progress updates from before a tool call.
+    let finalReplyText: string | undefined;
     let partialToolCalls: PersistedToolCall[] = [];
     let resultSegmentsJson: string | undefined;
     let contextFlowJson: string | undefined;
@@ -6024,6 +6026,7 @@ export function registerChatRoutes(
         const finalCliSegments = accumulatedCliSegments && accumulatedCliSegments.length > 0
           ? [...accumulatedCliSegments]
           : cliSegments;
+        finalReplyText = finalCliSegments.findLast(segment => segment.type === "text")?.content;
         const cliTcJson = cliToolCalls.length > 0 ? JSON.stringify(cliToolCalls) : undefined;
         const cliSegJson = finalCliSegments.length > 0 ? JSON.stringify(finalCliSegments) : undefined;
 
@@ -6321,6 +6324,7 @@ export function registerChatRoutes(
         const finalSegments = accumulatedSegments?.some(segment => segment.type === "terminal_notice")
           ? accumulatedSegments
           : resultSegments;
+        finalReplyText = finalSegments.findLast(segment => segment.type === "text")?.content;
         resultSegmentsJson = finalSegments.length > 0 ? JSON.stringify(finalSegments) : undefined;
         hitMaxRounds = result.hitMaxRounds;
         // The loop swallows user aborts and returns partial results, so the
@@ -6697,7 +6701,7 @@ export function registerChatRoutes(
             sessionId,
             link: chatNotificationLink(sessionId, completedSession?.projectId),
             title: detail?.title ?? "Response ready",
-            body: detail ? "" : "New reply in chat.",
+            body: detail ? "" : notificationPreview(finalReplyText ?? fullContent) || "New reply in chat.",
             ...(detail ? { expandedBody: detail.expandedBody } : {}),
             level: "success" as const,
             includeToast: true,

@@ -674,8 +674,8 @@ describe("chat external provider runtime mode selection", () => {
     const directAgent = chatKind === "direct agent chat";
     const session = directAgent ? teamChat.openProfileChat(user.id, "agent")!
       : sessionService.create({ userId: user.id, name: chatKind });
-    const provider = new MockChatProvider();
-    provider.sendTurn.mockImplementation(async (sessionId) => {
+    const provider = chatKind === "regular chat" ? new MockInterleavedToolChatProvider() : new MockChatProvider();
+    if (chatKind !== "regular chat") provider.sendTurn.mockImplementation(async (sessionId) => {
       if (chatKind === "failed chat") throw new Error("Private provider failure");
       provider.emitForTest({ type: "token", sessionId, content: sessionId === "mock-session-1" ? "Connection worked" : "Checked the connection" });
       provider.emitForTest({ type: "turn.completed", sessionId });
@@ -701,7 +701,7 @@ describe("chat external provider runtime mode selection", () => {
         expect(sendChatCompleted).toHaveBeenCalledWith(user.id, expect.objectContaining({
           kind: "completion", sessionId: session.id, includeToast: true,
           level: failed ? "error" : "success",
-          body: failed ? "Open the chat to review the error." : "New reply in chat.",
+          body: failed ? "Open the chat to review the error." : "After tool.",
           link: `/chat?sessionId=${session.id}`,
         }));
         if (!failed) expect(provider.startSession).toHaveBeenCalledOnce();
@@ -1863,7 +1863,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("OS: Windows");
     expect(provider.sendTurn.mock.calls[0]?.[1]).toContain("Shell: PowerShell");
     expect(ws.publishChatNotification).toHaveBeenCalledExactlyOnceWith(user.id, expect.objectContaining({
-      sessionId: session.id, includeToast: true, level: "success", body: "New reply in chat.",
+      sessionId: session.id, includeToast: true, level: "success", body: "ok",
     }));
     expect(provider.startSession).toHaveBeenCalledOnce();
     expect(gatewayProvider.startSession).not.toHaveBeenCalled();
@@ -1889,7 +1889,7 @@ it.each([false, true])("keeps remote CLI startup on the selected device (persona
         sessionId: session.id, includeToast: true, level: "error", title: "Chat failed",
       }));
       expect(ws.publishChatNotification).toHaveBeenNthCalledWith(3, user.id, expect.objectContaining({
-        sessionId: session.id, includeToast: true, level: "success", body: "New reply in chat.",
+        sessionId: session.id, includeToast: true, level: "success", body: "ok",
       }));
       expect(gatewayProvider.startSession).toHaveBeenCalledOnce();
       expect(spies[4]).toHaveBeenCalled();
