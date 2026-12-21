@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { MeetingRecordingContext } from '@/hooks/useMeetingRecording'
 import { MeetingChatPanel, MeetingRecordingDialog, MeetingRecordingPanel, type MeetingPanelActions, type MeetingPanelState } from './MeetingRecordingDialog'
 
-type SimpleAction = 'start' | 'stop' | 'retry' | 'discard' | 'openNote' | 'hide' | 'rememberSpeakers' | 'toggleChat' | 'hideChat'
+type SimpleAction = 'start' | 'stop' | 'retry' | 'discard' | 'openNote' | 'hide' | 'rememberSpeakers' | 'toggleChat' | 'hideChat' | 'retryAttachments'
 type MeetingWindowAction = { name: SimpleAction }
   | { name: 'editLine'; args: Parameters<MeetingPanelActions['editLine']> }
   | { name: 'editReview' | 'saveTranscript' | 'askMeeting'; text: string }
@@ -89,7 +89,7 @@ export function MeetingRecordingSurface() {
           case 'removeAttachment': handle.removeAttachment(action.id); break
           case 'editReview': handle.editReview(action.text); break
           case 'saveTranscript': handle.saveTranscript(action.text); break
-          case 'start': case 'stop': case 'retry': case 'discard': case 'openNote': case 'hide': case 'rememberSpeakers': handle[action.name](); break
+          case 'start': case 'stop': case 'retry': case 'discard': case 'openNote': case 'hide': case 'rememberSpeakers': case 'retryAttachments': handle[action.name](); break
         }
       }
     })
@@ -195,6 +195,7 @@ function MeetingRecorderWindow({ send, startDrag }: NonNullable<Window['jaitMeet
     closeChat: () => invoke({ name: 'hideChat' }),
     addAttachment: attachment => invoke({ name: 'addAttachment', attachment }),
     removeAttachment: id => invoke({ name: 'removeAttachment', id }),
+    retryAttachments: () => invoke({ name: 'retryAttachments' }),
     saveTranscript: text => invoke({ name: 'saveTranscript', text }),
   }
   return <main className="flex h-dvh flex-col overflow-hidden border border-border bg-background text-foreground" aria-label="Meeting recorder window">

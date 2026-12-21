@@ -177,6 +177,7 @@ describe("meeting recording routes", () => {
       headers: { authorization: `Bearer ${guestToken}` } });
     expect(guestFetch.statusCode).toBe(403);
     await expect(api.removeAttachment(id, attachmentId)).resolves.toEqual({ ok: true });
+    await expect(api.removeAttachment(id, attachmentId)).resolves.toEqual({ ok: true });
     const missing = await app.inject({ method: "GET", url: `/api/meeting-recordings/notes/${id}/attachments/${attachmentId}`,
       headers: { authorization: `Bearer ${ownerToken}` } });
     expect(missing.statusCode).toBe(404);

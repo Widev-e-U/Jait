@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { MeetingNote, MeetingNoteEntry } from '@jait/shared'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Textarea } from '@/components/ui/textarea'
 import { apiFetch } from '@/lib/api-fetch'
 import { getApiUrl } from '@/lib/gateway-url'
@@ -11,6 +12,7 @@ import { meetingRecordingApi } from '@/lib/meeting-recording'
 import { cn } from '@/lib/utils'
 import { LoadingIndicator, LoadingState } from '@/components/ui/loading-state'
 
+const COPY_ERROR = 'Could not copy Markdown.'
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' })
 const meetingTime = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
 const dateOf = (note: MeetingNoteEntry) => new Date(note.startedAt)
@@ -63,20 +65,19 @@ function MeetingDocument({ initial, onEditing }: { initial: MeetingNote; onEditi
     }
   }
 
-  async function copy() {
-    setStatus('')
-    try {
-      await navigator.clipboard.writeText(draft ?? note.markdown)
-      setStatus('Markdown copied')
-    } catch {
-      setError('Could not copy Markdown.')
-    }
-  }
-
   return <section aria-label="Meeting note" className="min-w-0 overflow-hidden rounded-lg border">
     <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
       <span className="mr-auto text-sm text-muted-foreground">{meetingTime.format(dateOf(note))} UTC</span>
-      <Button variant="outline" size="sm" onClick={() => void copy()}>Copy Markdown</Button>
+      <CopyButton
+        variant="outline"
+        size="sm"
+        label="Copy Markdown"
+        onCopy={() => {
+          setError(current => current === COPY_ERROR ? '' : current)
+          return navigator.clipboard.writeText(draft ?? note.markdown)
+        }}
+        onCopyError={() => setError(COPY_ERROR)}
+      />
       {draft === undefined ? <Button variant="outline" size="sm" onClick={() => {
         setStatus(''); setError(''); setDraft(note.markdown); onEditing(true)
       }}>Edit</Button> : <>

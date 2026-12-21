@@ -50,7 +50,14 @@ test.describe('Jobs on touch screens', () => {
 })
 
 test('direct job and run links reach a job outside the list page', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('jait-gateway-url', window.location.origin))
+  await page.addInitScript(() => {
+    localStorage.setItem('jait-gateway-url', window.location.origin)
+    let copiedLink = ''
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { copiedLink = text },
+      readText: async () => copiedLink,
+    } })
+  })
   const job = { id: 'hidden-job', name: 'Report delivery', cron_expression: '0 * * * *', job_type: 'system_job', enabled: true }
   await page.route('**/api/jobs**', async route => {
     const { pathname } = new URL(route.request().url())
@@ -61,7 +68,10 @@ test('direct job and run links reach a job outside the list page', async ({ page
   await page.goto('/src/e2e-fixtures/jobs-mobile.html?jobId=hidden-job')
   const editor = page.getByRole('dialog', { name: 'Edit Job' })
   await expect(editor.getByLabel('Job Name')).toHaveValue(job.name)
-  await expect(editor.getByRole('button', { name: 'Copy job link' })).toBeVisible()
+  await editor.getByRole('button', { name: 'Copy job link' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(new URL('/jobs?jobId=hidden-job', page.url()).href)
+  await expect(editor.getByRole('status').filter({ hasText: 'Copied' })).toHaveCount(1)
+  await expect(page.getByText('Link copied', { exact: true })).toHaveCount(0)
   await page.goto('/src/e2e-fixtures/jobs-mobile.html?jobId=hidden-job&runId=old-run')
   const history = page.getByRole('dialog', { name: 'Job Run' })
   await expect(history.getByText('completed', { exact: true })).toBeVisible()

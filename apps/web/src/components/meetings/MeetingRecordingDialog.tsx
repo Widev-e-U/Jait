@@ -5,13 +5,15 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { useMeetingRecording } from '@/hooks/useMeetingRecording'
+import { blobToBase64 } from '@/lib/blob-to-base64'
 import { meetingTimestamp, type LiveMeetingLine } from '@/lib/meeting-live-transcript'
 
 const inputStyle = 'min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70'
 
 type Recorder = ReturnType<typeof useMeetingRecording>
 export type MeetingPanelState = Pick<Recorder, 'phase' | 'seconds' | 'processingStartedAt' | 'transcript' | 'job' | 'pending' | 'error' | 'saving' | 'review' | 'suggestedSpeakerLabels' | 'speakerMessage' | 'chatMessages' | 'chatPending' | 'chatError' | 'chatOpen' | 'attachments' | 'attachmentError'> & { configured: boolean }
-export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 'rememberSpeakers' | 'askMeeting' | 'toggleChat' | 'closeChat' | 'addAttachment' | 'removeAttachment'> & {
+export type MeetingPanelActions = Pick<Recorder, 'editLine' | 'editReview' | 'rememberSpeakers' | 'askMeeting' | 'toggleChat' | 'closeChat' | 'addAttachment' | 'retryAttachments'> & {
+  removeAttachment: (id: string) => void
   start: () => void
   stop: () => void
   retry: () => void
@@ -180,34 +182,62 @@ export function MeetingChatPanel({ messages, pending, error, hasContext, context
   )
 }
 
-function readImageFile(file: File): Promise<MeetingAttachmentInput | null> {
+async function readImageFile(file: File): Promise<MeetingAttachmentInput | null> {
   if (!(MEETING_ATTACHMENT_MIME_TYPES as readonly string[]).includes(file.type) || file.size === 0 || file.size > MEETING_ATTACHMENT_MAX_BYTES) {
-    return Promise.resolve(null)
+    return null
   }
-  return new Promise(resolve => {
-    const reader = new FileReader()
-    reader.onload = () => resolve({ id: crypto.randomUUID(), name: file.name || 'screenshot', mimeType: file.type, data: String(reader.result).split(',')[1] ?? '' })
-    reader.onerror = () => resolve(null)
-    reader.readAsDataURL(file)
-  })
+  try {
+    const data = await blobToBase64(file)
+    return { id: crypto.randomUUID(), name: file.name || 'screenshot', mimeType: file.type, data }
+  } catch {
+    return null
+  }
 }
 
-function MeetingScreenshotDrop({ attachments, error, onAdd, onRemove }: {
+function MeetingScreenshotDrop({ attachments, error, recording, disabled, onAdd, onRemove, onRetry }: {
   attachments: MeetingPanelState['attachments']
   error: string
+  recording: boolean
+  disabled: boolean
   onAdd: (input: MeetingAttachmentInput) => void
   onRemove: (id: string) => void
+  onRetry: () => void
 }) {
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState('')
   const dragDepth = useRef(0)
   const input = useRef<HTMLInputElement>(null)
-  const addFiles = async (files: File[]) => {
-    const images = files.filter(file => file.type.startsWith('image/'))
-    const accepted = (await Promise.all(images.map(readImageFile))).filter((item): item is MeetingAttachmentInput => item !== null)
+  const addFiles = useCallback(async (files: File[]) => {
+    const accepted = (await Promise.all(files.map(readImageFile))).filter((item): item is MeetingAttachmentInput => item !== null)
     for (const item of accepted) onAdd(item)
-    setNotice(images.length === accepted.length ? '' : 'Only PNG, JPEG, GIF or WebP images up to 4 MB each can be attached.')
-  }
+    setNotice(files.length === accepted.length ? '' : 'Choose a PNG, JPEG, GIF or WebP image up to 4 MB.')
+  }, [onAdd])
+  useEffect(() => {
+    const surface = input.current?.closest('[role="dialog"], main')
+    if (!surface || disabled) return
+    const paste = (event: ClipboardEvent) => {
+      const { clipboardData, target } = event
+      if (event.defaultPrevented || !clipboardData || !(target instanceof Node)) return
+      // The floating window can receive a paste before a control has focus.
+      if (!surface.contains(target) && !(surface.tagName === 'MAIN' && target === document.body)) return
+      const files = Array.from(clipboardData.files).filter(file => file.type.startsWith('image/'))
+      if (!files.length) {
+        for (const item of clipboardData.items) {
+          if (!item.type.startsWith('image/')) continue
+          const file = item.getAsFile()
+          if (file) files.push(file)
+        }
+      }
+      if (!files.length) return
+      event.preventDefault()
+      void addFiles(files)
+    }
+    document.addEventListener('paste', paste)
+    return () => document.removeEventListener('paste', paste)
+  }, [addFiles, disabled])
+  const queued = recording && attachments.some(item => item.status === 'queued')
+  const uploading = attachments.some(item => item.status === 'uploading')
+  const failed = attachments.some(item => item.status === 'failed')
   return (
     <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2"
       onDragEnter={event => { event.preventDefault(); dragDepth.current++; setDragging(true) }}
@@ -217,28 +247,32 @@ function MeetingScreenshotDrop({ attachments, error, onAdd, onRemove }: {
         event.preventDefault()
         dragDepth.current = 0
         setDragging(false)
-        void addFiles([...event.dataTransfer.files])
+        if (!disabled) void addFiles([...event.dataTransfer.files])
       }}>
       <div className={`flex items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm transition-colors ${dragging ? 'border-primary bg-primary/5 text-foreground' : 'text-muted-foreground'}`}>
         <input ref={input} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only"
-          aria-label="Add screenshots to this meeting"
+          aria-label="Add screenshots to this meeting" disabled={disabled}
           onChange={event => { void addFiles([...event.target.files ?? []]); event.target.value = '' }} />
-        <button type="button" className="flex shrink-0 items-center gap-2" onClick={() => input.current?.click()}>
+        <button type="button" className="flex shrink-0 items-center gap-2" disabled={disabled} onClick={() => input.current?.click()}>
           <ImagePlus aria-hidden="true" className="h-4 w-4 shrink-0" />
-          <span className="whitespace-nowrap">Drop screenshots</span>
+          <span>Drop or paste screenshots</span>
         </button>
       </div>
       {attachments.map(attachment => (
         <span key={attachment.id} className="flex max-w-48 items-center gap-1.5 rounded-full border bg-card py-1 pl-3 pr-1 text-xs" title={attachment.name}>
           <span className="min-w-0 truncate">{attachment.name}</span>
-          {attachment.pending && <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
-          <Button type="button" variant="ghost" size="icon" className="h-5 w-5 shrink-0" aria-label={`Remove ${attachment.name}`} onClick={() => onRemove(attachment.id)}>
+          {(attachment.status === 'uploading' || attachment.status === 'removing') && <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground motion-safe:animate-spin" />}
+          <Button type="button" variant="ghost" size="icon" className="h-5 w-5 shrink-0" aria-label={`Remove ${attachment.name}`}
+            disabled={disabled || attachment.status === 'uploading' || attachment.status === 'removing'} onClick={() => onRemove(attachment.id)}>
             <X aria-hidden="true" className="h-3 w-3" />
           </Button>
         </span>
       ))}
+      {queued && <p role="status" className="text-xs text-muted-foreground">Uploads when you stop recording</p>}
+      {uploading && <p role="status" className="text-xs text-muted-foreground">Uploading screenshots…</p>}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {(error || failed) && <p role="alert" className="text-sm text-destructive">{error || 'Could not upload the screenshots.'}</p>}
+      {failed && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onRetry}>Retry upload</Button>}
     </div>
   )
 }
@@ -257,7 +291,8 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
   const follow = useRef(true)
   const names = useId()
   const { phase, seconds, transcript, job, pending, error, saving, configured } = state
-  const { start, stop, editLine, editReview, saveTranscript, retry, discard, hide, openNote, askMeeting, toggleChat, addAttachment, removeAttachment } = actions
+  const { start, stop, editLine, editReview, saveTranscript, retry, discard, hide, openNote, askMeeting, toggleChat, addAttachment, removeAttachment, retryAttachments } = actions
+  const attachments = state.attachments ?? []
   const chatOpen = state.chatOpen
   useEffect(() => { if (document.activeElement !== reviewInput.current) setReview(state.review) }, [state.review])
   useEffect(() => { setConfirmDiscard(false) }, [job?.id])
@@ -365,9 +400,10 @@ export function MeetingRecordingPanel({ state, actions, heading, startDrag }: {
           {canDiscard && <Button variant="ghost" size="sm" className="mr-auto" disabled={saving} onClick={() => setConfirmDiscard(true)}>Discard</Button>}
           {active && state.speakerMessage && <p role={state.speakerMessage.failed ? 'alert' : 'status'} className="text-sm text-muted-foreground">{state.speakerMessage.text}</p>}
           {active && labeledSpeakers.length > 0 && <Button variant="outline" size="sm" onClick={actions.rememberSpeakers}>Remember speakers</Button>}
-          {(active || reviewing) && <MeetingScreenshotDrop attachments={state.attachments ?? []} error={state.attachmentError ?? ''} onAdd={addAttachment} onRemove={removeAttachment} />}
+          {(active || reviewing) && <MeetingScreenshotDrop attachments={attachments} error={state.attachmentError ?? ''} recording={active} disabled={saving}
+            onAdd={addAttachment} onRemove={removeAttachment} onRetry={retryAttachments} />}
           {active && <Button variant="destructive" size="sm" onClick={stop}><Square className="mr-2 h-3 w-3 fill-current" aria-hidden="true" />Stop recording</Button>}
-          {reviewing && <Button size="sm" disabled={saving} onClick={() => void saveTranscript(review)}>Summarize and save</Button>}
+          {reviewing && <Button size="sm" disabled={saving || attachments.some(item => item.status !== 'uploaded')} onClick={() => void saveTranscript(review)}>Summarize and save</Button>}
           {completed && configured && <Button size="sm" variant="outline" onClick={() => void start()}>New recording</Button>}
           {completed && job?.noteUrl?.startsWith('/memory?meeting=') && <Button size="sm" onClick={openNote}>Open in Memory</Button>}
           {!active && !processing && !starting && !reviewing && (pending || job?.stage === 'failed') && <Button size="sm" onClick={() => void retry()}>Retry</Button>}

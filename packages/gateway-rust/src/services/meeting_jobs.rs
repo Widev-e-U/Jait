@@ -376,10 +376,11 @@ impl MeetingJobStore<'_> {
         if !matches!(row.stage.as_str(), "uploading" | "reviewing") {
             return Ok(false);
         }
-        Ok(self.0.execute(
+        self.0.execute(
             "DELETE FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ?",
             params![owner, id, attachment_id],
-        )? != 0)
+        )?;
+        Ok(true)
     }
 
     pub fn discard(&self, owner: &str, id: &str) -> rusqlite::Result<bool> {
@@ -534,6 +535,11 @@ mod tests {
                     user_id TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL,
                     started_at TEXT NOT NULL, markdown TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (user_id, id)
+                );
+                CREATE TABLE meeting_attachments (
+                    user_id TEXT NOT NULL, id TEXT NOT NULL, meeting_id TEXT NOT NULL,
+                    name TEXT NOT NULL, mime_type TEXT NOT NULL, data BLOB NOT NULL,
+                    created_at TEXT NOT NULL, PRIMARY KEY (user_id, id)
                 );",
             )
             .unwrap();
@@ -615,5 +621,30 @@ mod tests {
         store.complete(&row, "meetings/1.md", "# First").unwrap();
         let row = store.next().unwrap().unwrap();
         assert_eq!(row.id, "2");
+    }
+
+    #[test]
+    fn removing_an_attachment_can_be_retried() {
+        let connection = database();
+        insert_row(&connection, "1", "reviewing", Some("hello"), None);
+        let store = MeetingJobStore(&connection);
+        store
+            .add_attachments(
+                "owner",
+                "1",
+                vec![AttachmentInput {
+                    id: "shot".into(),
+                    name: "shot.png".into(),
+                    mime_type: "image/png".into(),
+                    data: vec![1, 2, 3],
+                }],
+            )
+            .unwrap()
+            .unwrap();
+        assert!(!store.remove_attachment("guest", "1", "shot").unwrap());
+        assert!(store.attachment("owner", "1", "shot").unwrap().is_some());
+        assert!(store.remove_attachment("owner", "1", "shot").unwrap());
+        assert!(store.attachment("owner", "1", "shot").unwrap().is_none());
+        assert!(store.remove_attachment("owner", "1", "shot").unwrap());
     }
 }

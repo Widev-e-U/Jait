@@ -103,3 +103,39 @@ test('keyboard users can switch sections while memory data loads', async ({ page
   await expect(page.getByRole('textbox', { name: 'Memory content' })).toHaveValue(snapshot.reminders[0].content)
   await page.screenshot({ path: resolve(shots, 'memory-workspace-desktop.png') })
 })
+
+test('meeting Markdown gives temporary feedback on the copy button', async ({ page }) => {
+  const entry = { id: 'release-meeting', path: 'Meetings/2026/10/Release planning.md', startedAt: timestamp }
+  const markdown = '# Release planning\n\n- Update the release notes.'
+  await page.addInitScript(() => {
+    let copiedText = ''
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { copiedText = text },
+      readText: async () => copiedText,
+    } })
+  })
+  await page.route('**/api/meeting-recordings/notes', route => route.fulfill({ json: [entry] }))
+  await page.route(`**/api/meeting-recordings/notes/${entry.id}`, route => route.fulfill({ json: { ...entry, markdown, revision: 1 } }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(`${fixture}?meeting=${entry.id}`)
+  const note = page.getByRole('region', { name: 'Meeting note' })
+  const copy = note.getByRole('button', { name: 'Copy Markdown' })
+  await expect(copy).toBeVisible()
+  await page.clock.install()
+  await copy.press('Enter')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(markdown)
+  await expect(note.getByRole('status')).toHaveText('Copied')
+  await expect(copy.getByText('Copied', { exact: true })).toHaveCSS('opacity', '1')
+  await expect(note.getByText('Markdown copied', { exact: true })).toHaveCount(0)
+
+  await page.clock.fastForward(1600)
+  await expect(note.getByRole('status')).toBeEmpty()
+  await expect(copy.getByText('Copy Markdown', { exact: true })).toHaveCSS('opacity', '1')
+
+  await note.getByRole('button', { name: 'Edit', exact: true }).click()
+  const draft = '# Updated release planning'
+  await note.getByRole('textbox', { name: 'Meeting Markdown' }).fill(draft)
+  await copy.click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(draft)
+  await expect(note.getByRole('status')).toHaveText('Copied')
+})

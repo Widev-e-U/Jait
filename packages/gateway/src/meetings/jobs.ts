@@ -136,8 +136,9 @@ export class MeetingJobs {
   removeAttachment(userId: string, id: string, attachmentId: string): boolean {
     const row = this.row(userId, id);
     if (!row || !["uploading", "reviewing"].includes(row.stage)) return false;
-    return this.db.prepare("DELETE FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ? RETURNING id")
-      .get(userId, id, attachmentId) !== undefined;
+    this.db.prepare("DELETE FROM meeting_attachments WHERE user_id = ? AND meeting_id = ? AND id = ?")
+      .run(userId, id, attachmentId);
+    return true;
   }
 
   private checkpointTranscript(id: string, transcript: string, stage: "reviewing" | "summarizing", keepAudio: boolean): void {

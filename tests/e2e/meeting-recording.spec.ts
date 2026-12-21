@@ -5,7 +5,7 @@ const setup = { configured: true, hasObsidianToken: false, parakeetUrl: 'http://
   nemotronModel: 'nemotron' }
 const screenshotPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
-test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context }) => {
+test('floating desktop recorder keeps the main app usable and saves live edits', async ({ page, context, browserName }) => {
   await page.setViewportSize({ width: 1120, height: 740 })
   await page.addInitScript(() => localStorage.setItem('jait-auth-token', 'fixture-token'))
   let floating: Page | undefined
@@ -88,6 +88,7 @@ test('floating desktop recorder keeps the main app usable and saves live edits',
   let receivedFullClip = false
   const askRequests: Array<{ transcript: string; question: string; history: Array<{ role: string; content: string }> }> = []
   const attachRequests: Array<{ attachments: Array<{ id: string; name: string; mimeType: string; data: string }> }> = []
+  const rejectFirstUpload = Promise.withResolvers<void>()
   const entry = { id: 'meeting-fixture', path: 'Meetings/2026/11/2026-11-28 Meeting.md', startedAt: '2026-11-28T09:00:00.000Z' }
   let revision = 1
   let markdown = `# Release planning
@@ -162,8 +163,11 @@ The team agreed to ship the release on Thursday after the design review.
     }
     if (pathname.endsWith('/attachments') && method === 'POST') {
       const payload = route.request().postDataJSON()
-      expect(payload.attachments[0].name).toBe('screen.png')
       attachRequests.push(payload)
+      if (attachRequests.length === 1) {
+        await rejectFirstUpload.promise
+        return route.fulfill({ status: 503, json: { error: 'Could not upload the screenshots.' } })
+      }
       return route.fulfill({ json: payload.attachments.map((item: { id: string; name: string; mimeType: string; data: string }) => ({
         id: item.id, name: item.name, mimeType: item.mimeType, size: Buffer.from(item.data, 'base64').length,
       })) })
@@ -249,13 +253,38 @@ The team agreed to ship the release on Thursday after the design review.
   await expect.poll(() => visible).toBe(true)
   await expect(dialog.getByLabel('Speaker at 00:00:00').nth(1)).toHaveValue('Maya')
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-floating-desktop.png'), animations: 'disabled' })
-  const dropArea = dialog.getByRole('button', { name: 'Drop screenshots' })
+  const dropArea = dialog.getByRole('button', { name: 'Drop or paste screenshots' })
   await expect(dropArea).toBeVisible()
   expect((await dropArea.boundingBox())!.x).toBeLessThan((await dialog.getByRole('button', { name: 'Stop recording' }).boundingBox())!.x)
   await dialog.locator('input[type="file"][aria-label="Add screenshots to this meeting"]').setInputFiles({
     name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from(screenshotPngBase64, 'base64'),
   })
   await expect(dialog.getByText('screen.png')).toBeVisible()
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(floating!.url()).origin })
+    await floating!.bringToFront()
+    await floating!.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      const png = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not create fixture PNG.')))
+      })
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    await floating!.keyboard.press('ControlOrMeta+V')
+  } else {
+    await floating!.evaluate(base64 => {
+      const clipboardData = new DataTransfer()
+      const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+      clipboardData.items.add(new File([bytes], 'image.png', { type: 'image/png' }))
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    }, screenshotPngBase64)
+  }
+  await expect(dialog.getByRole('button', { name: 'Remove image.png' })).toBeVisible()
+  await expect(dialog.getByText('Uploads when you stop recording')).toBeVisible()
+  await expect(dialog.getByText('Uploading screenshots…')).toHaveCount(0)
+  expect(attachRequests).toHaveLength(0)
+  await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-screenshot-paste.png'), animations: 'disabled' })
   const chatToggle = header.getByRole('button', { name: 'Ask about this meeting' })
   await expect(chatToggle).toBeVisible()
   expect((await chatToggle.boundingBox())!.x).toBeLessThan((await hide.boundingBox())!.x)
@@ -287,12 +316,32 @@ The team agreed to ship the release on Thursday after the design review.
   const review = dialog.getByRole('textbox', { name: 'Transcript', exact: true })
   await expect(review).toHaveValue(/Jakob: .*Thursday.*Maya: I’ll update the release notes/s)
   const editedTranscript = (await review.inputValue()).replace('Thursday', 'Friday after design review')
-  await review.fill(editedTranscript)
+  if (browserName === 'chromium') {
+    await floating!.bringToFront()
+    await floating!.evaluate(text => navigator.clipboard.writeText(text), editedTranscript)
+    await review.press('ControlOrMeta+A')
+    await review.press('ControlOrMeta+V')
+  } else {
+    await review.fill(editedTranscript)
+  }
+  await expect(review).toHaveValue(editedTranscript)
   await expect.poll(() => attachRequests.length).toBe(1)
-  expect(attachRequests[0]!.attachments[0]).toMatchObject({ name: 'screen.png', mimeType: 'image/png' })
-  expect(Buffer.from(attachRequests[0]!.attachments[0]!.data, 'base64').length).toBe(Buffer.from(screenshotPngBase64, 'base64').length)
+  expect(attachRequests[0]!.attachments).toMatchObject([
+    { name: 'screen.png', mimeType: 'image/png', data: screenshotPngBase64 },
+    { name: 'image.png', mimeType: 'image/png', data: expect.any(String) },
+  ])
+  const save = dialog.getByRole('button', { name: 'Summarize and save' })
+  await expect(dialog.getByText('Uploading screenshots…')).toBeVisible()
+  await expect(save).toBeDisabled()
+  rejectFirstUpload.resolve()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not upload the screenshots.')
+  await expect(dialog.getByText('Uploading screenshots…')).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Retry upload' }).click()
+  await expect(save).toBeEnabled()
+  expect(attachRequests).toEqual([attachRequests[0], attachRequests[0]])
   await floating!.screenshot({ path: path.resolve(__dirname, '../../.jait/shots/meeting-recorder-review.png'), animations: 'disabled' })
-  await dialog.getByRole('button', { name: 'Summarize and save' }).click()
+  await save.click()
   await expect(dialog.getByText('Summarizing with Nemotron')).toBeVisible()
   await expect(header.getByLabel('Summarizing with Nemotron elapsed time')).toHaveText(/00:00:0[1-9]/)
   await expect(dialog.getByLabel('Submitted transcript')).toHaveText(editedTranscript)

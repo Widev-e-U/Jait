@@ -1,6 +1,6 @@
 import { registerPlugin, Capacitor } from '@capacitor/core'
 import { MEETING_ASK_TRANSCRIPT_MAX_LENGTH, MEETING_ATTACHMENTS_MAX_BYTES, MEETING_ATTACHMENTS_MAX_COUNT, MEETING_ATTACHMENT_MAX_BYTES, MEETING_MAX_BYTES, MEETING_MAX_SECONDS, MEETING_UPLOAD_CHUNK, type MeetingAttachment, type MeetingAttachmentInput, type MeetingChatMessage, type MeetingJob, type MeetingSetup } from '@jait/shared'
-import { createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { blobToBase64 } from '@/lib/blob-to-base64'
 import { meetingAudioStore, meetingRecordingApi, type LocalMeetingAudio } from '@/lib/meeting-recording'
 import { mixWindowsMeetingPlayback } from '@/lib/meeting-playback'
@@ -26,6 +26,13 @@ const AndroidMeeting = registerPlugin<{
 type PendingAudio = { id: string; startedAt: string; size: number; mimeType: string; read: (offset: number) => Promise<string>; cleanup: () => Promise<unknown> }
 const activeStages = ['transcribing', 'summarizing', 'saving']
 
+type ScreenshotDraft = MeetingAttachment & {
+  status: 'queued' | 'uploading' | 'uploaded' | 'failed' | 'removing'
+  data?: string
+  jobId?: string
+}
+const emptyScreenshots: { owner: string; items: ScreenshotDraft[]; error: string } = { owner: '', items: [], error: '' }
+
 export function useMeetingRecording(userId: string | undefined, platform: 'web' | 'desktop' | 'capacitor') {
   const owner = userId ? `${getApiUrl()}:${userId}` : ''
   const speakerLabels = useMeetingSpeakers(userId)
@@ -46,18 +53,25 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   const [chatPending, setChatPending] = useState(false)
   const [chatError, setChatError] = useState('')
   const [chatOpen, setChatOpen] = useState(false)
-  const [attachments, setAttachments] = useState<Array<MeetingAttachment & { pending: boolean }>>([])
-  const [attachmentError, setAttachmentError] = useState('')
+  const [screenshots, setScreenshots] = useState(emptyScreenshots)
+  const screenshotItems = screenshots.owner === owner ? screenshots.items : emptyScreenshots.items
+  const attachments = useMemo(() => screenshotItems.map(({ id, name, mimeType, size, status }) => (
+    { id, name, mimeType, size, status }
+  )), [screenshotItems])
   const [reviewEdit, setReviewEdit] = useState<{ id: string; text: string }>()
   const live = useRef<LiveMeetingTranscript | null>(null)
   const operation = useRef(false)
   const chatPendingRef = useRef(false)
-  const attachmentData = useRef(new Map<string, MeetingAttachmentInput>())
-  const attachmentSyncing = useRef(false)
+  const attachmentUpload = useRef<Set<string> | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const liveOwner = useRef(owner)
   const previousNativeState = useRef<NativeState['phase']>('idle')
   liveOwner.current = owner
+
+  const clearScreenshots = useCallback(() => {
+    attachmentUpload.current = null
+    setScreenshots(emptyScreenshots)
+  }, [])
 
   const storeAudio = useCallback((recording: LocalMeetingAudio): PendingAudio => ({
     id: recording.id, startedAt: recording.startedAt, size: recording.audio.size, mimeType: recording.audio.type,
@@ -81,7 +95,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     live.current = null
     setOpen(false); setTranscript(emptyMeetingTranscript); setSaving(false); setReviewEdit(undefined)
     setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-    setChatOpen(false); setAttachments([]); setAttachmentError(''); attachmentData.current.clear(); attachmentSyncing.current = false
+    setChatOpen(false); clearScreenshots()
     setSetup(undefined); setSeconds(0); setJob(null); setPending(undefined); setPhase('idle'); setError('')
     if (!owner) return
     let ignore = false
@@ -91,7 +105,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
       if (!ignore && recording) setPending(storeAudio(recording))
     }).catch(() => {})
     return () => { ignore = true }
-  }, [owner, platform, storeAudio])
+  }, [owner, platform, storeAudio, clearScreenshots])
 
   const upload = useCallback(async (audio: PendingAudio) => {
     if (operation.current || !owner || liveOwner.current !== owner) return
@@ -239,7 +253,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
     setError(''); setPhase('starting'); setSeconds(0); setOpen(true)
     setSpeakerMessage(undefined)
     setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-    setChatOpen(false); setAttachments([]); setAttachmentError(''); attachmentData.current.clear(); attachmentSyncing.current = false
+    setChatOpen(false); clearScreenshots()
     const id = crypto.randomUUID()
     const startedAt = new Date().toISOString()
     const draft = getDraft(id, true)
@@ -331,7 +345,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
       live.current?.close(true); live.current = null
       setTranscript(emptyMeetingTranscript); setOpen(false); setReviewEdit(undefined)
       setChatMessages([]); setChatPending(false); setChatError(''); chatPendingRef.current = false
-      setChatOpen(false); setAttachments([]); setAttachmentError(''); attachmentData.current.clear(); attachmentSyncing.current = false
+      setChatOpen(false); clearScreenshots()
       setPending(undefined); setJob(null); setError(''); setPhase('idle')
     } catch (failure) { setError(String((failure as Error).message ?? failure)) }
     finally { operation.current = false }
@@ -339,6 +353,7 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
 
   async function saveTranscript(text: string) {
     if (operation.current || !owner || job?.stage !== 'reviewing') return
+    if (screenshotItems.some(item => item.status !== 'uploaded')) return
     operation.current = true; setSaving(true); setError('')
     try {
       const saved = await meetingRecordingApi.save(job.id, text)
@@ -360,51 +375,92 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   }
 
   function addAttachment(input: MeetingAttachmentInput) {
+    if (!owner || liveOwner.current !== owner || saving) return
     const padding = input.data.endsWith('==') ? 2 : input.data.endsWith('=') ? 1 : 0
     const size = Math.floor(input.data.length * 3 / 4) - padding
     if (size <= 0 || size > MEETING_ATTACHMENT_MAX_BYTES) return
-    if (attachments.some(current => current.id === input.id)) return
-    if (attachments.length >= MEETING_ATTACHMENTS_MAX_COUNT) return
-    if (attachments.reduce((sum, current) => sum + current.size, 0) + size > MEETING_ATTACHMENTS_MAX_BYTES) return
-    attachmentData.current.set(input.id, input)
     const name = input.name.split(/[\\/]/).pop()?.trim().slice(0, 200) || 'screenshot'
-    setAttachments(current => [...current, { id: input.id, name, mimeType: input.mimeType, size, pending: true }])
-    setAttachmentError('')
+    setScreenshots(previous => {
+      const current = previous.owner === owner ? previous : emptyScreenshots
+      if (current.items.some(item => item.id === input.id)) return current
+      if (current.items.length >= MEETING_ATTACHMENTS_MAX_COUNT) {
+        return { ...current, error: `A meeting can have up to ${MEETING_ATTACHMENTS_MAX_COUNT} screenshots.` }
+      }
+      if (current.items.reduce((sum, item) => sum + item.size, 0) + size > MEETING_ATTACHMENTS_MAX_BYTES) {
+        return { ...current, error: `Screenshots can total up to ${MEETING_ATTACHMENTS_MAX_BYTES / (1024 * 1024)} MB per meeting.` }
+      }
+      return { owner, items: [...current.items, { ...input, name, size, status: 'queued' }], error: '' }
+    })
   }
 
-  function removeAttachment(id: string) {
-    attachmentData.current.delete(id)
-    setAttachments(current => current.filter(current => current.id !== id))
-    if (job && ['uploading', 'reviewing'].includes(job.stage)) {
-      void meetingRecordingApi.removeAttachment(job.id, id).catch(failure => {
-        if (liveOwner.current === owner) setAttachmentError(String((failure as Error).message ?? failure))
-      })
+  async function removeAttachment(id: string) {
+    const item = screenshotItems.find(entry => entry.id === id)
+    if (!item || saving || item.status === 'uploading' || item.status === 'removing' || attachmentUpload.current?.has(id)) return
+    const removeLocally = () => setScreenshots(current => current.items.some(entry => entry.id === id) ? {
+      ...current, items: current.items.filter(entry => entry.id !== id), error: '',
+    } : current)
+    if (!item.jobId) {
+      removeLocally()
+      return
+    }
+    setScreenshots(current => ({
+      ...current, items: current.items.map(entry => entry.id === id ? { ...entry, status: 'removing' } : entry),
+    }))
+    try {
+      await meetingRecordingApi.removeAttachment(item.jobId, id)
+      if (liveOwner.current === owner) removeLocally()
+    } catch (failure) {
+      if (liveOwner.current !== owner) return
+      setScreenshots(current => current.items.some(entry => entry.id === id) ? {
+        ...current,
+        items: current.items.map(entry => entry.id === id ? item : entry),
+        error: `Could not remove the screenshot. ${(failure as Error).message ?? failure}`,
+      } : current)
     }
   }
 
+  function retryAttachments() {
+    setScreenshots(current => ({
+      ...current,
+      items: current.items.map(item => item.status === 'failed' ? { ...item, status: 'queued' } : item),
+      error: '',
+    }))
+  }
+
+  const attachmentJobId = job && ['uploading', 'transcribing', 'reviewing'].includes(job.stage) ? job.id : undefined
   useEffect(() => {
-    if (!owner || !job || job.stage === 'complete' || attachmentSyncing.current) return
-    const pending = attachments.filter(current => current.pending && attachmentData.current.has(current.id))
-    if (!pending.length) return
-    attachmentSyncing.current = true
-    const jobId = job.id
-    void (async () => {
-      try {
-        const saved = await meetingRecordingApi.addAttachments(jobId, pending.map(current => attachmentData.current.get(current.id)!))
-        if (liveOwner.current !== owner) return
-        for (const current of pending) attachmentData.current.delete(current.id)
-        setAttachments(current => current.map(item => {
-          const uploaded = saved.find(entry => entry.id === item.id)
-          return uploaded ? { ...item, name: uploaded.name, mimeType: uploaded.mimeType, size: uploaded.size, pending: false } : item
-        }))
-        setAttachmentError('')
-      } catch (failure) {
-        if (liveOwner.current === owner) setAttachmentError(String((failure as Error).message ?? failure))
-      } finally {
-        attachmentSyncing.current = false
-      }
-    })()
-  }, [owner, job?.id, job?.stage, attachments])
+    if (!owner || !attachmentJobId || phase === 'recording' || attachmentUpload.current) return
+    const inputs = screenshotItems.flatMap(({ id, name, mimeType, data, status, jobId }) => (
+      status === 'queued' && data && (!jobId || jobId === attachmentJobId) ? [{ id, name, mimeType, data }] : []
+    ))
+    if (!inputs.length) return
+    const batch = new Set(inputs.map(input => input.id))
+    attachmentUpload.current = batch
+    setScreenshots(current => ({
+      ...current,
+      items: current.items.map(item => batch.has(item.id) ? { ...item, jobId: attachmentJobId, status: 'uploading' } : item),
+    }))
+    const finish = (saved: MeetingAttachment[], error?: string) => {
+      if (liveOwner.current !== owner || attachmentUpload.current !== batch) return
+      const byId = new Map(saved.map(item => [item.id, item]))
+      const failed = inputs.some(input => !byId.has(input.id))
+      attachmentUpload.current = null
+      setScreenshots(current => ({
+        ...current,
+        error: failed ? error ?? 'The gateway did not confirm every screenshot.' : current.error,
+        items: current.items.map(item => {
+          if (!batch.has(item.id)) return item
+          const uploaded = byId.get(item.id)
+          return uploaded ? { ...uploaded, jobId: attachmentJobId, status: 'uploaded' } : { ...item, status: 'failed' }
+        }),
+      }))
+    }
+    void meetingRecordingApi.addAttachments(attachmentJobId, inputs).then(saved => finish(saved)).catch(failure => {
+      const reason = failure instanceof Error && failure.name === 'TimeoutError'
+        ? 'The screenshot upload timed out.' : String((failure as Error).message ?? failure)
+      finish([], reason)
+    })
+  }, [owner, attachmentJobId, phase, screenshotItems])
 
   function askMeeting(rawQuestion: string) {
     const question = rawQuestion.trim()
@@ -466,7 +522,8 @@ export function useMeetingRecording(userId: string | undefined, platform: 'web' 
   }
 
   const suggestedSpeakerLabels = [speakerLabels.self, ...speakerLabels.participants].filter(Boolean)
-  return { suggestedSpeakerLabels, speakerMessage: phase === 'recording' && speakerMessage?.owner === owner ? speakerMessage : undefined, rememberSpeakers, setup, setSetup, job, phase, seconds, processingStartedAt, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, askMeeting, chatMessages, chatPending, chatError, chatOpen, toggleChat, closeChat, attachments, attachmentError, addAttachment, removeAttachment, nativeApp: platform !== 'web' }
+  const attachmentError = screenshots.owner === owner ? screenshots.error : ''
+  return { suggestedSpeakerLabels, speakerMessage: phase === 'recording' && speakerMessage?.owner === owner ? speakerMessage : undefined, rememberSpeakers, setup, setSetup, job, phase, seconds, processingStartedAt, pending: !!pending, error, open, setOpen, transcript, saving, review, start, stop, retry, discard, editReview, saveTranscript, editLine, openNote, askMeeting, chatMessages, chatPending, chatError, chatOpen, toggleChat, closeChat, attachments, attachmentError, addAttachment, removeAttachment, retryAttachments, nativeApp: platform !== 'web' }
 }
 
 export const MeetingRecordingContext = createContext<ReturnType<typeof useMeetingRecording> | null>(null)
