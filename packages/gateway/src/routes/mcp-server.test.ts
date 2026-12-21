@@ -18,6 +18,9 @@ import { ConsentManager } from "../security/consent-manager.js";
 import { getProfile } from "../security/tool-profiles.js";
 import { TrustEngine } from "../security/trust-engine.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { codeModeTool } from "../tools/code-mode.js";
+import { createToolsListTool, createToolsSearchTool } from "../tools/meta-tools.js";
+import { ProviderRegistry } from "../providers/registry.js";
 import {
   handleMcpRequest,
   listToolsForMcp,
@@ -1397,6 +1400,72 @@ describe("mcp-server", () => {
         runtimeMode: "supervised",
       });
     } finally {
+      sqlite.close();
+    }
+  });
+
+  it("uses the same discovery and guarded tool calls for Chats and Threads", async () => {
+    const { db, sqlite } = await openDatabase(":memory:");
+    migrateDatabase(sqlite);
+    const app = Fastify();
+    try {
+      const sessionService = new SessionService(db);
+      const threadService = new ThreadService(db);
+      const userService = new UserService(db);
+      const user = userService.createUser("tool-parity-owner", "password123");
+      const projectRoot = "/project/tool-parity";
+      const chat = sessionService.create({ userId: user.id, name: "Tool discovery", projectPath: projectRoot });
+      const thread = threadService.create({ userId: user.id, title: "Tool discovery", providerId: "codex", workingDirectory: projectRoot });
+      const registry = new ToolRegistry();
+      const available = "mcp.fixture.lookup_samples";
+      const disabled = "mcp.fixture.lookup_archived_samples";
+      userService.updateSettings(user.id, { disabledTools: [disabled] });
+      registry.register(createToolsListTool(registry));
+      registry.register(createToolsSearchTool(registry));
+      registry.register(codeModeTool);
+      const lookup = vi.fn(async (_input: unknown, _context: ToolContext) => ({ ok: true, message: "Lookup complete" }));
+      for (const name of [available, disabled]) {
+        registry.register({ name, description: "Look up fixture samples", source: "mcp", tier: "external",
+          parameters: { type: "object", properties: {} }, execute: lookup });
+      }
+      const config = { host: "127.0.0.1", port: 3000, jwtSecret: "test-secret" } as AppConfig;
+      const executor = vi.fn((name: string, input: unknown, context: ToolContext) => registry.get(name)!.execute(input, context));
+      registerMcpRoutes(app, { toolRegistry: registry, sessionService, threadService, userService, config, toolExecutor: executor });
+      const providers = new ProviderRegistry();
+
+      for (const session of [chat, thread]) {
+        const [core, deferred] = providers.buildJaitMcpServerRefs(config, undefined, { sessionId: session.id, projectRoot });
+        const call = async (server: typeof core, name: string, args: Record<string, unknown> = {}) => {
+          const url = new URL(server.url);
+          const response = await app.inject({ method: "POST", url: url.pathname + url.search,
+            payload: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } } });
+          return response.json().result as { isError: boolean; content: Array<{ text: string }> };
+        };
+
+        const search = await call(core, "tools_search", { query: "lookup samples" });
+        expect(search.isError).toBe(false);
+        expect(search.content[0]?.text).toContain('"mcp":{"server":"jait","name":"mcp_fixture_lookup_samples"}');
+        expect(search.content[0]?.text).not.toContain(disabled);
+        const list = await call(core, "tools_list");
+        expect(list.content[0]?.text).toContain(available);
+        expect(list.content[0]?.text).not.toContain(disabled);
+
+        executor.mockClear();
+        expect((await call(deferred, "mcp_fixture_lookup_samples")).isError).toBe(false);
+        expect((await call(deferred, "tools_execute", { code: `return await call('${available}')` })).isError).toBe(false);
+        expect((await call(core, "tools_execute", { code: `return await call('${available}')` })).isError).toBe(true);
+        expect((await call(deferred, "mcp_fixture_lookup_archived_samples")).isError).toBe(true);
+        expect((await call(deferred, "tools_execute", { code: `return await call('${disabled}')` })).isError).toBe(true);
+        expect(executor).toHaveBeenCalledTimes(2);
+        for (const [name, input, context] of executor.mock.calls) {
+          expect(name).toBe(available);
+          expect(input).toEqual({});
+          expect(context).toMatchObject({ sessionId: session.id, userId: user.id, projectRoot, requestedBy: "mcp-client" });
+          expect(context.threadId).toBe(session.id === thread.id ? thread.id : undefined);
+        }
+      }
+    } finally {
+      await app.close();
       sqlite.close();
     }
   });

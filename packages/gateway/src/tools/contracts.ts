@@ -41,6 +41,8 @@ export interface ToolContext {
   settingsAccess?: boolean;
   /** MCP caller authenticated for the explicitly selected session. */
   authenticatedMcpSession?: boolean;
+  /** Tool names disabled by the owner of the current session. */
+  disabledTools?: ReadonlySet<string>;
   apiKeys?: Record<string, string>;
   providerId?: string;
   model?: string;

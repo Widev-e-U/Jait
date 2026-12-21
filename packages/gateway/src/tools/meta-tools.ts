@@ -17,6 +17,7 @@ import type { ToolDefinition, ToolCategory } from "./contracts.js";
 import { MCP_EXPOSED_CORE_TOOL_NAMES, isUtcpToolVisibleToUser, type ToolRegistry } from "./registry.js";
 import { toOpenAIName } from "./agent-loop.js";
 import { encodeMcpToolName } from "./mcp-tool-names.js";
+import { isToolDisabled } from "./tool-names.js";
 import { ellipsizeText, formatEllipsedList, summarizeWithPreview } from "./list-preview.js";
 import { LOOP_TOOL_NAMES } from "./loop-tools.js";
 
@@ -77,7 +78,8 @@ export function createToolsListTool(registry: ToolRegistry): ToolDefinition<Tool
         ? new Set(registry.listForMcp(undefined, context.userId).map((tool) => tool.name))
         : undefined;
       let tools = withoutLoopToolsForAgent(
-        visibleForUser(registry.listInfo(), context.userId).filter((tool) => !visibleNames || visibleNames.has(tool.name)),
+        visibleForUser(registry.listInfo(), context.userId).filter((tool) =>
+          !isToolDisabled(tool.name, context.disabledTools) && (!visibleNames || visibleNames.has(tool.name))),
         context.personaAgentId,
       );
 
@@ -159,7 +161,7 @@ export function createToolsSearchTool(registry: ToolRegistry): ToolDefinition<To
         visibleForUser(
           isMcp ? registry.listForMcp(undefined, context.userId) : registry.list(),
           context.userId,
-        ),
+        ).filter((tool) => !isToolDisabled(tool.name, context.disabledTools)),
         context.personaAgentId,
       );
       const ranked = await registry.rankSearchWithSystemOne(input.query, { candidates, limit }, context.apiKeys);

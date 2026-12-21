@@ -151,6 +151,6 @@ export function toolPolicyNames(name: string): string[] {
   const canonical = BROWSER_TOOL_REPLACEMENTS[name] ?? name;
   return [canonical, ...Object.keys(BROWSER_TOOL_REPLACEMENTS).filter(key => BROWSER_TOOL_REPLACEMENTS[key] === canonical)];
 }
-export function isToolDisabled(name: string, disabled?: Set<string>): boolean {
+export function isToolDisabled(name: string, disabled?: ReadonlySet<string>): boolean {
   return !!disabled && toolPolicyNames(name).some(candidate => disabled.has(candidate));
 }
