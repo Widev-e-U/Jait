@@ -291,16 +291,38 @@ pub(crate) fn json_utf16_len(value: &Value) -> usize {
 }
 
 fn quoted_utf16_len(text: &str) -> usize {
+    // Width in the emitted JSON string for each UTF-8 byte. Continuation
+    // bytes are represented by their lead byte, and four-byte scalars count
+    // as two UTF-16 units. JSON control-character escapes are six units unless
+    // they have a two-character spelling.
+    const WIDTHS: [u8; 256] = {
+        let mut widths = [1; 256];
+        let mut i = 0;
+        while i < 32 {
+            widths[i] = 6;
+            i += 1;
+        }
+        i = 128;
+        while i < 192 {
+            widths[i] = 0;
+            i += 1;
+        }
+        i = 240;
+        while i < 256 {
+            widths[i] = 2;
+            i += 1;
+        }
+        let escapes = b"\"\\\x08\t\n\x0c\r";
+        let mut i = 0;
+        while i < escapes.len() {
+            widths[escapes[i] as usize] = 2;
+            i += 1;
+        }
+        widths
+    };
     2 + text
         .bytes()
-        .map(|byte| match byte {
-            b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
-            0..=0x1f => 6,
-            // Continuation bytes have already been counted by their lead byte.
-            0x80..=0xbf => 0,
-            0xf0..=0xff => 2,
-            _ => 1,
-        })
+        .map(|byte| usize::from(WIDTHS[byte as usize]))
         .sum::<usize>()
 }
 

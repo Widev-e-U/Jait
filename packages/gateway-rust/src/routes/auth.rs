@@ -1,13 +1,14 @@
 //! Account HTTP adapter. Database work and password derivation run off async workers.
 mod oidc;
 mod passkeys;
+mod password_workers;
 mod sign_in;
 
 pub use oidc::OidcSettings;
+use password_workers::PasswordWorkers;
 
 use crate::{
     db::worker::{DatabaseError, DatabaseWorker},
-    runtime::blocking::BlockingLane,
     security::{
         http_auth::{self, AuthUser},
         request_origin,
@@ -86,7 +87,7 @@ pub struct ToolSettingsInfo {
 pub struct AuthState {
     db: DatabaseWorker,
     pub(crate) provider_usage: crate::services::provider_usage::ProviderUsageService,
-    passwords: BlockingLane,
+    passwords: PasswordWorkers,
     secret: Arc<String>,
     pub cors_origin: String,
     pub(crate) auth_origin: Option<String>,
@@ -129,7 +130,7 @@ impl AuthState {
         Self {
             provider_usage: crate::services::provider_usage::ProviderUsageService::new(db.clone(), None),
             db,
-            passwords: BlockingLane::new(NonZeroU16::new(2).expect("fixed CPU capacity")),
+            passwords: PasswordWorkers::new(),
             secret: Arc::new(secret),
             cors_origin: String::new(),
             auth_origin: None,
@@ -269,7 +270,7 @@ pub(crate) async fn require_user(
         .ok_or_else(|| Box::new(denied()))?;
     let owner = user.id.clone();
     match state
-        .with_database(move |db| Ok(UserService::new(db).find_by_id(&owner)?.is_some()))
+        .with_database(move |db| Ok(UserService::new(db).exists(&owner)?))
         .await
     {
         Ok(true) => Ok(user),
@@ -672,6 +673,9 @@ async fn password_work(
     path: &str,
     body: &Value,
 ) -> Result<PasswordWork, Box<Response>> {
+    if !matches!(path, "/api/auth/login" | "/api/auth/register") {
+        return Ok(PasswordWork::None);
+    }
     let username = trimmed(body, "username");
     let password = body["password"].as_str().unwrap_or("").to_string();
     if username.is_empty() || password.is_empty() {
@@ -688,18 +692,7 @@ async fn password_work(
     }
     if path == "/api/auth/login" {
         let stored = state
-            .with_database(move |db| {
-                let users = UserService::new(db);
-                let Some(user) = users.find_by_username(&username)? else {
-                    return Ok(None);
-                };
-                let hash: String = db.query_row(
-                    "SELECT password_hash FROM users WHERE id=?",
-                    [&user.id],
-                    |r| r.get(0),
-                )?;
-                Ok(Some((user.id, hash)))
-            })
+            .with_database(move |db| Ok(UserService::new(db).password_snapshot(&username)?))
             .await
             .map_err(|error| Box::new(database_failure(&error)))?;
         if let Some((id, hash)) = stored {
@@ -731,17 +724,22 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
     {
         return response(403, json!({"error":"ORIGIN_FORBIDDEN"}));
     }
+    let user = state.resolve_user(&headers);
     if !http_auth::is_public_api_path(&path) {
-        let Some(user) = auth_user(&headers, &state.secret) else {
+        let Some(user) = &user else {
             return denied();
         };
-        match state
-            .with_database(move |db| Ok(UserService::new(db).find_by_id(&user.id)?.is_some()))
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => return denied(),
-            Err(error) => return database_failure(&error),
+        // GET /me loads the account during dispatch, which also verifies it still exists.
+        if method != Method::GET || path != "/api/auth/me" {
+            let id = user.id.clone();
+            match state
+                .with_database(move |db| Ok(UserService::new(db).exists(&id)?))
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => return denied(),
+                Err(error) => return database_failure(&error),
+            }
         }
     }
     let body = match parse_body_for_method(&method, request.into_body(), &headers).await {
@@ -761,7 +759,7 @@ async fn handle(State(state): State<AuthState>, request: Request) -> Response {
                 method.as_str(),
                 &path,
                 body,
-                &headers,
+                user,
                 password,
             )
         })
@@ -777,7 +775,7 @@ fn dispatch(
     method: &str,
     path: &str,
     body: Value,
-    headers: &HeaderMap,
+    user: Option<AuthUser>,
     password_work: PasswordWork,
 ) -> Result<Response, Error> {
     let users = UserService::new(db);
@@ -831,18 +829,8 @@ fn dispatch(
         };
         // Revalidate the credential snapshot after CPU work: deleted or changed
         // credentials must never receive a token from an older verification.
-        let current: Option<String> = {
-            use rusqlite::OptionalExtension;
-            db.query_row("SELECT password_hash FROM users WHERE id=?", [&id], |r| {
-                r.get(0)
-            })
-            .optional()?
-        };
-        if current.as_deref() != Some(&hash) {
+        let Some(user) = users.user_for_password_snapshot(&id, &hash)? else {
             return Ok(response(401, json!({"detail":"invalid_credentials"})));
-        }
-        let Some(user) = users.find_by_id(&id)? else {
-            return Ok(denied());
         };
         return token_response(
             AuthUser {
@@ -852,7 +840,6 @@ fn dispatch(
             state,
         );
     }
-    let user = auth_user(headers, &state.secret);
     if path == "/api/auth/refresh" {
         let Some(user) = user else {
             return Ok(StatusCode::NO_CONTENT.into_response());
@@ -871,7 +858,16 @@ fn dispatch(
     let Some(user) = user else {
         return Ok(denied());
     };
-    if users.find_by_id(&user.id)?.is_none() {
+    if (method, path) == ("GET", "/api/auth/me") {
+        let Some(stored) = users.find_by_id(&user.id)? else {
+            return Ok(denied());
+        };
+        return Ok(response(
+            200,
+            json!({"id":stored.id,"username":stored.username}),
+        ));
+    }
+    if !users.exists(&user.id)? {
         return Ok(denied());
     }
     Ok(match (method, path) {
@@ -879,10 +875,6 @@ fn dispatch(
             let mut result = response(200, json!({"ok":true}));
             result.headers_mut().insert(header::SET_COOKIE,"jait_token=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax".parse()?);
             result
-        }
-        ("GET", "/api/auth/me") => {
-            let stored = users.find_by_id(&user.id)?.expect("validated user");
-            response(200, json!({"id":stored.id,"username":stored.username}))
         }
         ("POST", "/api/auth/invitations") => match users.create_invitation(&user.id)? {
             Some(invitation) => response(200, json!({"invitation":invitation,"expiresInHours":24})),

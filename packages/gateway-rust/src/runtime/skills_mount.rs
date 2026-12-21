@@ -67,11 +67,13 @@ struct LiveSkills {
 }
 
 impl LiveSkills {
-    fn refresh_if_stale(&mut self) {
-        if self
-            .scanned
+    fn is_fresh(&self) -> bool {
+        self.scanned
             .is_some_and(|at| at.elapsed() < RESCAN_INTERVAL)
-        {
+    }
+
+    fn refresh_if_stale(&mut self) {
+        if self.is_fresh() {
             return;
         }
         let mut registry = SkillRegistry::default();
@@ -278,6 +280,13 @@ impl TurnSkills {
         message: &str,
         cancellation: &ProcessCancellation,
     ) -> Option<LoadedTurnSkills> {
+        if self
+            .live
+            .try_lock()
+            .is_ok_and(|live| live.is_fresh() && live.records.is_empty())
+        {
+            return None;
+        }
         let owner = owner.to_owned();
         // The new agent is not persisted until the first event commits.
         // Use the choice resolved for this turn at both checks, never the

@@ -155,6 +155,7 @@ impl ChatFactory for ChatConfiguration {
                     num_ctx: None,
                 }),
                 config: TurnConfig {
+                    initial_tool_names: None,
                     model: self.model.clone(),
                     tools: vec![],
                     rounds: TurnRounds::Bounded(4),

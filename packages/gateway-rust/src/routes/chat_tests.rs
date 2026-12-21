@@ -206,6 +206,7 @@ impl ChatFactory for TestFactory {
                 steering: None,
                 notification_model: None,
                 config: TurnConfig {
+                    initial_tool_names: None,
                     model: "configured-model".into(),
                     tools: vec![],
                     rounds: crate::runtime::chat_turn::TurnRounds::Bounded(3),

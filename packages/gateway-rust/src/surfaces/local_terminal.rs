@@ -39,9 +39,13 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "local_terminal_spawn.rs"]
+mod fast_spawn;
 
 /// How often a running command re-checks the PTY buffer.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -140,11 +144,46 @@ impl Drop for CommandBaseline<'_> {
     }
 }
 
+enum ShellChild {
+    Standard(Child),
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    Spawned(fast_spawn::SpawnedShell),
+}
+
+impl ShellChild {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Standard(child) => child.id(),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            Self::Spawned(child) => child.id(),
+        }
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Standard(child) => child.try_wait(),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            Self::Spawned(child) => child.try_wait(),
+        }
+    }
+
+    fn kill_and_wait(&mut self) {
+        match self {
+            Self::Standard(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            Self::Spawned(child) => child.kill_and_wait(),
+        }
+    }
+}
+
 /// One attached shell plus the PTY master used to talk to it.
 struct LocalTerminalHandle {
     writer: Mutex<File>,
     master: Arc<File>,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<ShellChild>>,
     output: Arc<Mutex<OutputBuffer>>,
     size: Arc<Mutex<(u16, u16)>>,
     /// Shell-session descendant pids that already existed when the running
@@ -314,8 +353,7 @@ impl LocalTerminalHandle {
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill_and_wait();
         }
     }
 
@@ -1041,7 +1079,10 @@ impl TerminalControl for LocalTerminalControl {
             source: Arc::downgrade(&surface),
             tx: tx.clone(),
         });
-        start_reader(reader, output, forward)?;
+        if let Err(error) = start_reader(reader, output, forward) {
+            handle.kill();
+            return Err(error);
+        }
         // A stop can capture the surface as soon as the registry publishes it.
         // Serialize index insertion with removal so that stop cannot miss the entry.
         let mut handles = self
@@ -1313,14 +1354,18 @@ fn systemd_run_available() -> bool {
 // Keep the hook private to a directly spawned Bash process. A systemd scope
 // starts a wrapper that manages inherited descriptors separately.
 #[cfg(target_os = "linux")]
-fn configure_bash_rc(command: &mut Command, shell: &str, paired: bool) -> std::io::Result<()> {
+fn configure_bash_rc(
+    command: &mut Command,
+    shell: &str,
+    paired: bool,
+) -> std::io::Result<Option<File>> {
     use std::io::Seek;
 
     if paired
         || !matches!(shell, "/bin/bash" | "/usr/bin/bash")
         || command.get_program() != std::ffi::OsStr::new(shell)
     {
-        return Ok(());
+        return Ok(None);
     }
     // SAFETY: the name is a constant C string. CLOEXEC protects concurrent spawns.
     let fd = unsafe {
@@ -1336,7 +1381,7 @@ fn configure_bash_rc(command: &mut Command, shell: &str, paired: bool) -> std::i
     let mut rc = unsafe { File::from_raw_fd(fd) };
     let path = format!("/proc/self/fd/{fd}");
     if fd <= 2 || !std::path::Path::new(&path).exists() {
-        return Ok(());
+        return Ok(None);
     }
     // Bash has read the rc file before it evaluates this first line. Close the
     // inherited descriptor before user startup code or its descendants run.
@@ -1349,16 +1394,7 @@ fn configure_bash_rc(command: &mut Command, shell: &str, paired: bool) -> std::i
         return Err(std::io::Error::last_os_error());
     }
     command.args(["--rcfile", &path]);
-    // SAFETY: only fcntl runs after fork. The closure owns rc through spawn.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(rc.as_raw_fd(), libc::F_SETFD, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    Ok(())
+    Ok(Some(rc))
 }
 
 /// Creates a private 0700 temporary directory and 0600 hook script so shells
@@ -1489,9 +1525,9 @@ fn configure_prompt_hook(
     shell: &str,
     spec_args: &mut Vec<String>,
     paired: bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Option<File>> {
     if paired {
-        return Ok(());
+        return Ok(None);
     }
     let direct_shell = command.get_program() == std::ffi::OsStr::new(shell);
     match shell_basename(shell).as_str() {
@@ -1505,7 +1541,8 @@ fn configure_prompt_hook(
         "zsh" => configure_zsh_zdotdir(command, shell, paired),
         "sh" | "dash" | "ash" => configure_sh_env(command, shell, paired),
         _ => Ok(()),
-    }
+    }?;
+    Ok(None)
 }
 
 fn spawn_shell(
@@ -1516,7 +1553,7 @@ fn spawn_shell(
     master: RawFd,
     (cols, rows): (u16, u16),
     paired: bool,
-) -> Result<Child, String> {
+) -> Result<ShellChild, String> {
     let shell_args = vec!["-i".to_string()];
     let mut spec = resolve_spawn_spec(
         shell,
@@ -1540,7 +1577,9 @@ fn spawn_shell(
     }
     // Install shell-specific prompt hooks (bash memfd/rcfile, zsh ZDOTDIR,
     // sh ENV). The prompt wait still has a bounded fallback if setup fails.
-    let _ = configure_prompt_hook(&mut command, shell, &mut spec.args, paired);
+    let bash_rc = configure_prompt_hook(&mut command, shell, &mut spec.args, paired)
+        .ok()
+        .flatten();
     command
         .args(&spec.args)
         .current_dir(project_root)
@@ -1550,7 +1589,27 @@ fn spawn_shell(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if !paired
+        && matches!(
+            spec.command.as_str(),
+            "/bin/bash" | "/usr/bin/bash" | "/bin/sh" | "/usr/bin/sh" | SYSTEMD_RUN
+        )
+        && let Some(child) =
+            fast_spawn::spawn(&command, slave, bash_rc.as_ref().map(AsRawFd::as_raw_fd))
+                .map_err(|error| format!("start shell {shell} failed: {error}"))?
+    {
+        return Ok(ShellChild::Spawned(child));
+    }
     unsafe {
+        if let Some(rc) = bash_rc {
+            command.pre_exec(move || {
+                if libc::fcntl(rc.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         command.pre_exec(move || {
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
@@ -1572,6 +1631,7 @@ fn spawn_shell(
     }
     command
         .spawn()
+        .map(ShellChild::Standard)
         .map_err(|err| format!("start shell {shell} failed: {err}"))
 }
 
@@ -2295,6 +2355,40 @@ mod tests {
                 Some("idle timeout".into())
             )]
         );
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn direct_spawn_preserves_controlling_terminal_and_reports_start_errors() {
+        let pty = open_pty(80, 24).expect("open PTY");
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "test -t 0 && test -t 1 && test -t 2 && : </dev/tty"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        let Some(mut shell) =
+            fast_spawn::spawn(&command, pty.slave.as_raw_fd(), None).expect("start shell")
+        else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = shell.try_wait().expect("wait for shell") {
+                assert!(status.success());
+                break;
+            }
+            if Instant::now() >= deadline {
+                shell.kill_and_wait();
+                panic!("shell did not exit");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let missing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("missing-terminal-test-{}", uuid::Uuid::new_v4()));
+        command.current_dir(missing);
+        assert!(matches!(
+            fast_spawn::spawn(&command, pty.slave.as_raw_fd(), None),
+            Err(error) if error.kind() == ErrorKind::NotFound
+        ));
     }
 
     #[tokio::test]

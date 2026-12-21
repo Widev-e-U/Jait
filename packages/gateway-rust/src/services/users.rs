@@ -302,11 +302,36 @@ impl<'a> UserService<'a> {
     }
     pub fn find_by_id(&self, id: &str) -> rusqlite::Result<Option<UserRecord>> {
         self.db
-            .query_row(
-                "SELECT id,username,created_at,updated_at FROM users WHERE id=?",
-                [id],
-                row_user,
-            )
+            .prepare_cached("SELECT id,username,created_at,updated_at FROM users WHERE id=?")?
+            .query_row([id], row_user)
+            .optional()
+    }
+    pub(crate) fn exists(&self, id: &str) -> rusqlite::Result<bool> {
+        self.db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM users WHERE id=?)")?
+            .query_row([id], |row| row.get(0))
+    }
+    pub(crate) fn password_snapshot(
+        &self,
+        name: &str,
+    ) -> rusqlite::Result<Option<(String, String)>> {
+        self.db
+            .prepare_cached("SELECT id,password_hash FROM users WHERE username=?")?
+            .query_row([normalize_username(name)], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()
+    }
+    pub(crate) fn user_for_password_snapshot(
+        &self,
+        id: &str,
+        verified_hash: &str,
+    ) -> rusqlite::Result<Option<UserRecord>> {
+        self.db
+            .prepare_cached(
+                "SELECT id,username,created_at,updated_at FROM users WHERE id=? AND password_hash=?",
+            )?
+            .query_row([id, verified_hash], row_user)
             .optional()
     }
     pub(crate) fn has_oidc_link(&self, user_id: &str, issuer: &str) -> rusqlite::Result<bool> {

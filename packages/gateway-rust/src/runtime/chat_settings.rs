@@ -490,6 +490,7 @@ impl SettingsChatFactory {
             steering: Some(steering),
             notification_model: None,
             config: TurnConfig {
+                initial_tool_names: None,
                 model: "acp-agent".into(),
                 tools: Vec::new(),
                 rounds: TurnRounds::Bounded(1),
@@ -660,10 +661,14 @@ impl TurnProvider for Model {
                 f64::INFINITY
             };
             let token_limit = input_budget.min(window_budget) / scale;
-            if !fit_request_context(messages, &mut tools, current_prompt, token_limit) {
-                return Err(StreamFailure::RequestTooLarge);
-            }
             let mut usage = compute_context_usage(messages, &tools, window);
+            let total = usage["total"].as_u64().unwrap_or_default() as f64;
+            if total > token_limit || token_limit.is_nan() {
+                if !fit_request_context(messages, &mut tools, current_prompt, token_limit) {
+                    return Err(StreamFailure::RequestTooLarge);
+                }
+                usage = compute_context_usage(messages, &tools, window);
+            }
             let estimated = usage["total"].as_u64().unwrap_or_default();
             if !tools.is_empty() {
                 object.insert("tools".into(), Value::Array(tools));
@@ -1041,9 +1046,33 @@ impl ChatFactory for SettingsChatFactory {
             } else {
                 executor
             };
+            let initial_tool_names = if interactive
+                && selection.persona.id().is_none()
+                && allowed_tools.is_none()
+                && tools.iter().any(|tool| tool.name == "tools.search")
+            {
+                system.push_str(
+                    "\n\nUse tools.search to find additional tools when the request needs them.",
+                );
+                Some(super::chat_tools::initial_chat_tool_names()?)
+            } else {
+                None
+            };
+            // Project chats can reach the provider's limit after adding loop
+            // tools. Keep the optional navigation card discoverable in the
+            // registry without consuming a provider slot in that case.
+            if initial_tool_names.is_none()
+                && tools.iter().filter(|tool| !tool.compatibility_only).count()
+                    > super::chat_turn::MAX_ADVERTISED_TOOLS
+                && tools.iter().any(|tool| tool.name == "tools.search")
+                && let Some(link) = tools.iter_mut().find(|tool| tool.name == "jait.link")
+            {
+                link.compatibility_only = true;
+            }
             Ok(PreparedChat {
                 steering: None,
                 config: TurnConfig {
+                    initial_tool_names,
                     model: resolved.openai_model.clone(),
                     tools,
                     rounds: TurnRounds::Continuous { checkpoint_every },

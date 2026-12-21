@@ -39,12 +39,13 @@ fn open(path: &Path) -> AuthState {
 }
 fn config() -> TurnConfig {
     TurnConfig {
+        initial_tool_names: None,
         model: "fixture".into(),
         tools: vec![TurnTool {
             name: "terminal.run".into(),
             description: "Owned fixture process".into(),
             compatibility_only: false,
-            parameters: json!({"type":"object","properties":{}}),
+            parameters: std::borrow::Cow::Owned(json!({"type":"object","properties":{}})),
         }],
         rounds: TurnRounds::Bounded(4),
         max_tool_calls: 4,

@@ -4,7 +4,26 @@ use serde_json::{Value, json};
 const MAX_TOOL_SCHEMA_DEPTH: usize = 8;
 
 pub(crate) fn prune(schema: &Value) -> Value {
-    prune_at_depth(schema, 0)
+    if needs_pruning(schema, 0) {
+        prune_at_depth(schema, 0)
+    } else {
+        schema.clone()
+    }
+}
+
+fn needs_pruning(schema: &Value, depth: usize) -> bool {
+    match schema {
+        Value::Array(values) if depth > MAX_TOOL_SCHEMA_DEPTH => values
+            .iter()
+            .any(|value| value.is_array() || value.is_object()),
+        Value::Array(values) => values.iter().any(|value| needs_pruning(value, depth + 1)),
+        Value::Object(fields) => {
+            depth > MAX_TOOL_SCHEMA_DEPTH
+                || fields.contains_key("__proto__")
+                || fields.values().any(|value| needs_pruning(value, depth + 1))
+        }
+        _ => false,
+    }
 }
 
 fn prune_at_depth(schema: &Value, depth: usize) -> Value {

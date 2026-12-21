@@ -407,12 +407,22 @@ pub(crate) fn completion_url(base: &str) -> Result<url::Url, String> {
 }
 
 pub(crate) fn completion_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    // Reuse TLS setup and the connection pool for title, notification and
+    // other short completions. Authentication is supplied on each request.
+    static CLIENT: std::sync::Mutex<Option<reqwest::Client>> = std::sync::Mutex::new(None);
+    let error = "LLM client initialization failed";
+    let mut cached = CLIENT.lock().map_err(|_| error)?;
+    if let Some(client) = cached.as_ref() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(120))
         .connect_timeout(Duration::from_secs(10))
         .build()
-        .map_err(|_| "LLM client initialization failed".into())
+        .map_err(|_| error)?;
+    *cached = Some(client.clone());
+    Ok(client)
 }
 
 pub(crate) async fn bounded_completion_json(

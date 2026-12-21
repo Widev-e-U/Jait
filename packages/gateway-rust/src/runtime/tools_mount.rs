@@ -866,7 +866,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
         Ok(disabled_tools) => disabled_tools.into_iter().collect(),
         Err(_) => return auth::internal_error(),
     };
-    let (_, mut executor) = match chat_tools::project_tools_with_terminals(
+    let mut executor = match chat_tools::project_tools_for_http_call(
         &user.id,
         &session_id,
         state.consent.clone(),
@@ -881,6 +881,7 @@ async fn execute_tool(State(state): State<ToolsState>, request: Request) -> Resp
             external: state.services.external_mcp.tools(&user.id).await,
             ..state.services.options(&state.auth)
         },
+        &tool,
     ) {
         Ok(pair) => pair,
         Err(_) => return auth::internal_error(),

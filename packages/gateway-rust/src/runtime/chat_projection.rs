@@ -618,6 +618,7 @@ pub(crate) fn recent_terminal_receipts(
 
 struct ProjectedTurnStart {
     log_id: i64,
+    last_model_log_id: Option<i64>,
     assistant_index: usize,
     created_at: i64,
     segment_boundaries: Vec<(i64, usize)>,
@@ -636,7 +637,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     let mut user_log: Option<i64> = None;
     let mut bytes = 0;
     let mut last_visible_stamp: Option<i64> = None;
-    let mut statement = db.prepare(
+    let mut statement = db.prepare_cached(
         "SELECT log_id,payload,created_at,length(CAST(payload AS BLOB)),type
          FROM session_events WHERE session_id=?1 AND type=?2
          UNION ALL
@@ -686,9 +687,9 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             return Err("Turn projection history exceeds limits".into());
         }
         let log: i64 = record.get(0)?;
-        let payload: String = record.get(1)?;
+        let payload = record.get_ref(1)?.as_str()?;
         let now: i64 = record.get(2)?;
-        let value: Value = serde_json::from_str(&payload)?;
+        let value: Value = serde_json::from_str(payload)?;
         if value["version"] != 1 {
             return Err("Unsupported turn projection version".into());
         }
@@ -724,6 +725,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 }
                 turns.push(ProjectedTurnStart {
                     log_id: log,
+                    last_model_log_id: None,
                     assistant_index: projected.len(),
                     created_at: now,
                     segment_boundaries: Vec::new(),
@@ -753,6 +755,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 projected.push(row);
                 turns.push(ProjectedTurnStart {
                     log_id: log,
+                    last_model_log_id: None,
                     assistant_index: projected.len(),
                     created_at: now,
                     segment_boundaries: Vec::new(),
@@ -853,13 +856,18 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
                 }
             }
         }
+        // Stream replay only needs the latest model record in each turn. The
+        // previous SQL lookup excluded i64::MAX for the final turn.
+        if log < i64::MAX && let Some(turn) = turns.last_mut() {
+            turn.last_model_log_id = Some(log);
+        }
     }
     drop(records);
     drop(statement);
     // A provider-owned tool call remains a stream record even after its model
     // response commits. Project those summaries and preserve the display tail
     // of earlier turns, which stream_tail can no longer reach.
-    let mut rollbacks = db.prepare(
+    let mut rollbacks = db.prepare_cached(
         "SELECT json_extract(payload,'$.providerAttemptId') FROM session_events
          WHERE session_id=? AND type='rust.chat.stream'
            AND json_extract(payload,'$.type')='content_rollback' LIMIT 8193",
@@ -878,18 +886,12 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
         let next_user = turns.get(index + 1).map(|start| start.log_id);
         let assistant_id = format!("{}{turn}:assistant", prefix(session));
         let assistant_index = projected.iter().position(|row| row.id == assistant_id);
-        let last_model: i64 = db
-            .prepare_cached(
-                "SELECT MAX(log_id) FROM session_events WHERE session_id=? AND type=? AND log_id>=? AND log_id<?",
-            )?
-            .query_row(
-                params![session, EVENT_TYPE, turn, next_user.unwrap_or(i64::MAX)],
-                |row| row.get(0),
-            )?;
+        let last_model = start.last_model_log_id.ok_or("Missing model record for turn")?;
+        let stream_end = next_user.unwrap_or(last_model);
         let mut stmt = db.prepare_cached(
             "SELECT payload,length(CAST(payload AS BLOB)),created_at,log_id FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? AND log_id<? ORDER BY log_id LIMIT 8193",
         )?;
-        let mut rows = stmt.query(params![session, turn, next_user.unwrap_or(last_model)])?;
+        let mut rows = stmt.query(params![session, turn, stream_end])?;
         let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
         let mut calls = assistant_index
             .map(|index| projected[index].calls.clone())
@@ -1166,22 +1168,22 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
     }
     existing_sql.push(')');
     let mut stale = db
-        .prepare(&existing_sql)?
+        .prepare_cached(&existing_sql)?
         .query_map(params![session, prefix], |row| row.get::<_, String>(0))?
         .collect::<Result<HashSet<_>, _>>()?;
 
     // Keep unchanged rows in place so checkpoint foreign keys survive appends.
     // The reference migration invalidates the checkpoint when covered rows change.
-    let mut insert = db.prepare(
+    let mut insert = db.prepare_cached(
         "INSERT INTO messages(id,session_id,role,content,tool_calls,created_at,segments,thinking)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
     )?;
-    let mut update_message = db.prepare(
+    let mut update_message = db.prepare_cached(
         "UPDATE messages SET role=?3,content=?4,tool_calls=?5,created_at=?6
          WHERE id=?1 AND session_id=?2
            AND (role,content,tool_calls,created_at) IS NOT (?3,?4,?5,?6)",
     )?;
-    let mut update_metadata = db.prepare(
+    let mut update_metadata = db.prepare_cached(
         "UPDATE messages SET segments=?3,thinking=?4 WHERE id=?1 AND session_id=?2
            AND (segments,thinking) IS NOT (?3,?4)",
     )?;
@@ -1234,7 +1236,7 @@ pub(crate) fn project_log(db: &Connection, session: &str) -> Result<(), Error> {
             )?;
         }
     }
-    let mut delete = db.prepare("DELETE FROM messages WHERE id=?1 AND session_id=?2")?;
+    let mut delete = db.prepare_cached("DELETE FROM messages WHERE id=?1 AND session_id=?2")?;
     for id in stale {
         delete.execute(params![id, session])?;
     }
@@ -1265,12 +1267,12 @@ fn stream_tail(
     session: &str,
     consent: Option<&ConsentManager>,
 ) -> Result<StreamTail, Error> {
-    let last_model: i64 = db.query_row(
-        "SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=? AND type=?",
-        params![session, EVENT_TYPE],
-        |r| r.get(0),
-    )?;
-    let mut statement = db.prepare("SELECT payload,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type='rust.chat.stream' ORDER BY log_id LIMIT 8193")?;
+    let last_model: i64 = db
+        .prepare_cached(
+            "SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=? AND type=?",
+        )?
+        .query_row(params![session, EVENT_TYPE], |r| r.get(0))?;
+    let mut statement = db.prepare_cached("SELECT payload,length(CAST(payload AS BLOB)) FROM session_events WHERE session_id=? AND type='rust.chat.stream' ORDER BY log_id LIMIT 8193")?;
     let mut rows = statement.query([session])?;
     let mut count = 0usize;
     let mut bytes = 0usize;
@@ -1285,7 +1287,7 @@ fn stream_tail(
         if count > 8192 || bytes > 16 * 1024 * 1024 {
             return Err("Stream history exceeds limits".into());
         }
-        let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let value: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
         match value["type"].as_str() {
             Some("content_rollback") => {
                 if let Some(id) = value["providerAttemptId"].as_str() {
@@ -1298,10 +1300,14 @@ fn stream_tail(
     }
     drop(rows);
     drop(statement);
-    let mut statement = db.prepare("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
+    let mut statement = db.prepare_cached("SELECT payload,created_at FROM session_events WHERE session_id=? AND type='rust.chat.stream' AND log_id>? ORDER BY log_id")?;
     let mut rows = statement.query(params![session, last_model])?;
     let (mut content, mut thinking, mut segments) = (String::new(), String::new(), Vec::new());
-    let raw_calls: Option<String> = db.query_row("SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1", [session], |r| r.get(0)).optional()?.flatten();
+    let raw_calls: Option<String> = db
+        .prepare_cached(
+            "SELECT tool_calls FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"') ORDER BY created_at DESC,id DESC LIMIT 1",
+        )?
+        .query_row([session], |r| r.get(0)).optional()?.flatten();
     let mut calls: Vec<Value> = match raw_calls {
         Some(raw) => serde_json::from_str(&raw)?,
         None => vec![],
@@ -1317,7 +1323,7 @@ fn stream_tail(
     let mut slots = std::collections::HashMap::new();
     let mut skill_calls = Vec::new();
     while let Some(row) = rows.next()? {
-        let value: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let value: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
         if is_discarded_provider_delta(&value, &discarded_attempts) {
             continue;
         }
@@ -1543,10 +1549,11 @@ pub(crate) async fn project_message_window(
         } else {
             false
         };
-        let db_total: i64 = tx.query_row(
-            "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
-            [&session], |row| row.get(0),
-        )?;
+        let db_total: i64 = tx
+            .prepare_cached(
+                "SELECT count(*) FROM messages WHERE session_id=? AND role<>'tool' AND NOT (role='system' AND COALESCE(segments,'')='\"inline-terminal-receipt\"')",
+            )?
+            .query_row([&session], |row| row.get(0))?;
         let db_total = usize::try_from(db_total).map_err(|_| "Invalid message count")?;
         let total = db_total + usize::from(synthetic);
         let (start, end) = if let Some(from) = from {
@@ -1565,7 +1572,7 @@ pub(crate) async fn project_message_window(
         } else {
             ("created_at, id", db_start)
         };
-        let mut statement = tx.prepare(&format!(
+        let mut statement = tx.prepare_cached(&format!(
             "SELECT role,content,tool_calls,segments,thinking,id,author_user_id,
                   length(CAST(content AS BLOB))+COALESCE(length(CAST(tool_calls AS BLOB)),0)
                     +COALESCE(length(CAST(segments AS BLOB)),0)
@@ -1658,7 +1665,11 @@ pub(crate) async fn project_message_window(
                 *message = Value::Object(filtered);
             }
         }
-        let seq:i64=tx.query_row("SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?",[&session],|row|row.get(0))?;
+        let seq:i64=tx
+            .prepare_cached(
+                "SELECT COALESCE(MAX(log_id),0) FROM session_events WHERE session_id=?",
+            )?
+            .query_row([&session],|row|row.get(0))?;
         tx.commit()?;
         // Only the runtime route can establish live ownership; persisted frames cannot.
         let mut result=json!({"sessionId":session,"streaming":false,"seq":seq,"lastActiveAt":active,"total":total,"hasMore":first_retained>0,"limit":limit,"messages":messages});
@@ -1672,11 +1683,11 @@ pub(crate) async fn project_message_window(
 }
 
 fn repair_materialized_history(db: &Connection, session: &str) -> Result<(), Error> {
-    let has_log: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=? AND type=?)",
-        params![session, EVENT_TYPE],
-        |row| row.get(0),
-    )?;
+    let has_log: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM session_events WHERE session_id=? AND type=?)",
+        )?
+        .query_row(params![session, EVENT_TYPE], |row| row.get(0))?;
     // Repair logs written before materialization existed; all writes are atomic.
     if has_log {
         project_log(db, session)?;

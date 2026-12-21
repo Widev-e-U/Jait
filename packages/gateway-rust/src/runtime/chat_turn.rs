@@ -223,12 +223,13 @@ impl TurnTools for ConsentAwareExecutor {
 pub struct TurnTool {
     pub name: String,
     pub description: String,
-    pub parameters: Value,
+    pub parameters: std::borrow::Cow<'static, Value>,
     /// Existing clients can invoke the alias, while model discovery uses the public name.
     pub compatibility_only: bool,
 }
 pub(super) const MAX_CHECKPOINT_INTERVAL: usize = 200;
 pub(super) const MAX_TOOL_CALLS_PER_ROUND: usize = 128;
+pub(super) const MAX_ADVERTISED_TOOLS: usize = 128;
 
 const AUTONOMOUS_CHECKPOINT: &str = "[AUTONOMOUS CHECKPOINT] Reassess the original request and the work completed so far. \
 Do not repeat completed investigation or identical tool calls. Continue with the smallest \
@@ -245,6 +246,9 @@ pub enum TurnRounds {
 pub struct TurnConfig {
     pub model: String,
     pub tools: Vec<TurnTool>,
+    /// A native chat can expose a small initial menu and activate additional
+    /// authorized tools after discovery. None exposes the full menu.
+    pub initial_tool_names: Option<HashSet<String>>,
     pub rounds: TurnRounds,
     /// Total for a bounded turn, or the maximum batch size for a continuous turn.
     pub max_tool_calls: usize,
@@ -256,6 +260,14 @@ impl TurnConfig {
     pub(crate) fn validate(&self) -> Result<(), TurnError> {
         self.tools().map(|_| ())
     }
+    fn initially_advertises(&self, tool: &TurnTool) -> bool {
+        !tool.compatibility_only
+            && self
+                .initial_tool_names
+                .as_ref()
+                .is_none_or(|names| names.contains(&tool.name))
+    }
+
     fn tools(&self) -> Result<HashMap<String, &TurnTool>, TurnError> {
         let valid_rounds = match self.rounds {
             TurnRounds::Bounded(rounds) => (1..=64).contains(&rounds),
@@ -266,7 +278,7 @@ impl TurnConfig {
         let advertised_tools = self
             .tools
             .iter()
-            .filter(|tool| !tool.compatibility_only)
+            .filter(|tool| self.initially_advertises(tool))
             .count();
         if self.model.trim().is_empty()
             || !valid_rounds
@@ -275,7 +287,7 @@ impl TurnConfig {
             || !(256..=1024 * 1024).contains(&self.max_tool_result_bytes)
             || self.timeout.is_zero()
             || self.timeout > Duration::from_secs(3600)
-            || advertised_tools > 128
+            || advertised_tools > MAX_ADVERTISED_TOOLS
         {
             return Err(TurnError::InvalidConfiguration);
         }
@@ -452,6 +464,61 @@ impl crate::tools::code_mode::Invoke for CodeModeInvoke<'_, '_> {
         })
     }
 }
+fn wire_tool_schema(tool: &TurnTool) -> Value {
+    let function = serde_json::Map::from_iter([
+        (
+            "name".to_owned(),
+            Value::String(tool.name.replace('.', "_")),
+        ),
+        (
+            "description".to_owned(),
+            Value::String(tool.description.clone()),
+        ),
+        (
+            "parameters".to_owned(),
+            tool_schema_depth::prune(&tool.parameters),
+        ),
+    ]);
+    Value::Object(serde_json::Map::from_iter([
+        ("type".to_owned(), Value::String("function".into())),
+        ("function".to_owned(), Value::Object(function)),
+    ]))
+}
+
+fn activate_discovered_tools(
+    schemas: &mut Vec<Value>,
+    available: &HashMap<String, &TurnTool>,
+    result: &ToolResult,
+) {
+    let Some(matches) = result
+        .data
+        .as_ref()
+        .and_then(|data| data["matches"].as_array())
+    else {
+        return;
+    };
+    for name in matches.iter().filter_map(|item| item["name"].as_str()) {
+        if schemas.len() == MAX_ADVERTISED_TOOLS {
+            break;
+        }
+        let wire_name = name.replace('.', "_");
+        if let Some(tool) = available.get(&wire_name)
+            && tool.name == name
+            && !tool.compatibility_only
+            && !wire_tool_names(schemas).any(|known| known == wire_name)
+        {
+            // Use the authorized definition, never parameters from a tool result.
+            schemas.push(wire_tool_schema(tool));
+        }
+    }
+}
+
+fn wire_tool_names(schemas: &[Value]) -> impl Iterator<Item = &str> {
+    schemas
+        .iter()
+        .filter_map(|schema| schema["function"]["name"].as_str())
+}
+
 impl TurnCoordinator<'_> {
     pub async fn run(
         &self,
@@ -537,23 +604,17 @@ impl TurnCoordinator<'_> {
             );
         let synthetic = matches!(&user, TurnEvent::SyntheticUser { .. }).then_some(history.len());
         let mut learned_budget = usize::MAX;
-        self.persist(&mut history, user, deadline).await?;
-        let schemas: Vec<_> = if tools.is_empty() {
-            Vec::new()
-        } else {
+        // Preparing immutable schemas can overlap the durable user-message
+        // write. Both finish before the first provider request is constructed.
+        let (stored, mut schemas) = tokio::join!(self.persist(&mut history, user, deadline), async {
             self.config
                 .tools
                 .iter()
-                .filter(|tool| !tool.compatibility_only)
-                .map(|tool| {
-                    json!({"type": "function", "function": {
-                        "name": tool.name.replace('.', "_"),
-                        "description": tool.description,
-                        "parameters": tool_schema_depth::prune(&tool.parameters),
-                    }})
-                })
-                .collect()
-        };
+                .filter(|tool| self.config.initially_advertises(tool))
+                .map(wire_tool_schema)
+                .collect::<Vec<_>>()
+        });
+        stored?;
         let mut unreported_input_budget = f64::INFINITY;
         let mut total_calls = 0;
         let mut steering_head = None;
@@ -649,40 +710,53 @@ impl TurnCoordinator<'_> {
                     history = replay;
                 }
             }
-            let mut body = json!({
-                "model": self.config.model,
-                "messages": null,
-                "stream": true,
-                "stream_options": {"include_usage": true},
-            });
-            body["messages"] = Value::Array(history.clone());
-            if schedule {
+            let live_view = if schedule {
                 ledger.refresh(self.tools.execution_snapshots(context), round);
-                if let Some(text) = ledger.render(round)
-                    && let Some(messages) = body["messages"].as_array_mut()
-                {
-                    // Inject one live view into this request only. Never stack
-                    // old scheduler messages in durable conversation history.
+                ledger.render(round)
+            } else {
+                None
+            };
+            let synthetic_index = synthetic.map(|index| index + usize::from(live_view.is_some()));
+            // Rebuild only for retry. The provider owns and can adjust its copy
+            // of the request without cloning it on the successful path.
+            let build_body = || {
+                let mut body = json!({
+                    "model": self.config.model,
+                    "messages": null,
+                    "stream": true,
+                    "stream_options": {"include_usage": true},
+                });
+                let mut messages = history.clone();
+                if let Some(text) = &live_view {
                     messages.insert(0, json!({"role":"system","content":text}));
                 }
-            }
-            if !schemas.is_empty() {
-                body["tools"] = Value::Array(schemas.clone());
-            }
-            let synthetic_index = synthetic.map(|i| {
-                i + body["messages"]
-                    .as_array()
-                    .map_or(0, Vec::len)
-                    .saturating_sub(history.len())
-            });
+                body["messages"] = Value::Array(messages);
+                if !schemas.is_empty() {
+                    body["tools"] = Value::Array(schemas.clone());
+                }
+                body
+            };
+            let fit_body = |mut body, budget| {
+                if request_context::fit(&mut body, budget, synthetic_index) {
+                    Ok(body)
+                } else {
+                    Err(TurnError::SettingRejected(request_context::TOO_LARGE))
+                }
+            };
+            let retry_body = |fit_budget| {
+                let body = build_body();
+                match fit_budget {
+                    Some(budget) => fit_body(body, budget),
+                    None => Ok(body),
+                }
+            };
             let mut request_budget = self.provider.input_token_budget().min(learned_budget);
             let mut reductions = 0;
-            let mut whole_request = None;
+            let mut fit_budget = None;
+            let mut body = build_body();
             if request_budget != usize::MAX && request_context::estimate(&body) > request_budget {
-                whole_request = Some(body.clone());
-                if !request_context::fit(&mut body, request_budget, synthetic_index) {
-                    return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
-                }
+                fit_budget = Some(request_budget);
+                body = fit_body(body, request_budget)?;
             }
             if serde_json::to_vec(&body)
                 .map_err(|_| TurnError::HistoryLimit)?
@@ -714,7 +788,20 @@ impl TurnCoordinator<'_> {
             let mut attempt = 0;
             let mut context_attempt = 0;
             let mut input_budget = unreported_input_budget;
-            let (result, partial, attempt_id) = loop {
+            let (result, partial, attempt_id, reduced_tools) = loop {
+                // The original schema list already records the tools when the
+                // request fit unchanged. Retain the reduced names only when fit
+                // removed schemas from the request.
+                let reduced_tools = fit_budget.map(|_| {
+                    wire_tool_names(
+                        body["tools"]
+                            .as_array()
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    )
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+                });
                 let attempt_id = uuid::Uuid::new_v4().to_string();
                 let (round_sink, partial) =
                     partial_sink(sink.clone(), snapshot_budget, attempt_id.clone());
@@ -727,7 +814,7 @@ impl TurnCoordinator<'_> {
                 .map_err(TurnError::Persistence)?;
                 let result = bounded(
                     self.provider.stream_for_turn(
-                        body.clone(),
+                        body,
                         current_prompt,
                         input_budget,
                         &context.cancellation,
@@ -758,6 +845,7 @@ impl TurnCoordinator<'_> {
                         });
                         emit_tool_event(&sink, notice, &context.cancellation, deadline).await?;
                     }
+                    body = retry_body(fit_budget)?;
                     continue;
                 }
                 let classification = match &result {
@@ -767,7 +855,7 @@ impl TurnCoordinator<'_> {
                         // Refit from the original history. No tool has been
                         // dispatched, and a retry is always strictly smaller.
                         reductions += 1;
-                        let used = request_context::estimate(&body);
+                        let used = request_context::estimate(&retry_body(fit_budget)?);
                         let tighter =
                             used.saturating_mul(if *reported_window { 9 } else { 8 }) / 10;
                         let retry = if reductions == 1 {
@@ -782,10 +870,8 @@ impl TurnCoordinator<'_> {
                         if used == 0 {
                             return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
                         }
-                        body = whole_request.get_or_insert_with(|| body.clone()).clone();
-                        if !request_context::fit(&mut body, request_budget, synthetic_index) {
-                            return Err(TurnError::SettingRejected(request_context::TOO_LARGE));
-                        }
+                        fit_budget = Some(request_budget);
+                        body = retry_body(fit_budget)?;
                         if serde_json::to_vec(&body)
                             .map_or(true, |b| b.len() > self.config.max_history_bytes)
                         {
@@ -817,10 +903,10 @@ impl TurnCoordinator<'_> {
                         *partial.lock().unwrap() = PartialResponse::default();
                         classification
                     }
-                    _ => break (result, partial, attempt_id),
+                    _ => break (result, partial, attempt_id, reduced_tools),
                 };
                 if attempt == MAX_PROVIDER_RETRY_ATTEMPTS {
-                    break (result, partial, attempt_id);
+                    break (result, partial, attempt_id, reduced_tools);
                 }
                 attempt += 1;
                 let delay = provider_retry_delay_ms(attempt, classification.retry_after_ms);
@@ -838,6 +924,7 @@ impl TurnCoordinator<'_> {
                     deadline,
                 )
                 .await?;
+                body = retry_body(fit_budget)?;
             };
             let parsed = match result {
                 Ok(Ok(parsed)) => parsed,
@@ -898,12 +985,10 @@ impl TurnCoordinator<'_> {
                 .await?;
                 return Err(TurnError::Cancelled);
             }
-            let advertised = body["tools"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|tool| tool["function"]["name"].as_str())
-                .collect::<HashSet<_>>();
+            let advertised: HashSet<_> = match reduced_tools {
+                Some(names) => names.into_iter().collect(),
+                None => wire_tool_names(&schemas).map(str::to_owned).collect(),
+            };
             if schedule
                 && !advertised.is_empty()
                 && parsed.tool_calls.is_empty()
@@ -1124,7 +1209,14 @@ impl TurnCoordinator<'_> {
                                 .config
                                 .tools
                                 .iter()
-                                .filter(|t| advertised.contains(t.name.replace('.', "_").as_str()))
+                                .filter(|tool| {
+                                    // Code mode can still discover the same authorized
+                                    // registry when the provider menu is intentionally small.
+                                    (self.config.initial_tool_names.is_some()
+                                        && fit_budget.is_none()
+                                        && !tool.compatibility_only)
+                                        || advertised.contains(tool.name.replace('.', "_").as_str())
+                                })
                                 .map(|t| {
                                     json!({
                                         "name": t.name,
@@ -1195,6 +1287,12 @@ impl TurnCoordinator<'_> {
                     && tool.is_some()
                 {
                     ledger.record(&name, input, &result, round);
+                }
+                if self.config.initial_tool_names.is_some()
+                    && result.ok
+                    && matches!(name.as_str(), "tools.search" | "jait.catalog")
+                {
+                    activate_discovered_tools(&mut schemas, &tools, &result);
                 }
                 let todo_frame = (name == "todo" && result.ok)
                     .then(|| result.data.as_ref()?.get("items")?.as_array())
@@ -1534,12 +1632,13 @@ mod tests {
     }
     fn config() -> TurnConfig {
         TurnConfig {
+            initial_tool_names: None,
             model: "configured-model".into(),
             tools: vec![TurnTool {
                 name: "file.read".into(),
                 description: "Read authorized file".into(),
                 compatibility_only: false,
-                parameters: json!({"type":"object"}),
+                parameters: std::borrow::Cow::Owned(json!({"type":"object"})),
             }],
             rounds: TurnRounds::Bounded(4),
             max_tool_calls: 8,
@@ -1629,7 +1728,7 @@ mod tests {
             compatibility_only: false,
             name: "tools.execute".into(),
             description: "Code Mode".into(),
-            parameters: definition["parameters"].clone(),
+            parameters: std::borrow::Cow::Owned(definition["parameters"].clone()),
         });
         settings.max_tool_calls = 2;
         let args = json!({"code":"await call('file.read',{path:'a'}); return await call('file.read',{path:'b'})"});
@@ -2063,7 +2162,7 @@ mod tests {
             name: "file_read".into(),
             description: "collision".into(),
             compatibility_only: false,
-            parameters: json!({}),
+            parameters: std::borrow::Cow::Owned(json!({})),
         });
         assert_eq!(
             settings.tools().unwrap_err(),
@@ -2079,13 +2178,13 @@ mod tests {
                 name: format!("test.tool_{index}"),
                 description: "advertised".into(),
                 compatibility_only: false,
-                parameters: json!({"type": "object"}),
+                parameters: std::borrow::Cow::Owned(json!({"type": "object"})),
             })
             .chain((0..8).map(|index| TurnTool {
                 name: format!("legacy.alias_{index}"),
                 description: "compatibility alias".into(),
                 compatibility_only: true,
-                parameters: json!({"type": "object"}),
+                parameters: std::borrow::Cow::Owned(json!({"type": "object"})),
             }))
             .collect();
         assert!(settings.tools().is_ok());
@@ -2094,7 +2193,7 @@ mod tests {
             name: "test.overflow".into(),
             description: "over budget".into(),
             compatibility_only: false,
-            parameters: json!({"type": "object"}),
+            parameters: std::borrow::Cow::Owned(json!({"type": "object"})),
         });
         assert_eq!(
             settings.tools().unwrap_err(),

@@ -150,7 +150,7 @@ fn ledger_config() -> TurnConfig {
             compatibility_only: false,
             name: name.into(),
             description: name.into(),
-            parameters: json!({"type":"object"}),
+            parameters: std::borrow::Cow::Owned(json!({"type":"object"})),
         }),
     );
     c.rounds = TurnRounds::Bounded(6);

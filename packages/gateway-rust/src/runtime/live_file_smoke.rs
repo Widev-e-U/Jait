@@ -172,12 +172,13 @@ impl ChatFactory for SmokeFactory {
                 steering: None,
                 notification_model: None,
                 config: TurnConfig {
+                    initial_tool_names: None,
                     model: "deepseek-v4.1-flash:cloud".into(),
                     tools: vec![TurnTool {
                         name: "file.write".into(),
                         description: "Write the approved disposable hello.txt file".into(),
                         compatibility_only: false,
-                        parameters: json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}),
+                        parameters: std::borrow::Cow::Owned(json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false})),
                     }],
                     rounds: TurnRounds::Bounded(4),
                     max_tool_calls: 4,

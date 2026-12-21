@@ -188,6 +188,7 @@ mod orchestration_tests {
                 manager
                     .run(SessionTurn {
                         config: TurnConfig {
+                            initial_tool_names: None,
                             model: "m".into(),
                             tools: vec![],
                             rounds: TurnRounds::Bounded(2),

@@ -11,6 +11,8 @@ use tokio::{
 const HTTP_DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 async fn serve_connection(stream: TcpStream, router: Router, mut shutdown: watch::Receiver<()>) {
+    // Send small chat stream frames immediately instead of waiting for a TCP ACK.
+    let _ = stream.set_nodelay(true);
     let service = TowerToHyperService::new(router);
     let connection = hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(stream), service)

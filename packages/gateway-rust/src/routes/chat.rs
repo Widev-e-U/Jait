@@ -2132,6 +2132,7 @@ async fn start_scoped_turn(
                 task,
                 content,
                 model: prepared.notification_model,
+                profile_selected: input.selection.persona.id().is_some(),
                 loop_at_start,
             })
             .await;

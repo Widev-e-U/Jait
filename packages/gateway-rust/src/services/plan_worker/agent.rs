@@ -496,6 +496,7 @@ impl PlanWorker {
         let scoped = ScopedTools { executor, access };
         let coordinator = TurnCoordinator {
             config: TurnConfig {
+                initial_tool_names: None,
                 model: model.openai_model,
                 tools,
                 rounds: crate::runtime::chat_turn::TurnRounds::Bounded(12),

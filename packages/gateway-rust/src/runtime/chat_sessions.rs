@@ -538,6 +538,7 @@ mod tests {
     ) -> SessionTurn<'a> {
         SessionTurn {
             config: TurnConfig {
+                initial_tool_names: None,
                 model: "model".into(),
                 tools: vec![],
                 rounds: crate::runtime::chat_turn::TurnRounds::Bounded(2),

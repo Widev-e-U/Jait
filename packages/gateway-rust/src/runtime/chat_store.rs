@@ -724,17 +724,28 @@ impl SqliteTurnStore {
                     _ => {}
                 }
             }
-            let (count, bytes): (i64, i64) = tx.query_row(
-                "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-                params![session, STREAM_EVENT_TYPE], |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+            let (count, bytes): (i64, i64) = tx
+                .prepare_cached(
+                    "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+                )?
+                .query_row(params![session, STREAM_EVENT_TYPE], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
             let reserve_count = if terminal { 0 } else { 1 };
             let reserve_bytes = if terminal { 0 } else { MAX_STREAM_EVENT_BYTES as i64 };
             if count >= MAX_STREAM_EVENTS - reserve_count || bytes + data.len() as i64 > MAX_STREAM_BYTES - reserve_bytes {
                 return Err("Stored stream exceeds persistence limits".into());
             }
-            let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [&session], |row| row.get(0))?;
-            tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session, next, STREAM_EVENT_TYPE, data, chrono::Utc::now().timestamp_millis()])?;
+            let next: i64 = tx
+                .prepare_cached(
+                    "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
+                )?
+                .query_row([&session], |row| row.get(0))?;
+            tx
+                .prepare_cached(
+                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                )?
+                .execute(params![session, next, STREAM_EVENT_TYPE, data, chrono::Utc::now().timestamp_millis()])?;
             if terminal && let Some(turn_id) = turn_id {
                 tx.execute("DELETE FROM rust_chat_recovery WHERE session_id=? AND turn_id=?", params![session, turn_id])?;
                 // A terminal before request persistence still closes this turn. The
@@ -845,12 +856,20 @@ impl SqliteTurnStore {
                 return Err("Stored turn history exceeds migration runtime limits".into());
             }
             // Allocate against every event type to preserve the shared append-only sequence.
-            let next: i64 = tx.query_row("SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?", [&session], |row| row.get(0))?;
+            let next: i64 = tx
+                .prepare_cached(
+                    "SELECT COALESCE(MAX(log_id),0)+1 FROM session_events WHERE session_id=?",
+                )?
+                .query_row([&session], |row| row.get(0))?;
             let now = chrono::Utc::now();
             // A steering receipt and its model history entry share one transaction.
             // Store the receipt first, so reconnect's stream tail starts after the projected segment.
             let event_id = next + i64::from(steering.is_some());
-            tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,event_id,EVENT_TYPE,payload,now.timestamp_millis()])?;
+            tx
+                .prepare_cached(
+                    "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                )?
+                .execute(params![session,event_id,EVENT_TYPE,payload,now.timestamp_millis()])?;
             if start.is_some() && let Some(turn_id) = &turn_id {
                 ensure_lifecycle_schema(&tx)?;
                 tx.execute("INSERT INTO rust_chat_turns(turn_id,session_id,owner_id,state,request_log_id) VALUES(?,?,?,'started',?)", params![turn_id,session,owner,next+1])?;
@@ -862,14 +881,21 @@ impl SqliteTurnStore {
             }
             let frame = start.map(|data| (next + 1, data)).or(steering.map(|data| (next, data)));
             if let Some((id, data)) = &frame {
-                let (count, bytes): (i64, i64) = tx.query_row(
-                    "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
-                    params![session, STREAM_EVENT_TYPE], |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
+                let (count, bytes): (i64, i64) = tx
+                    .prepare_cached(
+                        "SELECT count(*),COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM session_events WHERE session_id=? AND type=?",
+                    )?
+                    .query_row(params![session, STREAM_EVENT_TYPE], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?;
                 if count >= MAX_STREAM_EVENTS - 1 || bytes + data.len() as i64 > MAX_STREAM_BYTES - MAX_STREAM_EVENT_BYTES as i64 {
                     return Err("Stored stream exceeds persistence limits".into());
                 }
-                tx.execute("INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)", params![session,id,STREAM_EVENT_TYPE,data,now.timestamp_millis()])?;
+                tx
+                    .prepare_cached(
+                        "INSERT INTO session_events(session_id,log_id,type,payload,created_at) VALUES(?,?,?,?,?)",
+                    )?
+                    .execute(params![session,id,STREAM_EVENT_TYPE,data,now.timestamp_millis()])?;
             }
             if let Some(client_id) = &client_id {
                 tx.execute_batch(super::chat_projection::CLIENT_IDS_SCHEMA)?;
@@ -988,6 +1014,16 @@ impl TurnPersistence for SqliteTurnStore {
 }
 // Runtime-private metadata: no production schema version is claimed by this opt-in runtime.
 fn ensure_lifecycle_schema(db: &rusqlite::Connection) -> Result<(), crate::routes::auth::Error> {
+    let installed: bool = db
+        .prepare_cached(
+            "SELECT count(*)=4 FROM main.sqlite_schema WHERE
+         (type='table' AND name IN ('rust_chat_turns','rust_chat_recovery')) OR
+         (type='index' AND name IN ('rust_chat_turns_active','rust_chat_turns_recent'))",
+        )?
+        .query_row([], |row| row.get(0))?;
+    if installed {
+        return Ok(());
+    }
     db.execute_batch("CREATE TABLE IF NOT EXISTS rust_chat_turns (turn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, owner_id TEXT NOT NULL, state TEXT NOT NULL, request_log_id INTEGER NOT NULL, terminal_log_id INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS rust_chat_turns_active ON rust_chat_turns(session_id) WHERE state='started';
         CREATE INDEX IF NOT EXISTS rust_chat_turns_recent ON rust_chat_turns(session_id,owner_id,request_log_id DESC);
         CREATE TABLE IF NOT EXISTS rust_chat_recovery (
@@ -1218,11 +1254,8 @@ fn require_owner(
     session: &str,
 ) -> Result<(), crate::routes::auth::Error> {
     let found = db
-        .query_row(
-            "SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active'",
-            params![session, owner],
-            |_| Ok(()),
-        )
+        .prepare_cached("SELECT 1 FROM sessions WHERE id=? AND user_id=? AND status='active'")?
+        .query_row(params![session, owner], |_| Ok(()))
         .optional()?;
     found.ok_or_else(|| "Active session is unavailable".into())
 }

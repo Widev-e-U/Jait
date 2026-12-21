@@ -53,6 +53,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     num::{NonZeroU16, NonZeroUsize},
     path::{Path, PathBuf},
@@ -374,7 +375,8 @@ pub(super) async fn terminal_spec(
         };
         let mut tools = ElevatedTools::new(std::sync::Arc::new(SystemElevatedSpawn));
         if let Some(secrets) = terminals.as_ref().and_then(|t| t.secrets()) {
-            tools = tools.with_secret_input(std::sync::Arc::new(ServiceSecretInputAdapter(secrets)));
+            tools =
+                tools.with_secret_input(std::sync::Arc::new(ServiceSecretInputAdapter(secrets)));
         }
         let mut elevated_input = json!({
             "command": raw_command,
@@ -570,13 +572,29 @@ pub(super) async fn terminal_spec(
 }
 
 pub(super) fn turn_tool(definition: &Value, fallback: &str) -> TurnTool {
+    turn_tool_with_parameters(
+        definition,
+        fallback,
+        Cow::Owned(definition["parameters"].clone()),
+    )
+}
+
+fn borrowed_turn_tool(definition: &'static Value, fallback: &str) -> TurnTool {
+    turn_tool_with_parameters(definition, fallback, Cow::Borrowed(&definition["parameters"]))
+}
+
+fn turn_tool_with_parameters(
+    definition: &Value,
+    fallback: &str,
+    parameters: Cow<'static, Value>,
+) -> TurnTool {
     TurnTool {
         name: definition["name"].as_str().unwrap_or(fallback).into(),
         description: definition["description"]
             .as_str()
             .unwrap_or_default()
             .into(),
-        parameters: definition["parameters"].clone(),
+        parameters,
         compatibility_only: false,
     }
 }
@@ -668,6 +686,45 @@ pub fn project_tool_definitions() -> Result<Vec<Value>, String> {
     .chain(super::browser_tools::public_definitions())
     .chain(super::chat_attachments::definitions())
     .collect())
+}
+
+/// Start with the shared core taxonomy and the common local chat controls.
+pub(super) fn initial_chat_tool_names() -> Result<HashSet<String>, String> {
+    static INITIAL: std::sync::LazyLock<Result<HashSet<String>, String>> =
+        std::sync::LazyLock::new(|| {
+            let core = project_tool_definitions()?
+                .into_iter()
+                .filter_map(|definition| {
+                    (definition["tier"] == "core")
+                        .then(|| definition["name"].as_str().map(str::to_owned))
+                        .flatten()
+                });
+            Ok(core
+                .chain(
+                    [
+                        "file.read",
+                        "file.write",
+                        "terminal.run",
+                        "terminal.execution",
+                        "tools.search",
+                        "tools.list",
+                        "jait.catalog",
+                        "tools.execute",
+                        "user.ask",
+                        "todo",
+                        "loop.goal",
+                        "loop.status",
+                        "loop.progress",
+                        "loop.pause",
+                        "loop.resume",
+                        "loop.check",
+                    ]
+                    .into_iter()
+                    .map(str::to_owned),
+                )
+                .collect())
+        });
+    INITIAL.clone()
 }
 
 /// Recheck session and project authority after consent, immediately before dispatch.
@@ -1265,11 +1322,15 @@ pub(crate) fn default_project_permissions() -> Vec<ToolPermission> {
 }
 
 fn permission_map(messenger_definitions: Vec<Value>) -> HashMap<String, ToolPermission> {
-    let mut permissions: HashMap<String, ToolPermission> = default_project_permissions()
-        .into_iter()
-        .filter(|perm| !perm.tool_name.starts_with("messenger."))
-        .map(|perm| (perm.tool_name.clone(), perm))
-        .collect();
+    static BASE: std::sync::LazyLock<HashMap<String, ToolPermission>> =
+        std::sync::LazyLock::new(|| {
+            default_project_permissions()
+                .into_iter()
+                .filter(|perm| !perm.tool_name.starts_with("messenger."))
+                .map(|perm| (perm.tool_name.clone(), perm))
+                .collect()
+        });
+    let mut permissions = BASE.clone();
     for definition in messenger_definitions {
         let name = definition["name"].as_str().unwrap_or_default();
         let (level, risk) = match name {
@@ -1323,6 +1384,28 @@ pub(crate) fn project_tools_with_terminals(
     consent: ConsentManager,
     options: ProjectToolOptions<'_>,
 ) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
+    build_project_tools(user_id, session_id, consent, options, false)
+}
+
+pub(super) fn project_tools_for_http_call(
+    user_id: &str,
+    session_id: &str,
+    consent: ConsentManager,
+    options: ProjectToolOptions<'_>,
+    tool: &str,
+) -> Result<Arc<ConsentAwareExecutor>, String> {
+    let (_, executor) =
+        build_project_tools(user_id, session_id, consent, options, tool == "file.read")?;
+    Ok(executor)
+}
+
+fn build_project_tools(
+    user_id: &str,
+    session_id: &str,
+    consent: ConsentManager,
+    options: ProjectToolOptions<'_>,
+    direct_file_read: bool,
+) -> Result<(Vec<TurnTool>, Arc<ConsentAwareExecutor>), String> {
     let ProjectToolOptions {
         #[cfg(target_os = "linux")]
         secret_files,
@@ -1350,45 +1433,42 @@ pub(crate) fn project_tools_with_terminals(
         supervised_team_handoff,
         persona_read,
     } = options;
+    // An external definition can replace the built-in in the full registry.
+    let direct_file_read = direct_file_read
+        && !external.iter().any(|tool| tool.definition["name"] == "file.read");
     let read_definition = metadata("read")
-        .ok_or("file.read definition missing")?
-        .clone();
+        .ok_or("file.read definition missing")?;
     let write_definition = metadata("write")
-        .ok_or("file.write definition missing")?
-        .clone();
+        .ok_or("file.write definition missing")?;
     let terminal_definition = TerminalTools::<Ctx>::metadata()
         .as_array()
         .and_then(|a| a.iter().find(|e| e["name"] == "terminal.run"))
-        .ok_or("terminal.run definition missing")?
-        .clone();
+        .ok_or("terminal.run definition missing")?;
     let list_definition = metadata("list")
-        .ok_or("file.list definition missing")?
-        .clone();
+        .ok_or("file.list definition missing")?;
     let patch_definition = metadata("patch")
-        .ok_or("file.patch definition missing")?
-        .clone();
+        .ok_or("file.patch definition missing")?;
     let stat_definition = metadata("stat")
-        .ok_or("file.stat definition missing")?
-        .clone();
+        .ok_or("file.stat definition missing")?;
     let mut turn_tools = vec![
-        turn_tool(&read_definition, "file.read"),
-        turn_tool(core_read_definition(), "read"),
-        turn_tool(&write_definition, "file.write"),
-        turn_tool(&terminal_definition, "terminal.run"),
-        turn_tool(&list_definition, "file.list"),
-        turn_tool(&patch_definition, "file.patch"),
-        turn_tool(&stat_definition, "file.stat"),
+        borrowed_turn_tool(read_definition, "file.read"),
+        borrowed_turn_tool(core_read_definition(), "read"),
+        borrowed_turn_tool(write_definition, "file.write"),
+        borrowed_turn_tool(terminal_definition, "terminal.run"),
+        borrowed_turn_tool(list_definition, "file.list"),
+        borrowed_turn_tool(patch_definition, "file.patch"),
+        borrowed_turn_tool(stat_definition, "file.stat"),
         #[cfg(unix)]
-        turn_tool(crate::tools::core_search::metadata(), "search"),
-        turn_tool(links::metadata(), "jait.link"),
-        turn_tool(crate::tools::session_todos::metadata(), "todo"),
-        turn_tool(catalog::metadata(), "jait.catalog"),
-        turn_tool(meta_tools::list_metadata(), "tools.list"),
-        turn_tool(meta_tools::search_metadata(), "tools.search"),
+        borrowed_turn_tool(crate::tools::core_search::metadata(), "search"),
+        borrowed_turn_tool(links::metadata(), "jait.link"),
+        borrowed_turn_tool(crate::tools::session_todos::metadata(), "todo"),
+        borrowed_turn_tool(catalog::metadata(), "jait.catalog"),
+        borrowed_turn_tool(meta_tools::list_metadata(), "tools.list"),
+        borrowed_turn_tool(meta_tools::search_metadata(), "tools.search"),
         turn_tool(&project_tool_batch::definition(), project_tool_batch::NAME),
     ];
     if terminals.is_some() {
-        turn_tools.push(turn_tool(
+        turn_tools.push(borrowed_turn_tool(
             crate::tools::terminal_execution::metadata(),
             "terminal.execution",
         ));
@@ -1407,7 +1487,7 @@ pub(crate) fn project_tools_with_terminals(
         );
     }
     if decision_db.is_some() {
-        turn_tools.push(turn_tool(decision::metadata(), "decision.evaluate"));
+        turn_tools.push(borrowed_turn_tool(decision::metadata(), "decision.evaluate"));
     }
     if attachment_db.is_some() {
         turn_tools.extend(
@@ -1436,10 +1516,10 @@ pub(crate) fn project_tools_with_terminals(
         );
     }
     if let Some(tools) = &browser_tools {
-        turn_tools.extend(tools.registered_definitions().into_iter().map(
+        turn_tools.extend(tools.registered_definitions().map(
             |(definition, compatibility_only)| TurnTool {
                 compatibility_only,
-                ..turn_tool(&definition, "")
+                ..borrowed_turn_tool(definition, "")
             },
         ));
     }
@@ -1447,21 +1527,21 @@ pub(crate) fn project_tools_with_terminals(
         turn_tools.extend(
             calendar_definitions()
                 .iter()
-                .map(|definition| turn_tool(definition, "")),
+                .map(|definition| borrowed_turn_tool(definition, "")),
         );
     }
     if homeassistant.is_some() {
         turn_tools.extend(
             crate::tools::homeassistant_tools::definitions()
                 .iter()
-                .map(|definition| turn_tool(definition, "")),
+                .map(|definition| borrowed_turn_tool(definition, "")),
         );
     }
     if meeting_notes_db.is_some() {
         turn_tools.extend(
             crate::tools::meeting_notes_tools::definitions()
                 .iter()
-                .map(|definition| turn_tool(definition, "")),
+                .map(|definition| borrowed_turn_tool(definition, "")),
         );
     }
     let question_context = crate::tools::user_ask::AskContext {
@@ -1471,7 +1551,7 @@ pub(crate) fn project_tools_with_terminals(
         resume: question_resume,
     };
     if questions.is_some() {
-        turn_tools.push(turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
+        turn_tools.push(borrowed_turn_tool(crate::tools::user_ask::metadata(), "user.ask"));
     }
     let proposal_definition = proposal_db
         .as_ref()
@@ -1519,19 +1599,30 @@ pub(crate) fn project_tools_with_terminals(
         .as_ref()
         .map(|_| super::account_tools::definitions());
     let personal_reviewer = if let Some(service) = &personal_tools {
-        let definitions = project_tool_definitions()?;
-        let toggleable = definitions
-            .iter()
-            .chain(management.iter().flatten())
-            .chain(chat_actions.iter().flatten())
-            .chain(private.iter())
-            .chain(account_defs.iter().flatten())
-            .chain(plan_defs.iter().flatten())
-            .chain(mail_defs.iter().flatten())
-            .chain(external.iter().map(|tool| &tool.definition))
-            .filter(|d| d["tier"] != "core")
-            .filter_map(|d| d["name"].as_str().map(str::to_owned))
-            .collect();
+        // Built-in names are fixed. Only the mounted definitions below depend
+        // on this turn's configuration and external connections.
+        static BUILTIN_TOGGLEABLE: std::sync::LazyLock<Result<HashSet<String>, String>> =
+            std::sync::LazyLock::new(|| {
+                Ok(project_tool_definitions()?
+                    .iter()
+                    .filter(|definition| definition["tier"] != "core")
+                    .filter_map(|definition| definition["name"].as_str().map(str::to_owned))
+                    .collect())
+            });
+        let mut toggleable = BUILTIN_TOGGLEABLE.as_ref().map_err(Clone::clone)?.clone();
+        toggleable.extend(
+            management
+                .iter()
+                .flatten()
+                .chain(chat_actions.iter().flatten())
+                .chain(private.iter())
+                .chain(account_defs.iter().flatten())
+                .chain(plan_defs.iter().flatten())
+                .chain(mail_defs.iter().flatten())
+                .chain(external.iter().map(|tool| &tool.definition))
+                .filter(|definition| definition["tier"] != "core")
+                .filter_map(|definition| definition["name"].as_str().map(str::to_owned)),
+        );
         let account = service.account.clone().reviewer(toggleable);
         let plans = service.plans.clone().reviewer();
         let mail = service.mail.clone().reviewer();
@@ -1600,7 +1691,6 @@ pub(crate) fn project_tools_with_terminals(
     let search_disabled = disabled_tools.clone();
     let catalog_disabled = disabled_tools.clone();
     let messenger_registry_definitions = messenger_definitions.clone();
-    let terminal_definition_for_registry = terminal_definition.clone();
     #[cfg(unix)]
     let click_reviewer = browser_tools
         .as_ref()
@@ -1610,7 +1700,8 @@ pub(crate) fn project_tools_with_terminals(
         .as_ref()
         .map(super::browser_tools::BrowserTools::operation);
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
+    let start_registry = move || {
+        std::thread::Builder::new()
         .name("jait-chat-tools".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1625,9 +1716,19 @@ pub(crate) fn project_tools_with_terminals(
                 let mut registry: ToolRegistry<RegistryAuthority> =
                     ToolRegistry::new(Rc::new(|| uuid::Uuid::new_v4().to_string()));
                 registry.register(
-                    read_definition,
+                    read_definition.clone(),
                     execute_port(Rc::new(create_file_read_tool(host_port()))),
                 );
+                let start_owner = |registry: Rc<ToolRegistry<RegistryAuthority>>| {
+                    let (owner, handle) =
+                        RegistryOwner::new(registry, None, NonZeroUsize::new(8).unwrap());
+                    let _ = handle_tx.send(handle);
+                    owner
+                };
+                if direct_file_read {
+                    start_owner(Rc::new(registry)).run().await;
+                    return;
+                }
                 registry.register(core_read_definition().clone(), Rc::new(|_, input, ctx| {
                     let args = input.value();
                     Box::pin(async move {
@@ -1642,19 +1743,19 @@ pub(crate) fn project_tools_with_terminals(
                     })
                 }));
                 registry.register(
-                    write_definition,
+                    write_definition.clone(),
                     execute_port(Rc::new(create_file_write_tool(host_port()))),
                 );
                 registry.register(
-                    list_definition,
+                    list_definition.clone(),
                     execute_port(Rc::new(create_file_list_tool(host_port()))),
                 );
                 registry.register(
-                    patch_definition,
+                    patch_definition.clone(),
                     execute_port(Rc::new(create_file_patch_tool(host_port()))),
                 );
                 registry.register(
-                    stat_definition,
+                    stat_definition.clone(),
                     execute_port(Rc::new(create_file_stat_tool(host_port()))),
                 );
                 // Each registry belongs to one run. The durable tool result
@@ -1695,7 +1796,7 @@ pub(crate) fn project_tools_with_terminals(
                 }));
                 let terminal = Rc::new(TerminalTools::new(terminal_port(terminals)));
                 registry.register(
-                    terminal_definition_for_registry,
+                    terminal_definition.clone(),
                     Rc::new(move |_definition, input, ctx| {
                         let terminal = terminal.clone();
                         let input = input.value();
@@ -1928,9 +2029,9 @@ pub(crate) fn project_tools_with_terminals(
                             })
                         });
                         if compatibility_only {
-                            registry.register_compatibility(definition, execute);
+                            registry.register_compatibility(definition.clone(), execute);
                         } else {
-                            registry.register(definition, execute);
+                            registry.register(definition.clone(), execute);
                         }
                     }
                 }
@@ -2095,17 +2196,29 @@ pub(crate) fn project_tools_with_terminals(
                         registry
                     },
                 );
-                let (owner, handle) =
-                    RegistryOwner::new(registry, None, NonZeroUsize::new(8).unwrap());
-                let _ = handle_tx.send(handle);
-                owner.run().await;
+                start_owner(registry).run().await;
             });
         })
-        .map_err(|e| e.to_string())?;
-    let handle = handle_rx
-        .recv()
-        .map_err(|_| "tool registry failed to start")?;
-    let delegate: ToolDelegate = consent_delegate(handle);
+    };
+    // Most turns never execute a tool. Build their registry only on the first
+    // call and share it across the remaining calls in the same turn.
+    let registry = std::sync::LazyLock::new(move || {
+        start_registry().map_err(|error| error.to_string())?;
+        let handle = handle_rx
+            .recv()
+            .map_err(|_| "tool registry failed to start")?;
+        Ok::<_, String>(consent_delegate(handle))
+    });
+    let registry = Arc::new(registry);
+    let delegate: ToolDelegate = Arc::new(move |name, input, context, permit| {
+        let registry = Arc::clone(&registry);
+        Box::pin(async move {
+            let execute = std::sync::LazyLock::force(&registry)
+                .as_ref()
+                .map_err(Clone::clone)?;
+            execute(name, input, context, permit).await
+        })
+    });
     let executor = ConsentAwareExecutor::new(
         ConsentExecutorOptions {
             user_id: user_id.into(),

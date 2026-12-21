@@ -143,7 +143,7 @@ impl LiveVoiceHost {
                     kind: "function".into(),
                     name: tool.name,
                     description: tool.description,
-                    parameters: tool.parameters,
+                    parameters: tool.parameters.into_owned(),
                 })
                 .collect(),
             Err(_) => Vec::new(),

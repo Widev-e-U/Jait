@@ -33,6 +33,7 @@ pub(crate) struct CompletedChatTurn {
     pub task: String,
     pub content: String,
     pub model: Option<ResolvedJaitLlmConfig>,
+    pub profile_selected: bool,
     pub loop_at_start: Option<ChatLoop>,
 }
 
@@ -82,12 +83,6 @@ fn prepare(
     {
         return Ok(None);
     }
-    let title = session
-        .name
-        .as_deref()
-        .map(crate::text::js_trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("Chat");
     let replace_id = format!("chat-complete:{session_id}");
     let id = format!("{replace_id}:{}", uuid::Uuid::new_v4());
     Ok(Some(json!({
@@ -96,7 +91,7 @@ fn prepare(
         "kind": "completion",
         "sessionId": session_id,
         "link": chat_notification_link(session_id, session.project_id.as_deref()),
-        "title": title,
+        "title": "Response ready",
         "body": "",
         "level": "success",
         "includeToast": false,
@@ -120,6 +115,7 @@ pub(crate) fn completion_sink(
                 task,
                 content,
                 model,
+                profile_selected,
                 loop_at_start,
             } = turn;
             if loop_at_start
@@ -129,16 +125,35 @@ pub(crate) fn completion_sink(
                 return;
             }
             let lookup = (owner.clone(), session.clone());
-            let Ok(Ok(Some(mut notification))) = tokio::time::timeout(
+            let Ok(Ok(Some((mut notification, summarize)))) = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                database
-                    .run(move |db| Ok(prepare(db, &lookup.0, &lookup.1, loop_at_start.as_ref())?)),
+                database.run(move |db| {
+                    let Some(notification) =
+                        prepare(db, &lookup.0, &lookup.1, loop_at_start.as_ref())?
+                    else {
+                        return Ok(None);
+                    };
+                    // As in the TypeScript gateway, only saved agents' direct
+                    // chats use a model to produce the completion summary.
+                    let summarize = profile_selected
+                        && super::team_chat_mount::with_service(db, |service| {
+                            service.is_direct_profile_chat(&lookup.0, &lookup.1)
+                        })
+                        .unwrap_or(false);
+                    Ok(Some((notification, summarize)))
+                }),
             )
             .await
             else {
                 return;
             };
-            if let Some(model) = model {
+            let preview = notification_preview(&content);
+            notification["body"] = json!(if preview.is_empty() {
+                "New reply in chat."
+            } else {
+                &preview
+            });
+            if summarize && let Some(model) = model {
                 let model = &model;
                 let session_id = &session;
                 let detail = generate_chat_notification_detail(
@@ -171,7 +186,8 @@ pub(crate) fn completion_sink(
                 )
                 .await;
                 if let Some(detail) = detail {
-                    notification["body"] = json!(String::from_utf16_lossy(&detail.title.0));
+                    notification["title"] = json!(String::from_utf16_lossy(&detail.title.0));
+                    notification["body"] = json!("");
                     notification["expandedBody"] = json!(detail.expanded_body);
                 }
             }

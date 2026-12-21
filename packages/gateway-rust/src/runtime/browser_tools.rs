@@ -376,20 +376,25 @@ impl BrowserTools {
         );
     }
 
-    pub(crate) fn registered_definitions(&self) -> Vec<(Value, bool)> {
-        let definitions = definitions()
-            .into_iter()
-            .map(|definition| (definition, false));
+    pub(crate) fn registered_definitions(&self) -> impl Iterator<Item = (&'static Value, bool)> {
+        static DEFINITIONS: std::sync::LazyLock<Vec<Value>> =
+            std::sync::LazyLock::new(definitions);
+        let definitions = DEFINITIONS.iter().map(|definition| (definition, false));
         #[cfg(unix)]
-        let definitions = definitions
-            .chain(std::iter::once((open_definition("browser.inspect"), true)))
-            .chain(
-                self.preview
-                    .get()
-                    .into_iter()
-                    .flat_map(|_| super::preview_chat::definitions()),
-            );
-        definitions.collect()
+        let definitions = {
+            static INSPECT: std::sync::LazyLock<Value> =
+                std::sync::LazyLock::new(|| open_definition("browser.inspect"));
+            static PREVIEW: std::sync::LazyLock<Vec<(Value, bool)>> =
+                std::sync::LazyLock::new(|| super::preview_chat::definitions().collect());
+            definitions
+                .chain(std::iter::once((&*INSPECT, true)))
+                .chain(self.preview.get().into_iter().flat_map(|_| {
+                    PREVIEW
+                        .iter()
+                        .map(|(definition, compatibility)| (definition, *compatibility))
+                }))
+        };
+        definitions
     }
 
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolExecutionContext) -> Value {

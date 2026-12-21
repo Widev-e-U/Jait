@@ -161,7 +161,7 @@ async fn request_context_rejects_an_omitted_tool_even_when_it_was_in_the_origina
         compatibility_only: false,
         name: "tools.search".into(),
         description: "discover".into(),
-        parameters: json!({"type":"object"}),
+        parameters: std::borrow::Cow::Owned(json!({"type":"object"})),
     });
     let result = TurnCoordinator {
         config: cfg,
@@ -210,7 +210,7 @@ async fn request_context_never_sends_an_unfit_user_message_or_retries_indefinite
                 compatibility_only: false,
                 name: format!("t{i}"),
                 description: "fixture".repeat(80),
-                parameters: json!({"type":"object"}),
+                parameters: std::borrow::Cow::Owned(json!({"type":"object"})),
             })
             .collect();
         let result = TurnCoordinator {
