@@ -128,7 +128,7 @@
     SC.modal({
       title: `${FIX} with ${A.name}`,
       html: `<p class="hc-hint">Copy this request and paste it into <b>${A.app}</b>, opened in your project folder. It explains what to change and asks before anything risky.</p><pre>${h(issue.fix)}</pre>`,
-      actions: [{ label: 'Copy prompt', primary: true, icon: 'copy', onClick: () => { SC.copy(issue.fix).then((ok) => { if (ok) SC.toast(`Copied. Paste it into ${A.app}.`); }); } }],
+      actions: [{ label: 'Copy prompt', primary: true, copyText: issue.fix }],
     });
   }
   // The report is a GitHub issue the person reads and sends themselves: which check fired, its title (which

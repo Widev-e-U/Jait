@@ -471,6 +471,17 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #modal .mb { color: var(--text-2); line-height: 1.6; }
 #modal pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; line-height: 1.55; background: rgba(var(--ink), .05); border-radius: 14px; padding: 14px 16px; color: var(--text); margin: 12px 0 0; max-height: 46vh; overflow: auto; }
 #modal .ma { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+#modal .copy-label { display: inline-grid; place-items: center; }
+#modal .copy-label > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; }
+#modal .copy-label > :last-child, #modal [data-copied] .copy-label > :first-child { opacity: 0; }
+#modal [data-copied] .copy-label > :last-child { opacity: 1; }
+#modal .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  #modal .copy-label > span { transition: opacity .12s var(--ease), transform .12s var(--ease); }
+  #modal .copy-label > :last-child { transform: translateY(2px); }
+  #modal [data-copied] .copy-label > :first-child { transform: translateY(-2px); }
+  #modal [data-copied] .copy-label > :last-child { transform: none; }
+}
 #toast { position: fixed; left: calc((100% - var(--pw)) / 2); bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 10px 16px; border-radius: 999px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .25s var(--ease), transform .3s var(--ease); }
 #toast.on { opacity: 1; transform: translateX(-50%) translateY(-4px); }
 .group-h { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px; font-size: 12.5px; color: var(--text-2); font-weight: 500; }
@@ -717,7 +728,7 @@ function copy(text, { select: shown = null, quiet = false } = {}) {
 /** An address the browser wouldn't open in a new window, shown to copy and open by hand. */
 function showAddress(url) {
   const m = showModal({ title: 'Open this address', html: `<p>This browser didn’t let the map open a new window. Copy the address and open it yourself:</p><pre>${h(url)}</pre>`,
-    actions: [{ label: 'Copy address', primary: true, icon: 'copy', keepOpen: true, onClick: () => { copy(url, { select: pre }).then((ok) => { if (ok) toast('Copied'); }); } }] });
+    actions: [{ label: 'Copy address', primary: true, copyText: url }] });
   const pre = m.el.querySelector('pre');
   selectText(pre);
 }
@@ -769,6 +780,7 @@ const P = {
   open: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   drill: '<path d="M9 18l6-6-6-6"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="3"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
   spark: '<path d="M12 3.5 13.8 9a2 2 0 0 0 1.2 1.2l5.5 1.8-5.5 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.2 15A2 2 0 0 0 9 13.8L3.5 12 9 10.2A2 2 0 0 0 10.2 9z"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
@@ -2437,9 +2449,42 @@ function setTechnical(on) {
 }
 function showModal({ title = '', html = '', actions = [] } = {}) {
   const m = $('#modal'), box = m.querySelector('.box');
-  box.innerHTML = `<h2>${h(title)}</h2><div class="mb">${html}</div><div class="ma">${actions.map((a, i) => `<button class="btn ${a.primary ? 'primary' : 'soft'}" data-mi="${i}">${a.icon ? iconI(a.icon) : ''}${h(a.label)}</button>`).join('')}<button class="btn" data-close>Close</button></div>`;
+  const buttons = actions.map((action, index) => {
+    const attrs = `type="button" class="btn ${action.primary ? 'primary' : 'soft'}" data-mi="${index}"`;
+    const label = h(action.label);
+    if (action.copyText === undefined) {
+      return `<button ${attrs}>${action.icon ? iconI(action.icon) : ''}${label}</button>`;
+    }
+    return `<button ${attrs} aria-label="${label}"><span class="copy-label" aria-hidden="true"><span>${iconI('copy')}${label}</span><span>${iconI('check')}Copied</span></span></button><span class="copy-status" role="status"></span>`;
+  }).join('');
+  box.innerHTML = `<h2>${h(title)}</h2><div class="mb">${html}</div><div class="ma">${buttons}<button class="btn" data-close>Close</button></div>`;
   const close = () => m.classList.remove('open');
-  box.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => { const a = actions[+b.dataset.mi]; if (a.onClick?.(close) !== false && !a.keepOpen) close(); });
+  const pre = box.querySelector('.mb pre');
+  box.querySelectorAll('[data-mi]').forEach((button) => {
+    const action = actions[+button.dataset.mi];
+    if (action.copyText === undefined) {
+      button.onclick = () => { if (action.onClick?.(close) !== false && !action.keepOpen) close(); };
+      return;
+    }
+    const status = button.nextElementSibling;
+    let resetTimer;
+    let latestAttempt = 0;
+    button.onclick = async () => {
+      const attempt = ++latestAttempt;
+      const ok = await copy(action.copyText, { quiet: true });
+      if (attempt !== latestAttempt || !button.isConnected || !m.classList.contains('open')) return;
+      if (!ok) copyByHand(action.copyText, pre);
+      clearTimeout(resetTimer);
+      button.toggleAttribute('data-copied', ok);
+      status.textContent = ok ? 'Copied' : '';
+      if (ok) {
+        resetTimer = setTimeout(() => {
+          button.removeAttribute('data-copied');
+          status.textContent = '';
+        }, 1500);
+      }
+    };
+  });
   box.querySelector('[data-close]').onclick = close;
   m.onmousedown = (ev) => { if (ev.target === m) close(); };
   m.classList.add('open');
