@@ -14,7 +14,8 @@ import zlib
 from urllib.parse import urlsplit
 
 config_flag, config, host_flag, host, command, *args = sys.argv[1:]
-assert (config_flag, host_flag, host) == ('--config', '--host', 'unix:///run/jait-preview-fixture.sock')
+assert (config_flag, host_flag) == ('--config', '--host')
+assert host.startswith('unix://') and host.endswith('.sock'), host
 assert Path(config) == Path.cwd()
 
 
@@ -262,9 +263,13 @@ elif command == 'start':
                 if selector in ('#save-draft', '#hidden')
                 else {'selector': selector, 'found': False})
             result = {'result': {'type': 'object', 'value': {'page': page, 'target': target}}}
+        elif method == 'Page.getLayoutMetrics':
+            assert attached and session == 'preview-session'
+            result = {'cssContentSize': {'width': 320, 'height': 240}, 'contentSize': {'width': 320, 'height': 240}}
         elif method == 'Page.captureScreenshot':
             assert attached and session == 'preview-session'
-            assert request['params'] == {'format': 'png', 'fromSurface': True}
+            assert request['params']['format'] == 'png' and request['params']['fromSurface'] is True
+            assert set(request['params']) <= {'format', 'fromSurface', 'captureBeyondViewport', 'clip'}
             fixture_root = Path.cwd().parent
             block = fixture_root / 'hold-screenshot'
             if block.exists():

@@ -562,7 +562,10 @@ pub struct ConflictFile {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConflictOutcome {
     Conflicts(Vec<ConflictFile>),
-    Merged,
+    Merged {
+        base_branch: String,
+        head_branch: String,
+    },
     Pushed,
 }
 impl ConflictOutcome {
@@ -577,8 +580,11 @@ impl ConflictOutcome {
                 json!({"path":f.path,"binary":binary,"ours":text(f.ours),"theirs":text(f.theirs)})
             }).collect::<Vec<_>>() })
             }
-            Self::Merged => {
-                json!({"status":"merged","message":"Merged base into the pull request branch and pushed."})
+            Self::Merged {
+                base_branch,
+                head_branch,
+            } => {
+                json!({"status":"merged","message":format!("Merged {base_branch} into {head_branch} and pushed. The pull request is now mergeable.")})
             }
             Self::Pushed => json!({"status":"pushed","message":"Conflicts resolved and pushed."}),
         }
@@ -1173,7 +1179,10 @@ impl ConflictGit<'_> {
         Ok(if had_conflicts {
             ConflictOutcome::Pushed
         } else {
-            ConflictOutcome::Merged
+            ConflictOutcome::Merged {
+                base_branch: s.base_branch.clone(),
+                head_branch: s.head_branch.clone(),
+            }
         })
     }
 }
@@ -1658,7 +1667,13 @@ esac
             if mode == "failed" {
                 assert_eq!(result, Err(ForgeError::CommandFailed.into()));
             } else {
-                assert_eq!(result, Ok(ConflictOutcome::Merged));
+                assert_eq!(
+                    result,
+                    Ok(ConflictOutcome::Merged {
+                        base_branch: "main".into(),
+                        head_branch: "topic".into(),
+                    })
+                );
             }
             let calls = f.calls.lock().unwrap();
             assert_eq!(

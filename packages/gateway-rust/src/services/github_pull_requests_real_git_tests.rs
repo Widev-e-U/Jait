@@ -278,7 +278,10 @@ async fn real_git_conflict_preview_resolution_and_already_current() {
             .execute(&updated, None)
             .await
             .unwrap(),
-        ConflictOutcome::Merged
+        ConflictOutcome::Merged {
+            base_branch: "main".into(),
+            head_branch: "topic".into(),
+        }
     );
     assert_eq!(
         f.git(&f.root.join("fork.git"), &["rev-parse", "topic"])

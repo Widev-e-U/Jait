@@ -388,3 +388,104 @@ mod network_scan_ts {
         );
     }
 }
+
+// Exercise the refresh operation used by the saved-loop dispatcher on its first
+// tick after boot, with only the session database surviving the restart.
+#[test]
+fn saved_progress_recovers_after_restart_and_only_publishes_changes() {
+    use jait_gateway::services::chat_loops::{ChatLoopService, LoopRuntime};
+    use serde_json::json;
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
+
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.jait/artifacts/disposable")
+        .join(format!("progress-restart-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    let path = project.join("progress.json");
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    jait_gateway::db::migrate_database(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO users(id,username,password_hash,created_at,updated_at)
+         VALUES('owner','owner','unused','now','now')",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO sessions(id,user_id,name,project_path,status,created_at,last_active_at)
+         VALUES('chat','owner','Progress',?1,'active',datetime('now'),datetime('now'))",
+        [project.to_str().unwrap()],
+    )
+    .unwrap();
+    let owner = Some("owner");
+    let initial = ChatLoopService::new(&db, LoopRuntime::default())
+        .goal_with_progress(
+            "chat",
+            Some(&json!("Track work")),
+            Some(&json!(["All rows complete"])),
+            owner,
+            None,
+            Some(&project),
+            None,
+            None,
+            None,
+            None,
+            Some(
+                &json!({"type":"json","path":"progress.json","collection":"rows",
+            "completedWhen":{"status":"done"},"unit":"rows"}),
+            ),
+        )
+        .unwrap();
+    assert_eq!(initial.progress_snapshot.unwrap()["status"], "error");
+    fs::write(&path, r#"{"rows":[{"status":"done"},{}]}"#).unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let runtime = LoopRuntime {
+        broadcast: Some({
+            let events = events.clone();
+            Arc::new(move |user, event| {
+                assert_eq!(user, "owner");
+                assert_eq!(event["type"], "chat.updated");
+                assert_eq!(event["sessionId"], "chat");
+                events.lock().unwrap().push(event);
+                Ok(())
+            })
+        }),
+        wake: Some(Arc::new(|_| panic!("progress must not schedule a turn"))),
+        ..LoopRuntime::default()
+    };
+    let service = ChatLoopService::new(&db, runtime);
+    let refresh = || {
+        service.refresh_progress().unwrap();
+        json!(service.get("chat", owner).unwrap().unwrap())
+    };
+    let current = refresh();
+    assert_eq!(
+        current["measurement"],
+        json!({"workId":"automatic","completed":1,"total":2,"unit":"rows"})
+    );
+    assert_eq!(current["progressSnapshot"]["status"], "current");
+    assert_eq!(current["revision"].as_f64(), Some(initial.revision));
+    assert_eq!(refresh(), current);
+    assert_eq!(events.lock().unwrap().len(), 1);
+    fs::write(&path, "{").unwrap();
+    let stale = refresh();
+    assert_eq!(stale["progressSnapshot"]["status"], "stale");
+    assert_eq!(stale["measurement"], current["measurement"]);
+    let replacement = project.join("next.json");
+    fs::write(&replacement, r#"{"rows":[{"status":"done"}]}"#).unwrap();
+    fs::rename(replacement, &path).unwrap();
+    let recovered = refresh();
+    assert_eq!(recovered["progressSnapshot"]["sequence"], 4);
+    assert_eq!(recovered["progressSnapshot"]["status"], "current");
+    assert_eq!(recovered["measurement"]["total"], 1);
+    assert_eq!(events.lock().unwrap().len(), 3);
+    let stopped = service.control("chat", "stop", owner).unwrap();
+    fs::remove_dir_all(project).unwrap();
+    assert_eq!(
+        refresh()["progressSnapshot"],
+        json!(stopped.progress_snapshot)
+    );
+    assert_eq!(events.lock().unwrap().len(), 4);
+}

@@ -130,7 +130,10 @@ impl TurnProvider for RejectingModel {
         let index = requests.len();
         let reply = if index <= self.reject {
             Err(StreamFailure::ContextTooLarge {
-                reported_window: false,
+                status: 400,
+                message: String::new(),
+                window: None,
+                input: None,
             })
         } else if self.tool_after_retry && index == self.reject + 1 {
             Ok(reply(vec![call(

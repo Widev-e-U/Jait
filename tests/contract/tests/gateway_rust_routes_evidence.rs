@@ -1304,7 +1304,7 @@ mod threads {
         assert_eq!(list[0]["id"], json!("t-new"));
         assert_eq!(list[1]["id"], json!("t-old"));
         assert_eq!(list[0]["title"], json!("Newer"));
-        assert_eq!(list[0]["runtimeMode"], json!("supervised"));
+        assert!(list[0].get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {list:?}");
 
         let (status, body) = server.ok("GET", "/api/threads?limit=1").await;
         assert_eq!(status, 200);
@@ -1349,7 +1349,8 @@ mod threads {
             )
             .await;
         assert_eq!(status, 200);
-        assert_eq!(body["runtimeMode"], before["runtimeMode"]);
+        // ThreadInfo omits runtimeMode on both GET and PATCH responses.
+        assert!(body.get("runtimeMode").is_none() && before.get("runtimeMode").is_none());
 
         let (status, body) = server
             .with(
@@ -1376,7 +1377,7 @@ mod threads {
             .await;
         assert_eq!(status, 200, "patch body: {body}");
         assert_eq!(body["title"], json!("Renamed"));
-        assert_eq!(body["runtimeMode"], json!("supervised"));
+        assert!(body.get("runtimeMode").is_none(), "ThreadInfo omits runtimeMode: {body}");
 
         // A successful delete answers 204 No Content with an empty body.
         let (status, body) = server.ok("DELETE", "/api/threads/t-new").await;

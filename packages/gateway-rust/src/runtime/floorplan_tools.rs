@@ -113,6 +113,9 @@ pub(super) async fn execute(
             () = context.cancellation.wait_cancelled() => return json!({"ok": false, "message": "Cancelled."}),
             status = service.status(&project_root) => status,
         };
+        if name == BUILD && run.ok {
+            notify_build_ready(service, &project_root, &status, context);
+        }
         let message = if run.ok {
             if name == SCAN {
                 scan_summary(&status, run.duration_ms)
@@ -176,6 +179,44 @@ pub(super) async fn execute(
     }
 }
 
+/// Mirrors the reference `ws.sendUICommand(..., context.sessionId)` guard:
+/// only a successful build with a session and a wired hub sends anything.
+fn notify_build_ready(
+    service: &FloorplanService,
+    project_root: &Path,
+    status: &Value,
+    context: &ToolExecutionContext,
+) {
+    if context.session_id.trim().is_empty() {
+        return;
+    }
+    let Some(slot) = service.ws_hub() else { return };
+    let Some(hub) = slot.lock().ok().and_then(|guard| guard.clone()) else {
+        return;
+    };
+    hub.send_ui_command(
+        &context.user_id,
+        Some(&context.session_id),
+        build_update_command(
+            &project_root.to_string_lossy(),
+            status.get("builtAt").cloned().unwrap_or(Value::Null),
+            &uuid::Uuid::new_v4().to_string(),
+        ),
+    );
+}
+
+fn build_update_command(project_root: &str, built_at: Value, request_id: &str) -> Value {
+    json!({
+        "command": "floorplan.update",
+        "data": {
+            "projectRoot": project_root,
+            "requestId": request_id,
+            "phase": "ready",
+            "builtAt": built_at,
+        },
+    })
+}
+
 async fn run_script(
     service: &FloorplanService,
     name: &str,
@@ -226,6 +267,26 @@ mod tests {
         assert_eq!(
             build_summary(&status),
             "Built the floor plan: 3 subsystems, 7 modules. The map is shown in the project's Floor plan tab. Tell the user it is ready there."
+        );
+    }
+
+    #[test]
+    fn build_update_command_matches_the_tool_payload() {
+        assert_eq!(
+            build_update_command("/repo", json!("2026-12-18T00:00:00Z"), "req-1"),
+            json!({
+                "command": "floorplan.update",
+                "data": {
+                    "projectRoot": "/repo",
+                    "requestId": "req-1",
+                    "phase": "ready",
+                    "builtAt": "2026-12-18T00:00:00Z",
+                },
+            })
+        );
+        assert_eq!(
+            build_update_command("/repo", Value::Null, "req-2")["data"]["builtAt"],
+            Value::Null
         );
     }
 

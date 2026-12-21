@@ -36,8 +36,11 @@ pub struct LoopToolResult {
     pub data: Option<Option<ChatLoop>>,
 }
 fn clip(text: &str) -> String {
-    if text.chars().count() > 240 {
-        format!("{}…", text.chars().take(239).collect::<String>())
+    // Mirrors the reference `text.length > 240 ? text.slice(0, 239)…` on
+    // UTF-16 code units, not Unicode scalar values.
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > 240 {
+        format!("{}…", String::from_utf16_lossy(&units[..239]))
     } else {
         text.to_owned()
     }
@@ -207,15 +210,18 @@ pub fn execute(
                     )
                     .map(Some)
             }
-            "loop.progress" => service
-                .set_progress(
-                    id,
-                    user,
-                    input,
-                    context.project_root.as_deref(),
-                    context.execution_node_id.as_deref(),
-                )
-                .map(Some),
+            "loop.progress" => {
+                if context
+                    .execution_node_id
+                    .as_deref()
+                    .is_some_and(|node| !node.is_empty() && node != "gateway")
+                {
+                    return Err("Progress needs a local project".into());
+                }
+                service
+                    .set_progress(id, user, input, context.project_root.as_deref())
+                    .map(Some)
+            }
             "loop.status" => service.get(id, user),
             "loop.check" => {
                 if crate::services::system_one::system_one_enabled(context.api_keys.as_ref()) {
@@ -536,5 +542,23 @@ impl MonitoredLoopTools {
             .run(move |db| Ok(ChatLoopService::new(db, runtime).commit_review(reviewed)))
             .await
             .map_err(|e| e.to_string())?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip;
+
+    #[test]
+    fn clip_counts_utf16_units_like_the_reference() {
+        assert_eq!(clip("short"), "short");
+        // 121 astral chars = 242 UTF-16 units, so this clips even though a
+        // scalar count (121) would not.
+        let text = "😀".repeat(121);
+        let clipped = clip(&text);
+        assert_eq!(clipped.encode_utf16().count(), 240);
+        assert!(clipped.ends_with('…'));
+        // 120 astral chars = exactly 240 units: untouched.
+        assert_eq!(clip(&"😀".repeat(120)), "😀".repeat(120));
     }
 }

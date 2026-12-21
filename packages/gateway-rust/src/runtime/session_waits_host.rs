@@ -579,6 +579,16 @@ impl SessionWaits {
         self.commands.send(Command::Snapshot(reply)).ok()?;
         receive.await.ok()
     }
+
+    /// Blocking snapshot for synchronous callers on non-runtime threads (the
+    /// database worker running loop checks). Empty when the registry is gone.
+    pub(crate) fn snapshot_blocking(&self) -> Vec<SessionWait> {
+        let (reply, receive) = tokio::sync::oneshot::channel();
+        if self.commands.send(Command::Snapshot(reply)).is_err() {
+            return Vec::new();
+        }
+        receive.blocking_recv().unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

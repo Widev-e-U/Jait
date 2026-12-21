@@ -322,8 +322,30 @@ enum InspectionAction {
 
 impl InspectionDecision {
     pub fn valid(&self) -> bool {
-        (1..=200).contains(&self.task_id.encode_utf16().count())
-            && (1..=500).contains(&self.note.encode_utf16().count())
+        // The reference schema is `taskId: { minLength: 1 }` with no maximum.
+        !self.task_id.is_empty() && (1..=500).contains(&self.note.encode_utf16().count())
+    }
+
+    /// Ajv-style message for the first failing field, matching the Fastify
+    /// schema errors the reference route returns before its handler runs.
+    pub fn validation_message(&self, index: usize) -> Option<String> {
+        if self.task_id.is_empty() {
+            return Some(format!(
+                "body/decisions/{index}/taskId must NOT have fewer than 1 characters"
+            ));
+        }
+        let note = self.note.encode_utf16().count();
+        if note == 0 {
+            return Some(format!(
+                "body/decisions/{index}/note must NOT have fewer than 1 characters"
+            ));
+        }
+        if note > 500 {
+            return Some(format!(
+                "body/decisions/{index}/note must NOT have more than 500 characters"
+            ));
+        }
+        None
     }
 }
 
@@ -1257,6 +1279,28 @@ impl PlanRunStore<'_> {
         {
             return Ok(CreateRun::Unsupported);
         }
+        // Tasks claiming reads/writes (or code-graph tools) work in git
+        // worktrees, so run creation refuses plans without an owned
+        // gateway-local repository before anything is persisted.
+        let needs_repo = parsed_tasks.iter().any(|(task, _)| {
+            !task.claims.reads.is_empty()
+                || !task.claims.writes.is_empty()
+                || task
+                    .tools
+                    .as_ref()
+                    .is_some_and(|tools| tools.iter().any(|tool| tool.starts_with("codegraph.")))
+        });
+        if needs_repo
+            && PlanRunStore(tx)
+                .owned_local_root(owner, Some(plan.repo_id.as_str()))?
+                .is_none()
+        {
+            return Ok(CreateRun::Invalid(vec![issue(
+                "workspace_required",
+                None,
+                "workspace tasks need an owned gateway-local repository",
+            )]));
+        }
         let Some(max_workers) = max_workers.filter(|n| (1..=8).contains(n)) else {
             return Ok(CreateRun::Invalid(vec![issue(
                 "invalid_workers",
@@ -2080,6 +2124,28 @@ mod plan_worker_selection_tests {
     fn checks() -> Value {
         json!({"id":"verify","title":"Verify","worker":{"kind":"none"},"resources":{"reads":["out"]},
             "verification":[{"id":"gate","label":"Output","check":{"kind":"artifact","path":"out"}}]})
+    }
+    #[test]
+    fn inspection_decision_task_id_has_no_maximum_length() {
+        let decision = |task_id: &str, note: &str| InspectionDecision {
+            task_id: task_id.to_owned(),
+            decision: InspectionAction::Retry,
+            note: note.to_owned(),
+        };
+        assert!(decision(&"t".repeat(500), "again").valid());
+        let empty = decision("", "again");
+        assert!(!empty.valid());
+        assert_eq!(
+            empty.validation_message(2).as_deref(),
+            Some("body/decisions/2/taskId must NOT have fewer than 1 characters")
+        );
+        assert_eq!(
+            decision("t", &"n".repeat(501))
+                .validation_message(0)
+                .as_deref(),
+            Some("body/decisions/0/note must NOT have more than 500 characters")
+        );
+        assert_eq!(decision("t", "again").validation_message(0), None);
     }
     #[test]
     fn checks_cannot_decline_all_gates_claim_writes_or_acquire_tools() {

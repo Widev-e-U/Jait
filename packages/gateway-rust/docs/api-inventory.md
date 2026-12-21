@@ -10,21 +10,21 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "native-tested": 538,
   "nativeRouteReferencePct": 100,
   "nativeTested": 738,
-  "nativeTestedDenominator": 738,
-  "nativeTestedPct": 100,
-  "wsTotal": 161,
+  "nativeTestedDenominator": 740,
+  "nativeTestedPct": 99.73,
+  "wsTotal": 162,
   "wsUpgrades": 6,
   "wsInbound": 48,
-  "wsOutboundCandidates": 107,
-  "wsWithoutDirectionalRustReference": 0,
+  "wsOutboundCandidates": 108,
+  "wsWithoutDirectionalRustReference": 1,
   "clientPathCandidates": 287,
   "clientOnlyRoutes": 5,
   "rustOnlyRoutes": 41,
   "clientRequestCalls": 452,
   "clientNonLiteralRequestCalls": 120,
   "clientReviewedRequestSites": 89,
-  "backgroundServices": 39,
-  "backgroundServicesMissing": 0,
+  "backgroundServices": 40,
+  "backgroundServicesMissing": 1,
   "httpRustStatus": {
     "native-tested": 538,
     "native-untested": 0,
@@ -33,12 +33,12 @@ HTTP routes are read with the TypeScript compiler API from every Node gateway so
   "wsRustStatus": {
     "native-tested": 161,
     "native-untested": 0,
-    "missing": 0
+    "missing": 1
   },
   "serviceRustStatus": {
     "native-tested": 39,
     "native-untested": 0,
-    "missing": 0
+    "missing": 1
   }
 }
 ```
@@ -590,29 +590,30 @@ Microsoft Teams exposes POST /api/messages on its own listener. The path shown i
 
 The background scan in tooling/services-inventory.mjs reviews composition and readiness starts, delegated listeners and connectors, intervals, self re-arming timers, and loops that are infinite or check for cancellation or closure. Per-request and per-tool sites appear under reviewed timers and loops. Reviewed Rust composition points establish that a service runs. A mapped test must observe the service in the production binary. Keyword hints carry no coverage credit.
 
-- `primaryLink` (service) — native-tested; Rust keyword hint present; Node: index.ts:186 primaryLink.start, index.ts:1834 primaryLink.start; Rust: main.rs; tests: tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration
+- `primaryLink` (service) — native-tested; Rust keyword hint present; Node: index.ts:186 primaryLink.start, index.ts:1867 primaryLink.start; Rust: main.rs; tests: tests/binary_node_credentials.rs::outbound_primary_link_reconnects_with_saved_credential_after_registration
 - `emailInboxRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:241 emailService.startInboxRefresh, services/email/service.ts:75 setInterval; Rust: runtime/application.rs; tests: tests/binary_email_refresh.rs::email_inbox_refresh_warms_owner_cache_through_the_binary
-- `projectWatcher` (service) — native-tested; Rust keyword hint present; Node: index.ts:404 projectWatcher.watch; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary
-- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1095 scheduler.start, scheduler/service.ts:310 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
+- `projectWatcher` (service) — native-tested; Rust keyword hint present; Node: index.ts:405 projectWatcher.watch; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::filesystem_changes_follow_the_owned_surface_through_the_binary
+- `scheduler` (service) — native-tested; Rust keyword hint present; Node: index.ts:1096 scheduler.start, scheduler/service.ts:310 setInterval; Rust: runtime/application.rs; tests: tests/binary_jobs_routes.rs::jobs_routes_through_the_binary
 - `meetingJobs` (service) — native-tested; Rust keyword hint present; Node: routes/meeting-recordings.ts:56 jobs.start; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::meeting_jobs_review_retry_and_resume_through_the_binary
 - `planRunRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: server.ts:482 orchestration.recoverAfterRestart; Rust: runtime/application.rs; tests: tests/binary_plans_routes.rs::plan_runs_recover_and_cancel_through_the_binary
 - `chatUsageRefresh` (service) — native-tested; Rust keyword hint present; Node: server.ts:325 startChatUsageRefresh, services/chat-usage-refresh.ts:95 setInterval, services/chat-usage-refresh.ts:86 while (!signal?.aborted && batch.immediate()); Rust: runtime/application.rs; tests: tests/binary_chat_session_routes.rs::chat_usage_reports_owner_history_from_retained_context_flow
 - `personaSelfCheck` (service) — native-tested; Rust keyword hint present; Node: server.ts:558 personaSelfCheck?.start, services/persona-self-check.ts:114 setInterval; Rust: runtime/application.rs; tests: tests/binary_profiles_and_services.rs::persona_self_check_persists_one_supervised_thread_through_the_binary
 - `teamsCalendarAuthorization` (service) — native-tested; Rust keyword hint present; Node: server.ts:335 deps.calendarService?.startTeamsCalendar; Rust: services/calendar/service.rs; tests: tests/binary_profiles_and_services.rs::teams_calendar_denial_through_the_binary
 - `teamChatRecovery` (service) — native-tested; Rust keyword hint present; Node: routes/team-chat.ts:270 service.recover; Rust: runtime/team_chat_mount.rs; tests: tests/binary_thread_routes.rs::gateway_restart_recovers_team_deliveries_before_accepting_requests
-- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3237 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1096 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1785 ws.start, ws.ts:326 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
-- `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1806 scheduleDatabaseRetention, services/database-retention-scheduler.ts:13 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
-- `diskJanitor` (service) — native-tested; Rust keyword hint present; Node: index.ts:1808 diskJanitor.start, services/disk-janitor.ts:287 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1812 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:195 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1822 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
-- `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1409 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1366 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1803 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
-- `previewBrowserUrlRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:360 setInterval; Rust: runtime/preview_mount.rs; tests: tests/binary_session_routes.rs::managed_preview_live_view_works_through_the_binary
-- `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1839 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
-- `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1904 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `chatLoopRecovery` (service) — native-tested; Rust keyword hint absent; Node: routes/chat.ts:3191 wakeLoop; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `threadReviewSync` (service) — native-tested; Rust keyword hint present; Node: index.ts:1097 threadReviewSync.start, services/thread-review-sync.ts:37 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `wsHub` (service) — native-tested; Rust keyword hint present; Node: index.ts:1818 ws.start, ws.ts:328 setInterval; Rust: runtime/application.rs; tests: tests/binary_ws_messages.rs::hub_heartbeat_pings_idle_sockets_through_the_binary
+- `databaseRetention` (service) — native-tested; Rust keyword hint present; Node: index.ts:1839 scheduleDatabaseRetention, services/database-retention-scheduler.ts:13 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::gateway_schedules_database_retention_using_host_policy, tests/binary_session_routes.rs::gateway_skips_disabled_retention_and_cancels_the_initial_delay_on_shutdown
+- `diskJanitor` (service) — native-tested; Rust keyword hint present; Node: index.ts:1841 diskJanitor.start, services/disk-janitor.ts:343 setTimeout; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `sandboxMaintenance` (service) — native-tested; Rust keyword hint present; Node: index.ts:1845 jaitProvider.startSandboxMaintenance, providers/jait-provider.ts:195 setInterval; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `channelAutoStart` (service) — native-tested; Rust keyword hint present; Node: index.ts:1855 channelManager.startEnabled; Rust: runtime/application.rs; tests: tests/binary_channels_routes.rs::enabled_channels_auto_start_on_gateway_restart_through_the_binary
+- `mcpConfiguredConnections` (service) — native-tested; Rust keyword hint present; Node: index.ts:1410 mcpManager.connectAll; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `utcpConfiguredConnections` (service) — missing; Rust keyword hint absent; Node: index.ts:1440 utcpManager.connectAll
+- `pluginBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1367 pluginManager.syncAndLoad; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `graphifyBootstrap` (boot-task) — native-tested; Rust keyword hint present; Node: index.ts:1836 ensureGraphifyRuntime; Rust: runtime/application.rs; tests: tests/binary_boot_services.rs::boot_services_plugins_graphify_sandbox_and_mcp_run_through_the_binary
+- `previewBrowserUrlRefresh` (service) — native-tested; Rust keyword hint present; Node: index.ts:361 setInterval; Rust: runtime/preview_mount.rs; tests: tests/binary_session_routes.rs::managed_preview_live_view_works_through_the_binary
+- `terminalReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1872 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `browserReaper` (service) — native-tested; Rust keyword hint present; Node: index.ts:1937 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `messengerBridgeStatusProbe` (service) — native-tested; Rust keyword hint absent; Node: server.ts:318 setInterval; Rust: runtime/application.rs; tests: tests/binary_coverage_100_batch4.rs::messenger_bridge_status_teams_reauth_and_direct_inbox_search_through_the_binary
 - `cliSessionIdleReaper` (service) — native-tested; Rust keyword hint present; Node: providers/session-idle.ts:33 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `browserDevtoolsGrantCleanup` (service) — native-tested; Rust keyword hint present; Node: routes/browser-devtools.ts:36 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
@@ -625,7 +626,7 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `orchestratorLeaseHeartbeat` (service) — native-tested; Rust keyword hint absent; Node: services/orchestration/orchestrator.ts:908 setInterval; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `providerUpdateChecks` (service) — native-tested; Rust keyword hint present; Node: services/provider-updates.ts:93 setInterval; Rust: runtime/application.rs; tests: tests/binary_providers_routes.rs::provider_update_checks_background_service_populates_and_refreshes_provider_updates
 - `telegramLongPolling` (service) — native-tested; Rust keyword hint present; Node: channels/telegram/connector.ts:440 for (!signal.aborted), channels/telegram/connector.ts:713 while (!signal.aborted); Rust: integrations/telegram.rs; tests: tests/binary_channels_routes.rs::channel_routes_configure_start_pair_status_and_stop_telegram_through_the_binary
-- `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1813 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
+- `browserSandboxBootCleanup` (boot-task) — native-tested; Rust keyword hint absent; Node: index.ts:1846 browserSandboxManager.cleanupBrowserSandboxes; Rust: runtime/application.rs; tests: tests/binary_session_routes.rs::background_services_janitor_reaper_and_recovery_run_through_the_binary
 - `teamsWebhookListener` (service) — native-tested; Rust keyword hint present; Node: channels/msteams/connector.ts:371 server.listen; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
 - `whatsappConnection` (service) — native-tested; Rust keyword hint present; Node: channels/whatsapp/connector.ts:169 this.buildSocket; Rust: runtime/channels_host.rs; tests: tests/binary_coverage_100_batch4.rs::msteams_webhook_listener_and_whatsapp_connection_through_the_binary
 - `threadRestartRecovery` (boot-task) — native-tested; Rust keyword hint present; Node: routes/threads.ts:286 threadService.queueRestartRecovery; Rust: runtime/application.rs; tests: tests/binary_thread_routes.rs::gateway_restart_claims_and_runs_the_saved_local_thread
@@ -634,17 +635,17 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 
 - `meetings/endpoints.ts|MeetingEndpoints.json` — meetings/endpoints.ts:59 while (true) — per-request response reader with a byte limit and cleanup
 - `routes/plan-runs-crash.fixture.ts|(top level)` — routes/plan-runs-crash.fixture.ts:40 setInterval — test-only child process stays alive until the restart regression kills it
-- `routes/providers.ts|watchProviderLogin.check` — routes/providers.ts:682 setTimeout — polls a single provider login until authenticated or the ten-minute deadline
+- `routes/providers.ts|watchProviderLogin.check` — routes/providers.ts:703 setTimeout — polls a single provider login until authenticated or the ten-minute deadline
 - `services/messenger-service.ts|Connection.scheduleTypingExpiry` — services/messenger-service.ts:854 setTimeout — clears ephemeral typing indicators as they expire while a connection is active
 - `channels/telegram/connector.ts|TelegramConnector.startTyping` — channels/telegram/connector.ts:565 setInterval — typing indicator while one chat reply is pending
 - `routes/browser-devtools.ts|registerBrowserDevToolsRoutes.upgrade` — routes/browser-devtools.ts:133 setInterval — validity check on one devtools transport, cleared with that transport
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5083 setInterval, routes/chat.ts:7398 setInterval, routes/chat.ts:7513 setInterval, routes/chat.ts:7521 setInterval, routes/chat.ts:7609 setInterval, routes/chat.ts:7643 setInterval, routes/chat.ts:7721 setInterval, routes/chat.ts:7737 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5034 setInterval, routes/chat.ts:7367 setInterval, routes/chat.ts:7482 setInterval, routes/chat.ts:7490 setInterval, routes/chat.ts:7578 setInterval, routes/chat.ts:7612 setInterval, routes/chat.ts:7690 setInterval, routes/chat.ts:7706 setInterval — per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close
 - `routes/mcp-server.ts|registerMcpRoutes` — routes/mcp-server.ts:575 setInterval, routes/mcp-server.ts:700 setInterval — keepalive on one MCP connection
 - `routes/floorplan.ts|registerFloorplanRoutes` — routes/floorplan.ts:355 setInterval — keep-alive pings for one floorplan SSE response, cleared when the request closes
 - `tools/browser-handoff.ts|createBrowserHandoffTool.wait` — tools/browser-handoff.ts:25 setInterval — poll inside one browser handoff tool call
-- `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1027 setInterval — poll inside one terminal tool execution
+- `tools/terminal-tools.ts|executeInTerminal` — tools/terminal-tools.ts:1059 setInterval — poll inside one terminal tool execution
 - `evaluation/agent-eval.ts|runEvaluation` — evaluation/agent-eval.ts:361 while (!options.signal?.aborted) — isolated evaluation runner cancelled by the evaluation job
-- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5972 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
+- `routes/chat.ts|registerChatRoutes` — routes/chat.ts:5917 while (!streamAbort.signal.aborted && !sessionError) — bridge for one SSE response, cancelled on disconnect
 - `routes/team-chat.ts|registerTeamChatRoutes` — routes/team-chat.ts:90 while (response.statusCode === 409 && !service.isClosed() && dispatchAttempts++ < 20), routes/team-chat.ts:112 while (!service.isClosed()) — team delivery dispatch retries (bounded) and completion wait, scoped to one delivery and closed with the service
 - `tools/thread-tools.ts|createThreadControlTool.waitForThreadCompletion` — tools/thread-tools.ts:483 while (!context.signal?.aborted) — waits for one thread tool call, bounded by deadline and cancellation
 - `index.ts|listenWithRetryOnConflict` — index.ts:162 for (;;) — startup bind retry, bounded by maxWaitMs
@@ -656,16 +657,16 @@ The background scan in tooling/services-inventory.mjs reviews composition and re
 - `services/messenger-service.ts|SafeMatrixClient.doRequest` — services/messenger-service.ts:198 while (true) — reads one HTTP response body
 - `services/preview-runner.ts|detectPackageManager` — services/preview-runner.ts:38 while (true) — walks up to the filesystem root
 - `services/subscription-usage-fetchers.ts|fetchOllamaSettingsUsage` — services/subscription-usage-fetchers.ts:87 while (true) — reads one HTTP response body
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2603 for (;;) — skips whitespace and comments in one literal input, advancing the index
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2677 for (;;) — parses one string literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2694 for (;;) — parses one template literal in one input, failing at end of input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:2725 for (;;) — parses one object literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:2766 for (;;) — parses one array literal in one input, failing on unexpected input
-- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1578 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
-- `providers/provider-retry.ts|waitForProviderRetry` — providers/provider-retry.ts:185 while (true) — abort-aware backoff sleep inside one agent turn, returns early when the turn stops
-- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1507 while (true) — parses one provider stream
-- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1945 while (true) — parses one provider stream
-- `index.ts|main.reapBrowserResources` — index.ts:1891 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia` — providers/acp-provider.ts:2878 for (;;) — skips whitespace and comments in one literal input, advancing the index
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString` — providers/acp-provider.ts:2952 for (;;) — parses one string literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate` — providers/acp-provider.ts:2969 for (;;) — parses one template literal in one input, failing at end of input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject` — providers/acp-provider.ts:3000 for (;;) — parses one object literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray` — providers/acp-provider.ts:3041 for (;;) — parses one array literal in one input, failing on unexpected input
+- `providers/acp-provider.ts|AcpProvider.sendTurn` — providers/acp-provider.ts:1791 while (true) — bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes
+- `providers/provider-retry.ts|waitForProviderRetry` — providers/provider-retry.ts:199 while (true) — abort-aware backoff sleep inside one agent turn, returns early when the turn stops
+- `tools/agent-loop.ts|parseOllamaStream` — tools/agent-loop.ts:1514 while (true) — parses one provider stream
+- `tools/agent-loop.ts|parseOpenAIStream` — tools/agent-loop.ts:1952 while (true) — parses one provider stream
+- `index.ts|main.reapBrowserResources` — index.ts:1924 browserSandboxManager.cleanupBrowserSandboxes — work already counted by the browser reaper timer
 
 ## Client path candidates (heuristic)
 
@@ -1179,6 +1180,7 @@ Client-to-server candidates come from the string arms of the Node hub switch on 
 - server-to-client-candidate: `repo.created` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.deleted` — native-tested — `tests/binary_ws_messages.rs::repository_lifecycle_events_are_owner_scoped_through_the_binary`
 - server-to-client-candidate: `repo.updated` — native-tested — `tests/binary_project_repository_assignment.rs::failed_project_assignment_does_not_reconcile_repository`
+- server-to-client-candidate: `resource.worker-changed` — missing — no binary test — clientOnly
 - server-to-client-candidate: `scheduler.executed` — native-tested — `tests/binary_ws_messages.rs::scheduler_completion_reaches_only_the_job_owner_through_the_binary`
 - server-to-client-candidate: `screen-share:answer` — native-tested — `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`
 - server-to-client-candidate: `screen-share:control-handoff` — native-tested — `tests/binary_screen_share_routes.rs::screen_share_routes_and_ws_broadcasts_work_through_the_binary`, `tests/binary_ws_messages.rs::screen_share_lifecycle_and_signaling_reach_only_share_members_through_the_binary`

@@ -4,21 +4,21 @@
     "native-tested": 538,
     "nativeRouteReferencePct": 100,
     "nativeTested": 738,
-    "nativeTestedDenominator": 738,
-    "nativeTestedPct": 100,
-    "wsTotal": 161,
+    "nativeTestedDenominator": 740,
+    "nativeTestedPct": 99.73,
+    "wsTotal": 162,
     "wsUpgrades": 6,
     "wsInbound": 48,
-    "wsOutboundCandidates": 107,
-    "wsWithoutDirectionalRustReference": 0,
+    "wsOutboundCandidates": 108,
+    "wsWithoutDirectionalRustReference": 1,
     "clientPathCandidates": 287,
     "clientOnlyRoutes": 5,
     "rustOnlyRoutes": 41,
     "clientRequestCalls": 452,
     "clientNonLiteralRequestCalls": 120,
     "clientReviewedRequestSites": 89,
-    "backgroundServices": 39,
-    "backgroundServicesMissing": 0,
+    "backgroundServices": 40,
+    "backgroundServicesMissing": 1,
     "httpRustStatus": {
       "native-tested": 538,
       "native-untested": 0,
@@ -27,12 +27,12 @@
     "wsRustStatus": {
       "native-tested": 161,
       "native-untested": 0,
-      "missing": 0
+      "missing": 1
     },
     "serviceRustStatus": {
       "native-tested": 39,
       "native-untested": 0,
-      "missing": 0
+      "missing": 1
     }
   },
   "http": [
@@ -11020,6 +11020,18 @@
       "rustStatus": "native-tested"
     },
     {
+      "type": "resource.worker-changed",
+      "direction": "server-to-client-candidate",
+      "rustReference": false,
+      "clientOnly": true,
+      "clientFiles": [
+        "apps/web/src/hooks/useUICommands.ts"
+      ],
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "type": "scheduler.executed",
       "direction": "server-to-client-candidate",
       "rustReference": true,
@@ -11750,7 +11762,7 @@
       "kind": "service",
       "nodeSites": [
         "index.ts:186 primaryLink.start",
-        "index.ts:1834 primaryLink.start"
+        "index.ts:1867 primaryLink.start"
       ],
       "rustKeywordHint": true,
       "rustFile": "main.rs",
@@ -11785,7 +11797,7 @@
       "name": "projectWatcher",
       "kind": "service",
       "nodeSites": [
-        "index.ts:404 projectWatcher.watch"
+        "index.ts:405 projectWatcher.watch"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11802,7 +11814,7 @@
       "name": "scheduler",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1095 scheduler.start",
+        "index.ts:1096 scheduler.start",
         "scheduler/service.ts:310 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11925,7 +11937,7 @@
       "name": "chatLoopRecovery",
       "kind": "service",
       "nodeSites": [
-        "routes/chat.ts:3237 wakeLoop"
+        "routes/chat.ts:3191 wakeLoop"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -11942,7 +11954,7 @@
       "name": "threadReviewSync",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1096 threadReviewSync.start",
+        "index.ts:1097 threadReviewSync.start",
         "services/thread-review-sync.ts:37 setInterval"
       ],
       "rustKeywordHint": true,
@@ -11960,8 +11972,8 @@
       "name": "wsHub",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1785 ws.start",
-        "ws.ts:326 setInterval"
+        "index.ts:1818 ws.start",
+        "ws.ts:328 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -11978,7 +11990,7 @@
       "name": "databaseRetention",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1806 scheduleDatabaseRetention",
+        "index.ts:1839 scheduleDatabaseRetention",
         "services/database-retention-scheduler.ts:13 setTimeout"
       ],
       "rustKeywordHint": true,
@@ -12000,8 +12012,8 @@
       "name": "diskJanitor",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1808 diskJanitor.start",
-        "services/disk-janitor.ts:287 setTimeout"
+        "index.ts:1841 diskJanitor.start",
+        "services/disk-janitor.ts:343 setTimeout"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12018,7 +12030,7 @@
       "name": "sandboxMaintenance",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1812 jaitProvider.startSandboxMaintenance",
+        "index.ts:1845 jaitProvider.startSandboxMaintenance",
         "providers/jait-provider.ts:195 setInterval"
       ],
       "rustKeywordHint": true,
@@ -12036,7 +12048,7 @@
       "name": "channelAutoStart",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1822 channelManager.startEnabled"
+        "index.ts:1855 channelManager.startEnabled"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12053,7 +12065,7 @@
       "name": "mcpConfiguredConnections",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1409 mcpManager.connectAll"
+        "index.ts:1410 mcpManager.connectAll"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12067,10 +12079,21 @@
       "rustStatus": "native-tested"
     },
     {
+      "name": "utcpConfiguredConnections",
+      "kind": "service",
+      "nodeSites": [
+        "index.ts:1440 utcpManager.connectAll"
+      ],
+      "rustKeywordHint": false,
+      "status": "missing",
+      "binaryTests": [],
+      "rustStatus": "missing"
+    },
+    {
       "name": "pluginBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1366 pluginManager.syncAndLoad"
+        "index.ts:1367 pluginManager.syncAndLoad"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12087,7 +12110,7 @@
       "name": "graphifyBootstrap",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1803 ensureGraphifyRuntime"
+        "index.ts:1836 ensureGraphifyRuntime"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12104,7 +12127,7 @@
       "name": "previewBrowserUrlRefresh",
       "kind": "service",
       "nodeSites": [
-        "index.ts:360 setInterval"
+        "index.ts:361 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/preview_mount.rs",
@@ -12121,7 +12144,7 @@
       "name": "terminalReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1839 setInterval"
+        "index.ts:1872 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12138,7 +12161,7 @@
       "name": "browserReaper",
       "kind": "service",
       "nodeSites": [
-        "index.ts:1904 setInterval"
+        "index.ts:1937 setInterval"
       ],
       "rustKeywordHint": true,
       "rustFile": "runtime/application.rs",
@@ -12361,7 +12384,7 @@
       "name": "browserSandboxBootCleanup",
       "kind": "boot-task",
       "nodeSites": [
-        "index.ts:1813 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1846 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "rustKeywordHint": false,
       "rustFile": "runtime/application.rs",
@@ -12444,7 +12467,7 @@
     {
       "key": "routes/providers.ts|watchProviderLogin.check",
       "sites": [
-        "routes/providers.ts:682 setTimeout"
+        "routes/providers.ts:703 setTimeout"
       ],
       "reason": "polls a single provider login until authenticated or the ten-minute deadline"
     },
@@ -12472,14 +12495,14 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5083 setInterval",
-        "routes/chat.ts:7398 setInterval",
-        "routes/chat.ts:7513 setInterval",
-        "routes/chat.ts:7521 setInterval",
-        "routes/chat.ts:7609 setInterval",
-        "routes/chat.ts:7643 setInterval",
-        "routes/chat.ts:7721 setInterval",
-        "routes/chat.ts:7737 setInterval"
+        "routes/chat.ts:5034 setInterval",
+        "routes/chat.ts:7367 setInterval",
+        "routes/chat.ts:7482 setInterval",
+        "routes/chat.ts:7490 setInterval",
+        "routes/chat.ts:7578 setInterval",
+        "routes/chat.ts:7612 setInterval",
+        "routes/chat.ts:7690 setInterval",
+        "routes/chat.ts:7706 setInterval"
       ],
       "reason": "per-stream SSE keepalive, heartbeat and access rechecks, cleared on stream close"
     },
@@ -12508,7 +12531,7 @@
     {
       "key": "tools/terminal-tools.ts|executeInTerminal",
       "sites": [
-        "tools/terminal-tools.ts:1027 setInterval"
+        "tools/terminal-tools.ts:1059 setInterval"
       ],
       "reason": "poll inside one terminal tool execution"
     },
@@ -12522,7 +12545,7 @@
     {
       "key": "routes/chat.ts|registerChatRoutes",
       "sites": [
-        "routes/chat.ts:5972 while (!streamAbort.signal.aborted && !sessionError)"
+        "routes/chat.ts:5917 while (!streamAbort.signal.aborted && !sessionError)"
       ],
       "reason": "bridge for one SSE response, cancelled on disconnect"
     },
@@ -12607,70 +12630,70 @@
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.skipTrivia",
       "sites": [
-        "providers/acp-provider.ts:2603 for (;;)"
+        "providers/acp-provider.ts:2878 for (;;)"
       ],
       "reason": "skips whitespace and comments in one literal input, advancing the index"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseString",
       "sites": [
-        "providers/acp-provider.ts:2677 for (;;)"
+        "providers/acp-provider.ts:2952 for (;;)"
       ],
       "reason": "parses one string literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseTemplate",
       "sites": [
-        "providers/acp-provider.ts:2694 for (;;)"
+        "providers/acp-provider.ts:2969 for (;;)"
       ],
       "reason": "parses one template literal in one input, failing at end of input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseObject",
       "sites": [
-        "providers/acp-provider.ts:2725 for (;;)"
+        "providers/acp-provider.ts:3000 for (;;)"
       ],
       "reason": "parses one object literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|parseCodeModeObjectLiteral.parseArray",
       "sites": [
-        "providers/acp-provider.ts:2766 for (;;)"
+        "providers/acp-provider.ts:3041 for (;;)"
       ],
       "reason": "parses one array literal in one input, failing on unexpected input"
     },
     {
       "key": "providers/acp-provider.ts|AcpProvider.sendTurn",
       "sites": [
-        "providers/acp-provider.ts:1578 while (true)"
+        "providers/acp-provider.ts:1791 while (true)"
       ],
       "reason": "bounded provider retry loop inside one agent turn, aborts when the turn is interrupted or the session closes"
     },
     {
       "key": "providers/provider-retry.ts|waitForProviderRetry",
       "sites": [
-        "providers/provider-retry.ts:185 while (true)"
+        "providers/provider-retry.ts:199 while (true)"
       ],
       "reason": "abort-aware backoff sleep inside one agent turn, returns early when the turn stops"
     },
     {
       "key": "tools/agent-loop.ts|parseOllamaStream",
       "sites": [
-        "tools/agent-loop.ts:1507 while (true)"
+        "tools/agent-loop.ts:1514 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "tools/agent-loop.ts|parseOpenAIStream",
       "sites": [
-        "tools/agent-loop.ts:1945 while (true)"
+        "tools/agent-loop.ts:1952 while (true)"
       ],
       "reason": "parses one provider stream"
     },
     {
       "key": "index.ts|main.reapBrowserResources",
       "sites": [
-        "index.ts:1891 browserSandboxManager.cleanupBrowserSandboxes"
+        "index.ts:1924 browserSandboxManager.cleanupBrowserSandboxes"
       ],
       "reason": "work already counted by the browser reaper timer"
     }

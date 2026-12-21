@@ -53,9 +53,7 @@ use crate::{
     execution::process_runner::ProcessCancellation,
     providers::{
         codex_event_mapper::ProviderEvent,
-        provider_retry::{
-            MAX_PROVIDER_RETRY_ATTEMPTS, ProviderRetryNotice, classify, provider_retry_delay_ms,
-        },
+        provider_retry::{ProviderRetryNotice, classify, provider_retry_delay_ms},
     },
     text::js_trim,
     tools::tool_names::{
@@ -1911,11 +1909,9 @@ impl AgentChild {
         match self {
             Self::Account(child) => {
                 child.stop();
-                let _ = tokio::time::timeout(
-                    Duration::from_millis(ESCALATION_DELAY_MS),
-                    child.wait(),
-                )
-                .await;
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(ESCALATION_DELAY_MS), child.wait())
+                        .await;
             }
             Self::Direct(direct) => {
                 let Some(mut child) = direct.child.take() else {
@@ -2529,10 +2525,8 @@ impl AcpTransport {
         {
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
-                self.writer.request(
-                    "session/close",
-                    json!({ "sessionId": session_id }),
-                ),
+                self.writer
+                    .request("session/close", json!({ "sessionId": session_id })),
             )
             .await;
         }
@@ -2628,6 +2622,7 @@ pub enum AcpOwnerEvent {
 
 /// A message queued for this HTTP turn, including its client-facing receipt.
 pub struct AcpSteeringMessage {
+    pub(crate) ticket: Arc<crate::providers::steering_dispatcher::SteeringTicket>,
     pub text: String,
     pub images: Vec<Value>,
     pub receipt: Value,
@@ -2786,6 +2781,9 @@ impl AcpSteeringDelivery<'_> {
             let Some(message) = message else {
                 break (prompt_finished.await.unwrap_or(false), None);
             };
+            if message.ticket.withdrawn() {
+                continue;
+            }
             self.check_live()?;
             *started = true;
             if mode == AcpSteeringMode::ConcurrentPrompt {
@@ -2876,6 +2874,9 @@ impl AcpSteeringDelivery<'_> {
             let mut text = Vec::new();
             let mut images = Vec::new();
             for (message, needs_ack) in batch {
+                if message.ticket.withdrawn() {
+                    continue;
+                }
                 if needs_ack {
                     self.acknowledge(&message.receipt)?;
                 }
@@ -2883,7 +2884,10 @@ impl AcpSteeringDelivery<'_> {
                 images.extend(message.images);
             }
             if text.is_empty() {
-                break;
+                if input.is_closed() {
+                    break;
+                }
+                continue;
             }
             self.check_live()?;
             *started = true;
@@ -3147,7 +3151,6 @@ impl AcpSessionOwner {
                     && !replay_blocked
                     && callbacks.is_empty()
                     && control_rx.is_empty()
-                    && retry_attempt < MAX_PROVIDER_RETRY_ATTEMPTS
                     && !cancellation.is_cancelled()
                     && !task_stop.is_cancelled();
                 let classification = if retryable {
@@ -3158,13 +3161,17 @@ impl AcpSessionOwner {
                 let Some(classification) = classification else {
                     break 'attempts Err(error);
                 };
+                let max_attempts = classification.reason.acp_retry_limit();
+                if retry_attempt >= max_attempts {
+                    break 'attempts Err(error);
+                }
                 retry_attempt += 1;
                 let delay_ms =
                     provider_retry_delay_ms(retry_attempt, classification.retry_after_ms);
                 let notice = ProviderRetryNotice::new(
                     &gateway_session_id,
                     retry_attempt,
-                    MAX_PROVIDER_RETRY_ATTEMPTS,
+                    max_attempts,
                     delay_ms,
                     &classification,
                 );
@@ -4304,6 +4311,33 @@ while IFS= read -r line; do :; done"#;
         transport.shutdown().await;
     }
 
+    #[test]
+    fn compaction_busy_has_a_separate_budget_and_generic_busy_never_replays() {
+        for message in [
+            "Session is busy with other work, such as a compaction",
+            "Context compaction still running",
+            "Ongoing context compaction",
+        ] {
+            let retry = classify(None, Some(message)).unwrap();
+            assert_eq!(retry.reason.as_str(), "compaction");
+            assert_eq!(retry.reason.acp_retry_limit(), 10);
+            let notice = ProviderRetryNotice::new("chat", 6, 10, 2000, &retry);
+            assert!(
+                notice
+                    .message
+                    .starts_with("Context compaction is still running")
+            );
+        }
+        assert!(classify(None, Some("Session is busy with other work")).is_none());
+        assert_eq!(
+            classify(Some(429), Some("Compaction ongoing"))
+                .unwrap()
+                .reason
+                .acp_retry_limit(),
+            5
+        );
+    }
+
     #[tokio::test]
     async fn interrupt_stops_retry_backoff_before_a_second_prompt() {
         let script = r#"
@@ -4465,6 +4499,7 @@ while IFS= read -r line; do :; done"#;
         .unwrap();
         steering_tx
             .send(AcpSteeringMessage {
+                ticket: Arc::default(),
                 text: "steer".into(),
                 images: Vec::new(),
                 receipt: json!({"type":"steering","queuedMessageId":"q1"}),

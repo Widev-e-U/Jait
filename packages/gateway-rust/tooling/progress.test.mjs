@@ -340,3 +340,24 @@ test('gate runtime inputs include uninventoried CommonJS dependencies and detect
     assert(summarizeProgress(input).latest_frozen_checkpoint.recorded_input_drift.includes('packages/gateway/src/surfaces/browser-cursor.cjs'));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('native validation keeps library and gateway binary cases out of contract selectors', async () => {
+  const { validationPlan, recordPassingCase } = await import('./validation-commands.mjs');
+  const root = resolve(import.meta.dirname, '../../..');
+  const targets = ['runtime::case', 'tools::index::tests::', 'binary_auth', 'auth_case', 'local_deploy_host'];
+  const rows = [{ targets: ['binary_auth', 'auth_case'], contracts: ['packages/gateway-rust/tests/binary_auth.rs'] }];
+  for (const full of [true, false]) {
+    const { commands, requiredCases } = validationPlan(root, targets, full, rows);
+    assert.deepEqual(commands.at(-1).slice(1), full ? ['test'] : ['test', '--no-fail-fast', '--test', 'local_deploy_host']);
+    assert.deepEqual(commands.at(-2).slice(1), ['test', '--no-fail-fast', '--test', 'binary_auth']);
+    assert.deepEqual(requiredCases(commands.at(-2)), ['auth_case']);
+    const pending = new Set(requiredCases(commands.at(-3)));
+    recordPassingCase(pending, 'test runtime::case ... ignored');
+    recordPassingCase(pending, 'test runtime::case_2 ... ok');
+    recordPassingCase(pending, 'test tools::index::tests::first ... ok');
+    assert.deepEqual([...pending], ['runtime::case']);
+    recordPassingCase(pending, 'test runtime::case ... ok');
+    assert.equal(pending.size, 0);
+  }
+  assert.throws(() => validationPlan(root, ['missing_suite'], true), /Unknown or ambiguous/);
+});

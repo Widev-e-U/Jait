@@ -404,7 +404,10 @@ async fn thread_create_needs_a_visible_provider_and_an_owned_session() {
     let thread: serde_json::Value = created.json().await.unwrap();
     assert_eq!(thread["status"], "idle");
     assert_eq!(thread["providerId"], "jait");
-    assert_eq!(thread["runtimeMode"], "supervised");
+    assert!(
+        thread.get("runtimeMode").is_none(),
+        "ThreadInfo omits runtimeMode: {thread}"
+    );
     assert_eq!(thread["skillIds"], serde_json::json!(["a", "b"]));
     let fetched: serde_json::Value = client
         .get(format!("{url}/{}", thread["id"].as_str().unwrap()))

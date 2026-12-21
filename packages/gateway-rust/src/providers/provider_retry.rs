@@ -35,6 +35,7 @@ pub enum ProviderRetryReason {
     Overloaded,
     ServerError,
     Transport,
+    Compaction,
 }
 
 impl ProviderRetryReason {
@@ -45,6 +46,14 @@ impl ProviderRetryReason {
             Self::Overloaded => "overloaded",
             Self::ServerError => "server_error",
             Self::Transport => "transport",
+            Self::Compaction => "compaction",
+        }
+    }
+
+    pub(crate) fn acp_retry_limit(self) -> u32 {
+        match self {
+            Self::Compaction => 10,
+            _ => MAX_PROVIDER_RETRY_ATTEMPTS,
         }
     }
 
@@ -54,6 +63,7 @@ impl ProviderRetryReason {
             Self::Overloaded => "The provider is overloaded",
             Self::ServerError => "The provider hit a temporary error",
             Self::Transport => "Model connection dropped",
+            Self::Compaction => "Context compaction is still running",
         }
     }
 }
@@ -299,6 +309,22 @@ pub fn classify(status: Option<u16>, message: Option<&str>) -> Option<ProviderRe
             });
         }
         _ => {}
+    }
+    // A generic busy session can still be executing the original prompt.
+    static COMPACTION_BUSY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"session (?:is )?busy with other work, such as (?:a )?compaction|",
+            r"compact(?:ion)?.{0,120}(?:in progress|still running|still active|ongoing)|",
+            r"(?:in progress|still running|still active|ongoing).{0,120}compact(?:ion)?",
+        ))
+        .expect("valid compaction retry pattern")
+    });
+    if COMPACTION_BUSY.is_match(&lower) {
+        return Some(ProviderRetryClassification {
+            reason: ProviderRetryReason::Compaction,
+            retry_after_ms: stated_wait_ms,
+            detail: short_detail(message),
+        });
     }
     if is_rate_limit_text(&lower) {
         return Some(ProviderRetryClassification {

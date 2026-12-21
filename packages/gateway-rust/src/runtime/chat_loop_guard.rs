@@ -479,6 +479,39 @@ fn save_entries(
 mod tests {
     use super::*;
 
+    #[test]
+    fn protected_paths_match_loop_check_rules() {
+        assert_eq!(MAX_FILES, 5_000);
+        assert_eq!(MAX_WALK_ENTRIES, 50_000);
+        for path in [
+            "test/data",
+            "app/__tests__/input",
+            "Specs/sample",
+            "src/view.SPEC.mtsx",
+            "test_login.py",
+            "a/b_test.rs",
+            "a/x_test.go",
+            "conftest.py",
+            "playwright.config.ts",
+            "pkg/pytest.ini",
+            "tox.ini",
+            "x/.mocharc.json",
+        ] {
+            assert!(is_protected(path), "{path}");
+        }
+        for path in [
+            "contest/data",
+            "src/test.ts",
+            "src/a.test.js.bak",
+            "foo_test.pyc",
+        ] {
+            assert!(!is_protected(path), "{path}");
+        }
+        for dir in SKIPPED {
+            assert!(!is_protected(&format!("project/{dir}/tests/action.rs")));
+        }
+    }
+
     #[tokio::test]
     async fn stored_guard_accepts_only_the_saved_baseline() {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR"))

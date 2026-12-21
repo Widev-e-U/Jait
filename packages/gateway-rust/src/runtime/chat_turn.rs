@@ -339,6 +339,7 @@ pub struct TurnOutcome {
 }
 
 pub(crate) struct NativeSteeringMessage {
+    pub(crate) ticket: Arc<crate::providers::steering_dispatcher::SteeringTicket>,
     pub content: Value,
     pub receipt: Value,
 }
@@ -653,6 +654,9 @@ impl TurnCoordinator<'_> {
                     batch.extend((0..input.len()).filter_map(|_| input.try_recv().ok()));
                 }
                 for message in batch {
+                    if message.ticket.withdrawn() {
+                        continue;
+                    }
                     check_cancelled(&context.cancellation)?;
                     self.persist(
                         &mut history,
@@ -849,15 +853,13 @@ impl TurnCoordinator<'_> {
                     continue;
                 }
                 let classification = match &result {
-                    Ok(Err(StreamFailure::ContextTooLarge { reported_window }))
-                        if reductions < 3 =>
-                    {
+                    Ok(Err(StreamFailure::ContextTooLarge { window, .. })) if reductions < 3 => {
                         // Refit from the original history. No tool has been
                         // dispatched, and a retry is always strictly smaller.
+                        let reported_window = window.is_some();
                         reductions += 1;
                         let used = request_context::estimate(&retry_body(fit_budget)?);
-                        let tighter =
-                            used.saturating_mul(if *reported_window { 9 } else { 8 }) / 10;
+                        let tighter = used.saturating_mul(if reported_window { 9 } else { 8 }) / 10;
                         let retry = if reductions == 1 {
                             request_budget
                         } else {

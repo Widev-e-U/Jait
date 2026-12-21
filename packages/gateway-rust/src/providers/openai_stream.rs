@@ -46,8 +46,14 @@ pub struct ParsedStream {
 #[derive(Debug)]
 pub enum StreamFailure {
     /// A size rejection before streaming, with no tool or token delivered.
+    /// Carries the provider's status, redacted message and parsed window/input
+    /// so callers can apply the same retry budget as an HTTP rejection instead
+    /// of guessing from a bare boolean.
     ContextTooLarge {
-        reported_window: bool,
+        status: u16,
+        message: String,
+        window: Option<u64>,
+        input: Option<u64>,
     },
     Http {
         status: u16,
@@ -223,15 +229,9 @@ impl OpenAiHttp {
                 bytes.extend_from_slice(&chunk);
             }
             let text = String::from_utf8_lossy(&bytes);
-            if let Some(rejection) =
-                crate::services::model_context_limit::context_rejection(status, &text)
-            {
-                on_context_rejection(rejection);
-                return Err(StreamFailure::ContextTooLarge {
-                    reported_window: rejection.window.is_some(),
-                });
-            }
             let message = format_llm_error(status, &text);
+            let context_rejection =
+                crate::services::model_context_limit::context_rejection(status, &text);
             // Normalize JSON before redacting the copy used for user-visible retry detail.
             let retry_text = if self.secret.is_empty() {
                 text
@@ -250,6 +250,15 @@ impl OpenAiHttp {
             } else {
                 message.replace(&self.secret, "[REDACTED]")
             };
+            if let Some(rejection) = context_rejection {
+                on_context_rejection(rejection);
+                return Err(StreamFailure::ContextTooLarge {
+                    status,
+                    message,
+                    window: rejection.window,
+                    input: rejection.input,
+                });
+            }
             if let Some(mut classification) = classify(Some(status), Some(&retry_text)) {
                 classification.retry_after_ms = retry_after_ms.or(classification.retry_after_ms);
                 return Err(StreamFailure::RetryableHttp {

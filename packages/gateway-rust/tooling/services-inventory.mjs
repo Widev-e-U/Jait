@@ -135,6 +135,7 @@ const COMPOSITION_STARTS = [
   ['jaitProvider.startSandboxMaintenance', 1, 'sandboxMaintenance'],
   ['channelManager.startEnabled', 1, 'channelAutoStart'],
   ['mcpManager.connectAll', 1, 'mcpConfiguredConnections'],
+  ['utcpManager.connectAll', 1, 'utcpConfiguredConnections'],
   ['pluginManager.syncAndLoad', 1, 'pluginBootstrap'],
   ['ensureGraphifyRuntime', 1, 'graphifyBootstrap'],
 ];
@@ -237,6 +238,7 @@ export const SERVICES = {
   teamsWebhookListener: { kind: 'service', hint: /teams.*(listener|webhook)|(?:listener|webhook).*teams/i },
   whatsappConnection: { kind: 'service', hint: /whatsapp.*(connect|socket)|(?:connect|socket).*whatsapp/i },
   mcpConfiguredConnections: { kind: 'service', hint: /mcp.*connect/i },
+  utcpConfiguredConnections: { kind: 'service', hint: /utcp.*connect/i },
   pluginBootstrap: { kind: 'boot-task', hint: /plugin.*(sync|load)/i },
   graphifyBootstrap: { kind: 'boot-task', hint: /ensure_graphify_runtime/i },
   browserSandboxBootCleanup: { kind: 'boot-task', hint: /cleanup_browser_sandbox/i },

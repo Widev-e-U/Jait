@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
-import { validationCommands } from './validation-commands.mjs';
+import { createInterface } from 'node:readline';
+import { validationPlan, recordPassingCase } from './validation-commands.mjs';
 import { gatewaySourcePaths, nativeMappingIssues, validationRuntimePaths } from './progress.mjs';
 import { evidenceDirectory, recordChild, startRun, writeEvidence } from './run-evidence.mjs';
 
@@ -98,7 +99,7 @@ if (!preflightOnly) {
 async function validate(run) {
   const sourceDigest = sha256(JSON.stringify(sources));
   const targets = [...new Set([...credited.flatMap(component => component.targets), 'internal_driver_transport', 'local_deploy_pipeline', 'local_deploy_host'])];
-  const commands = validationCommands(root, targets, fullContracts);
+  const { commands, requiredCases } = validationPlan(root, targets, fullContracts, credited);
   const checks = [];
   writeEvidence(join(run.directory, 'sources.json'), sources);
   run.update({ source_sha256: sourceDigest, checks });
@@ -116,17 +117,25 @@ async function validate(run) {
       const stage = { args: args.map(arg => arg.startsWith(root) ? arg.slice(root.length) : arg), started_at: new Date().toISOString() };
       console.error(`[rust gate] starting ${stage.args.slice(0, 2).join(' ')}`);
       child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+      const pending = new Set(requiredCases(args));
+      if (pending.size) {
+        createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => recordPassingCase(pending, line));
+      }
       const result = await recordChild(child, run.log, child_pid => run.update({ active: { ...stage, child_pid } }));
+      if (result.exit === 0 && pending.size) {
+        stage.missing_cases = [...pending];
+        console.error(`[rust gate] missing passing tests: ${stage.missing_cases.join(', ')}`);
+      }
       checks.push({ ...stage, ...result, duration_ms: Math.round(performance.now() - stageStart) });
       child = undefined;
       run.update({ active: null, checks });
-      if (result.exit !== 0) break;
+      if (result.exit !== 0 || pending.size) break;
     }
   } finally {
     process.off('SIGTERM', terminate);
     process.off('SIGINT', cancel);
   }
-  const testExit = !interrupted && checks.length === commands.length && checks.every(check => check.exit === 0) ? 0 : 1;
+  const testExit = !interrupted && checks.length === commands.length && checks.every(check => check.exit === 0 && !check.missing_cases) ? 0 : 1;
   const sourcesUnchanged = JSON.stringify(sources) === JSON.stringify(fingerprint(known, credited));
   const passed = testExit === 0 && sourcesUnchanged;
   const report = {

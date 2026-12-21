@@ -412,14 +412,27 @@ impl PlanIntegration {
         {
             return Err(Conflict("Another merge is already in progress.".into()));
         }
-        let (merge_code, _) = run_git(text(&[
+        // A merge commit needs an identity even when neither repo nor
+        // global config provides one (TS `gitWithIdentity` fallback).
+        let (identity_code, identity_out) =
+            run_git(text(&["config", "--get", "user.email"])).await?;
+        let mut merge_args: Vec<String> = Vec::new();
+        if identity_code != Some(0) || identity_out.trim().is_empty() {
+            merge_args.extend(text(&[
+                "-c",
+                "user.name=Jait Workflow",
+                "-c",
+                "user.email=workflow@jait.invalid",
+            ]));
+        }
+        merge_args.extend(text(&[
             "merge",
             "--no-edit",
             "-m",
             &format!("Merge plan run {run}"),
             &head,
-        ]))
-        .await?;
+        ]));
+        let (merge_code, _) = run_git(merge_args).await?;
         if merge_code != Some(0) {
             if fs::read_to_string(git_dir.join("MERGE_HEAD"))
                 .await
