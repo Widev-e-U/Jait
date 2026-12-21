@@ -191,6 +191,37 @@ test('marks one chat or a whole project as read from the sidebar menus', async (
   await expect(unreadPersonal).not.toHaveClass(/font-bold/)
 })
 
+test('new activity lifts a read chat above a saved sidebar order', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-21T12:00:00Z'))
+  // An old, undated save must not freeze the personal list on upgrade.
+  await page.addInitScript(() => {
+    const key = 'jait.sidebar.manualOrder.v1'
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+      'sessions:personal': ['Personal chat-3', 'Personal chat-2', 'Personal chat-1'],
+    }))
+  })
+  await page.setViewportSize({ width: 800, height: 900 })
+  await page.goto('/src/e2e-fixtures/index.html?archive=1')
+  await loadSidebar(page)
+  const rows = (prefix: string) => page.locator(`[data-dnd-key^="session:${prefix} chat-"]`)
+  await openProject(page).click()
+  for (const prefix of ['Project', 'Personal']) {
+    await expect(rows(prefix).first()).toHaveAttribute('data-dnd-key', `session:${prefix} chat-1`)
+    await rows(prefix).nth(1).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Move chat to top' }).click()
+    await expect(rows(prefix).first()).toHaveAttribute('data-dnd-key', `session:${prefix} chat-2`)
+  }
+  await page.clock.setFixedTime(new Date('2026-12-21T12:02:00Z'))
+  await page.goto('/src/e2e-fixtures/index.html?archive=1&reactivated=1')
+  await loadSidebar(page)
+  await openProject(page).click()
+  for (const prefix of ['Project', 'Personal']) {
+    await expect.poll(() => rows(prefix).evaluateAll(items => items.map(item => item.getAttribute('data-dnd-key'))))
+      .toEqual([3, 2, 1].map(id => `session:${prefix} chat-${id}`))
+  }
+  await page.getByRole('complementary').screenshot({ path: path.resolve(__dirname, '../../.jait/shots/sidebar-activity.png') })
+})
+
 test('offers Move chat to top from search results and applies it to the full lists', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 })
   await page.goto('/src/e2e-fixtures/index.html?archive=1')

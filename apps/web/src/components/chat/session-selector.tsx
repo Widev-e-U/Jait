@@ -40,7 +40,7 @@ import { formatAgo } from '@/lib/relative-time'
 import { sessionSidebarBranches } from '@/lib/session-sidebar-branches'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useTouchSidebarDrag } from '@/hooks/useTouchSidebarDrag'
-import { moveSidebarItem, orderSidebarItems, orderSidebarProjects, readSidebarOrder, writeSidebarOrder, type SidebarOrder } from '@/lib/sidebar-order'
+import { currentSessionOrder, moveSidebarItem, orderSidebarItems, orderSidebarProjects, readSidebarOrder, withSidebarOrder, writeSidebarOrder, type SidebarOrder } from '@/lib/sidebar-order'
 import { RECENT_CHAT_LIMIT } from '@/hooks/useRecentChats'
 
 export { moveSidebarItem, orderSidebarItems, orderSidebarProjects } from '@/lib/sidebar-order'
@@ -346,7 +346,7 @@ export function SessionSelector({
     if (reordered.every((id, index) => id === ids[index])) return
     const current = { ...manualOrder, ...readSidebarOrder() }
     const unloaded = (current[key] ?? []).filter((id) => !ids.includes(id))
-    const next = { ...current, [key]: [...reordered, ...unloaded] }
+    const next = withSidebarOrder(current, key, [...reordered, ...unloaded])
     writeSidebarOrder(next)
     setManualOrder(next)
   }
@@ -394,7 +394,7 @@ export function SessionSelector({
     const current = { ...manualOrder, ...readSidebarOrder() }
     const saved = current[key] ?? []
     if (saved[0] === sessionId) return
-    const next = { ...current, [key]: [sessionId, ...saved.filter((id) => id !== sessionId)] }
+    const next = withSidebarOrder(current, key, [sessionId, ...saved.filter((id) => id !== sessionId)])
     writeSidebarOrder(next)
     setManualOrder(next)
   }
@@ -806,9 +806,13 @@ export function SessionSelector({
     return true
   }
 
+  const fullPersonalSessionOrder = useMemo(
+    () => currentSessionOrder(manualOrder, 'sessions:personal', personalSessions),
+    [manualOrder, personalSessions],
+  )
   const orderedPersonalSessions = useMemo(
-    () => orderSidebarItems(sortSessionsByActivity(personalSessions), manualOrder['sessions:personal']),
-    [personalSessions, manualOrder['sessions:personal']],
+    () => orderSidebarItems(sortSessionsByActivity(personalSessions), fullPersonalSessionOrder),
+    [personalSessions, fullPersonalSessionOrder],
   )
   const expandedProject = showProjects
     ? visibleProjectRows.find(({ project }) => project.id === expandedProjectId)?.project
@@ -844,7 +848,7 @@ export function SessionSelector({
     ))
   }, [displayedPersonalSessions, orderedPersonalSessions, normalizedSearchQuery, onSearch, matchesStatus])
   const personalSessionLimit = normalizedSearchQuery ? undefined : visiblePersonalSessions
-  const personalSessionOrder = normalizedSearchQuery ? undefined : manualOrder['sessions:personal']
+  const personalSessionOrder = normalizedSearchQuery ? undefined : fullPersonalSessionOrder
   const personalCollapsedChats = showChatBranchesExpanded ? undefined : collapsedChats
   const { rows: recentPersonalSessions, hasOlder: hasOlderPersonalSessions } = useMemo(
     () => sessionSidebarBranches(filteredPersonalSessions, personalSessionLimit, personalSessionOrder, personalCollapsedChats, chatPriority),
@@ -855,11 +859,16 @@ export function SessionSelector({
   sessionOrderCompleteRef.current.add('sessions:personal')
 
   const projectSessionOrderKey = `sessions:${expandedProject?.id}`
-  const projectSessionOrder = normalizedSearchQuery ? undefined : manualOrder[projectSessionOrderKey]
   const activeProjectChatStatus = projectChatFilter?.projectId === expandedProject?.id ? projectChatFilter?.status : undefined
   const showProjectChatBranchesExpanded = showChatBranchesExpanded || !!activeProjectChatStatus
   const expandedProjectSessions = (searchMatchesProject || activeProjectChatStatus ? fullExpandedProject : undefined)?.sessions
     ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
+  const fullProjectSessions = fullExpandedProject?.sessions ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
+  const fullProjectSessionOrder = useMemo(
+    () => currentSessionOrder(manualOrder, projectSessionOrderKey, fullProjectSessions),
+    [manualOrder, projectSessionOrderKey, fullProjectSessions],
+  )
+  const projectSessionOrder = normalizedSearchQuery ? undefined : fullProjectSessionOrder
   const orderedProjectSessions = useMemo(
     () => orderSidebarItems(sortSessionsByActivity(expandedProjectSessions), projectSessionOrder),
     [expandedProjectSessions, projectSessionOrder],
@@ -870,8 +879,6 @@ export function SessionSelector({
   )
   // Use the full list for "Move chat to top", including when search shows
   // just a subset of a loaded project.
-  const fullProjectSessions = fullExpandedProject?.sessions ?? expandedProject?.sessions ?? EMPTY_PROJECT_SESSIONS
-  const fullProjectSessionOrder = manualOrder[projectSessionOrderKey]
   const fullOrderedProjectSessionIds = useMemo(() => {
     if (fullProjectSessions === expandedProjectSessions && fullProjectSessionOrder === projectSessionOrder) {
       return orderedProjectSessionIds

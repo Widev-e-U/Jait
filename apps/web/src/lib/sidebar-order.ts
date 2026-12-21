@@ -2,6 +2,25 @@ export const SIDEBAR_ORDER_KEY = 'jait.sidebar.manualOrder.v1'
 
 export type SidebarOrder = Record<string, string[]>
 
+// Keep the existing string-array storage format shared with project and agent ordering.
+export function withSidebarOrder(current: SidebarOrder, key: string, ids: string[]): SidebarOrder {
+  const next = { ...current, [key]: ids }
+  if (key.startsWith('sessions:')) next[`savedAt:${key}`] = [new Date().toISOString()]
+  return next
+}
+
+/** A manual move only applies until the chat next becomes active. Older saves
+ * have no timestamp, so resume activity ordering for those lists. */
+export function currentSessionOrder(
+  order: SidebarOrder, key: string, sessions: readonly { id: string; createdAt: string; lastActiveAt: string }[],
+): string[] | undefined {
+  const ids = order[key]
+  const savedAt = Date.parse(order[`savedAt:${key}`]?.[0] ?? '')
+  if (!ids?.length || !Number.isFinite(savedAt)) return undefined
+  const active = new Set(sessions.filter(s => Date.parse(s.lastActiveAt || s.createdAt) > savedAt).map(s => s.id))
+  return ids.filter(id => !active.has(id))
+}
+
 export function orderSidebarItems<T extends { id: string }>(items: T[], order?: string[]): T[] {
   if (!order?.length) return items
   const ranks = new Map(order.map((id, index) => [id, index]))

@@ -141,6 +141,15 @@ if (fixtureOptions.has('status')) {
   })))
 }
 
+if (fixtureOptions.has('reactivated')) {
+  const at = new Date(Date.now() - 60_000).toISOString()
+  for (const chats of [gatewayProjects[0].sessions, personalSessions]) {
+    const oldest = chats.find(chat => chat.id.endsWith('-3'))!
+    oldest.lastActiveAt = oldest.viewedAt = at
+    if (oldest.projectId) oldest.name = 'Assess Rust Gateway Readiness'
+  }
+}
+
 if (fixtureOptions.has('sidebarMetadata')) {
   const [recent, older] = personalSessions
   recent.lastActiveAt = new Date(Date.now() - 3 * 60_000).toISOString()
