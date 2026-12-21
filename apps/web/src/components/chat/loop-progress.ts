@@ -7,9 +7,11 @@ export function loopProgress(loop: ChatLoop, approval = false) {
   const done = loop.status === 'completed' ? steps.length : loop.completedMilestones ?? 0
   const finished = done === steps.length
   const running = loop.status === 'running'
-  const waiting = running && (loop.waitForExecution || (loop.continuation?.waitUntil ?? 0) > Date.now())
-  const status = !running ? loop.status : approval ? 'Needs approval' : waiting ? 'Waiting'
+  const waitReason = loop.waitForExecution ? 'Waiting for terminal command'
+    : (loop.continuation?.waitUntil ?? 0) > Date.now() ? 'Waiting for next round' : undefined
+  const status = !running ? loop.status : approval ? 'Needs approval' : waitReason ? 'Waiting'
     : finished ? 'Goal met' : 'Running'
+  const statusText = status === 'Waiting' ? waitReason ?? status : status === 'waiting' ? 'Waiting for your answer' : status
   const active = status === 'Running'
   const flaggedChecks = loop.stalledChecks ?? 0
   const unconfirmedChecks = running && flaggedChecks >= 2 ? flaggedChecks : 0
@@ -34,5 +36,5 @@ export function loopProgress(loop: ChatLoop, approval = false) {
     return { title, verdict, evidence, execution: hidden ? undefined : execution }
   })
   const verified = conditions.filter(item => item.verdict).length
-  return { steps, done, status, active, finished, unconfirmedChecks, measured, reading, ratio, percent, conditions, verified, gate, review }
+  return { steps, done, status, statusText, active, finished, unconfirmedChecks, measured, reading, ratio, percent, conditions, verified, gate, review }
 }

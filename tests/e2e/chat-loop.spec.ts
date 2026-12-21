@@ -81,6 +81,28 @@ for (const personal of [false, true]) {
 }
 
 
+test('shows live progress reports and their corrections even with the same milestone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 })
+  await page.goto('/src/e2e-fixtures/chat-loop.html?updates')
+  const card = page.getByTestId('loop-goal-card')
+  const plan = card.getByRole('button', { name: /Review milestones/ })
+  await expect(card.getByRole('status')).toHaveText('Waiting for terminal command')
+  await plan.click()
+  const reports = page.getByRole('region', { name: 'Progress updates' })
+  await expect(reports.getByRole('listitem')).toHaveCount(5)
+  await expect(reports.getByRole('listitem').first()).toContainText('Batch 6 type-checked')
+  await reports.getByRole('button', { name: 'Show earlier updates (1)' }).click()
+  await expect(reports.getByRole('listitem').last()).toContainText('Batch 1 type-checked')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Finish terminal command' }).click()
+  await expect(card.getByRole('status')).toHaveText('Running')
+  await expect(card.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+  await plan.click()
+  await expect(reports.getByRole('listitem').first()).toContainText('Batch 6 regression passed')
+  await expect(reports.getByText('Batch 6 type-checked')).toHaveCount(0)
+})
+
+
 for (const width of [320, 390, 768, 1280]) {
   test(`progress controls and live checkpoints at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 })

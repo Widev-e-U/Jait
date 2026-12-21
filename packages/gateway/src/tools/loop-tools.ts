@@ -42,13 +42,16 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
   const progressSource = { type: "object", description: "Prefer a local project JSON ledger (type json, collection array key, completedWhen string fields, unit) or type file for a JSON object with completed, total, unit. Use a relative .json path. Omit for manual progress.",
     properties: { type: { type: "string", enum: ["file", "json"] }, path: { type: "string" }, collection: { type: "string" }, completedWhen: { type: "object", additionalProperties: { type: "string" } }, unit: { type: "string" } }, required: ["type", "path"] };
   type LoopInput = { progressSource?: ChatLoop["progressSource"]; loopId?: string; checks?: Array<{ command: string; criterion?: number; timeoutSeconds?: number }>; maxTurns?: number; steering?: "review" | "off";
-    goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; measurement?: LoopMeasurement | null; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
+    goal: string; criteria: string[]; executionCriteria?: number[]; milestones?: string[]; completedMilestones?: number; measurement?: LoopMeasurement | null; revision: number; outcome: "continue" | "complete" | "waiting"; summary: string; nextMessage?: string; evidence?: string[]; progressId?: string; waitForExecution?: { terminalId: string; executionId: string }; executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }> };
   const execute = (tool: string, run: (input: LoopInput, context: ToolContext) => unknown) => async (input: unknown, context: ToolContext): Promise<ToolResult> => {
     try {
       if (!context.userId || (context.threadId && context.threadId !== context.sessionId)) throw new Error("Loop tools require an authenticated chat; thread workers cannot start chat loops");
       if (context.personaAgentId) throw new Error("Loop tools are not available in agent chats. Agents decide their own continuation and delegate through threads (thread.control / team.chat) instead.");
       // Hidden check commands never reach the model.
-      const data = publicLoopView((await run(input as LoopInput, context)) as ChatLoop | null);
+      const loop = publicLoopView((await run(input as LoopInput, context)) as ChatLoop | null);
+      // The chat UI receives the saved list. Tool results carry recent entries so
+      // repeated checkpoints do not replay the full history to the model.
+      const data = loop?.progressUpdates ? { ...loop, progressUpdates: loop.progressUpdates.slice(-5) } : loop;
       const history = tool === "loop.status" ? service.history(context.sessionId, context.userId) : [];
       const saved = history.map(loop => `${loop.id} · ${loop.status} · ${clip(loop.goal)}`);
       if (tool === "loop.status" && data?.id) saved.unshift(`${data.id} · ${data.status} · ${clip(data.goal)}`);
@@ -113,6 +116,7 @@ export function createLoopTools(service: ChatLoopService): ToolDefinition[] {
         completedMilestones: { type: "integer", description: "Number of consecutive milestones finished from the start of the list, between zero and the total milestone count. Update it on every check as soon as a milestone is reached so the user sees current progress; omitting it keeps the previous count. The last milestone is completed only after an accepted completion check." },
         revision: { type: "number" }, outcome: { type: "string", enum: ["continue", "complete", "waiting"] },
         summary: { type: "string", minLength: 1, maxLength: 8000 },
+        progressId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", description: "Use a stable ID for a progress entry that may change, such as batch-157. Reuse it to revise that entry. Omit it to append a new entry." },
         nextMessage: { type: "string", maxLength: 8000 },
         evidence: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 2000 } },
       }, required: ["revision", "outcome", "summary"] },

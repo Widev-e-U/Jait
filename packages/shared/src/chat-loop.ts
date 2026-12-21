@@ -56,6 +56,9 @@ export const ProgressSourceSchema = z.discriminatedUnion("type", [
 ]);
 export type ProgressSource = z.infer<typeof ProgressSourceSchema>;
 
+export const LoopProgressIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/);
+export const LOOP_PROGRESS_UPDATE_LIMIT = 1000;
+
 /** A loop belongs to one chat and never grants additional tool permissions. */
 export const ChatLoopSchema = z.object({
   id: z.string().min(1),
@@ -67,6 +70,12 @@ export const ChatLoopSchema = z.object({
   progressSource: ProgressSourceSchema.optional(),
   progressSnapshot: z.object({ sequence: z.number().int().positive(), observedAt: z.string(), status: z.enum(["current", "stale", "error"]) }).optional(),
   completedMilestones: z.number().int().nonnegative().max(20).optional(),
+  progressUpdates: z.array(z.object({
+    revision: z.number().int().nonnegative(),
+    progressId: LoopProgressIdSchema.optional(),
+    summary: z.string().min(1).max(8000),
+    updatedAt: z.string(),
+  })).max(LOOP_PROGRESS_UPDATE_LIMIT).optional(),
   status: z.enum(["running", "paused", "waiting", "completed", "error", "stopped"]),
   errorSource: z.enum(["provider", "gateway"]).optional(),
   iteration: z.number().int().nonnegative(),

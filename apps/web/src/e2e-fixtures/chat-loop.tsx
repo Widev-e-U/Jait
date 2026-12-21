@@ -14,6 +14,12 @@ function Fixture() {
   const [sessionId, setSessionId] = useState('fixture-a')
   const [loop, setLoop] = useState<ChatLoop>({
     ...(params.has('unconfirmed') ? { stalledChecks: 5 } : {}),
+    ...(params.has('updates') ? {
+      progressUpdates: Array.from({ length: 6 }, (_, index) => ({
+        revision: index + 1, summary: `Batch ${index + 1} type-checked`, updatedAt: new Date().toISOString(),
+      })),
+      waitForExecution: { terminalId: 'fixture-terminal', executionId: 'fixture-execution' },
+    } : {}),
     ...(params.has('auto') ? {
       measurement: { workId: 'automatic', completed: 18, total: 25, unit: 'devices' },
       progressSnapshot: { sequence: 1, observedAt: new Date().toISOString(), status: 'current' as const },
@@ -56,6 +62,13 @@ function Fixture() {
     </div>
     <div className="mt-8 flex flex-wrap gap-4 text-xs">
       <button onClick={() => setLoop(current => ({ ...current, completedMilestones: 2, summary: 'The inventory check is fixed. Running the regression suite.' }))}>Advance milestone</button>
+      {params.has('updates') && <button onClick={() => setLoop(current => ({
+        ...current,
+        summary: 'Batch 6 regression passed',
+        waitForExecution: undefined,
+        progressUpdates: current.progressUpdates?.map(update => update.revision === 6
+          ? { ...update, summary: 'Batch 6 regression passed' } : update),
+      }))}>Finish terminal command</button>}
       <button onClick={() => setSessionId('fixture-a')}>Open chat A</button>
       <button onClick={() => setSessionId('fixture-b')}>Open chat B</button>
       {starting && <button onClick={() => setStarting(false)}>Receive loop metadata</button>}

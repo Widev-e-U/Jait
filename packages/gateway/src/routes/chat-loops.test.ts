@@ -194,6 +194,7 @@ describe("chat loop automatic continuation", () => {
 
   it("tracks a background terminal without creating a chat and resumes the main loop with its result", async () => {
     const execution = { terminalId: "test-terminal", executionId: "test-execution" };
+    let resumedWithWait: unknown;
     let finishCommand!: () => void;
     const exitPromise = new Promise<{ exitCode: number; output: string }>(resolve => {
       finishCommand = () => resolve({ exitCode: 0, output: "Fixture build passed" });
@@ -209,6 +210,7 @@ describe("chat loop automatic continuation", () => {
       } else if (loop.iteration === 1) {
         loops.check(sessionId, { revision: loop.revision, outcome: "continue", summary: "Independent work reviewed", nextMessage: "Verify build", waitForExecution: execution });
       } else {
+        resumedWithWait = loop.waitForExecution;
         checkpoint({ revision: loop.revision, outcome: "waiting", summary: "Build received" });
       }
     };
@@ -222,6 +224,7 @@ describe("chat loop automatic continuation", () => {
     finishCommand();
     await vi.waitFor(() => expect(loops.get(sessionId)).toMatchObject({ iteration: 3, status: "waiting" }), { timeout: 5000 });
     const parentTurns = calls.filter(call => JSON.stringify(call).includes("Next message to yourself:"));
+    expect(resumedWithWait).toBeUndefined();
     expect(parentTurns).toHaveLength(3);
     expect(JSON.stringify(parentTurns.at(-1))).toContain("Background terminal result");
     expect(activeWatchers()).toEqual([]);

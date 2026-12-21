@@ -3121,9 +3121,8 @@ export function registerChatRoutes(
       return;
     }
     watchBackgroundCommands(sessionId);
-    if (loop.waitForExecution && backgroundCommandMonitor.inspectExecution(
-      sessionId, loop.waitForExecution.terminalId, loop.waitForExecution.executionId,
-    )?.status === "running") return;
+    loop = chatLoops.resolveExecutionWait(sessionId, loop);
+    if (!loop) return;
     if ((loop.continuation?.waitUntil ?? 0) > Date.now()) { wakeLoop(sessionId); return; }
     if (sessionWaits.list(sessionId).some(wait => wait.blocking)) return;
     const queue = parseQueuedChatMessages(sessionStateService?.get(sessionId, ["queued_messages"])["queued_messages"]).filter((item) => !item.pendingSteer);

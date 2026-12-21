@@ -26,6 +26,23 @@ describe("persistent chat goal loops", () => {
   });
   afterEach(() => { sessionWaits.clearForTests(); vi.restoreAllMocks(); close(); });
 
+  it("saves new progress reports and applies corrections to the original entry", () => {
+    const goal = loops.goal(sessionId, "Finish", ["Verify the checks"]);
+    const first = loops.check(sessionId, {
+      revision: goal.revision, outcome: "continue", nextMessage: "Check the build", summary: "Batch one started", progressId: "batch-one",
+    });
+    const second = loops.check(sessionId, {
+      revision: first.revision, outcome: "continue", nextMessage: "Check the build", summary: "Batch two started",
+    });
+    loops.check(sessionId, {
+      revision: second.revision, outcome: "continue", nextMessage: "Check the build", summary: "Batch one passed", progressId: "batch-one",
+    });
+    expect(loops.get(sessionId)).toMatchObject({
+      completedMilestones: 0,
+      progressUpdates: [{ summary: "Batch two started" }, { summary: "Batch one passed" }],
+    });
+  });
+
   it("restores a file source, rejects stale revisions and ignores symlinks", () => {
     const root = mkdtempSync(`${tmpdir()}/progress-`);
     const id = sessions.create({ name: "File", projectPath: root }).id;

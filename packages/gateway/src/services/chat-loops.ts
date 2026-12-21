@@ -1,6 +1,6 @@
 import { observeProgress, ProgressTracker } from "./loop-progress.js";
 import { createHash, randomUUID } from "node:crypto";
-import { ChatLoopSchema, LoopMeasurementSchema, LoopCheckSchema, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
+import { ChatLoopSchema, LoopMeasurementSchema, LoopCheckSchema, LoopProgressIdSchema, LOOP_PROGRESS_UPDATE_LIMIT, readChatLoop, readChatLoopHistory, type ChatLoop, type LoopCheck, type LoopCheckResults } from "@jait/shared";
 import { evaluateDecision, systemOneEnabled, type DecisionQuestion } from "./system-one.js";
 import type { SessionService } from "./sessions.js";
 import { backgroundCommandMonitor } from "./background-command-monitor.js";
@@ -13,7 +13,7 @@ import {
 
 type LoopCheckInput = {
   revision: number; outcome: "continue" | "complete" | "waiting";
-  summary: string; nextMessage?: string; evidence?: string[]; completedMilestones?: number;
+  summary: string; nextMessage?: string; evidence?: string[]; completedMilestones?: number; progressId?: string;
   measurement?: ChatLoop["measurement"] | null;
   waitForExecution?: ChatLoop["waitForExecution"];
   executionRefs?: Array<{ criterion: number; terminalId: string; executionId: string }>;
@@ -22,6 +22,18 @@ function measurementFor(loop: ChatLoop, input: LoopCheckInput, done: number) {
   const value = input.measurement === undefined ? loop.measurement : input.measurement;
   if (!value || (value.milestone !== undefined && value.milestone !== done)) return undefined;
   return value;
+}
+
+function progressUpdatesFor(loop: ChatLoop, input: LoopCheckInput): ChatLoop["progressUpdates"] {
+  const summary = input.summary.trim();
+  const updates = loop.progressUpdates ?? [];
+  if (!summary) return loop.progressUpdates;
+  const progressId = input.progressId;
+  const previous = progressId === undefined ? undefined : updates.find(update => update.progressId === progressId);
+  return [
+    ...updates.filter(update => update !== previous),
+    { revision: previous?.revision ?? loop.revision + 1, progressId, summary, updatedAt: new Date().toISOString() },
+  ].slice(-LOOP_PROGRESS_UPDATE_LIMIT);
 }
 
 export type CheckInput = { command: string; criterion?: number; hidden?: boolean; timeoutSeconds?: number };
@@ -346,6 +358,9 @@ export class ChatLoopService {
         throw new Error("Provide valid measured counts for the loop or current milestone.");
       }
     }
+    if (input.progressId !== undefined && !LoopProgressIdSchema.safeParse(input.progressId).success) {
+      throw new Error("Use a progress ID of 1–64 letters, numbers, dots, underscores or hyphens, starting with a letter or number");
+    }
     // Validate sizes before sending any data to a model or changing metadata.
     ChatLoopSchema.parse({ ...loop, summary: input.summary, nextMessage: input.nextMessage ?? "", evidence, waitForExecution: input.waitForExecution });
     return loop;
@@ -359,7 +374,8 @@ export class ChatLoopService {
     return this.save(sessionId, {
       ...loop, status: input.outcome === "complete" ? "completed" : input.outcome === "waiting" ? "waiting" : "running",
       completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
-      waitForExecution: input.waitForExecution, checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? "" : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
+      waitForExecution: input.waitForExecution, progressUpdates: progressUpdatesFor(loop, input),
+      checkedIteration: loop.iteration, summary: input.summary.trim(), nextMessage: input.outcome === "complete" ? "" : input.nextMessage?.trim() ?? "", evidence: input.evidence ?? [],
     }, userId);
   }
 
@@ -515,7 +531,7 @@ export class ChatLoopService {
       ...loop, monitor, stalledChecks, executionEvidence, checkedIteration: loop.iteration,
       ...(gate ? { checkResults: { ...gate, passed: gate.passed && completionAccepted } } : {}),
       completedMilestones: done, measurement: measurementFor(loop, input, done ?? 0),
-      waitForExecution: input.waitForExecution,
+      waitForExecution: input.waitForExecution, progressUpdates: progressUpdatesFor(loop, input),
       completionRetry: input.outcome !== "complete" ? loop.completionRetry
         : fingerprint ? { fingerprint, ...(repeatedCompletion ? { paused: true as const } : {}) } : undefined,
       status: repeatedCompletion ? "paused" : completionAccepted ? "completed" : "running",
@@ -528,6 +544,14 @@ export class ChatLoopService {
   }
 
   /** Review each completed turn once. Decisions are advisory and cannot grant tool authority. */
+  resolveExecutionWait(sessionId: string, loop: ChatLoop): ChatLoop | null {
+    const execution = loop.waitForExecution;
+    if (!execution) return loop;
+    const snapshot = backgroundCommandMonitor.inspectExecution(sessionId, execution.terminalId, execution.executionId);
+    if (snapshot?.status === "running") return null;
+    return this.save(sessionId, { ...loop, waitForExecution: undefined });
+  }
+
   async reviewContinuation(sessionId: string, revision: number, apiKeys?: Record<string, string>): Promise<ChatLoop | null> {
     const loop = this.get(sessionId);
     if (!loop || loop.status !== "running" || loop.revision !== revision || loop.iteration === 0) return loop;
