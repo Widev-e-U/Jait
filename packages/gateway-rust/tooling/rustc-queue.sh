@@ -6,9 +6,8 @@
 # near 7 GB (the lib unit-test target). Loops that start two from different
 # terminals, worktrees, frozen copies or target directories exhaust RAM and
 # swap, and each compile then stalls in memory.high throttling for hours.
-# Other crates pass straight through. `flock --no-fork` hands its lock to the
-# compiler, so the kernel releases it when the compiler and its linker exit,
-# including after SIGKILL.
+# Other crates pass straight through. `flock --no-fork` hands the lock to the
+# deadline monitor, which kills the compiler and its process group on timeout.
 #
 # The Rust runners and scripts/artifact-retention.py set RUSTC_WRAPPER to this
 # file; install-rustc-queue.sh extends it to every Cargo build of this user.
@@ -18,11 +17,12 @@
 # Both stages use Bash because dash drops Cargo keys like CARGO_BIN_EXE_jait-gateway.
 
 if [ "$1" = --admitted ]; then
-  # Second stage, running under the lock: --admitted <lock> <requested at> <waited|free>.
+  # Second stage, under the lock: --admitted <lock> <requested at> <waited|free> <limit>.
   lock=$2
   waited=$(($(date +%s) - $3))
   [ "$4" = waited ] && printf '[rust queue] admitted after %ss\n' "$waited" >&2
-  shift 4
+  limit=$5
+  shift 5
   check= test= binary= out= previous=
   for argument in "$@"; do
     case $argument in
@@ -53,8 +53,8 @@ if [ "$1" = --admitted ]; then
   printf '%s\n' "$summary" 2>/dev/null >"$lock.holder"
   log=$lock.log
   if [ -f "$log" ] && [ "$(wc -c <"$log")" -gt 1048576 ]; then mv -f "$log" "$log.1"; fi
-  printf '%s waited=%ss %s\n' "$(date -u +%FT%TZ)" "$waited" "$summary" 2>/dev/null >>"$log"
-  exec "$@"
+  printf '%s deadline=%ss waited=%ss %s\n' "$(date -u +%FT%TZ)" "$limit" "$waited" "$summary" 2>/dev/null >>"$log"
+  exec timeout --verbose --signal=KILL "${limit}s" "$@"
 fi
 
 heavy=
@@ -86,10 +86,21 @@ command -v flock >/dev/null 2>&1 || exec "$@"
 mkdir -p "${lock%/*}" 2>/dev/null || exec "$@"
 { : >>"$lock"; } 2>/dev/null || exec "$@"
 flock --help 2>&1 | grep -q -- --no-fork || exec "$@"
+wait_limit=${JAIT_RUST_QUEUE_WAIT_SECONDS-900}
+compile_limit=${JAIT_RUSTC_TIMEOUT_SECONDS-1800}
+if ! [[ $wait_limit =~ ^[1-9][0-9]{0,2}$ ]] || (( wait_limit > 900 )); then
+  printf '[rust queue] JAIT_RUST_QUEUE_WAIT_SECONDS must be a whole number from 1 to 900 seconds\n' >&2
+  exit 2
+fi
+if ! [[ $compile_limit =~ ^[1-9][0-9]{0,3}$ ]] || (( compile_limit > 1800 )); then
+  printf '[rust queue] JAIT_RUSTC_TIMEOUT_SECONDS must be a whole number from 1 to 1800 seconds\n' >&2
+  exit 2
+fi
 contended=free
 if ! flock --nonblock "$lock" true 2>/dev/null; then
   contended=waited
   holder=$(cat "$lock.holder" 2>/dev/null)
-  printf '[rust queue] waiting for the jait_gateway compile slot%s\n' "${holder:+ held by $holder}" >&2
+  printf '[rust queue] waiting for the jait_gateway compile slot%s (up to %ss, exit 75 if still busy)\n' "${holder:+ held by $holder}" "$wait_limit" >&2
 fi
-exec flock --exclusive --no-fork "$lock" /bin/bash "$self" --admitted "$lock" "$(date +%s)" "$contended" "$@"
+exec flock --exclusive --no-fork --timeout "$wait_limit" --conflict-exit-code 75 \
+  "$lock" /bin/bash "$self" --admitted "$lock" "$(date +%s)" "$contended" "$compile_limit" "$@"

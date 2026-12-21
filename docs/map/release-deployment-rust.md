@@ -57,7 +57,9 @@ The frozen runner tests the ledger's differential targets by default. Pass
 
 On Linux, build and test commands through the two Node runners use `flock` to
 queue against the main checkout, including linked worktrees and frozen copies.
-The terminal output includes queue wait time. The queue stays held during tests
+Each admission wait ends after 15 minutes with exit 75 if the queue is still busy.
+An admitted command has a 60-minute deadline. The terminal prints the admission
+time and the deadline. The queue stays held during tests
 that can launch binaries from a shared Cargo target. Native `check` and both
 runners' `clippy` commands can proceed during that test-execution wait: they emit
 metadata, not replacement test/gateway executables. Their heavyweight compiler
@@ -66,6 +68,12 @@ guard, a custom compiler wrapper, or `JAIT_RUSTC_QUEUE=off`, they retain full
 command admission instead. Cargo's own target-directory lock still applies, so
 a check using the exact same target as an active Cargo test may still wait.
 `fmt` and inventory checks need neither admission.
+
+For migration loops, use a terminal deadline of at most 60 minutes per
+verification command. Wait on that command's own execution ID. When a queue
+deadline expires, inspect the holder before retrying and keep the timeout as a
+blocked result in the run log. Waiting for all Cargo processes to exit can keep
+a loop idle as successive jobs take the slot.
 
 Use the same runner, Cargo profile, incremental setting and target directory
 throughout a loop to keep its cache warm. A focused `test --lib <filter>` avoids
@@ -174,10 +182,15 @@ not a measured gateway compile-time or production-memory improvement.
 A `jait_gateway` compile peaks near 7 GB, so two at once exhaust the host's
 memory and both stall for hours. `packages/gateway-rust/tooling/rustc-queue.sh`
 admits one at a time per main checkout, whatever worktree, frozen copy or target
-directory it builds; other crates pass straight through. The Node runners and
+directory it builds. Other crates pass straight through. The Node runners and
 `scripts/artifact-retention.py` pass it to Cargo as `RUSTC_WRAPPER`. A waiting
-compile prints the current holder. Admissions and wait times are logged to
-`.jait/artifacts/gateway-rust/rustc-heavy.lock.log`. To queue bare `cargo`
+compile prints the current holder and gives up after 15 minutes. A compile
+gets 30 minutes once admitted, after which GNU `timeout` kills its process group.
+Admissions and wait times are logged to
+`.jait/artifacts/gateway-rust/rustc-heavy.lock.log`. For shorter deadlines, set
+`JAIT_RUST_QUEUE_WAIT_SECONDS` for either queue, `JAIT_RUSTC_TIMEOUT_SECONDS` for
+the compiler, or `JAIT_RUST_COMMAND_TIMEOUT_SECONDS` for the Node runners.
+To queue bare `cargo`
 commands too, run `packages/gateway-rust/tooling/install-rustc-queue.sh` once
 per host user. It sets `build.rustc-wrapper` in `~/.cargo/config.toml`; delete
 that line to undo. `JAIT_RUSTC_QUEUE=off` skips the queue for one command. Use `node packages/gateway-rust/run.mjs snapshot`

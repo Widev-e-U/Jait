@@ -15,6 +15,14 @@ export function ownerCheckout(root, env = process.env) {
 
 const queueDirectory = (root, env) => evidenceDirectory(ownerCheckout(root, env), '');
 
+function deadlineSeconds(env, key, maximum) {
+  const value = env[key] ?? String(maximum);
+  if (!/^[1-9]\d*$/.test(value) || Number(value) > maximum) {
+    throw new Error(`${key} must be a whole number from 1 to ${maximum} seconds`);
+  }
+  return value;
+}
+
 // This queue serializes the runners' commands. rustc-queue.sh also admits one jait_gateway compile at a
 // time against builds that bypass the runners (direct Cargo gates, other worktrees and target directories).
 // Frozen copies lose the executable bit, so prefer the owning checkout's wrapper.
@@ -33,10 +41,11 @@ export function rustcQueueEnv(root, env = process.env) {
 const announceAdmission = `
 export JAIT_RUST_BUILD_QUEUE_HELD="$1"
 started=$2
-shift 2
+limit=$3
+shift 3
 now=$(date +%s%3N)
-printf '[rust queue] acquired after %s ms\\n' "$((now - started))" >&2
-exec "$@"
+printf '[rust queue] acquired after %s ms (command deadline %ss)\\n' "$((now - started))" "$limit" >&2
+exec timeout --verbose --signal=KILL "$limit"s "$@"
 `;
 
 // flock execs the job in place. The kernel releases the lock on exit even if
@@ -48,11 +57,13 @@ export function rustBuildCommand(root, program, args, env = process.env) {
   if (env.JAIT_RUST_BUILD_QUEUE_HELD === lock) return { program, args };
   const file = lstatSync(lock, { throwIfNoEntry: false });
   if (file && !file.isFile()) throw new Error('Rust build queue lock must be a regular file');
-  console.error(`[rust queue] waiting for ${lock}`);
+  const wait = deadlineSeconds(env, 'JAIT_RUST_QUEUE_WAIT_SECONDS', 900);
+  const limit = deadlineSeconds(env, 'JAIT_RUST_COMMAND_TIMEOUT_SECONDS', 3600);
+  console.error(`[rust queue] waiting up to ${wait}s for ${lock} (exit 75 if still busy)`);
   return {
     program: 'flock',
-    args: ['--exclusive', '--no-fork', lock, 'sh', '-c', announceAdmission,
-      'jait-rust-build', lock, String(Date.now()), program, ...args],
+    args: ['--exclusive', '--no-fork', '--timeout', wait, '--conflict-exit-code', '75',
+      lock, 'sh', '-c', announceAdmission, 'jait-rust-build', lock, String(Date.now()), limit, program, ...args],
   };
 }
 
@@ -63,6 +74,8 @@ export function spawnRustCommand(root, program, args, options, queued = true) {
   const wrapper = rustcQueueEnv(root, base);
   const env = { ...base, ...wrapper };
   const compileOnly = queued === 'compile-only' && wrapper.RUSTC_WRAPPER && base.JAIT_RUSTC_QUEUE !== 'off';
-  const invocation = queued && !compileOnly ? rustBuildCommand(root, program, args, env) : { program, args };
+  const invocation = compileOnly
+    ? { program: 'timeout', args: ['--verbose', '--signal=KILL', `${deadlineSeconds(env, 'JAIT_RUST_COMMAND_TIMEOUT_SECONDS', 3600)}s`, program, ...args] }
+    : queued ? rustBuildCommand(root, program, args, env) : { program, args };
   return spawn(invocation.program, invocation.args, { ...options, env });
 }
